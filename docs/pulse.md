@@ -192,6 +192,18 @@ intervention is late or not working. The compact workspace, release and lane
 layouts stay within 45 lines: late and unknown actions are kept longest, and a
 last line counts what was folded.
 
+**Every intervention at once.** Each view's summary block counts them by state on
+its `Interventions` line — `ACTING`, `MISSED`, `WORKED`, `UNKNOWN` — and the
+portfolio prints the same line without the empty states. A state is never merged
+into another: a fix that landed while the stall holds is `MISSED` even before its
+deadline. When a board or an older attempt was not read, each count is a floor
+(`≥1 MISSED · unread (1 board)`) and no zero is printed.
+`otto pulse [scope] --interventions`, or `pulse portfolio --interventions`, lists
+them all, including the `WORKED` ones a compact layout leaves out: `MISSED` first,
+then `ACTING`, `UNKNOWN` and `WORKED`, each with its scope, launcher and owner,
+`do`, proof, deadline or age, and the comment's URL. `--full` leaves long lines
+whole. With `--json` the document is the usual one, which already carries them.
+
 ## Five zoom levels
 
 One command, one parser, five zooms. `release:`, `lane:` and `project:` ids are
@@ -232,6 +244,8 @@ otto --root <hub> pulse portfolio [--for <role>] [--window <w>] [--full] [--json
 
 The default render fits 45 lines. `--json` emits `otto.pulse.portfolio/1` under
 100 KB with a count of anything left out; `--json --full` leaves nothing out.
+Its `interventions` rows name their `workspace`, and `interventions_unread` names
+the workspaces whose interventions were not read whole.
 
 ## On a host that refuses GraphQL
 

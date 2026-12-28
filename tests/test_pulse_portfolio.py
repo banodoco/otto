@@ -19,9 +19,10 @@ from unittest import mock
 from otto import cli, gh
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import (NO_ACTION, AskItem, ChildRow, InterventionRow, PulseV2,
+from otto.pulse_events import (NO_ACTION, AskItem, ChildRow, InterventionRow, ProofRow, PulseV2,
                                UnknownViewer, WindowCounts, age_text)
 from otto import pulse_portfolio as portfolio
+from otto.pulse_render import render_interventions
 
 END = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
 WINDOWS = ('1h', '3h', '24h')
@@ -245,6 +246,18 @@ class ReadTests(Fixture):
         self.assertEqual(document['windows'], ['24h'])
         self.assertEqual(sorted(row['workspace'] for row in document['workspaces']),
                          ['alpha', 'beta', 'hub', 'marketing'])
+        # No member declares a board here, so none of them is read as holding no intervention.
+        out = io.StringIO()
+        with mock.patch.object(portfolio, 'sync_checkout',
+                               lambda repo, **_: self.checkout(repo)), \
+                mock.patch.object(gh, 'read', github()), redirect_stdout(out), \
+                redirect_stderr(io.StringIO()):
+            status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio',
+                               '--interventions'])
+        self.assertEqual(status, 0)
+        lines = out.getvalue().splitlines()
+        self.assertTrue(lines[0].startswith('interventions \u00b7 portfolio \u00b7 as of '), lines)
+        self.assertEqual(lines[1], 'unread (4 workspaces)')
 
 
 class TrustTests(Fixture):
@@ -570,6 +583,88 @@ class ChairmanTests(Fixture):
                        interventions=lambda name: (fixed,) if name == 'alpha' else (),
                        state='MOVING')
         self.assertEqual(self.read(read_member=inner).document.stalls, ())
+
+    def test_a_worked_fix_on_a_moving_lane_reaches_the_portfolio(self):
+        self.members('alpha', 'beta')
+        fixed = attempted('lane:fixes', state='WORKED', fixed_ago_s=600, due_in_s=3600,
+                          receipt='https://github.com/acme/alpha/issues/1#issuecomment-4',
+                          proofs=(ProofRow('pr', 'acme/alpha#7', True),))
+        result = self.read(read_member=reader(
+            children=lambda name: [child('lane:fixes', 'MOVING')] if name == 'alpha' else (),
+            interventions=lambda name: (fixed,) if name == 'alpha' else (), state='MOVING'))
+
+        self.assertIn('Interventions 1 WORKED', portfolio.render_portfolio(result).splitlines())
+        shown, = json.loads(portfolio.portfolio_json(result.document))['interventions']
+        self.assertEqual((shown['workspace'], shown['state'], shown['receipt'], shown['on_scopes']),
+                         ('alpha', 'WORKED', fixed.receipt, ['lane:fixes']))
+        listed = render_interventions(result.document)
+        self.assertIn('WORKED   alpha \u00b7 lane:fixes \u00b7 owner \u2192 owner', listed)
+        self.assertIn('  proof  pr:acme/alpha#7 met', listed)
+        self.assertIn(f'  link   {fixed.receipt}', listed)
+
+    def test_the_portfolio_counts_each_state_and_lists_what_failed_first(self):
+        self.members('alpha', 'beta')
+        held = dict(alpha=(attempted('lane:a', state='WORKED', fixed_ago_s=60),
+                           attempted('lane:b', state='ACTING', due_in_s=600)),
+                    beta=(attempted('lane:c', state='UNKNOWN'),
+                          attempted('lane:d', state='MISSED', due_in_s=600, fixed_ago_s=60,
+                                    still='silent')))
+        result = self.read(read_member=reader(interventions=lambda name: held.get(name, ())))
+
+        self.assertIn('Interventions 1 ACTING \u00b7 1 MISSED \u00b7 1 WORKED \u00b7 1 UNKNOWN',
+                      portfolio.render_portfolio(result).splitlines())
+        self.assertEqual([(row['state'], row['workspace']) for row in result.document.interventions],
+                         [('MISSED', 'beta'), ('ACTING', 'alpha'), ('UNKNOWN', 'beta'),
+                          ('WORKED', 'alpha')])
+
+    def test_an_unread_workspace_makes_the_intervention_counts_floors_never_zero(self):
+        self.members('alpha', 'beta')
+        quiet = reader()
+
+        def down(workspace, **kwargs):
+            if workspace.name == 'beta':
+                raise ValueError('boards are down')
+            return quiet(workspace, **kwargs)
+
+        result = self.read(read_member=down)
+        self.assertIn('Interventions unread (1 workspace)',
+                      portfolio.render_portfolio(result).splitlines())
+        self.assertEqual(result.document.interventions_unread, ('beta',))
+        self.assertIn('UNREAD  beta:', render_interventions(result.document))
+
+        def some(workspace, **kwargs):
+            if workspace.name == 'beta':
+                raise ValueError('boards are down')
+            return reader(interventions=lambda _: (attempted('lane:a'),))(workspace, **kwargs)
+
+        self.assertIn('Interventions \u22652 MISSED \u00b7 unread (1 workspace)',
+                      portfolio.render_portfolio(self.read(read_member=some)).splitlines())
+
+    def test_many_interventions_stay_inside_both_bounds_and_drop_worked_first(self):
+        names = [f'member-{index:02}' for index in range(12)]
+        self.members(*names)
+        result = self.read(read_member=reader(
+            asks=lambda name: [ask(f'{name} {index}') for index in range(30)],
+            children=lambda name: [child(f'lane:{index}', 'SILENT', NO_ACTION)
+                                   for index in range(20)],
+            interventions=lambda name: [
+                attempted(f'lane:{index}', state='MISSED' if index < 2 else 'WORKED',
+                          fixed_ago_s=60) for index in range(40)]))
+        total = len(result.document.interventions)
+        self.assertEqual(total, 520)
+
+        text = portfolio.render_portfolio(result).splitlines()
+        self.assertLessEqual(len(text), 45)
+        self.assertLessEqual(max(map(len, text)), 100)
+
+        emitted = portfolio.portfolio_json(result.document)
+        self.assertLess(len(emitted.encode()), 100_000)
+        bounded = json.loads(emitted)
+        kept = bounded['interventions']
+        self.assertEqual(len(kept) + bounded['omitted']['interventions'], total)
+        self.assertEqual(sum(row['state'] == 'MISSED' for row in kept), min(len(kept), 26))
+        whole = json.loads(portfolio.portfolio_json(result.document, full=True))
+        self.assertEqual(len(whole['interventions']), total)
 
     def test_an_unread_inbox_is_never_rendered_as_a_cleared_one(self):
         self.members('alpha', 'beta')

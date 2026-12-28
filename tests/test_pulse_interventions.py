@@ -20,7 +20,7 @@ from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse
 from otto.pulse_events import (AskItem, BlockerItem, PulseEventsBundle, UnknownViewer,
                                _with_awaiting, collect_pulse_events, resolve_viewer)
-from otto.pulse_render import HEIGHT, WIDTH, render_pulse
+from otto.pulse_render import HEIGHT, WIDTH, render_interventions, render_pulse
 from otto.runtime import lead_digest
 from test_pulse_events import (END, SINCE, Reader, ago, document, fixture, graph, merged, post,
                                review, rows, stamp)
@@ -135,7 +135,7 @@ class Stalls(Case):
         self.assertIn('WORKED, fix landed 1h0m ago', render_pulse(result))
         old = self.pulse(Github({10: [intervention(1, 5), heard]}, single=merged_pull(5, 4)))
         self.assertEqual(self.only(old).state, 'WORKED')
-        self.assertNotIn('WORKED', render_pulse(old))
+        self.assertNotIn('WORKED, fix landed', render_pulse(old))
         self.assertIn('WORKED', render_pulse(old, full=True))
 
     def test_a_merge_from_before_the_post_proves_nothing(self):
@@ -488,6 +488,85 @@ class Budget(Case):
         self.assertEqual(document['summary']['windows'][-1]['merged_product'], 699)
         self.assertEqual((len(result.changes), len(result.interventions)), (699, 2000))
         self.assertIn('LANDED  699 = 699 product + 0 records', render_pulse(result))
+
+
+class EveryIntervention(Case):
+    """The count line and ``--interventions``: every state, at every zoom, unread never zero."""
+
+    def count_line(self, result):
+        line, = [line for line in render_pulse(result).splitlines()
+                 if line.startswith('Interventions')]
+        return line.removeprefix('Interventions').strip()
+
+    def mixed(self):
+        """One record in each state: two on a silent lane, one on a heard one, one edited."""
+        board = [intervention(1, 1),
+                 intervention(2, 2, expect='pr:org/app#6'),
+                 intervention(3, 2, on='lane:beta', expect='pr:org/app#7'),
+                 {**intervention(4, 3), 'updated_at': stamp(ago(1))},
+                 post(9, 0.2, 'CLAIM orchestrator@i-1 lane=beta;')]
+        single = {**merged_pull(5, 30), **merged_pull(6, 38 / 60), **merged_pull(7, 1)}
+        return Github({10: board}, single=single)
+
+    def test_a_worked_fix_on_a_moving_lane_is_counted_and_listed_at_every_zoom(self):
+        heard = post(2, 0.2, 'CLAIM orchestrator@i-1 lane=alpha;')
+        for scope in (None, 'lane:alpha'):
+            with self.subTest(scope=scope):
+                result = self.pulse(Github({10: [intervention(1, 5), heard]},
+                                           single=merged_pull(5, 4)),
+                                    changes=[merged(8, 0.5, 'task:a/A-1')], scope=scope)
+                self.assertEqual(rows(result)['lane:alpha'].state, 'MOVING')
+                # Old enough that no row prints it; the count and the list still do.
+                self.assertNotIn('WORKED, fix landed', render_pulse(result))
+                self.assertEqual(self.count_line(result),
+                                 '0 ACTING \u00b7 0 MISSED \u00b7 1 WORKED \u00b7 0 UNKNOWN')
+                listed = render_interventions(result)
+                self.assertIn('WORKED   lane:alpha \u00b7 otto-lead \u2192 otto-lead', listed)
+                self.assertIn('fix landed 4h0m ago', listed)
+                self.assertIn(f'  link   {url(1)}', listed)
+
+    def test_the_four_states_stay_distinct_and_list_what_failed_first(self):
+        result = self.pulse(self.mixed())
+        self.assertEqual(self.count_line(result),
+                         '1 ACTING \u00b7 1 MISSED \u00b7 1 WORKED \u00b7 1 UNKNOWN')
+        listed = render_interventions(result)
+        heads = [line.split()[0] for line in listed.splitlines()
+                 if line.startswith(('MISSED', 'ACTING', 'UNKNOWN', 'WORKED'))]
+        self.assertEqual(heads, ['MISSED', 'ACTING', 'UNKNOWN', 'WORKED'])
+        # A landed fix with the stall still holding is missed, though its deadline is not up.
+        missed = listed[listed.index('MISSED   '):listed.index('ACTING   ')]
+        self.assertIn('due in 4h0m', missed)
+        self.assertIn('  do     restart the dispatcher', missed)
+        self.assertIn('  proof  pr:org/app#6 met \u00b7 still silent', missed)
+        self.assertEqual(render_interventions(result.to_dict()), listed)
+
+    def test_an_unread_board_is_never_counted_as_no_interventions(self):
+        full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=beta;') for n in range(100)]
+        nothing = self.pulse(Github({20: full_page}))
+        self.assertEqual(self.count_line(nothing), 'unread (1 board)')
+        self.assertIn('\nunread (1 board)', render_interventions(nothing))
+        some = self.pulse(Github({10: [intervention(1, 1)], 20: full_page},
+                                 single=merged_pull(5, 30)))
+        self.assertEqual(self.count_line(some), '\u22651 ACTING \u00b7 unread (1 board)')
+        none = document(events=PulseEventsBundle(boards_unread=None))
+        self.assertEqual(self.count_line(none), 'unread (no board read)')
+
+    def test_the_command_lists_them_and_the_json_already_holds_them(self):
+        reader = self.mixed()
+        outputs = []
+        for flags in (('--interventions',), ('--interventions', '--json')):
+            out = io.StringIO()
+            with mock.patch('otto.gh.read', side_effect=lambda path, **_: reader(path)), \
+                    redirect_stdout(out), redirect_stderr(io.StringIO()):
+                status = main(['--root', str(self.root), 'pulse', '--at', END.isoformat(), *flags])
+            self.assertEqual(status, 0)
+            outputs.append(out.getvalue())
+        text, emitted = outputs
+        self.assertTrue(text.startswith('interventions \u00b7 workspace:'), text)
+        self.assertEqual({row['receipt'] for row in json.loads(emitted)['interventions']},
+                         {url(n) for n in (1, 2, 3, 4)})
+        for number in (1, 2, 3, 4):
+            self.assertIn(f'  link   {url(number)}', text)
 
 
 class Authority(Case):

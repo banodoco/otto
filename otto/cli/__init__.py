@@ -468,6 +468,7 @@ def _pulse_command(args) -> int:
     polluting the stdout document a ``--json`` consumer parses.
     """
     from ..pulse import render_pulse
+    from ..pulse_render import render_interventions
     windows = tuple(args.window)
     viewer = args.for_role
     progress = (lambda line: emitter.err(f"pulse: {line}")) if not args.json else (lambda line: None)
@@ -491,6 +492,9 @@ def _pulse_command(args) -> int:
             else json.dumps(report, indent=2, sort_keys=True)
         emitter.out(document)
         return 0
+    if args.interventions:
+        emitter.out(render_interventions(report, full=args.full))
+        return 0
     # The reader resolved an alias to its role; render for that role, not the spelling.
     viewer = getattr(report, "viewer", viewer)
     emitter.out(render_pulse(report, **_supported(render_pulse, full=args.full, viewer=viewer)))
@@ -504,6 +508,7 @@ def _portfolio_command(args, hub, progress) -> int:
     from ..packs.delivery.dispatch_types import workspace_scope_graph
     from ..pulse_events import UnknownViewer
     from ..pulse_portfolio import NotAHub, portfolio_json, read_portfolio, render_portfolio
+    from ..pulse_render import render_interventions
     if args.at:
         emitter.err("otto pulse portfolio: --at is not supported; the portfolio reads the present")
         return 2
@@ -529,8 +534,12 @@ def _portfolio_command(args, hub, progress) -> int:
             emitter.err(f"  cause: {exc}")
             emitter.err(f"  remedy: {payload['remedy']}")
         return 1
-    emitter.out(portfolio_json(portfolio.document, full=args.full) if args.json
-                else render_portfolio(portfolio, full=args.full))
+    if args.json:
+        emitter.out(portfolio_json(portfolio.document, full=args.full))
+    elif args.interventions:
+        emitter.out(render_interventions(portfolio.document, full=args.full))
+    else:
+        emitter.out(render_portfolio(portfolio, full=args.full))
     return 0
 
 

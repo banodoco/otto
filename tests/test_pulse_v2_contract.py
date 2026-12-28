@@ -228,7 +228,8 @@ class PulseV2Contract(unittest.TestCase):
                           'boards_unread'])
         self.assertEqual([field.name for field in fields(PortfolioDocument)],
                          ['as_of', 'read_s', 'windows', 'viewer', 'complete', 'workspaces', 'asks',
-                          'stalls', 'gaps', 'omitted', 'inboxes_unread', 'watching'])
+                          'stalls', 'gaps', 'omitted', 'inboxes_unread', 'watching',
+                          'interventions', 'interventions_unread'])
         workspaces = tuple(PortfolioWorkspaceRow(workspace=f'workspace:w{index}', repo='banodoco/otto',
                                                  status='ok', verdict='MOVING', merged_product=index)
                            for index in range(20))

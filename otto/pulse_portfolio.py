@@ -43,9 +43,10 @@ from .git import git_result, git_show
 from .git_mirror import lock_before
 from .pulse import duration
 from .pulse_events import (NO_ACTION, STALLED_STATES, SUMMARY_LIMIT, PortfolioDocument,
-                           PortfolioWorkspaceRow, UnknownViewer, age_text, intervention_urgency,
-                           login, short)
-from .pulse_render import boards_unread_text, lead_of, leads, plural, watches
+                           PortfolioWorkspaceRow, UnknownViewer, acting_known, age_text,
+                           intervention_order, intervention_urgency, login, short)
+from .pulse_render import (boards_unread_text, interventions_text, lead_of, leads, plural,
+                           watches)
 from .repos import REF_PATTERN
 from .surfaces import RestSource
 
@@ -571,10 +572,12 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
     asked = [name for name, _, _ in seen.values()]
 
     rows, stalls, unread, gaps, merged = [], [], [], [], {}
+    interventions, interventions_unread = [], []
     for member in members:
         name = member.name
         document = documents.get(name)
         if document is None:
+            interventions_unread.append(name)
             unread.append(f'{name}: unread: {errors[name]}')
             rows.append(PortfolioWorkspaceRow(
                 workspace=name, repo=member.repo, status='unread', verdict='UNREAD',
@@ -584,6 +587,9 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         summary = document.summary
         stalled = _stalled_rows(name, document)
         stalls += stalled
+        interventions += [{**asdict(item), 'workspace': name} for item in document.interventions]
+        if not acting_known(document.boards_unread, document.gaps):
+            interventions_unread.append(name)
         if phrase := boards_unread_text(document):
             # A board nobody read can hold asks, so the column says so rather than zero.
             gaps.append(f'{name}: inbox {phrase}: its asks are a floor, not none')
@@ -598,12 +604,15 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         gaps += [f'{name}: {gap}' for gap in document.gaps]
     stalls.sort(key=lambda r: (r['action'] != NO_ACTION, _stall_rank(r['state']),
                                r['workspace'], r['scope']))
+    interventions.sort(key=intervention_order)
     inboxes_unread = sum(row.boards_unread != 0 for row in rows)
     complete = not inboxes_unread and not _floor(rows, merged)
     return Portfolio(PortfolioDocument(
         as_of=end.isoformat(), read_s=read_s, windows=windows, viewer=viewer, complete=complete,
         workspaces=tuple(rows), asks=tuple(asks), stalls=tuple(stalls),
-        gaps=(*unread, *gaps), inboxes_unread=inboxes_unread, watching=len(watched)), merged)
+        gaps=(*unread, *gaps), inboxes_unread=inboxes_unread, watching=len(watched),
+        interventions=tuple(interventions),
+        interventions_unread=tuple(interventions_unread)), merged)
 
 
 def _floor(rows, merged) -> bool:
@@ -653,6 +662,10 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
                   f' \u00b7 stalls {asked}{len(document.stalls)}{watching}'
                   + (f' \u00b7 pieces {pieces}' if pieces else '')
                   + (f' \u00b7 {unread} unread' if unread else ''))
+    unseen = document.interventions_unread
+    header.append('Interventions ' + interventions_text(
+        document.interventions,
+        f'unread ({plural(len(unseen), "workspace")})' if unseen else '', zeros=False))
 
     if document.asks:
         title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}'
