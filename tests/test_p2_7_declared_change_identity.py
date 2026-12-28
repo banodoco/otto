@@ -316,7 +316,7 @@ def read_lifecycle(invocation):
     project = str(invocation.arguments.get("project"))
     task = str(invocation.arguments.get("task"))
     fields = {"project": project, "task": task, "source": "rev-1",
-              "progress": f"[x] claimed {task}",
+              "progress": f"[ ] claimed {task}",
               "reservation": "reserve-a1",
               "review-round": "R1", "review-range": "b..c"}
     record = SimpleNamespace(fields=fields, status="active")
@@ -404,8 +404,8 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         self.assertEqual(second.status, "applied", second.render())
         self.assertEqual(tuple(first.changed), ("refs/otto/tasks/alpha",))
         self.assertEqual(tuple(second.changed), ("refs/otto/tasks/alpha",))
-        self.assertEqual(self.progress("A-1"), "[x] claimed A-1")
-        self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
+        self.assertEqual(self.progress("A-1"), "[ ] claimed A-1")
+        self.assertEqual(self.progress("A-2"), "[ ] claimed A-2")
         states = live_task_states(self.root, "alpha")
         self.assertEqual((states["A-1"].claimer, states["A-2"].claimer), ("manager-1",) * 2)
 
@@ -424,8 +424,8 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         self.assertEqual(first.status, "applied", first.render())
         self.assertEqual(second.status, "applied", second.render())
         self.assertEqual(tuple(second.changed), ("refs/otto/tasks/alpha",))
-        self.assertEqual(self.progress("A-1"), "[x] claimed A-1")
-        self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
+        self.assertEqual(self.progress("A-1"), "[ ] claimed A-1")
+        self.assertEqual(self.progress("A-2"), "[ ] claimed A-2")
 
 
 class MultiKeyCommitRevisionTests(unittest.TestCase):

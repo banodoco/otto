@@ -21,7 +21,11 @@ def git(root, *args, data: bytes | None = None) -> str:
                           capture_output=True).stdout.decode().strip()
 
 
+MERGED = "[x] [MERGED](https://github.com/o/r/pull/1)"
+
+
 def tick(task: str, actor: str = "worker", **fields) -> TaskEvent:
+    fields.setdefault("meta", {"status": MERGED})
     return new_event("plan-a", task, "tick", actor, **fields)
 
 
@@ -178,9 +182,9 @@ class CompareAndSwapTests(TwoClones):
                     dict(ts="2026-01-01T00:00:00+02:00"), dict(commit="HEAD"),
                     dict(kind="board_ref"), dict(task_id="a b")):
             with self.subTest(bad=bad), self.assertRaises(TaskEventError):
-                new_event("plan-a", **{"task_id": "A-1", "kind": "tick", "actor": "w", **bad})
+                new_event("plan-a", **{"task_id": "A-1", "kind": "claim", "actor": "w", **bad})
         with self.assertRaises(TaskEventError):
-            self.a.append([new_event("plan-b", "A-1", "tick", "w")], expected=None)
+            self.a.append([new_event("plan-b", "A-1", "claim", "w")], expected=None)
         for plan in ("../x", "a/b", "x.lock", ""):
             with self.subTest(plan=plan), self.assertRaises(TaskEventError):
                 TaskEventStore(self.base, plan)
@@ -190,6 +194,8 @@ class CompareAndSwapTests(TwoClones):
 class ProjectionTests(unittest.TestCase):
     def test_log_order_not_clock_time_decides_and_replays_count_once(self):
         def event(kind, number, task="A-1", **fields):
+            if kind == "tick":
+                fields["meta"] = {"status": MERGED}
             return new_event("plan-a", task, kind, f"actor-{number}", event_id=str(number),
                              ts=f"2026-01-01T00:00:{number:02d}+00:00", **fields)
 
@@ -213,23 +219,52 @@ class ProjectionTests(unittest.TestCase):
         second = states["A-2"]
         self.assertEqual((second.done, second.held, second.route), (None, False, None))
 
-    def test_recorded_status_decides_and_release_drops_claim_and_status(self):
+    def test_custody_and_evidence_never_complete_and_release_keeps_completion(self):
         def event(kind, task="A-1", **meta):
             return new_event("plan-a", task, kind, "lead", meta=meta or None)
 
         states = project_task_states([
-            event("claim", holder="worker-1"), event("evidence", status="[ ] reserved 1/1"),
-            event("claim", "A-2"), event("evidence", "A-2", status="[x] [HOLD 1/1](r.md)"),
-            event("release"), event("tick", "A-2"),
+            event("claim", holder="worker-1", status="[ ] reserved 1/1"),
+            event("evidence", status="[ ] [PR](u)"), event("release"),
+            event("claim", "A-2"), event("tick", "A-2", status=MERGED), event("release", "A-2"),
+            event("evidence", "A-2", status="[ ] stale note"),
+            event("evidence", "A-3", verdict="HOLD", status="[ ] [HOLD 1/1](r.md)"),
+            event("release", "A-3"),
         ])
-        first, second = states["A-1"], states["A-2"]
+        first, second, held = states["A-1"], states["A-2"], states["A-3"]
         self.assertEqual((first.claimer, first.status, first.done), (None, None, None))
-        self.assertEqual((second.claimer, second.status, second.done), ("lead", None, True))
-        held = project_task_states([event("evidence", status="[x] [HOLD 1/1](r.md)")])["A-1"]
-        self.assertEqual((held.status, held.done), ("[x] [HOLD 1/1](r.md)", True))
-        for status in ("a | b", "two\nlines", " "):
-            with self.subTest(status=status), self.assertRaises(TaskEventError):
-                event("evidence", status=status)
+        self.assertEqual((second.claimer, second.status, second.done), (None, MERGED, True))
+        # A consumed round survives the reviewer's release and is not a completion.
+        self.assertEqual((held.status, held.done), ("[ ] [HOLD 1/1](r.md)", None))
+
+    def test_contradictory_kind_and_status_pairs_are_refused(self):
+        for kind, meta in (
+                ("claim", {"status": MERGED}), ("release", {"status": MERGED}),
+                ("evidence", {"status": MERGED}), ("evidence", {"status": "[x] [HOLD 1/1](r)"}),
+                ("hold", {"status": "[x] done"}), ("untick", {"status": MERGED}),
+                ("tick", {}), ("tick", {"status": "[ ] [PR](u)"}), ("tick", {"status": "[x]"}),
+                ("tick", {"status": "[x] [PR](u)"}), ("tick", {"status": "[x] [HOLD 1/1](r)"}),
+                ("tick", {"status": MERGED, "verdict": "HOLD"}),
+                ("evidence", {"verdict": "HOLD", "status": "[ ] pending"}),
+                ("evidence", {"verdict": "MAYBE"}), ("evidence", {"status": "done"}),
+                ("evidence", {"status": "a | b"}), ("evidence", {"status": "two\nlines"}),
+                ("evidence", {"status": " "})):
+            with self.subTest(kind=kind, meta=meta), self.assertRaises(ValueError):
+                new_event("plan-a", "A-1", kind, "w", meta=meta or None)
+
+    def test_a_contradiction_already_on_the_log_never_changes_completion(self):
+        def logged(number, kind, task="A-1", status=None):
+            return TaskEvent(1, str(number), "2026-01-01T00:00:00+00:00", "plan-a", task, kind,
+                             "old-writer", meta=None if status is None else {"status": status})
+
+        states = project_task_states([
+            logged(1, "tick"), logged(2, "claim", status=MERGED),
+            logged(3, "evidence", status=MERGED), logged(4, "tick", status="[x] [PR](u)"),
+            logged(5, "tick", "A-2", MERGED), logged(6, "claim", "A-2", "[ ] reserved"),
+            logged(7, "tick", "A-2", "[x] [PR](u)"),
+        ])
+        self.assertEqual((states["A-1"].done, states["A-1"].status), (None, None))
+        self.assertEqual((states["A-2"].done, states["A-2"].status), (True, MERGED))
 
     def test_a_new_status_column_is_refused_and_a_historical_one_kept(self):
         old = "| Task / outcome | Focused proof | Progress |\n|---|---|---|\n| A-1 x | p | [ ] |\n"
@@ -274,7 +309,40 @@ class BriefBridgeTests(TwoClones):
             **fields)
 
     def record(self, task, kind, **fields):
+        if kind == "tick":
+            fields.setdefault("meta", {"status": MERGED})
         self.a.append_with_retry([new_event("plan-a", task, kind, "lead", **fields)])
+
+    def test_only_a_verified_acceptance_releases_a_dependent(self):
+        unmet = ["unmet dependencies for C2: C1"]
+        for kind, meta in (("claim", {"status": "[ ] reserved"}),
+                           ("evidence", {"status": "[ ] [PR](u)"}),
+                           ("evidence", {"verdict": "HOLD", "status": "[ ] [HOLD 1/1](r.md)"})):
+            self.record("C1", kind, meta=meta)
+            with self.subTest(kind=kind, meta=meta):
+                self.assertEqual(self.brief()["reasons"], unmet)
+        self.record("C1", "tick")
+        result = self.brief()
+        self.assertTrue(result["ok"], result.get("reasons"))
+
+    def test_a_committed_hold_or_malformed_status_does_not_release_a_dependent(self):
+        tasks = self.projects / "plan-a" / "tasks.md"
+        for cell in ("[x] [HOLD 1/1](r.md)", "[x]done", "see [x]"):
+            tasks.write_text(HEADER + f"| C1 | N | — | first | proof | {cell} |\n"
+                             "| C2 | N | C1 | second | proof | [ ] |\n", encoding="utf-8")
+            with self.subTest(cell=cell):
+                self.assertEqual(self.brief()["reasons"], ["unmet dependencies for C2: C1"])
+
+    def test_a_hold_releases_its_fix_rows_and_then_the_rest_once_they_land(self):
+        tasks = self.projects / "plan-a" / "tasks.md"
+        tasks.write_text(HEADER + "| R | N | — | review | proof | [ ] |\n"
+                         "| R.1 | N | R | fix | proof | [ ] |\n"
+                         "| C2 | N | R | next | proof | [ ] |\n", encoding="utf-8")
+        self.record("R", "evidence", meta={"verdict": "HOLD", "status": "[ ] [HOLD 1/1](r.md)"})
+        self.assertTrue(self.brief("R.1")["ok"])
+        self.assertEqual(self.brief()["reasons"], ["unmet dependencies for C2: R"])
+        self.record("R.1", "tick")
+        self.assertTrue(self.brief()["ok"])
 
     def test_without_a_ref_tasks_md_alone_decides(self):
         self.assertIsNone(live_task_states(self.projects, "plan-a"))
@@ -300,6 +368,7 @@ class BriefBridgeTests(TwoClones):
         self.assertIn("unmet dependencies for C2: C1", self.brief(override_hold=True)["reasons"])
 
     def test_cross_plan_dependency_uses_the_producers_recorded_commit(self):
+        """The producer's tick names the commit the consumer's base must contain."""
         git(self.a.repo_dir, "-c", "user.name=f", "-c", "user.email=f@example.invalid",
             "commit", "-q", "--allow-empty", "-m", "work")
         sha = git(self.a.repo_dir, "rev-parse", "HEAD")

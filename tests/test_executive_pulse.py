@@ -130,8 +130,10 @@ class CardDeltaTests(CardDeltaCase):
         git(self.root, "add", "projects")
         git(self.root, "commit", "--quiet", "-m", "cards", date=BEFORE_WINDOW)
         TaskEventStore(self.root, "p").append_with_retry([
-            new_event("p", "A", "tick", "w", ts=INSIDE_WINDOW),
-            new_event("p", "B", "tick", "w", ts=AFTER_END)])
+            new_event("p", "A", "tick", "w", ts=INSIDE_WINDOW,
+                      meta={"status": "[x] [MERGED](url)"}),
+            new_event("p", "B", "tick", "w", ts=AFTER_END,
+                      meta={"status": "[x] [MERGED](url)"})])
         delta = card_delta(self.root, "HEAD", 6.0, now=NOW)
         self.assertEqual((delta["done_before"], delta["done_after"], delta["total_after"]),
                          (0, 1, 2))

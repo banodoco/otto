@@ -40,6 +40,7 @@ from otto.dispatch_types import (
 from otto.send import (
     Confirmation, Credentials, Destination, SendSpec, safe_send, content_digest,
 )
+from otto.task_events import TaskEventStore, new_event
 from otto.transitions import invoke
 from test_dispatch_admission import FakePromotionVenue, verified_binding
 from test_dispatch_commands import Authority
@@ -807,6 +808,109 @@ class ClosureReceiptTests(unittest.TestCase):
         self.assertIsNotNone(reread.closure(self.invocation, card, merged(recorded)))
         self.assertIsNone(reread.closure(self.invocation, card, merged(forged)))
         self.assertIsNone(reread.closure(self.invocation, card, merged("")))
+
+    FLOW = "task-dispatch-and-flow"
+    PULL = "https://github.com/banodoco/otto/pull/9999"
+
+    def add_rows(self, *rows):
+        """Commit fixture rows at the head of the flow pack's task table."""
+        path = self.root / "projects" / self.FLOW / "tasks.md"
+        lines = path.read_text(encoding="utf-8").splitlines(keepends=True)
+        header = next(i for i, line in enumerate(lines) if line.rstrip().endswith("| Progress |"))
+        lines[header + 2:header + 2] = [
+            f"| {task} fixture. | N | {depends} | fixture/{task} | focused | {progress} |\n"
+            for task, depends, progress in rows]
+        path.write_text("".join(lines), encoding="utf-8")
+        self.commit_workspace("fixture: rows")
+
+    def emit(self, task, status):
+        TaskEventStore(self.root, self.FLOW).append_with_retry(
+            [new_event(self.FLOW, task, "tick", "worker", meta={"status": status})])
+
+    def snapshot(self):
+        from otto.dispatch_ports import DispatchPorts, HBPort
+        from otto.dispatch_state import read_dispatch
+
+        manifest = load_manifest(self.root / self.workspace.config.dispatch.manifest)
+        extra = self.workspace.config.board_type_extensions
+        actors = self.module._dispatch_actors(self.workspace)
+
+        def observe(binding):
+            reader = boards.ConditionalBoardReader(
+                DevTransport([], binding.root_issue), scope="closure-empty")
+            return HBPort(reader, extra, manifest.forms).observe(binding)
+
+        ports = DispatchPorts(
+            manifest, lambda inv: self.module._dispatch_cards(self.workspace),
+            lambda inv: actors, lambda inv: self.module._dispatch_boards(self.workspace),
+            lambda inv: self.module._DispatchAuthority(actors),
+            lambda inv: self.module._DispatchProofs(self.workspace), observe,
+            lambda board, msg, sender: None, self.module._UnavailableCapacity(),
+            lambda inv: (), {}, extra)
+        return read_dispatch(self.invocation, ports)
+
+    def test_a_fabricated_tick_closes_nothing_and_releases_no_dependent(self):
+        self.add_rows(("ZZ-1", "—", "[ ]"), ("ZZ-2", "ZZ-1", "[ ]"))
+        root, leaf = f"task:{self.FLOW}/ZZ-1", f"task:{self.FLOW}/ZZ-2"
+        self.emit("ZZ-1", f"[x] [MERGED]({self.PULL})")
+
+        claim = self.cards()[root]
+        self.assertTrue(claim.progress_closed)
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertNotIn(root, proofs.receipts)
+        self.assertIsNone(proofs.closure(self.invocation, claim, None))
+        snapshot = self.snapshot()
+        self.assertNotEqual(snapshot.tasks[root].lifecycle, "done")
+        self.assertNotEqual(snapshot.tasks[leaf].readiness, "READY")
+
+        # The same receipt on the committed planning source is independent evidence.
+        self.edit(self.FLOW, [("| fixture/ZZ-1 | focused | [ ] |",
+                               f"| fixture/ZZ-1 | focused | [x] [MERGED]({self.PULL}) |")])
+        self.commit_workspace("fixture: ZZ-1 merged")
+        snapshot = self.snapshot()
+        self.assertEqual(snapshot.tasks[root].lifecycle, "done")
+        self.assertEqual(snapshot.tasks[leaf].readiness, "READY")
+
+    def test_task_events_cannot_clear_a_committed_review_hold(self):
+        report = "https://github.com/banodoco/otto/issues/177#issuecomment-1"
+        self.add_rows(("ZR", "—", f"[x] [HOLD 1/1]({report})"), ("ZR.1", "ZR", "[ ]"))
+        stop = f"task:{self.FLOW}/ZR"
+        for task, status in (("ZR.1", f"[x] [MERGED]({self.PULL})"),
+                             ("ZR", f"[x] [ACCEPT]({report})")):
+            self.emit(task, status)
+            with self.subTest(claimed=task):
+                card = self.cards()[stop]
+                self.assertEqual(card.fields["review_verdict"], "pending")
+        # The claimed receipt URL matches, but the committed fact does not.
+        proofs = self.module._DispatchProofs(self.workspace)
+        self.assertIsNone(proofs.closure(self.invocation, self.cards()[stop], None))
+
+    def test_a_live_closure_needs_an_attestation_for_that_attempt_and_head(self):
+        self.add_rows(("ZZ-1", "—", "[ ]"))
+        task = f"task:{self.FLOW}/ZZ-1"
+        card = self.cards()[task]
+
+        def merged(attempt, head="c" * 40):
+            return DispatchEvent(
+                workspace="workspace:otto-dev", run=RUN, kind="merged", actor=self.state_manager(),
+                subject=task, causes=(), evidence=EventEvidence(
+                    EventRef(BOARD, "merged-1"), NativeRef(REPO, 177, 9001),
+                    utc("2026-12-27T00:00:00Z"), "banodoco-otto-lead[bot]", "d" * 64,
+                    "{}", "native", None),
+                data={"head": head, "verified_closure_receipt": self.PULL},
+                task=task, attempt=attempt)
+
+        closure = lambda event: self.module._DispatchProofs(self.workspace).closure(
+            self.invocation, card, event)
+        self.assertIsNone(closure(merged("reserve-a2")))
+        attestation = self.module.ClosureAttestation(self.PULL, task, "reserve-a2", REPO, "c" * 40)
+        self.module.DISPATCH_EXTERNAL = {"closure_attestations": lambda inv: (attestation,)}
+        self.assertEqual(closure(merged("reserve-a2")).ref, self.PULL)
+        self.assertIsNone(closure(merged("reserve-a3")))
+        self.assertIsNone(closure(merged("reserve-a2", head="e" * 40)))
+        self.module.DISPATCH_EXTERNAL = {"closure_attestations": lambda inv: (
+            replace(attestation, attempt="reserve-a1"),)}
+        self.assertIsNone(closure(merged("reserve-a2")))
 
     def test_closure_refuses_when_the_planning_source_is_unavailable(self):
         path = self.root / "otto.toml"

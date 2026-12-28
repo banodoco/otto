@@ -234,13 +234,21 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
         events = TaskEventStore(self.repo, "first")
-        events.append_with_retry([new_event("first", "A-2", "tick", "worker")])
+        merged = {"status": f"[x] [MERGED]({RECEIPT})"}
+        for kind, meta in (("claim", {"status": "[ ] reserved"}),
+                           ("evidence", {"status": f"[ ] [PR]({RECEIPT})"}),
+                           ("evidence", {"verdict": "HOLD",
+                                         "status": f"[ ] [HOLD 1/1]({RECEIPT})"})):
+            events.append_with_retry([new_event("first", "A-2", kind, "worker", meta=meta)])
+            with self.subTest(kind=kind, meta=meta):
+                self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events.append_with_retry([new_event("first", "A-2", "tick", "manager", meta=merged)])
         receipt = self.invoke()
         self.assertTrue(receipt.ok, receipt)
         events.append_with_retry([new_event("first", "A-1", "hold", "owner", reason="wait")])
         self.assertRefused(self.invoke(), "task A-1 is held on refs/otto/tasks/first: wait")
         events.append_with_retry([new_event("first", "A-1", "unhold", "owner"),
-                                  new_event("first", "A-1", "tick", "worker")])
+                                  new_event("first", "A-1", "tick", "manager", meta=merged)])
         self.assertRefused(self.invoke(), "task A-1 is not open")
 
     def test_generated_event_status_cannot_be_committed(self):
@@ -619,7 +627,7 @@ def transitions(workspace):
         for project in done:
             self.select_template(project, template)
             self.set_status(project, "done")
-            self.tick(project, "[x] [evidence](inputs.md)")
+            self.tick(project, "[x] [ACCEPTED](inputs.md)")
         if guard:
             config = self.root / "otto.toml"
             config.write_text(config.read_text()

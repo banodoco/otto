@@ -60,7 +60,8 @@ from .context import (
 )
 
 from ..comms_inbox import inbox_view, render_inbox
-from ..task_events import REF_PREFIX, TaskState, live_task_states, overlay_brief_rows
+from ..task_events import (REF_PREFIX, TaskState, is_complete, live_task_states,
+                           overlay_brief_rows, releases)
 
 __all__ = [
     "SCHEMA_VERSION",
@@ -441,7 +442,7 @@ def parse_tasks_table(text: str) -> dict[str, dict]:
             "scope": cells[3] if len(cells) > 3 else "",
             "proof": cells[4] if len(cells) > 4 else "",
             "raw_status": status_cell,
-            "done": "[x]" in status_cell.lower(),
+            "done": is_complete(status_cell.lower()),
         }
     return rows
 
@@ -516,10 +517,11 @@ def cross_dep_status(
 ) -> str:
     """``"missing"`` | ``"open"`` | ``"off-base"`` | ``"ok"`` for a cross-project dep.
 
-    A producer card that is ``[x]`` is only *usable* once its commit is proven
-    to be an ancestor of the consumer's integration base (``pr_base``): a
-    dependency "done" on a branch the consumer cannot see is not done for the
-    consumer. An unprovable SHA fails closed (``"off-base"``).
+    A producer card whose review round ended in ``HOLD`` stays open until its
+    fix rows are ticked. A producer card that is ``[x]`` is only *usable* once
+    its commit is proven to be an ancestor of the consumer's integration base
+    (``pr_base``): a dependency "done" on a branch the consumer cannot see is
+    not done for the consumer. An unprovable SHA fails closed (``"off-base"``).
     """
     if producer_tasks_text is None:
         return "missing"
@@ -529,7 +531,7 @@ def cross_dep_status(
     row = rows.get(card)
     if row is None:
         return "missing"
-    if not row.get("done"):
+    if not releases({key: value["raw_status"] for key, value in rows.items()}, card):
         return "open"
     sha = None
     if cross_dep_commits:
@@ -611,6 +613,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
     # commit proven an ancestor of this brief's integration base (``pr_base``).
     unmet: list[str] = []
     off_base: list[str] = []
+    cells = {key: value.get("raw_status", "") for key, value in tasks.items()}
     for dep in dep_ids(row.get("deps", "")):
         cross = _CROSS_DEP_RE.match(dep)
         if cross:
@@ -628,8 +631,7 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
             elif status != "ok":
                 unmet.append(dep)
             continue
-        dep_row = tasks.get(dep)
-        if dep_row is None or not dep_row.get("done"):
+        if dep not in cells or not releases(cells, dep, task):
             unmet.append(dep)
     if unmet and not allow_unmet_deps:
         reasons.append(f"unmet dependencies for {task}: {', '.join(unmet)}")
@@ -1558,10 +1560,11 @@ def _render_layer_contract(*, role, route, test_cmd, repo, board, lead_board, la
     ]
     if worker:
         lines.append(
-            "- **Tick your card on the task event ref, never in tasks.md:** "
+            "- **Record your PR as a submission on the task event ref, never in tasks.md:** "
             f"`otto task-events emit --plan {project or '<plan>'} --task {task or '<task>'} "
-            "--kind tick --actor <you> --commit <sha> "
-            "--meta '{\"status\":\"[x] [PR](<pr url>)\"}' --remote origin`.")
+            "--kind evidence --actor <you> --commit <sha> "
+            "--meta '{\"status\":\"[ ] [PR](<pr url>)\"}' --remote origin`. An open PR does "
+            "not complete your card: never tick it; acceptance records that after the merge.")
     policy = branch_policy or DEFAULT_BRANCH_POLICY
     if pr_base and policy == "direct-to-main":
         lines.append(

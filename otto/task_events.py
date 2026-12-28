@@ -8,6 +8,20 @@ A card's status (the cell ``tasks.md`` historically kept under ``Progress``) is
 the event field ``meta.status``. New packs have no ``Progress`` column; a pack
 that still has one is read as the starting value until an event overrides it.
 
+An event's ``kind``, not its status text, decides what it does:
+
+* ``claim`` and ``release`` move custody only.
+* ``evidence`` records a submission, proof or review round. A review that found
+  blocking findings is evidence with ``meta.verdict`` ``HOLD`` and an open box
+  (``[ ] [HOLD 1/1](report)``): the round is consumed, the card is not complete.
+* ``tick`` alone completes a card, and only with a terminal receipt such as
+  ``[x] [MERGED](receipt)``. An open pull request or a ``HOLD`` is not one.
+
+A new event whose kind and status contradict each other is refused; on a log
+that already holds one, the status is ignored. An event ref is a local claim:
+a reader that needs proof of completion verifies it against an independent
+record.
+
 * **One ref per plan, one blob.** The ref's tip is a commit whose tree holds
   ``events.jsonl``; each write is a child commit that appends lines. Existing
   lines are copied byte for byte, so unknown fields and unknown kinds written by
@@ -48,6 +62,7 @@ __all__ = [
     "REF_PREFIX",
     "EVENTS_BLOB",
     "KINDS",
+    "VERDICTS",
     "PROJECTION_MARKER",
     "TaskEventError",
     "TaskEventConflictError",
@@ -55,6 +70,9 @@ __all__ = [
     "TaskState",
     "TaskEventStore",
     "new_event",
+    "is_complete",
+    "is_consumed_hold",
+    "releases",
     "project_task_states",
     "live_task_states",
     "overlay_progress",
@@ -70,6 +88,8 @@ REF_PREFIX = "refs/otto/tasks/"
 EVENTS_BLOB = "events.jsonl"
 KINDS = ("claim", "release", "tick", "untick", "hold", "unhold",
          "route_override", "board_ref", "evidence")
+#: The review verdicts an event may record in ``meta.verdict``.
+VERDICTS = ("ACCEPT", "HOLD", "REJECT")
 #: The committed column the event ref replaces.
 STATUS_COLUMN = "Progress"
 #: Written into every status cell generated from an event ref.
@@ -78,6 +98,14 @@ PROJECTION_MARKER = "otto:task-event-projection"
 _PLAN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*(?:\.[A-Za-z0-9_-]+)*")
 _TASK = re.compile(r"[A-Za-z0-9][\w.\-]*")
 _COMMIT = re.compile(r"[0-9a-f]{7,64}")
+#: Every card status starts with its box.
+_BOX = re.compile(r"\[(?: |x)\](?:\s|$)")
+#: A terminal receipt. A ``PR`` badge is a submission and a ``HOLD`` badge a
+#: consumed review round, so neither is one.
+_ACCEPTANCE = re.compile(
+    r"\[x\]\s+\[(?:MERGED|ACCEPTED|ACCEPT|AMENDED|TRIAL RELEASE|LANDED)\]\([^\s)]+\)")
+_HOLD = re.compile(r"\[(?: |x)\]\s+\[?HOLD\b")
+_FIX_SUFFIX = re.compile(r"\.?\d+(?:\.\d+)*")
 _REQUIRED = ("event_id", "ts", "plan", "task_id", "kind", "actor")
 _OPTIONAL = ("commit", "route", "reason", "board")
 _FIELDS = ("schema_version", *_REQUIRED, *_OPTIONAL, "meta")
@@ -99,6 +127,66 @@ class TaskEventError(ValueError):
 
 class TaskEventConflictError(TaskEventError):
     """The ref moved under this writer; nothing was written."""
+
+
+def is_complete(cell: str) -> bool:
+    """Whether a status cell carries a well-formed ticked box."""
+    return cell.startswith("[x]") and _BOX.match(cell) is not None
+
+
+def is_consumed_hold(cell: str) -> bool:
+    """Whether a status cell records a review round that ended in ``HOLD``."""
+    return _HOLD.match(cell) is not None
+
+
+def releases(cells: Mapping[str, str], card: str, task: str = "") -> bool:
+    """Whether ``card`` is finished for ``task``, given every card's status cell.
+
+    A ticked card releases every dependent. A consumed ``HOLD`` is not an
+    acceptance: it releases its own fix rows, and everything else only once
+    each of those fix rows is ticked.
+    """
+    cell = cells[card]
+    if not is_consumed_hold(cell):
+        return is_complete(cell)
+    fixes = [status for other, status in cells.items() if _is_fix_row(other, card)]
+    return _is_fix_row(task, card) or bool(fixes) and all(map(is_complete, fixes))
+
+
+def _is_fix_row(task_id: str, stop: str) -> bool:
+    """Whether ``task_id`` names a fix row of review ``stop`` (``R1.2``, ``RS1.1``)."""
+    if "." in stop or task_id == stop or not task_id.startswith(stop):
+        return False
+    suffix = task_id[len(stop):]
+    # ``A-12`` is another card, not a fix of ``A-1``.
+    if stop[-1].isdigit() and not suffix.startswith("."):
+        return False
+    return _FIX_SUFFIX.fullmatch(suffix) is not None
+
+
+def _status_contradiction(kind: str, status: str | None, verdict: str | None) -> str | None:
+    """Why ``kind`` cannot carry this status and verdict, or ``None`` when it can."""
+    if verdict is not None:
+        if verdict not in VERDICTS:
+            return f"meta.verdict must be one of {', '.join(VERDICTS)}"
+        if kind == "tick" and verdict != "ACCEPT":
+            return f"a {verdict} review does not complete a card; record it as evidence"
+        if verdict == "HOLD" and status is not None and not is_consumed_hold(status):
+            return "a HOLD verdict's status records the hold, e.g. '[ ] [HOLD 1/1](<report>)'"
+    if status is None:
+        if kind == "tick":
+            return ("a tick needs its terminal receipt in meta.status, "
+                    "e.g. '[x] [MERGED](<receipt>)'")
+        return None
+    if _BOX.match(status) is None:
+        return "meta.status must start with [ ] or [x]"
+    if kind == "tick":
+        if _ACCEPTANCE.match(status) is None:
+            return (f"{status!r} is not a terminal receipt; a tick records MERGED, ACCEPTED, "
+                    "ACCEPT, AMENDED, TRIAL RELEASE or LANDED with its reference")
+    elif status.startswith("[x]"):
+        return f"a {kind} event cannot complete a card; only a tick records completion"
+    return None
 
 
 @dataclass(frozen=True)
@@ -173,10 +261,14 @@ def _validate_new(event: TaskEvent) -> None:
         raise TaskEventError("task event commit must be 7 to 64 lowercase hex digits")
     if event.kind == "board_ref" and not event.board:
         raise TaskEventError("a board_ref event needs a board")
-    status = (event.meta or {}).get("status")
+    meta = event.meta or {}
+    status = meta.get("status")
     if status is not None and (not isinstance(status, str) or not status.strip()
                                or any(c in status for c in "\r\n|")):
         raise TaskEventError("task event meta.status must be one nonempty table cell")
+    contradiction = _status_contradiction(event.kind, status, meta.get("verdict"))
+    if contradiction is not None:
+        raise TaskEventError(contradiction)
     try:
         event.to_line()
     except (TypeError, ValueError) as exc:
@@ -399,10 +491,10 @@ class TaskEventStore:
 class TaskState:
     """One task's state as the log leaves it.
 
-    ``done`` is ``None`` until a ``tick``, ``untick`` or status is recorded,
-    ``status`` until an event carries ``meta.status`` (a later tick, untick or
-    release without one clears it), and ``route`` is ``None`` without a standing
-    override: readers then keep ``tasks.md``.
+    ``done`` is ``None`` until a ``tick`` or ``untick`` is recorded, ``status``
+    until an event carries a ``meta.status`` consistent with its kind, and
+    ``route`` is ``None`` without a standing override: readers then keep
+    ``tasks.md``. ``status`` never changes whether a card is complete.
     """
 
     task_id: str
@@ -428,14 +520,20 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
         meta = event.meta or {}
         state = states.get(event.task_id) or TaskState(event.task_id)
         changes: dict[str, Any] = {"last_event_ts": event.ts}
+        status = meta.get("status")
+        if not isinstance(status, str) or _BOX.match(status) is None:
+            status = None
         if event.kind == "claim":
             changes["claimer"] = meta.get("holder") or event.actor
         elif event.kind == "release":
-            changes.update(claimer=None, status=None)
-            if state.status is not None:  # its box came from the released status
-                changes["done"] = None
+            changes["claimer"] = None
+            # The custody note goes; a completion or a consumed round stays.
+            if not state.done and not is_consumed_hold(state.status or ""):
+                changes["status"] = None
         elif event.kind == "tick":
-            changes.update(done=True, commit=event.commit, status=None)
+            # A tick without a terminal receipt is only a claim of completion.
+            if status is not None and _ACCEPTANCE.match(status):
+                changes.update(done=True, commit=event.commit, status=status)
         elif event.kind == "untick":
             changes.update(done=False, commit=None, status=None)
         elif event.kind == "hold":
@@ -446,9 +544,10 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
             changes["route"] = event.route or None
         elif event.kind == "board_ref":
             changes["board_ref"] = event.board
-        status = meta.get("status")
-        if isinstance(status, str):
-            changes.update(status=status, done=status.lstrip().lower().startswith("[x]"))
+        # Only a tick records a ticked status; other wording stays open.
+        if (event.kind != "tick" and status is not None and status.startswith("[ ]")
+                and not changes.get("done", state.done)):
+            changes["status"] = status
         states[event.task_id] = replace(state, **changes)
     return states
 
@@ -484,10 +583,16 @@ def live_task_states(directory, plan: str, *,
 
 
 def overlay_progress(cell: str, state: TaskState, plan: str) -> str:
-    """The recorded status; else ``cell`` unless a tick or untick disagrees with it."""
-    if state.status is not None:
+    """The recorded status; else ``cell`` unless a tick or untick disagrees with it.
+
+    A recorded status only chooses the wording: whether the card is complete
+    comes from a tick or untick, else from ``cell``.
+    """
+    checked = cell.lstrip().lower().startswith("[x]")
+    done = checked if state.done is None else state.done
+    if state.status is not None and state.status.startswith("[x]") == done:
         return state.status
-    if state.done is None or state.done == cell.lstrip().lower().startswith("[x]"):
+    if done == checked:
         return cell
     commit = f" commit:{state.commit}" if state.done and state.commit else ""
     box = "[x]" if state.done else "[ ]"
