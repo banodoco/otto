@@ -17,6 +17,7 @@ import os
 import sys
 from pathlib import Path
 
+from .cadence import tick_for
 from .cas import ControllerRefused
 from .config import load_controller_config
 from .fence import ScheduleStore
@@ -76,6 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--reconcile", action="store_true",
                         help="retry only unclaimed slots of the replay window, a bounded number")
     parser.add_argument("--json", action="store_true", help="print decisions as JSON")
+    parser.add_argument("--print-cadence", action="store_true",
+                        help="print the wake-up cadence generated from the declared "
+                             "schedule (seconds, then its systemd OnCalendar) and exit; "
+                             "this is what install.sh binds into the unit")
     return parser
 
 
@@ -91,6 +96,23 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     repo = args.repo or config.get("fence_repo")
     schedules_path = args.schedules or config.get("schedules")
+    # The installer asks for the generated cadence before the host is bound: the
+    # tick is a pure function of the declared schedule, so printing it needs no
+    # repo, no ledger and no launcher.
+    if args.print_cadence:
+        if not schedules_path:
+            print("--print-cadence needs a schedule document "
+                  "(--schedules or OTTO_CONTROLLER_SCHEDULES)", file=sys.stderr)
+            return 2
+        try:
+            declared = load_schedules(schedules_path)
+        except (OSError, ValueError, ControllerRefused) as exc:
+            print(f"cannot read schedules: {exc}", file=sys.stderr)
+            return 2
+        tick = tick_for(declared)
+        print(tick.seconds)
+        print(tick.on_calendar)
+        return 0
     holder = args.holder or config.get("holder")
     workspace = args.workspace or config.get("workspace")
     if not repo:
