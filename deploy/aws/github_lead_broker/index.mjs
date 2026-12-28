@@ -4,10 +4,10 @@
  * A single AWS Lambda behind an **IAM-authenticated** Lambda Function URL
  * (`AuthType: AWS_IAM`), reachable by nothing but the named per-Lead IAM roles.
  * GitHub itself stays the only place a merge gate can be enforced: the function
- * holds a dedicated Lead GitHub App private key and does the four privileged
+ * holds a dedicated Lead GitHub App private key and does the five privileged
  * things a Lead host would otherwise need a raw token for -- approve (and queue
- * auto-merge), close, mark ready, and post one comment on an allow-listed
- * board issue.
+ * auto-merge), close, mark ready, comment on a pull request, and post one
+ * comment on an allow-listed board issue.
  *
  * ## Why a Function URL with `AWS_IAM`
  *
@@ -26,7 +26,14 @@
  *   inert data, and the tests pin that;
  * - an `assumed-role/<Role>/<session>` ARN is normalised to its IAM role and
  *   looked up in `LEAD_ROLE_MAP_JSON`, so an instance profile can only ever
- *   act as the one role that maps to its own repositories and base branches;
+ *   act as the one role that maps to its own repositories and base branches.
+ *   A role states its merge/ready bases either as one flat `base_branches` list
+ *   for every repository, or as `allowed_repo_bases` per repository, where a
+ *   rule is an exact branch or a one-segment `prefix/*` wildcard;
+ *   `allowed_close_repo_bases` may state where it may close or comment on pull
+ *   requests, and `allowed_actions` which operations it holds. `comment_pr`
+ *   is held only by a role that lists it. `require_green_checks` names the
+ *   bases GitHub does not gate, where the broker reads the checks itself;
  * - the deployment grants the URL invoke action only to those same role ARNs
  *   (never a wildcard principal), and conditions every `lambda:InvokeFunction`
  *   grant on `lambda:InvokedViaFunctionUrl: "true"`, so the SigV4-verified
@@ -44,17 +51,21 @@
  *    (`429` at the cap, `503` if the table cannot be reached);
  * 7. write-ahead audit object in S3 (`503` if it cannot be written);
  * 8. review eligibility: pull request still open (`409`), base branch
- *    allow-listed (`403`), head commit still the pinned one (`409`), pull
- *    request not a draft (`409`), and its author is not this App (`403`);
+ *    allow-listed for that operation (`403`), head commit still the pinned one
+ *    (`409`), pull request not a draft (`409`), its author is not this App
+ *    (`403`), and, on a `require_green_checks` base, the pinned commit has at
+ *    least one check and none failing or pending (`409`);
  * 9. the GitHub call pins `expected_head_sha` again, so a push between 8 and 9
  *    is rejected by GitHub rather than merged;
  * 10. completion object appended to the same immutable prefix.
  *
- * `post_board_comment` is the one verb that is not a pull request. It carries
- * no commit pin -- it cannot merge -- and is pinned instead to a board the role
- * lists (`owner/name#issue`): a board outside that allow-list is refused before
- * the quota is touched, the board must still be open (`409`), and a comment
- * whose response never arrives is recorded as an unknown write.
+ * The two comment verbs carry no commit pin -- neither can merge.
+ * `post_board_comment` is pinned instead to a board the role lists
+ * (`owner/name#issue`): a board outside that allow-list is refused before the
+ * quota is touched and the board must still be open (`409`). `comment_pr` is
+ * pinned to a pull request in an allow-listed repository whose base the role
+ * may close into (a plain issue number is refused). A comment whose response
+ * never arrives is recorded as an unknown write.
  *
  * Every branch is closed on error: an unreachable Secrets Manager, SSM,
  * DynamoDB or S3 denies the call instead of allowing it.
@@ -81,9 +92,6 @@
  * `ready_pr` only lifts the draft flag. The one merge-capable act,
  * `approve_and_automerge`, is pinned at GitHub itself three times over.
  *
- * `post_board_comment` is checked against its board allow-list and posts one
- * issue comment; it has no commit to pin and no merge to enable.
- *
  * ## Partial success is recorded, never hidden
  *
  * `approve_and_automerge` makes up to three GitHub calls. If the review is
@@ -98,6 +106,11 @@
  * failure: the broker completes the merge directly, pinned to the same commit,
  * and reports `state: "merged"` with the resulting `merge_sha`. A pull request
  * that merely queues reports `state: "queued_waiting_on_required_reviews_or_checks"`.
+ *
+ * A `require_green_checks` base has no required check for auto-merge to wait
+ * on, so the broker is the gate there: it reads every check run and commit
+ * status of the pinned commit before approving, then reads the pull request
+ * again (same head, same base) and merges directly.
  *
  * If the approval request itself fails with a 5xx or a transport error, GitHub
  * may have recorded the review without ever returning a response. The write is
@@ -127,9 +140,9 @@
  *
  * The installation token is minted per call, scoped to the single repository,
  * used server-side and discarded. The scope is the smallest one the operation
- * needs: `pull_requests: write` alone for `close_pr` and `ready_pr`,
- * `contents: write, pull_requests: write` only for `approve_and_automerge`,
- * which needs `contents` to complete the merge, and `issues: write` alone for
+ * needs: `pull_requests: write` alone for `close_pr` and `comment_pr`,
+ * `contents: write, pull_requests: write` for `ready_pr` and
+ * `approve_and_automerge`, and `issues: write` alone for
  * `post_board_comment`. Responses are a whitelist of fields and every string is
  * scrubbed for token-shaped content, so a leak would require defeating both.
  *
@@ -148,10 +161,25 @@ export const OPERATIONS = Object.freeze([
   "close_pr",
   "ready_pr",
   "post_board_comment",
+  "comment_pr",
+]);
+
+/**
+ * What a role holds when it lists no `allowed_actions`. A verb added after a
+ * role was written is never granted to it by default.
+ */
+const DEFAULT_ACTIONS = Object.freeze([
+  "approve_and_automerge",
+  "close_pr",
+  "ready_pr",
+  "post_board_comment",
 ]);
 
 /** GraphQL enum for `enablePullRequestAutoMerge`. */
 const MERGE_METHODS = Object.freeze(["MERGE", "SQUASH", "REBASE"]);
+
+/** Check-run conclusions that count as green; anything else blocks a guarded merge. */
+const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
 /** An exact commit pin: 40 lowercase hex characters, nothing else. */
 export const SHA_PATTERN = /^[0-9a-f]{40}$/;
@@ -253,13 +281,15 @@ const REFUSAL_HINTS = Object.freeze({
   unauthenticated: { retryable: false, next_action: "stop; the request carried no verified IAM caller" },
   forbidden_role: { retryable: false, next_action: "stop and wait for an operator to register this role" },
   bad_request: { retryable: false, next_action: "fix the request fields and send a well-formed body" },
+  operation_not_allowed: { retryable: false, next_action: "stop; this lead role does not hold that operation" },
   repo_not_allowed: { retryable: false, next_action: "stop; this lead role may not act on that repository" },
   board_not_allowed: { retryable: false, next_action: "stop; this lead role may not comment on that board" },
-  base_branch_not_allowed: { retryable: false, next_action: "stop; this lead role may not merge into that base branch" },
+  base_branch_not_allowed: { retryable: false, next_action: "stop; this lead role may not do that on that base branch" },
   pull_request_not_open: { retryable: false, next_action: "do not retry; PR is already merged or closed" },
   issue_not_open: { retryable: false, next_action: "do not retry; the board issue is already closed" },
   head_sha_mismatch: { retryable: false, next_action: "re-review PR head before re-running" },
   draft_pull_request: { retryable: false, next_action: "run ready_pr at the same commit, then approve" },
+  checks_not_green: { retryable: false, next_action: "fix the failing checks, then merge the new commit" },
   self_approval: { retryable: false, next_action: "stop; the Lead App may not approve its own pull request" },
   kill_switch_closed: { retryable: false, next_action: "stop and wait for operator to open kill switch" },
   rate_limited: { retryable: true, next_action: "wait for the hourly window to reset, then retry once" },
@@ -402,15 +432,73 @@ export function slugOf(roleName) {
 }
 
 /**
+ * Whether one base rule is well formed: an exact branch name, or `prefix/*`
+ * with a non-empty prefix. No other wildcard is accepted, so a bare `*` can
+ * never open every branch.
+ */
+function isBaseRule(rule) {
+  if (typeof rule !== "string" || rule.trim() === "") return false;
+  const star = rule.indexOf("*");
+  return star === -1 || (star === rule.length - 1 && star >= 2 && rule[star - 1] === "/");
+}
+
+/**
+ * Whether `branch` satisfies one of `rules`. `prefix/*` matches exactly one
+ * further path segment, as GitHub's own `fnmatch` rulesets do.
+ *
+ * @param {string[]} rules
+ * @param {string|null} branch
+ */
+export function baseAllowed(rules, branch) {
+  if (typeof branch !== "string" || branch === "") return false;
+  return rules.some((rule) => {
+    if (!rule.endsWith("/*")) return rule === branch;
+    const prefix = rule.slice(0, -1);
+    return branch.length > prefix.length && branch.startsWith(prefix) && !branch.includes("/", prefix.length);
+  });
+}
+
+/**
+ * The base rules this Lead holds for one operation on one repository; empty
+ * means none. Closing and commenting use `allowed_close_repo_bases` when the
+ * role states it, and the merge bases otherwise.
+ *
+ * @param {{base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null}} lead
+ * @param {string} operation
+ * @param {string} repository
+ */
+export function basesFor(lead, operation, repository) {
+  const closing = operation === "close_pr" || operation === "comment_pr";
+  const byRepo = (closing && lead.close_repo_bases) || lead.repo_bases;
+  if (!byRepo) return lead.base_branches;
+  return Object.hasOwn(byRepo, repository) ? byRepo[repository] : [];
+}
+
+/** A `{"owner/name": [rule, ...]}` map, keeping only listed repositories and well-formed rules. */
+function parseRepoBases(value, repositories) {
+  const out = Object.create(null);
+  for (const [repo, rules] of Object.entries(Object(value))) {
+    const valid = repositories.includes(repo) && Array.isArray(rules) ? rules.filter(isBaseRule) : [];
+    if (valid.length > 0) out[repo] = valid;
+  }
+  return out;
+}
+
+/**
  * Parse and validate `LEAD_ROLE_MAP_JSON`.
  *
  * The map is keyed by role ARN (`arn:aws:iam::<account>:role/<Role>`) or, so a
- * deployer never has to know the account, by bare role name. Entries that do
- * not describe at least one repository and one base branch are dropped: a
- * half-written entry refuses rather than allows.
+ * deployer never has to know the account, by bare role name. Merge bases are
+ * stated one way: `allowed_repo_bases` (`{"owner/name": [rule, ...]}`) when
+ * present, and then it alone decides -- a repository it does not name can
+ * merge nothing -- otherwise the flat `base_branches`, matched exactly.
+ * `allowed_close_repo_bases`, when present, alone decides closing and pull
+ * request comments. `allowed_actions`, when present, is the whole set of
+ * operations held. Entries that do not describe at least one repository and
+ * one base are dropped: a half-written entry refuses rather than allows.
  *
  * @param {string} text
- * @returns {Record<string, {repositories: string[], base_branches: string[], boards: string[], slug: string, merge_method: string}>}
+ * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], boards: string[], slug: string, merge_method: string}>}
  */
 export function parseLeadRoleMap(text) {
   let raw;
@@ -428,9 +516,28 @@ export function parseLeadRoleMap(text) {
     if (!entry || typeof entry !== "object") continue;
     const repositories = (Array.isArray(entry.repositories) ? entry.repositories : [])
       .filter((repo) => typeof repo === "string" && REPO_PATTERN.test(repo));
-    const baseBranches = (Array.isArray(entry.base_branches) ? entry.base_branches : [])
-      .filter((branch) => typeof branch === "string" && branch.trim() !== "");
-    if (repositories.length === 0 || baseBranches.length === 0) continue;
+    const repoBases =
+      entry.allowed_repo_bases === undefined ? null : parseRepoBases(entry.allowed_repo_bases, repositories);
+    const closeRepoBases =
+      entry.allowed_close_repo_bases === undefined
+        ? null
+        : parseRepoBases(entry.allowed_close_repo_bases, repositories);
+    const baseBranches = repoBases === null && Array.isArray(entry.base_branches)
+      ? entry.base_branches.filter((branch) => typeof branch === "string" && branch.trim() !== "" && !branch.includes("*"))
+      : [];
+    if (repositories.length === 0) continue;
+    if (
+      baseBranches.length === 0 &&
+      Object.keys(repoBases ?? {}).length === 0 &&
+      Object.keys(closeRepoBases ?? {}).length === 0
+    ) continue;
+    // A guard that cannot be read refuses the whole role rather than vanishing.
+    const green = entry.require_green_checks ?? [];
+    if (!Array.isArray(green) || !green.every(isBaseRule)) continue;
+    const actions =
+      entry.allowed_actions === undefined
+        ? [...DEFAULT_ACTIONS]
+        : OPERATIONS.filter((operation) => Array.isArray(entry.allowed_actions) && entry.allowed_actions.includes(operation));
     // A board allow-list is optional, and a role that lists none may post no
     // comment: the absent list refuses rather than allows.
     const boards = (Array.isArray(entry.boards) ? entry.boards : [])
@@ -445,7 +552,11 @@ export function parseLeadRoleMap(text) {
       : DEFAULT_MERGE_METHOD;
     map[key] = {
       repositories,
+      actions,
       base_branches: baseBranches,
+      repo_bases: repoBases,
+      close_repo_bases: closeRepoBases,
+      green_check_bases: green,
       boards,
       slug,
       merge_method: mergeMethod,
@@ -478,7 +589,7 @@ export function quotaKeyFor(roleArn, at) {
 
  * @param {Record<string, any>} map
  * @param {string|null} roleArn
- * @returns {{roleArn: string, roleName: string, slug: string, repositories: string[], base_branches: string[], merge_method: string, key: string}|null}
+ * @returns {{roleArn: string, roleName: string, slug: string, repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, merge_method: string, key: string}|null}
  */
 export function resolveLead(map, roleArn) {
   if (!roleArn) return null;
@@ -809,6 +920,53 @@ class GitHub {
   }
 
   /**
+   * Every item of a paginated `{total_count, <field>: []}` listing. A short or
+   * unreadable listing refuses rather than passing on a partial view.
+   *
+   * @param {string} path
+   * @param {string} field
+   */
+  async listAll(path, field) {
+    const items = [];
+    for (let page = 1; ; page += 1) {
+      const body = await this.rest("GET", `${path}?per_page=100&page=${page}`, { token: this.token });
+      const batch = body?.[field];
+      if (!Array.isArray(batch) || !Number.isInteger(body.total_count)) {
+        throw new Refusal(502, "github_error", "GitHub did not list the commit's checks");
+      }
+      items.push(...batch);
+      if (items.length >= body.total_count) return items;
+      if (batch.length === 0) throw new Refusal(502, "github_error", "GitHub listed only part of the commit's checks");
+    }
+  }
+
+  /**
+   * Every check run and commit status on one commit.
+   *
+   * @param {string} repository
+   * @param {string} sha
+   * @returns {Promise<{name: string, state: string, green: boolean, pending: boolean}[]>}
+   */
+  async commitChecks(repository, sha) {
+    const commit = `/repos/${repository}/commits/${sha}`;
+    const [runs, statuses] = await Promise.all([
+      this.listAll(`${commit}/check-runs`, "check_runs"),
+      this.listAll(`${commit}/status`, "statuses"),
+    ]);
+    return [
+      ...runs.map((run) => {
+        const done = run?.status === "completed";
+        const state = String((done ? run.conclusion : run?.status) ?? "unknown");
+        return { name: String(run?.name), state, green: done && GREEN_CONCLUSIONS.has(state), pending: !done };
+      }),
+      ...statuses.map((status) => {
+        const state = String(status?.state ?? "unknown");
+        return { name: String(status?.context), state, green: state === "success", pending: state === "pending" };
+      }),
+    ];
+  }
+
+  /**
    * Read one issue (a board) so a closed or undescribed board is refused
    * before any comment is posted.
    *
@@ -820,7 +978,7 @@ class GitHub {
   }
 
   /**
-   * Post one comment to an issue/board.
+   * Post one comment to an issue, board or pull request.
    *
    * @param {{repository: string, issueNumber: number, body: string}} params
    */
@@ -875,13 +1033,18 @@ function validateRequest(body) {
   }
   const reason = typeof body.reason === "string" ? body.reason : "";
 
-  // A board comment is not a pull request and carries no commit pin: it is
-  // pinned to an allow-listed board instead, and it cannot merge.
-  if (operation === "post_board_comment") {
-    const issueNumber = body.issue_number;
-    if (!Number.isInteger(issueNumber) || issueNumber < 1) {
-      throw new Refusal(400, "bad_request", "issue_number must be a positive integer");
-    }
+  // Comments carry no commit pin because they cannot merge: a board comment is
+  // pinned to an allow-listed board, a pull request comment to a pull request.
+  const isBoard = operation === "post_board_comment";
+  const numberField = isBoard ? "issue_number" : "pull_number";
+  const number = body[numberField];
+  if (!Number.isInteger(number) || number < 1) {
+    throw new Refusal(400, "bad_request", `${numberField} must be a positive integer`);
+  }
+  const pullNumber = isBoard ? null : number;
+  const issueNumber = isBoard ? number : null;
+
+  if (isBoard || operation === "comment_pr") {
     const comment = body.comment;
     if (typeof comment !== "string" || comment.trim() === "") {
       throw new Refusal(400, "bad_request", "comment must be a non-empty string");
@@ -893,13 +1056,9 @@ function validateRequest(body) {
         `comment must be at most ${MAX_COMMENT_LENGTH} characters`,
       );
     }
-    return { operation, repo, reason, issueNumber, comment, pullNumber: null, expectedHeadSha: null };
+    return { operation, repo, reason, issueNumber, comment, pullNumber, expectedHeadSha: null };
   }
 
-  const pullNumber = body.pull_number;
-  if (!Number.isInteger(pullNumber) || pullNumber < 1) {
-    throw new Refusal(400, "bad_request", "pull_number must be a positive integer");
-  }
   const expectedHeadSha = body.expected_head_sha;
   if (typeof expectedHeadSha !== "string" || !SHA_PATTERN.test(expectedHeadSha)) {
     throw new Refusal(400, "bad_request", "expected_head_sha must be a 40-character lowercase hex commit id");
@@ -1157,10 +1316,13 @@ export function createHandler(deps) {
       prefix = hourPrefix(lead.slug, started);
       quotaKey = quotaKeyFor(roleArn, started);
 
-      // 4. This role may only name what it is allowed to touch: its own
-      //    repositories for a pull request, and its own boards for a comment.
-      //    Checked before the quota is touched, so a probe cannot spend the
-      //    Lead's budget.
+      // 4. This role may only run the operations it holds, and only name what
+      //    it is allowed to touch: its own repositories for a pull request,
+      //    and its own boards for a board comment. Checked before the quota is
+      //    touched, so a probe cannot spend the Lead's budget.
+      if (!lead.actions.includes(request.operation)) {
+        throw new Refusal(403, "operation_not_allowed", `this lead role does not hold ${request.operation}`);
+      }
       if (request.operation === "post_board_comment") {
         const boards = Array.isArray(lead.boards) ? lead.boards : [];
         if (!boards.includes(`${request.repo}#${request.issueNumber}`)) {
@@ -1208,9 +1370,10 @@ export function createHandler(deps) {
       }
 
       // 8. Load the App and mint a token scoped to exactly what this operation
-      //    can use: `pull_requests: write` alone for closing, `contents: write,
-      //    pull_requests: write` for readying and for the merge-capable verb,
-      //    and `issues: write` alone for a board comment. `ready_pr` needs
+      //    can use: `pull_requests: write` alone for closing and for a pull
+      //    request comment, `contents: write, pull_requests: write` for
+      //    readying and for the merge-capable verb, and `issues: write` alone
+      //    for a board comment. `ready_pr` needs
       //    `contents: write` too: GitHub gates the GraphQL
       //    `markPullRequestReadyForReview` mutation behind Contents write, so a
       //    `pull_requests: write`-only token is refused with "Resource not
@@ -1230,24 +1393,53 @@ export function createHandler(deps) {
 
       const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
 
-      // 9. A board comment is not a pull request: it is eligibility-checked and
-      //    posted here, then returns. None of the pull-request machinery below
-      //    can run for it, so the new verb cannot reach a merge path.
-      if (request.operation === "post_board_comment") {
-        const issue = await github.issue(request.repo, request.issueNumber);
-        if (!issue || typeof issue.number !== "number") {
-          throw new Refusal(502, "github_error", "GitHub did not describe the board issue");
-        }
-        if (issue.state !== "open") {
-          throw new Refusal(409, "issue_not_open", "the board issue is closed", {
-            state: typeof issue.state === "string" ? issue.state : null,
-          });
+      /** Refuse a live base branch the role does not hold for this operation. */
+      const requireBase = (baseBranch) => {
+        const allowed = basesFor(lead, request.operation, request.repo);
+        if (baseAllowed(allowed, baseBranch)) return;
+        throw new Refusal(
+          403,
+          "base_branch_not_allowed",
+          `this lead role cannot ${request.operation} on base '${baseBranch}' of ${request.repo}; ` +
+            (allowed.length > 0 ? `allowed bases: ${allowed.join(", ")}` : "it has no base there"),
+          { base_branch: baseBranch, allowed_bases: allowed },
+        );
+      };
+
+      // 9. Comments are eligibility-checked and posted here, then return. None
+      //    of the merge machinery below can run for them, so neither comment
+      //    verb can reach a merge path.
+      if (request.operation === "post_board_comment" || request.operation === "comment_pr") {
+        const commentNumber = request.issueNumber ?? request.pullNumber;
+        const target =
+          request.operation === "comment_pr"
+            ? { pull_number: request.pullNumber }
+            : { issue_number: request.issueNumber };
+        if (request.operation === "comment_pr") {
+          // Reading it as a pull request refuses a plain issue number, so this
+          // verb cannot write to a board the role does not list.
+          const pull = await github.pull(request.repo, request.pullNumber);
+          if (!pull || typeof pull.number !== "number") {
+            throw new Refusal(502, "github_error", "GitHub did not describe the pull request");
+          }
+          baseRef = typeof pull.base?.ref === "string" ? pull.base.ref : null;
+          requireBase(baseRef);
+        } else {
+          const issue = await github.issue(request.repo, request.issueNumber);
+          if (!issue || typeof issue.number !== "number") {
+            throw new Refusal(502, "github_error", "GitHub did not describe the board issue");
+          }
+          if (issue.state !== "open") {
+            throw new Refusal(409, "issue_not_open", "the board issue is closed", {
+              state: typeof issue.state === "string" ? issue.state : null,
+            });
+          }
         }
         let posted;
         try {
           posted = await github.commentOnIssue({
             repository: request.repo,
-            issueNumber: request.issueNumber,
+            issueNumber: commentNumber,
             body: request.comment,
           });
         } catch (error) {
@@ -1268,7 +1460,7 @@ export function createHandler(deps) {
             event: "unknown_after_comment_request",
             operation: request.operation,
             repo: request.repo,
-            issue_number: request.issueNumber,
+            ...target,
             error: redact(error?.message ?? error),
             elapsed_ms: now() - started,
           });
@@ -1281,7 +1473,7 @@ export function createHandler(deps) {
             next_action: "inspect the issue comments on GitHub before retrying",
             operation: request.operation,
             repo: request.repo,
-            issue_number: request.issueNumber,
+            ...target,
             comment_id: null,
             lead: { role_arn: roleArn, slug: lead.slug },
             quota,
@@ -1298,7 +1490,7 @@ export function createHandler(deps) {
           event: "ok",
           operation: request.operation,
           repo: request.repo,
-          issue_number: request.issueNumber,
+          ...target,
           lead_slug: lead.slug,
           quota_used: quotaUsed,
           elapsed_ms: now() - started,
@@ -1307,7 +1499,7 @@ export function createHandler(deps) {
           ok: true,
           operation: request.operation,
           repo: request.repo,
-          issue_number: request.issueNumber,
+          ...target,
           comment_id: commentId,
           comment_url: typeof posted?.html_url === "string" ? posted.html_url : null,
           lead: { role_arn: roleArn, slug: lead.slug },
@@ -1345,16 +1537,10 @@ export function createHandler(deps) {
       }
 
       // The live base branch is read from GitHub, never from the caller, and
-      // must be one this role may merge into. A retarget into a protected base
-      // is additionally impossible because the repository's Ruleset pins the
-      // base branch; this check refuses it early and on the record.
-      if (!lead.base_branches.includes(baseRef)) {
-        throw new Refusal(
-          403,
-          "base_branch_not_allowed",
-          "the pull request targets a base branch this lead role cannot merge",
-        );
-      }
+      // must be one this role may act on. A retarget into a protected base is
+      // additionally impossible because the repository's Ruleset pins the base
+      // branch; this check refuses it early and on the record.
+      requireBase(baseRef);
       // Preflight pin. approve_and_automerge then has GitHub enforce the same
       // pin again (review `commit_id`, auto-merge `expectedHeadOid`), and the
       // Ruleset's `dismiss_stale_reviews` / `require_last_push_approval`
@@ -1392,6 +1578,30 @@ export function createHandler(deps) {
       const nodeId = pull?.node_id;
       if (typeof nodeId !== "string" || nodeId === "") {
         throw new Refusal(502, "github_error", "GitHub did not return a pull request node id");
+      }
+
+      // On a base GitHub does not gate, the checks on the pinned commit are
+      // the gate, and they are read before anything is written.
+      const guarded = request.operation === "approve_and_automerge" && baseAllowed(lead.green_check_bases, baseRef);
+      if (guarded) {
+        const checks = await github.commitChecks(request.repo, request.expectedHeadSha);
+        const red = checks.filter((check) => !check.green);
+        if (checks.length === 0 || red.length > 0) {
+          const waiting = red.every((check) => check.pending);
+          const names = red.slice(0, 10).map((check) => `${check.name}: ${check.state}`);
+          throw new Refusal(
+            409,
+            "checks_not_green",
+            checks.length === 0
+              ? "no check has reported on this commit, so it is not proven green"
+              : `${red.length} of ${checks.length} checks are not green (${names.join("; ")})`,
+            {
+              checks: names,
+              retryable: waiting,
+              ...(waiting ? { next_action: "wait for the checks to finish, then retry" } : {}),
+            },
+          );
+        }
       }
 
       // 11. Act. approve_and_automerge is the only merge-capable verb and the
@@ -1467,29 +1677,44 @@ export function createHandler(deps) {
         // say so rather than reporting that nothing was mutated.
         let autoMerge = null;
         let autoMergeFailure = null;
-        let cleanStatus = false;
-        try {
-          const queued = await github.enableAutoMerge({
-            nodeId,
-            headSha: request.expectedHeadSha,
-            mergeMethod,
-          });
-          autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest ?? null;
-          if (!autoMerge) autoMergeFailure = "GitHub did not enable auto-merge";
-        } catch (error) {
-          // GitHub refuses auto-merge on a pull request that already satisfies
-          // every rule ("Pull request is in clean status"). That is not a
-          // failure: the merge can be completed directly, still pinned to the
-          // exact commit, and GitHub still enforces every Ruleset, required
-          // check and CODEOWNERS rule.
-          if (error instanceof Refusal && /clean status/i.test(error.message)) {
-            cleanStatus = true;
-          } else {
+        let mergeNow = false;
+        if (guarded) {
+          // Nothing to queue on: the checks were read green above. The merge
+          // pins only the head, so the base is read again here.
+          try {
+            const fresh = await github.pull(request.repo, request.pullNumber);
+            mergeNow =
+              fresh?.state === "open" &&
+              fresh?.head?.sha === request.expectedHeadSha &&
+              fresh?.base?.ref === baseRef;
+            if (!mergeNow) autoMergeFailure = "the pull request changed after its checks were read";
+          } catch (error) {
             autoMergeFailure = redact(error?.message ?? error);
+          }
+        } else {
+          try {
+            const queued = await github.enableAutoMerge({
+              nodeId,
+              headSha: request.expectedHeadSha,
+              mergeMethod,
+            });
+            autoMerge = queued?.enablePullRequestAutoMerge?.pullRequest?.autoMergeRequest ?? null;
+            if (!autoMerge) autoMergeFailure = "GitHub did not enable auto-merge";
+          } catch (error) {
+            // GitHub refuses auto-merge on a pull request that already satisfies
+            // every rule ("Pull request is in clean status"). That is not a
+            // failure: the merge can be completed directly, still pinned to the
+            // exact commit, and GitHub still enforces every Ruleset, required
+            // check and CODEOWNERS rule.
+            if (error instanceof Refusal && /clean status/i.test(error.message)) {
+              mergeNow = true;
+            } else {
+              autoMergeFailure = redact(error?.message ?? error);
+            }
           }
         }
 
-        if (cleanStatus) {
+        if (mergeNow) {
           let merged = null;
           try {
             merged = await github.merge({
@@ -1506,7 +1731,7 @@ export function createHandler(deps) {
               review_id: reviewId,
               review_state: review?.state ?? null,
               auto_merge: false,
-              clean_status_merge: true,
+              ...(guarded ? { green_checks_merge: true } : { clean_status_merge: true }),
               state: "merged",
               merged: true,
               merge_sha: merged?.sha ?? request.expectedHeadSha,
@@ -1556,7 +1781,7 @@ export function createHandler(deps) {
           });
         }
 
-        if (!cleanStatus) {
+        if (!mergeNow) {
           outcome = {
             review_id: reviewId,
             review_state: review?.state ?? null,

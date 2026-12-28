@@ -1,20 +1,21 @@
 # Lead-only GitHub broker
 
-A single AWS Lambda that performs the four privileged GitHub operations a
-Lead needs — **approve and queue auto-merge**, **close**, **mark ready for
-review**, and **post one comment on an allow-listed board** — so a Lead host
-never holds a GitHub token of any kind.
+A single AWS Lambda that performs the five privileged GitHub operations a
+Lead needs — **approve and merge**, **close**, **mark ready for review**,
+**comment on a pull request**, and **post one comment on an allow-listed
+board** — so a Lead host never holds a Lead GitHub token of any kind.
 
-GitHub stays the only place a merge gate can be enforced. The repository's
-Rulesets and `CODEOWNERS` decide what may merge; this broker only supplies the
-one approval the ruleset requires, and can do nothing else.
+The repository's Rulesets and `CODEOWNERS` decide what may merge wherever they
+exist; this broker only supplies the one approval the ruleset requires. On a
+base GitHub does not gate, the role can require the broker to read the checks
+itself (`require_green_checks`).
 
 | File | Purpose |
 | --- | --- |
 | `index.mjs` | The Lambda: identity, allow-list, kill switch, atomic quota, audit log, GitHub calls |
 | `test_lead_broker.mjs` | `node:test` proof of every security invariant, fully offline |
 | `template.yaml` | CloudFormation: function, `AWS_IAM` Function URL, per-Lead roles, quota table, audit bucket, kill switch |
-| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready` and `gh issue comment` a Lead host runs (see the PATH shim below) |
+| `gh_lead_overlay.sh` | The token-free `gh pr merge\|close\|ready\|comment` and `gh issue comment` a Lead host runs (see the PATH shim below) |
 | `../../tests/aws/test_github_lead_broker.py` | Runs the Node suite, validates the template, proves nothing private is baked in |
 
 ## How identity works
@@ -30,7 +31,7 @@ or `x-lead-role` travelling in the body or headers is inert data.
 The verified ARN is normalised to its IAM role
 (`arn:aws:sts::…:assumed-role/<Role>/<session>` → `arn:aws:iam::…:role/<Role>`)
 and looked up in `LEAD_ROLE_MAP_JSON`, so an instance profile can only act as
-the one role that maps to its own repositories and base branches.
+the one role that maps to its own operations, repositories and base branches.
 
 The deployment matches that. `lambda:InvokeFunctionUrl` is granted to each Lead
 role ARN and to nobody else — **no Lambda permission in the stack carries a `*`
@@ -47,18 +48,20 @@ service only when a request arrived through the Function URL, so a direct
 | 1 | Verified IAM caller ARN present | `403 unauthenticated` |
 | 2 | Caller role registered in `LEAD_ROLE_MAP_JSON` | `403 forbidden_role` |
 | 3 | Caller account is the pinned one | `403 forbidden_role` |
-| 4 | Body is JSON with a known operation and an `owner/name` repo. A pull request verb also needs a positive `pull_number` and a 40-hex `expected_head_sha`; a board comment needs a positive `issue_number` and a non-empty `comment` | `400 bad_request` |
-| 5 | The operation's target is allow-listed for this role — the repository for a pull request, or the board `owner/name#issue` for a comment | `403 repo_not_allowed` / `403 board_not_allowed` |
-| 6 | SSM kill switch reads exactly `"true"` | `503 kill_switch_closed` |
-| 7 | Hourly counter reserved — atomic, before any GitHub call | `429 rate_limited` / `503 quota_unavailable` |
-| 8 | Write-ahead audit object reaches S3 | `503 audit_unavailable` |
-| 9 | App credentials resolve from Secrets Manager | `503 secret_unavailable` |
-| 10 | Pull request only: the live PR is described (head commit and author present) | `502 github_error` |
-| 11 | The live PR — or, for a comment, the live board issue — is still **open** | `409 pull_request_not_open` / `409 issue_not_open` |
-| 12 | Pull request only: the live PR base branch is allow-listed for this role | `403 base_branch_not_allowed` |
-| 13 | Pull request only: the live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
-| 14 | Approval only: the PR is not a draft | `409 draft_pull_request` |
-| 15 | Approval only: the App is not the PR's author | `403 self_approval` |
+| 4 | Body is JSON with a known operation and an `owner/name` repo. A pull request verb also needs a positive `pull_number`; merge, close and ready need a 40-hex `expected_head_sha`; a comment needs a non-empty `comment` (and a board comment a positive `issue_number`) | `400 bad_request` |
+| 5 | The role holds the operation | `403 operation_not_allowed` |
+| 6 | The operation's target is allow-listed for this role — the repository for a pull request, or the board `owner/name#issue` for a board comment | `403 repo_not_allowed` / `403 board_not_allowed` |
+| 7 | SSM kill switch reads exactly `"true"` | `503 kill_switch_closed` |
+| 8 | Hourly counter reserved — atomic, before any GitHub call | `429 rate_limited` / `503 quota_unavailable` |
+| 9 | Write-ahead audit object reaches S3 | `503 audit_unavailable` |
+| 10 | App credentials resolve from Secrets Manager | `503 secret_unavailable` |
+| 11 | Pull request only: the live PR is described (head commit and author present) | `502 github_error` |
+| 12 | The live PR — or, for a board comment, the live board issue — is still **open** (`comment_pr` may comment on a closed one) | `409 pull_request_not_open` / `409 issue_not_open` |
+| 13 | Pull request only: the live PR base branch is allow-listed for this role and operation | `403 base_branch_not_allowed` |
+| 14 | Merge, close and ready: the live PR head still equals `expected_head_sha` | `409 head_sha_mismatch` |
+| 15 | Approval only: the PR is not a draft | `409 draft_pull_request` |
+| 16 | Approval only: the App is not the PR's author | `403 self_approval` |
+| 17 | Approval into a `require_green_checks` base: at least one check, none failing or pending | `409 checks_not_green` |
 
 The rows run in exactly the order `index.mjs` enforces them. Every refusal
 carries a stable `error` code plus `retryable` and `next_action` (and
@@ -67,7 +70,7 @@ whether to retry. `409 head_sha_mismatch` is a terminal
 `STOP: PR head moved after verification; re-review new commits before
 approving`: the request can never succeed against the commit you looked at.
 
-`expected_head_sha` is mandatory for the three pull request verbs. The one
+`expected_head_sha` is mandatory for merge, close and ready. The one
 merge-capable verb pins it at GitHub itself — as the pre-flight comparison, as
 the review's `commit_id`, and as GraphQL's `expectedHeadOid` (or the REST
 `sha` on the clean-status direct merge below). A push that lands between the
@@ -78,11 +81,11 @@ commit is compared once, immediately before the call, and GitHub offers no
 commit precondition on those two endpoints. That is sound because neither can
 merge — `close_pr` closes and `ready_pr` only lifts the draft flag.
 
-`post_board_comment` carries no commit pin at all, because it cannot merge. It
-is pinned instead to a board the role lists, and the board must still be open
-(`409 issue_not_open`). It is the only verb that touches no pull request: it is
-checked and returns before any of the merge machinery runs, so it cannot reach
-a merge path.
+The comment verbs carry no commit pin, because they cannot merge.
+`post_board_comment` is pinned to a board the role lists, which must still be
+open (`409 issue_not_open`); `comment_pr` to a pull request whose base the role
+may close into. Both return before any of the merge machinery runs, so neither
+can reach a merge path.
 
 An unreachable Secrets Manager, SSM, DynamoDB or S3 refuses the call; nothing
 degrades to "allow".
@@ -134,7 +137,7 @@ both author and reviewer, and GitHub blocks the self-approval anyway.
 The installation token is minted per call, scoped to
 `repositories: [<the one repository>]`, used server-side and discarded. The
 scope is the smallest one the operation needs: `pull_requests: write` alone for
-`close_pr`, `contents: write, pull_requests: write` for `ready_pr` and
+`close_pr` and `comment_pr`, `contents: write, pull_requests: write` for `ready_pr` and
 `approve_and_automerge`, and `issues: write` alone for `post_board_comment`.
 `ready_pr` needs `contents` because GitHub gates the GraphQL
 `markPullRequestReadyForReview` mutation behind Contents write — a
@@ -165,6 +168,18 @@ every Ruleset, required check and `CODEOWNERS` rule on that call, and rejects
 it outright if the head moved. The response reports
 `state: "merged"` and the resulting `merge_sha`. A pull request that merely
 queues reports `state: "queued_waiting_on_required_reviews_or_checks"`.
+
+### A base GitHub does not gate is merged only when green
+
+A base listed in the role's `require_green_checks` (an exact branch or
+`prefix/*`) has no required check for auto-merge to wait on. There the broker
+is the gate: before approving it reads **every check run and commit status** of
+the pinned commit (all pages) and refuses `409 checks_not_green` unless there
+is at least one and every one has finished as `success`, `neutral` or
+`skipped`. It then reads the pull request again — same head, same base — and
+merges directly, reporting `green_checks_merge: true`. A listing it cannot read
+refuses the merge. The check reads need no extra App permission on a public
+repository; a private one needs **Checks** and **Commit statuses: Read**.
 
 ### An unacknowledged approval is "unknown", never "nothing happened"
 
@@ -229,49 +244,84 @@ aws cloudformation package \
 aws cloudformation deploy \
   --template-file /tmp/lead-broker.yaml \
   --stack-name otto-lead-github-broker \
-  --capabilities CAPABILITY_NAMED_IAM \
+  --capabilities CAPABILITY_NAMED_IAM CAPABILITY_AUTO_EXPAND \
   --parameter-overrides \
       GitHubLeadAppSecretId="$LEAD_APP_SECRET_ARN" \
-      LeadRoleNames="OttoLeadRole,AstridR18LeadRole,AstridR19LeadRole" \
+      LeadRoleNames="ProjectLeadRole" \
+      HostLeadRoleNames="ReleaseLeadRole" \
+      HostManagedPolicyArns="arn:aws:iam::aws:policy/AmazonSSMManagedInstanceCore,$HOST_BASELINE_ARN" \
       LeadRoleMapJson="$(cat lead-role-map.json)"
 ```
 
-`LeadRoleNames` is a comma-delimited list, and **every name must be strictly
-alphanumeric** (`^[A-Za-z0-9]+$`) with no hyphens or other punctuation: each
-name is pasted directly into a CloudFormation logical id (`LeadRole<name>`) by
-the template's `Fn::ForEach` loop, where only alphanumerics are valid.
+`LeadRoleNames` and `HostLeadRoleNames` are comma-delimited lists, and **every
+name must be strictly alphanumeric** (`^[A-Za-z0-9]+$`): each name is pasted
+into a CloudFormation logical id (`LeadRole<name>`) by the template's
+`Fn::ForEach` loops. A name goes in exactly one list; moving it between them
+updates its role in place.
 
 `LeadRoleMapJson` is the whole authorisation model — one entry per Lead, keyed
 by role name or full role ARN:
 
 ```json
 {
-  "OttoLeadRole": {
+  "ProjectLeadRole": {
     "repositories": ["example-org/example-repo"],
     "base_branches": ["main"],
     "merge_method": "SQUASH"
   },
-  "arn:aws:iam::<account-id>:role/AstridR18LeadRole": {
+  "ReleaseLeadRole": {
     "repositories": ["example-org/example-repo", "example-org/other-repo"],
-    "base_branches": ["main", "release"]
+    "allowed_actions": ["approve_and_automerge", "ready_pr", "close_pr", "comment_pr"],
+    "allowed_repo_bases": {
+      "example-org/example-repo": ["main"],
+      "example-org/other-repo": ["release/19/*"]
+    },
+    "require_green_checks": ["release/19/*"]
   }
 }
 ```
 
-An entry with no repository or no base branch is ignored, so a half-written
-entry refuses rather than allows. The stack output `LeadRoleArn<name>` prints
-each role's ARN for pasting back in.
+| Key | Meaning |
+| --- | --- |
+| `repositories` | Required. Pull request verbs may name only these. |
+| `base_branches` | Exact merge/ready/close bases for every repository. |
+| `allowed_repo_bases` | Per-repository rules (exact, or `prefix/*` for one more segment). When present it alone decides and `base_branches` is ignored; a repository it does not name can merge nothing. |
+| `allowed_close_repo_bases` | Per-repository rules for `close_pr` and `comment_pr`; defaults to the merge bases. |
+| `allowed_actions` | The operations held. Absent means `approve_and_automerge`, `close_pr`, `ready_pr`, `post_board_comment`; `comment_pr` is never held unless listed. |
+| `require_green_checks` | Bases where the broker reads the checks and merges directly. |
+| `boards` | `owner/name#issue` boards `post_board_comment` may write to. |
+| `merge_method`, `slug` | Optional. |
+
+An entry with no repository or no base is ignored, as is one whose
+`require_green_checks` cannot be read, so a half-written entry refuses rather
+than allows. The stack output `LeadRoleArn<name>` prints each role's ARN.
 
 ### 5. Attach the instance profiles
 
-The stack creates one role and one instance profile per name in
-`LeadRoleNames`, each with `lambda:InvokeFunctionUrl` on **this function's URL
-only**. Attach the matching profile to each Lead box:
+The stack creates one role and one instance profile per name. A role from
+`LeadRoleNames` holds `lambda:InvokeFunctionUrl` on **this function's URL only**;
+it suits a host that needs nothing else.
+
+An instance profile is a host's whole identity, so **never swap a working
+host's profile for a role that grants less**. Put that Lead in
+`HostLeadRoleNames` and give `HostManagedPolicyArns` everything its current role
+grants and denies — its AWS managed policies plus its inline statements
+published as one managed policy — and set `HostRoleTagKey`/`HostRoleTagValue` if
+a trust policy admits only tagged principals:
 
 ```sh
-aws ec2 associate-iam-instance-profile \
-  --instance-id "$INSTANCE_ID" \
-  --iam-instance-profile Name=OttoLeadRole
+for name in $(aws iam list-role-policies --role-name "$HOST_ROLE" --query PolicyNames --output text); do
+  aws iam get-role-policy --role-name "$HOST_ROLE" --policy-name "$name" --query PolicyDocument.Statement
+done | jq -s '{Version: "2012-10-17", Statement: (add)}' > host-baseline.json
+aws iam create-policy --policy-name LeadHostBaseline --policy-document file://host-baseline.json
+```
+
+Compare the two roles' policies, confirm the host runs only that Lead, then:
+
+```sh
+aws ec2 replace-iam-instance-profile-association \
+  --association-id "$ASSOCIATION_ID" \
+  --iam-instance-profile Name=ReleaseLeadRole
 ```
 
 ### 6. Open the kill switch
@@ -296,6 +346,7 @@ export OTTO_LEAD_BROKER_URL="$(aws cloudformation describe-stacks \
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr merge 123 --sha <verified-pr-head-sha>
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr ready 123 --sha "$SHA"
 deploy/aws/github_lead_broker/gh_lead_overlay.sh pr close 123 --sha "$SHA"
+deploy/aws/github_lead_broker/gh_lead_overlay.sh pr comment 123 --body "Superseded by #130"
 
 deploy/aws/github_lead_broker/gh_lead_overlay.sh issue comment 174 --body "RS1 passed"
 deploy/aws/github_lead_broker/gh_lead_overlay.sh issue comment 174 --body-file /tmp/status.md
@@ -337,7 +388,7 @@ terminally (do not retry), `4` the broker refused transiently (safe to retry
 later). On success the script prints a one-line summary to stderr —
 `approved + merged <sha>`, `approved + auto-merge queued (waiting on required
 checks/CODEOWNERS)`, `closed pull request <n>`, `marked ready for review`, or
-`commented on <repo>#<issue> (comment <id>)` — and the full JSON response to
+`commented on <repo>#<number> (comment <id>)` — and the full JSON response to
 stdout.
 
 ### Installing the `gh` PATH shim
@@ -394,8 +445,9 @@ Request and response contract:
   "reason": "optional note recorded in the audit log" }
 ```
 
-A board comment is the fourth operation; it names an issue instead of a pull
-request and carries no commit pin:
+`comment_pr` takes `repo`, `pull_number`, `comment` and `reason`, with no
+commit pin. A board comment names an issue instead of a pull request and
+carries no commit pin either:
 
 ```json
 { "operation": "post_board_comment",
@@ -514,7 +566,8 @@ DynamoDB and S3 clients and a routed `fetch`, so it needs no credential, socket
 or AWS SDK. It pins the unforgeable-identity, cross-repo, commit-pin,
 open-PR, kill-switch, atomic-quota, self-approval, draft, append-only-audit,
 zero-token-response, per-operation-scope, private-repository-read,
-clean-status-direct-merge, queued-auto-merge, unacknowledged-approval,
+clean-status-direct-merge, queued-auto-merge, per-role verb and base scoping,
+green-checks guard, unacknowledged-approval,
 board-allow-list, issue-open, comment-scope, comment-digest-not-body,
 unacknowledged-comment, machine-actionable-refusal and TTL-attribute
 invariants. The Python test runs
