@@ -243,3 +243,16 @@
 # remediation before progression and no stop may be reset or replaced once
 # consumed.
 "cost-accounting" = { stops = ["RS1", "R1", "RS2", "R2"], routes = ["S", "S", "S", "S"], counters = false }
+
+# --- unified-pulse-and-task-events (records PR pending, 28 December 2026) ---
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# structured-sense-checks (#621), actor-agenda and momentum-and-stall-visibility.
+# The pack is queued and unallocated: its records first appear in the companion
+# records pull request, and the guard reads a declared pack's records and this
+# manifest at the trusted base (`git show <base>:...`), so a pack whose records
+# first appear in a pull request cannot be read there. It is declared exempt
+# ({ stops = [] }) here rather than letting it drop silently out of coverage.
+# The pack proposes one independent review at UP-1 and one final review before
+# UP-6; the owner has not allocated rounds, so a later manifest edit declares the
+# agreed stops once they are recorded.
+"unified-pulse-and-task-events" = { stops = [] }
