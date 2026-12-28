@@ -19,6 +19,8 @@ See the [vision](../../dev/vision.md), [workspace interview](../../guidance/stan
 
 ## Homepage revision
 
+Leave the opening gap unmarked so the viewer spots the fit before the red piece turns.
+
 The six chapter marks are the only visible controls in the footer. The license sits under the opening invitation. After the owner sets a goal, each heading names the next decision. The short lines introduce roles, templates, workstreams, automatic checks and regular check-ins. Let the tug and the two reviewers show what went wrong. The checkboxes live on the clipboard in the drawing. The owner still approves the new rule before the next crew uses it.
 
 On a wide page the text and the drawing share a horizontal centerline. Align the opening invitation and license with the left edge of the headline. On a phone, stack each caption above its illustration and center the pair in the screen. Let the words set the height. The chapter marks sit on the same vertical axis as the drawing.
@@ -27,7 +29,7 @@ Explain why sharing intent and philosophy helps agents act on someone’s behalf
 
 ## Turning a page
 
-A finger can stop the drawing partway through and retrace the same motion. Even while the paper is held, let the new title finish appearing. Commit the chapter and announce it on release. A small trackpad stroke previews the next drawing. Once the turn is underway, momentum can move it along but cannot request another chapter.
+Start the drawing on the first movement. Give a quick swipe about a second to play out, with a little more time for complex turns. A finger can stop the drawing partway through and retrace the same motion. Even while the paper is held, let the new title finish appearing. Commit the chapter and announce it on release. A small trackpad stroke previews the next drawing. Once the turn is underway, momentum can move it along but cannot request another chapter.
 
 ## Craft
 

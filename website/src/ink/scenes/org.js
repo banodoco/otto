@@ -252,19 +252,18 @@ export function spot(key,s) {
   return f.page===1?[489,151,134,85]:[242,479,152,91]
 }
 
-function crease(p,points,q=1,dots=false,rest=points) {
+function crease(p,points,q,rest=points) {
   const count=points.length-2
   for(let i=0;i<count;i+=2){
     const [x,y,u,v]=points.slice(i,i+4)
     // Keep the same dashes on the line while it stretches.
     const length=hypot(rest[i+2]-rest[i],rest[i+3]-rest[i+1])
-    const n=max(1,Math.round(length/(dots?13.5:18)))
+    const n=max(1,Math.round(length/18))
     const end=n*clamp(q*count/2-i/2)
     for(let j=0;j<end;j++){
       const a=j/n,b=(j+.53)/n
       const rx=sin(j*3.4)*.69,ry=cos(j*1.1)*.84
-      if(dots)p.dot(mix(x,u,a)+rx,mix(y,v,a)+ry,2.52)
-      else p.line([mix(x,u,a)+rx,mix(y,v,a)+ry,mix(x,u,b)+rx,mix(y,v,b)+ry],3.64)
+      p.line([mix(x,u,a)+rx,mix(y,v,a)+ry,mix(x,u,b)+rx,mix(y,v,b)+ry],3.64)
     }
   }
 }
@@ -387,11 +386,10 @@ export function diagram(p,f,q=1) {
   const {pose,page,lines,age}=f
   p.fade((1-pose.u)*q,()=>{
     ground(p)
-    crease(p,[372,438,628,438,628,505,530,505,530,609,471,609,471,505,372,505,372,438],q,true)
     flourishes(p,age)
   })
   connectors(page,lines*q,(points,drawn,rest)=>{
-    crease(p,points,drawn,false,rest)
+    crease(p,points,drawn,rest)
     if(page!==1)return
     const [x,y,u,v]=points, a=Math.atan2(v-y,u-x)
     p.group((x+u)/2,(y+v)/2,a,1,()=>p.line('M-17 -12 L0 0 -18 13',4.4,p.C.ink,ease(drawn,.55,.3)))

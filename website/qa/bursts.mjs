@@ -1,6 +1,7 @@
 import {strict as assert} from 'node:assert'
 import {advanceTurn,pull,push,release} from '../src/ink/drive.js'
 import {WheelBurst} from '../src/ink/gestures.js'
+import {turn} from '../src/ink/turn.js'
 
 // Recorded shape of the trackpad regression. The compositor swallowed two
 // tenths of a second of the same gesture before delivering its tail.
@@ -64,32 +65,47 @@ assert.deepEqual(play([...picked,[5832,18],[5868,14],[5894,9],[6000,72]]),[1,1])
 for(const fps of [24,30,60,90,120]){
   const frame=trip=>advanceTurn(trip,1/fps)
   const wait=trip=>{for(let i=0;i<fps;i++)frame(trip)}
-  const drag={q:0,sign:1}
-  pull(drag,200,'touch',800)
+  const drag=turn(0,1)
+  pull(drag,250,'touch',800)
   frame(drag)
   assert(drag.q>0&&drag.q<.5)
   wait(drag)
   assert(Math.abs(drag.q-.5)<.00001)
-  pull(drag,20,'touch',800)
+  pull(drag,25,'touch',800)
   wait(drag)
   assert(Math.abs(drag.q-.05)<.00001)
   release(drag,-1,'cancel')
   wait(drag)
   assert.equal(drag.q,0)
-  const light={q:0,sign:1}
+  const light=turn(0,1)
   pull(light,6,'wheel',800)
   frame(light)
   assert(light.q>0)
   wait(light)
   assert.equal(light.q,0)
   // Match the town's ongoing pan through the last fraction of a frame.
-  const harbor={from:4,to:5,q:0,sign:1,duration:1.28}
+  const harbor=turn(4,5)
   release(harbor,1,'touch')
-  for(let i=0;i<fps&&harbor.q<1;i++)frame(harbor)
+  for(let i=0;i<fps*1.3&&harbor.q<1;i++)frame(harbor)
   assert.equal(harbor.q,1)
   assert(Math.abs(harbor.velocity*harbor.duration-1)<.12)
   assert(harbor.extra>=0&&harbor.extra<1/fps)
-  const tick={q:0,sign:1},flick={q:0,sign:1}
+  // Fast swipes should respond in the first frame and leave enough time
+  // to see each handoff, even on a short phone or with a strong trackpad.
+  for(let i=0;i<5;i++)for(const dir of [1,-1])for(const device of ['touch','wheel']){
+    const trip=dir>0?turn(i,i+1):turn(i+1,i)
+    if(device==='touch')pull(trip,285,device,568)
+    else {release(trip,1,device);push(trip,700,844)}
+    frame(trip)
+    assert(trip.q>0)
+    let frames=1
+    while(frames<fps*.16){frame(trip);frames++}
+    if(device==='touch')release(trip,1,device)
+    while(trip.q<1&&frames<fps*1.5){frame(trip);frames++}
+    assert.equal(trip.q,1)
+    assert(frames/fps>=.85&&frames/fps<=1.3,'Unexpected '+device+' pace on turn '+i)
+  }
+  const tick=turn(0,1),flick=turn(0,1)
   for(const trip of [tick,flick])release(trip,1,'wheel')
   push(tick,42,800)
   push(flick,500,800)

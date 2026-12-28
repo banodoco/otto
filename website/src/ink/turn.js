@@ -45,7 +45,7 @@ export function composition(trip,dt,stacked=false){
     const direction=trip.nextTitle?1:-1
     // On a fast rewind the rising paper can overtake a timed fade.
     const room=button?ease(q,.33,.14):1
-    const phase=trip.caption=Math.min(room,clamp((trip.caption||0)+direction*dt/.16))
+    const phase=trip.caption=Math.min(room,clamp((trip.caption||0)+direction*dt/.23))
     outgoing=1-ease(phase,0,.5)
     incoming=ease(phase,.5,.5)
   }
