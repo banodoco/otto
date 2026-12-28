@@ -62,6 +62,10 @@ ASK_LIMIT = 3
 LANDED_LIMIT = 4
 OPEN_LIMIT = 4
 ROLE_LIMIT = 3
+#: Distinct gap kinds the dense ``GAPS`` line names before it folds any gap away. A read
+#: with no more kinds than this names one gap of each, so ``+N more`` can only count
+#: further gaps of a kind already on the line and never hides a whole kind.
+GAP_KINDS = 3
 #: The label column of a view's summary block.
 FIELD = 18
 #: The rollup table's column widths, so a header and the rows under it always line up.
@@ -651,14 +655,22 @@ def _same_role(one, other) -> bool:
 
 
 def _gap_lines(doc, full):
-    """What could not be read, in plain words: ``--full`` lists every gap."""
+    """What could not be read, in plain words: ``--full`` lists every gap.
+
+    A read with few kinds of gap names one of each, so a whole kind is never hidden
+    behind ``+N more``; one with more kinds than :data:`GAP_KINDS` names its first two
+    gaps and counts the rest, because the dense line has a width to keep.
+    """
     gaps = list(doc.get('gaps') or ())
     if not gaps:
         return []
     if full:
         return ['GAPS'] + [f'  - {_clip(gap)}' for gap in gaps]
-    body = ' · '.join(_short_gap(gap) for gap in gaps[:2])
-    more = f' · +{len(gaps) - 2} more (--full)' if len(gaps) > 2 else ''
+    kinds = list(OrderedDict.fromkeys(_short_gap(gap) for gap in gaps))
+    shown = (list(OrderedDict((_short_gap(gap), gap) for gap in gaps).values())
+             if len(kinds) <= GAP_KINDS else gaps[:2])
+    body = ' · '.join(_short_gap(gap) for gap in shown)
+    more = f' · +{len(gaps) - len(shown)} more (--full)' if len(shown) < len(gaps) else ''
     return [_clip(f'GAPS  {len(gaps)} unread · {body}{more}')]
 
 

@@ -759,5 +759,55 @@ class EveryZoom(unittest.TestCase):
         self.assertEqual([text for _, text in (*outcome.errors, *outcome.failures)], [])
 
 
+#: One integration base, declared as the workspace's own branch policy declares it.
+PROMOTION_POLICY = '''schema = 1
+trunk = "main"
+
+[default]
+kind = "release-train"
+pattern = "release/*/main"
+'''
+
+
+class SettledRecords(unittest.TestCase):
+    """A gap names a record this read left unread, never one it already settled (RM#22)."""
+
+    def read_pulls(self, pulls):
+        """One ``otto.pulse/2`` read of a workspace whose policy declares an integration base."""
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        fixture(root)
+        (root / '.otto').mkdir()
+        (root / '.otto/branch-policy.toml').write_text(PROMOTION_POLICY)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-qm', 'branch policy', at=ago(47))
+        git(root, 'update-ref', 'refs/remotes/origin/main', 'refs/heads/main')
+        self.reader = Reader({}, pulls)
+        workspace = load_workspace(root)
+        return read_pulse(workspace, end=END, sources=workspace_scope_graph(workspace),
+                          invoke=None, read=self.reader, dates=lambda _, shas: {},
+                          adherence=adherence, contracts=dispatch_types, control_dir=temp.name,
+                          board_codec=CODEC)
+
+    def pull_row(self, number, branch, *, merged=None):
+        """One REST pull row; ``updated_at`` never moves, so the listing's own window shows."""
+        at = None if merged is None else stamp(ago(merged))
+        return dict(number=number, head={'ref': branch, 'sha': f'h{number}'}, base={'ref': 'main'},
+                    created_at=stamp(ago(30)), merged_at=at, closed_at=at, updated_at=stamp(ago(30)))
+
+    def test_a_promotion_of_a_merged_pull_request_is_not_counted_as_unread(self):
+        """``banodoco/astrid-dev#6464``: a closed pull request must not read as unread.
+
+        The pull list reaches past the window (one full page whose rows all predate it), so
+        the read reports the promotion's pre-window constituents as unknown on the base.
+        """
+        dormant = [self.pull_row(100 + n, f'x{n}') for n in range(99)]
+        result = self.read_pulls([self.pull_row(1, 'release/19/main', merged=2), *dormant])
+        self.assertTrue(any('state=all' in path for path in self.reader.paths))
+        self.assertEqual([gap for gap in result.gaps if 'promotion of' in gap], [])
+        self.assertIn('no adherence record', result.gaps)
+
+
 if __name__ == '__main__':
     unittest.main()

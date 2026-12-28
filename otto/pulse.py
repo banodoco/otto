@@ -568,6 +568,13 @@ def _report(graph, window, *, snapshot=None, scope=None, changes=(), waits=(), t
 
 _PR_ERROR = re.compile(r'^([\w.-]+/[\w.-]+#\d+):')
 
+#: A promotion is by construction a *merged* pull request (see
+#: :func:`otto.surfaces.repository_changes`), so its gap names a record this read already
+#: settled. What it reports is that the promotion's constituent merges reach back before
+#: every window — history no read of this workspace can include — so it is not an item
+#: this read left unread (RM#22: a closed pull request read as unread).
+_PROMOTION_GAP = re.compile(r'^[\w.-]+/[\w.-]+#\d+: promotion of ')
+
 
 @dataclass(frozen=True)
 class _Row:
@@ -1629,11 +1636,17 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                                 control_since=since)
     graph, records = seen.graph, seen.records
     check_in = workspace.config.orchestration.check_in
-    # A merge onto an undeclared base before every window leaves no window short.
+    # A merge onto an undeclared base before every window leaves no window short, and a
+    # promotion names a pull request the read already settled rather than one it failed to
+    # read: neither is an unread gap.
     outside = {c.id for c in seen.repo_changes if c.closed_at and c.closed_at < since}
-    errors, gaps = [error for error in seen.errors
-                    if not ('undeclared integration base' in error
-                            and (found := _PR_ERROR.match(error)) and found[1] in outside)], []
+
+    def unread(error):
+        return not (_PROMOTION_GAP.match(error)
+                    or 'undeclared integration base' in error
+                    and (found := _PR_ERROR.match(error)) and found[1] in outside)
+
+    errors, gaps = [error for error in seen.errors if unread(error)], []
     moved = set()
     if historical:
         moved = _moved_since(workspace, _kind_patterns(workspace), end)
