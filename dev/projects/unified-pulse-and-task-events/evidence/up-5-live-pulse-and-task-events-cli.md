@@ -34,8 +34,8 @@ a full run):
 | `test_cli_flag_allowlist.py` | 3 ok |
 | `test_task_events_cli.py` | 7 ok |
 | `test_pulse.py` | 12 ok |
-| `test_pulse_multi_repo.py` | 10 ok |
-| `test_surfaces.py` | 7 ok |
+| `test_pulse_multi_repo.py` | 11 ok |
+| `test_surfaces.py` | 9 ok |
 | `test_config.py` | 47 ok |
 | `test_strata_dag.py` | 15 ok |
 | `test_transitions_cli.py` | 11 ok |
@@ -66,21 +66,32 @@ task:declared-workspace-shapes/DS-1 · task:declared-workspace-shapes/DS-1: comp
 Flow: unknown
 ```
 
-`release:organisations` (UNKNOWN, 3 lanes) · `lane:runtime-and-allocation` (UNKNOWN,
-2 projects) · `project:workspace-runtime-and-coordination` (UNKNOWN, 11 cards) ·
-`task:workspace-runtime-and-coordination/WR-3` (UNKNOWN, leaf returns itself). Each
-level returns exactly its own children and its own roots — e.g. the lane read:
+The four narrower zooms each return exactly their own children, their own roots and
+their own output — nothing rolls up and nothing leaks down:
 ```
-UNKNOWN · lane:runtime-and-allocation · ...
-Output: 0 in-progress · 0 in-review · 0 accepted · 0 live
+MOVING · release:organisations · ...
+Output: 0 in-progress · 0 in-review · 0 accepted · 34 live
++8 more roots
+lane:multi-repo-delivery · UNKNOWN
+lane:runtime-and-allocation · MOVING
+lane:templates · MOVING
+
+MOVING · lane:runtime-and-allocation · ...
+Output: 0 in-progress · 0 in-review · 0 accepted · 18 live
 task:model-allocation-and-transfer/MA-C · ... · holds 12 · frees 0 now
-task:workspace-runtime-and-coordination/WR-1 · ... · holds 5 · frees 0 now
 +3 more roots
-Flow: unknown
 project:model-allocation-and-transfer · UNKNOWN
 project:workspace-runtime-and-coordination · UNKNOWN
-Effort: unknown wakes · unknown cost · 0 control accepted
+
+UNKNOWN · project:workspace-runtime-and-coordination · ...
+Output: 0 in-progress · 0 in-review · 0 accepted · 0 live
+  (11 card children, all UNKNOWN)
+
+UNKNOWN · task:workspace-runtime-and-coordination/WR-3 · ...
+  (a leaf returns itself; no children, no output)
 ```
+The release and lane reads advance on real scoped output (34 and 18 `live`) with no
+change to the verifier: the same read, zoomed.
 
 Hand counts at the workspace zoom: 22 children (8 releases + 14 unassigned projects),
 91 roots, 16 standing reviews, 171 of the 241 `live` pull requests carry no scope,
@@ -122,10 +133,12 @@ true. The reader is honest about this today; the workspace is the thing that is 
 
 `astrid-dev` declares no lanes and no dispatch snapshot, so the two narrower zooms
 cannot be read and are refused rather than guessed:
-* `otto pulse lane:cloud-activation` → refusal (no lane scope declared);
-* `otto pulse task:125/T-1` → refusal (no task scope declared);
-* with the `[[repos]]` block removed, the same read reports `UNKNOWN` and names the
-  missing deliverable source instead of a verdict.
+* `otto pulse lane:cloud-activation` → `unknown scope lane:cloud-activation`, exit 1;
+* `otto pulse task:125/T-1` → `unknown task task:125/T-1`, exit 1. Both refuse before
+  spending a single read on the scope;
+* with the declaration reverted to `9293c5ac1`, the same read reports `UNKNOWN`,
+  `Partial coverage: no deliverable source declared`, and zero output rather than a
+  verdict it cannot support.
 
 ## 5. Findings and live fixes (`otto/pulse.py`, except 5 in `otto/surfaces.py`)
 
@@ -160,6 +173,16 @@ cannot be read and are refused rather than guessed:
    control merges on `banodoco/astrid-dev`.
 6. **Unbounded lists.** `reviews` now shows five and `+N more in review`; wide alert
    fields collapse through `_short`.
+7. **The workspace pin.** `dev/otto.toml` pinned `v0.5.0`, which refuses `[[repos]]`
+   outright, and `v0.6.0`, which refuses its `control` key — so the `check (pinned)`
+   leg could not pass with the declaration this card exists to make. The pin is now
+   the commit-only local form at `f05194df`, the commit this change is based on;
+   `scripts/resolve_otto_pin.py` accepts it against canonical main, and `otto skills
+   build` plus `otto check` both exit 0 in `dev/` under that Otto. `_setup_package`
+   documents the commit-only pin as "an explicitly unqualified local pin — an
+   observed installed commit, never a release", and the offline rehearsal in
+   `tests/test_sw8_rehearsal.py` moves with it. A release tag is the better home for
+   this pin once one carries `control`.
 
 ## 6. Open findings, not fixed here
 
