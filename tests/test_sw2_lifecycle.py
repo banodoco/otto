@@ -969,3 +969,154 @@ class PackagedLifecycleTests(unittest.TestCase):
             self.close_pack(tasks=closed, **complete)
             self.success(self.run_command("project-complete", "alpha"))
             self.assertIn("**Status:** done", (f.pack / "plan.md").read_text())
+
+
+#: LS-2: the declarative base a bounded delegation amends. It resolves ``go``
+#: for nobody on its own, so the grant below is what carries the lead's
+#: programme authority -- and its canonical content hash is what binds the grant
+#: to the exact base rule it was authored against.
+LEAD_LEDGER_BASE = """\
+schema = 1
+default = "ask_lead"
+
+[[rules]]
+id = "lead-core"
+actor = "lead"
+action = "*"
+decision = "ask_lead"
+notify = "silent"
+"""
+LEAD_LEDGER_PATH = ".otto/permissions.toml"
+LEAD_ROW = ("[actor: lead, blocks: project:alpha, status: open] Place A-1 in the "
+            "current lane")
+CREDENTIAL_ROW = ("[actor: owner, blocks: task:alpha/A-2, status: open] Rotate the "
+                  "deployment credential")
+PROJECT_OWNER_ROW = ("[actor: owner, blocks: project:alpha, status: open] Confirm the "
+                     "published scope")
+
+
+def delegation_ledger(*, expires='2099-01-01T00:00:00Z') -> str:
+    """The witness ledger with one explicit, bounded grant for the lead's actions.
+
+    The grant is bound to the base rule's canonical content hash, as
+    ``otto.permissions`` requires of a grant, and bounded by ``expires``: an
+    absent, expired, revoked (hash-mismatched) or unbounded grant is no
+    delegation, so the lead's own decisions resolve only while the workspace's
+    trusted effective ledger carries this one.
+    """
+    from otto.permissions import parse_source, rule_content_hash
+
+    bound = rule_content_hash(parse_source(LEAD_LEDGER_BASE).rules[0])
+    lines = [LEAD_LEDGER_BASE, "", "[[rules]]", 'id = "lead-delegation"',
+             'actor = "lead"', 'action = "*"', 'decision = "go"',
+             'notify = "silent"']
+    if expires is not None:
+        lines.append(f'expires = "{expires}"')
+    lines += [f'supersedes = "lead-core"', f'supersedes_hash = "{bound}"',
+              "revision = 1"]
+    return "\n".join(lines) + "\n"
+
+
+class PackagedDecisionAuthorityTests(unittest.TestCase):
+    """LS-2 (c): the matched ready/claim templates scope decision authority.
+
+    The packaged ``software.lifecycle`` reader supplies the deciding role of the
+    hold that applies to the invocation, and the two manifests' declared
+    ``decision-authority`` guard refuses anything but the lead's own. A lead
+    decision is acted on under the witness declaration's **explicit, bounded**
+    delegation (the permission ledger's own grant); an owner decision still
+    needs the owner. The witness enrols its own ledger and never the real
+    ``dev/otto.toml``, whose enrollment stays a deferred pin-change item.
+    """
+
+    def setUp(self):
+        self.fx = PackagedWorkspace(self)
+        self.fx.select()
+        self.fx.set_dispatcher(DISPATCHER)
+        patcher = patch.object(
+            HBPort, "prepare",
+            lambda hb, binding, message, sender: self.fx.prepare(binding, message, sender))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def run_command(self, name, *args, dry_run=False):
+        self.fx.refresh()
+        return invoke(self.fx.workspace, name, args, dry_run=dry_run)
+
+    def success(self, name, *args):
+        receipt = self.run_command(name, *args)
+        self.assertTrue(receipt.ok, receipt.render())
+        return receipt
+
+    def refused(self, name, *args):
+        receipt = self.run_command(name, *args)
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        return receipt
+
+    def enroll(self, ledger):
+        """Enrol this isolated witness's declaration in its own ledger."""
+        path = self.fx.root / "otto.toml"
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                "version = 1\n", f'version = 1\npermissions = "{LEAD_LEDGER_PATH}"\n', 1),
+            encoding="utf-8")
+        folder = self.fx.root / ".otto"
+        folder.mkdir(exist_ok=True)
+        (folder / "permissions.toml").write_text(ledger, encoding="utf-8")
+
+    def author(self, *rows, **overrides):
+        """Author the pack the installed manifests read, with ``rows`` decided."""
+        fields = {"Scope decision": "lib", "Prior art": "existing interface",
+                  "Approach": "the packaged reader", "Challenge": "no material risk",
+                  "Taste / UX check": "no user-visible surface",
+                  "Proof and limits": "consumer loads the pack",
+                  "Review rounds": "one final round"}
+        fields.update(overrides)
+        inputs = _doc("inputs.md", **fields)
+        inputs = inputs.replace(
+            "## Owner decisions",
+            "## Owner decisions\n\n" + "".join(f"- [ ] {row}\n" for row in rows), 1)
+        self.fx.author_pack(plan=_doc("plan.md", Status="queued", Owner="Unassigned",
+                                      Estimate="one window"),
+                            inputs=inputs, tasks=_tasks())
+
+    def started(self, *rows):
+        """Author the pack with the custody facts ``project-claim`` reads."""
+        self.author(*rows, **{"Run start": "start-1", "Board": "board:alpha",
+                              "Holder": "manager-1"})
+
+    def test_a_delegated_lead_decision_starts_the_project_without_an_owner_turn(self):
+        f = self.fx
+        self.enroll(delegation_ledger())
+        self.started(LEAD_ROW, CREDENTIAL_ROW)
+        # The early phase is authorized and proceeds; the later credential hold
+        # is scoped to the card it names and does not refuse the project.
+        self.success("project-ready", "alpha")
+        self.success("project-claim", "alpha")
+        self.assertIn("**Owner:** manager-1", (f.pack / "plan.md").read_text())
+
+    def test_an_undelegated_lead_decision_refuses_the_start(self):
+        # No enrolment: the trusted effective ledger is the packaged defaults,
+        # which carry no grant, so the lead's decision is not authorized to act.
+        self.started(LEAD_ROW)
+        refused = self.refused("project-claim", "alpha")
+        self.assertIn("delegation-refused", {g.code for g in refused.findings},
+                      refused.render())
+        self.assertIn("projects/alpha/inputs.md#owner-decisions", refused.render())
+
+    def test_an_owner_hold_is_refused_by_the_declared_claim_guard(self):
+        self.enroll(delegation_ledger())
+        self.started(PROJECT_OWNER_ROW)
+        refused = self.refused("project-claim", "alpha")
+        self.assertIn(("field-in-denied",
+                       "templates/dispatch/project-claim.toml#decision-authority"),
+                      {(g.code, g.source) for g in refused.findings}, refused.render())
+        self.assertIn("pending-scope", {g.code for g in refused.findings},
+                      refused.render())
+
+    def test_an_expired_delegation_refuses_the_start(self):
+        self.enroll(delegation_ledger(expires="2000-01-01T00:00:00Z"))
+        self.started(LEAD_ROW)
+        refused = self.refused("project-claim", "alpha")
+        self.assertIn("delegation-refused", {g.code for g in refused.findings},
+                      refused.render())
