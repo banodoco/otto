@@ -93,7 +93,7 @@ class ChairmanAndHubTemplateTests(unittest.TestCase):
         # An earlier pin resolves against the shipped description, never
         # against arbitrary package bytes.
         self.assertEqual(templates.organisation_bundle("hub", version="1").entry,
-                         templates._HUB_V1)
+                         templates.organisation_templates()["hub"])
         # The shipped choices are named back to the caller, so a typo is not a
         # silent fall back to no organisation.
         error = self.command("new", self.outer / "ghost", "--template", "absent", status=1)

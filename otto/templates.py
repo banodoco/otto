@@ -1371,8 +1371,8 @@ def _template_entry(name: str, body, pack: Path) -> OrganisationTemplate:
         appends=_template_pairs(body, "appends", where))
 
 
-def declared_templates(*packs) -> Mapping[str, tuple[OrganisationTemplate, Path]]:
-    """Every workspace template the shipped packs declare, by name.
+def _declared_templates(*packs) -> Mapping[str, tuple[OrganisationTemplate, Path]]:
+    """Every workspace template the named packs declare, with the pack it came from.
 
     The one walk: each pack directory is read through the loader
     (:func:`otto.pack_manifest.load_pack`), and every
@@ -1399,7 +1399,17 @@ def declared_templates(*packs) -> Mapping[str, tuple[OrganisationTemplate, Path]
     return MappingProxyType(entries)
 
 
-_TEMPLATE_ENTRIES = declared_templates()
+def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
+    """Every workspace template the shipped packs declare, by name.
+
+    Callers with composed pack layers pass their directories, so a workspace's
+    own ``git`` or ``local`` pack contributes its template here too.
+    """
+    return MappingProxyType({name: entry
+                             for name, (entry, _) in _declared_templates(*packs).items()})
+
+
+_TEMPLATE_ENTRIES = _declared_templates()
 #: The pack that declares each shipped template, so a declared path resolves
 #: against its own bytes before the wheel's resource root.
 _TEMPLATE_PACKS = MappingProxyType({name: root for name, (_, root) in _TEMPLATE_ENTRIES.items()})
@@ -1483,7 +1493,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
 
     The catalogue is data, not code: each name is the pack selection its pack's
     ``contributes.organisation_templates`` entry declares (see
-    :func:`declared_templates`). ``packs`` are composed pack directories layered
+    :func:`organisation_templates`). ``packs`` are composed pack directories layered
     over the wheel's own, so a workspace-selected ``git`` or ``local`` pack ships
     a workspace template with no Core change. A bundle binds the selection's
     resources independently of install location, so a caller may resolve the
@@ -1491,7 +1501,7 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
     """
     declared = {key: (entry, _TEMPLATE_PACKS.get(key))
                 for key, entry in ORGANISATION_CATALOGUE.items()}
-    declared.update(declared_templates(*packs))
+    declared.update(_declared_templates(*packs))
     resolved = declared.get(name)
     if resolved is None:
         raise ValueError(f"unknown organisation template {name!r}; "

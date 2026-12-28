@@ -283,7 +283,7 @@ class OverlayTests(CheckoutTestCase):
         text = (root / "otto.toml").read_text(encoding="utf-8")
         current = templates.organisation_bundle("software")
 
-        landed = replace(templates._SOFTWARE_V1, version="2")
+        landed = replace(templates.organisation_templates()["software"], version="2")
         with patch.object(templates, "ORGANISATION_CATALOGUE", {"software": landed}):
             proposed = templates.organisation_bundle("software")
         before, after, edited = upgrade_declaration(root, text, current, proposed, None)
@@ -293,8 +293,8 @@ class OverlayTests(CheckoutTestCase):
         self.assertIn(b'scoped-check', edited)
 
         # A pin that stops shipping the target is an orphan, not a silent no-op.
-        trimmed = replace(templates._SOFTWARE_V1, version="2", project_templates=(),
-                          documents=("guidance/settings.md",))
+        trimmed = replace(templates.organisation_templates()["software"], version="2",
+                          project_templates=(), documents=("guidance/settings.md",))
         with patch.object(templates, "ORGANISATION_CATALOGUE", {"software": trimmed}):
             orphaned = templates.organisation_bundle("software")
         with self.assertRaisesRegex(ValueError, "orphan"):

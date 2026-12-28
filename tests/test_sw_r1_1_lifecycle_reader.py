@@ -28,14 +28,28 @@ from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey
 from otto.ids import RecordRef, SourceLocation
 from otto.core.records import Record
 from otto.packs.delivery.software_lifecycle import _STARTER_BOILERPLATE, bold_fields, is_placeholder, normalise_pack, owner_decision_findings, pack_revision, read_lifecycle, software_lifecycle_reader
-from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
-                            _SOFTWARE_TRANSITIONS, create_project,
+from otto.templates import (ORGANISATION_CATALOGUE, create_project,
                             organisation_selection)
 from otto.transitions import invoke
 from otto import cli
 
 REPO = Path(__file__).resolve().parent.parent
 STARTER = REPO / "templates" / "project"
+
+#: The packaged ``software.lifecycle`` manifests a selection does **not**
+#: install. ``chunk-admit`` declares ``software.lifecycle`` but binds a ``chunk``
+#: record kind the software organisation does not declare, so installing it
+#: would strand a dangling binding; the exclusion is the selection's declaration
+#: in ``otto/packs/delivery/pack.toml`` (P3-4a), and the test below proves no
+#: other lifecycle manifest can ship unaccounted for.
+TRANSITION_EXCLUSIONS = ("chunk-admit",)
+
+
+def installed_transitions() -> tuple[str, ...]:
+    """The lifecycle manifests the ``software`` selection installs, from its declaration."""
+    return tuple(target.removeprefix("transitions/").removesuffix(".toml")
+                 for _, target in ORGANISATION_CATALOGUE["software"].copies
+                 if target.startswith("transitions/"))
 
 
 def _authored(starter: Path, name: str, **values) -> str:
@@ -353,7 +367,7 @@ class CanonicalRowTests(unittest.TestCase):
         self.assertNotIn("dispatch.command", registry.readers)
         self.assertNotIn("dispatch.snapshot", registry.readers)
         for custody in ("task-claim", "task-accept", "task-release"):
-            self.assertNotIn(custody, _SOFTWARE_TRANSITIONS)
+            self.assertNotIn(custody, installed_transitions())
 
 class LifecyclePackFactTests(unittest.TestCase):
     """SW R1.1: the reader supplies the pack-local facts the manifests guard.
@@ -567,13 +581,15 @@ class SoftwareSelectionBindingTests(unittest.TestCase):
         for path in sorted((REPO / "templates/dispatch").glob("*.toml")):
             reader = tomllib.loads(path.read_text(encoding="utf-8"))["state"]["reader"]
             manifests.setdefault(reader, set()).add(path.stem)
-        self.assertEqual(
-            set(_SOFTWARE_TRANSITIONS) | set(_SOFTWARE_TRANSITION_EXCLUSIONS),
-            manifests["software.lifecycle"])
-        self.assertFalse(set(_SOFTWARE_TRANSITIONS) & set(_SOFTWARE_TRANSITION_EXCLUSIONS))
-        for name in _SOFTWARE_TRANSITIONS:
+        installed = installed_transitions()
+        # Every packaged lifecycle manifest is installed or explicitly excluded,
+        # so a new one cannot ship uninstalled and unaccounted for.
+        self.assertEqual(set(installed) | set(TRANSITION_EXCLUSIONS),
+                         manifests["software.lifecycle"])
+        self.assertFalse(set(installed) & set(TRANSITION_EXCLUSIONS))
+        for name in installed:
             self.assertTrue((self.root / "transitions" / f"{name}.toml").is_file(), name)
-        for name in _SOFTWARE_TRANSITION_EXCLUSIONS:
+        for name in TRANSITION_EXCLUSIONS:
             self.assertFalse((self.root / "transitions" / f"{name}.toml").exists(), name)
 
     def test_installed_selection_binds_the_packaged_reader(self):
@@ -627,7 +643,7 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
         self.assertIn("templates/delivery/transitions.toml",
                       ORGANISATION_CATALOGUE[selection.name].declarations)
         targets = {target for _, target in ORGANISATION_CATALOGUE[selection.name].copies}
-        for name in _SOFTWARE_TRANSITIONS:
+        for name in installed_transitions():
             self.assertIn(f"transitions/{name}.toml", targets)
 
 

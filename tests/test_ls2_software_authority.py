@@ -523,7 +523,7 @@ class SelectionAndUpgradeTests(unittest.TestCase):
             f'sha256 = "{current.selection.sha256}"\n', encoding="utf-8")
         # A pin bump that changes an inherited procedure is visible, and the
         # upgraded declaration resolves the scoped templates the new pin ships.
-        landed = replace(templates._SOFTWARE_V1, version="2")
+        landed = replace(templates.organisation_templates()["software"], version="2")
         with patch.object(templates, "ORGANISATION_CATALOGUE",
                           {**templates.ORGANISATION_CATALOGUE, "software": landed}):
             proposed = templates.organisation_bundle("software")
