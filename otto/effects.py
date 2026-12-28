@@ -854,7 +854,8 @@ class _GhCliTransport(_BoardTransport):
     A GitHub App broker host holds no raw token: its ``gh`` mints a short-lived
     installation token per call and serves only a read-only ``gh api`` GET and
     ``gh issue ...``. Posting therefore prints a permalink that IS the provider
-    identity, and readback uses the comments list endpoint the broker permits.
+    identity, and readback reads that issue or comment directly in O(1) while
+    ``_identity()`` verifies ``issue_url`` / ``html_url`` / poster / body.
     """
 
     def __init__(self, repo, endpoint, payload, marker, *, issues):
@@ -864,20 +865,10 @@ class _GhCliTransport(_BoardTransport):
         """The one provider object for this native id, or a refusal."""
         if not isinstance(native, str) or not re.fullmatch(r"[1-9][0-9]*", native):
             raise SendError("confirmation")
-        if self.issues:
-            return github_cli_api("GET", self.repository_url.removeprefix("https://api.github.com")
-                           + "/issues/" + native)
-        # The broker permits this list endpoint; a short page ends the scan.
-        for page in range(1, 10001):
-            items = github_cli_api("GET", f"{self.endpoint}?per_page=100&page={page}")
-            if not isinstance(items, list) or len(items) > 100:
-                raise ValueError("GitHub board lookup returned a malformed page")
-            for item in items:
-                if isinstance(item, dict) and item.get("id") == int(native):
-                    return item
-            if len(items) < 100:
-                break
-        raise SendError("confirmation")
+        prefix = self.repository_url.removeprefix("https://api.github.com")
+        endpoint = (prefix + "/issues/" + native if self.issues
+                    else prefix + "/issues/comments/" + native)
+        return github_cli_api("GET", endpoint)
 
     def _readback(self, native, spec, attempt_id, credentials):
         actual, url = self._identity(self._item(native), spec)
