@@ -181,7 +181,9 @@ Post the authorized proof message with the actual sender's exact envelope
 and the disposable recipient's exact session UUID. Use the same stable
 message ID on reconciliation. The shared authoritative
 `OTTO_BOARD_SEND_STORE` and permitted `OTTO_BOARD_POSTER` must be set on
-the host; they are not workspace files.
+the host; they are not workspace files. Set `OTTO_BOARD_POSTER` to the
+GitHub App's canonical `<slug>[bot]` login: a bare slug never matches the
+posted author, so the send is refused.
 
 ```sh
 otto --root dev board post --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \
