@@ -946,7 +946,6 @@ class FakeGh:
         test.assertEqual(command[2:4], ["--hostname", "github.com"])
         test.assertEqual(len(command), 5)
         path, _, query = command[4].partition("?")
-        test.assertNotIn("/issues/comments/", path)
         query = dict(pair.split("=", 1) for pair in query.split("&") if pair)
         state = test.load()
         if path == "/repos/" + REPO:
@@ -955,6 +954,12 @@ class FakeGh:
             return self.page(state["issues"], query)
         if path == COMMENTS:
             return self.page(state["comments"], query)
+        if path.startswith(ISSUES + "/comments/") and path.rsplit("/", 1)[-1].isdigit():
+            comment_id = int(path.rsplit("/", 1)[-1])
+            for item in state["comments"]:
+                if item["id"] == comment_id:
+                    return FakeGhResult(0, json.dumps(item))
+            return FakeGhResult(1, "")
         if path.startswith(ISSUES + "/") and path.rsplit("/", 1)[-1].isdigit():
             number = int(path.rsplit("/", 1)[-1])
             for item in state["issues"]:
@@ -1573,14 +1578,83 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual(call[4:7], ["--repo", REPO, "--body-file"])
         self.assertFalse(Path(call[7]).exists())
 
-    def test_replay_reads_back_through_the_permitted_comments_list(self):
+    def test_replay_reads_back_through_direct_comment_endpoint(self):
         self.board_issue()
         self.assertTrue(self.run_effects(
             self.effects.comment_issue(REPO, 7, "message", MARK)).ok)
+        after_first = len(self.load()["calls"])
         self.assertEqual(self.run_effects(
             self.effects.comment_issue(REPO, 7, "message", MARK)).status, "no-op")
         self.assertEqual(len(self.load()["comments"]), 1)
-        self.assertIn(f"{COMMENTS}?per_page=100&page=1", self.api_paths())
+        replay_api = [c[4] for c in self.load()["calls"][after_first:] if c[1] == "api"]
+        self.assertIn(f"{ISSUES}/comments/5000", replay_api)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_api))
+
+    def test_direct_comment_readback_is_o1_on_large_board(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}",
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        effect = self.effects.comment_issue(REPO, 7, "new message", MARK)
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(effect.confirmed_result()["provider_id"], "5250")
+        calls_after_post = self.load()["calls"]
+        comment_idx = next(
+            i for i, call in enumerate(calls_after_post) if call[1:3] == ["issue", "comment"]
+        )
+        readback_api = [c[4] for c in calls_after_post[comment_idx + 1:] if c[1] == "api"]
+        self.assertEqual(readback_api, [f"{ISSUES}/comments/5250"])
+
+        after_first = len(calls_after_post)
+        replay = self.effects.comment_issue(REPO, 7, "new message", MARK)
+        self.assertTrue(replay.needed())
+        replay_needed_api = [c[4] for c in self.load()["calls"][after_first:] if c[1] == "api"]
+        self.assertEqual(replay_needed_api.count(f"{ISSUES}/comments/5250"), 1)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_needed_api))
+
+        after_needed = len(self.load()["calls"])
+        replay_receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "new message", MARK))
+        self.assertEqual(replay_receipt.status, "no-op")
+        replay_run_api = [c[4] for c in self.load()["calls"][after_needed:] if c[1] == "api"]
+        self.assertIn(f"{ISSUES}/comments/5250", replay_run_api)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_run_api))
+
+    def test_direct_comment_readback_rejects_cross_issue_spoof(self):
+        from otto.send import Destination, SendSpec, content_digest
+
+        self.board_issue(number=7)
+        body = "message\n\n" + MARK
+        payload = {"body": body}
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, payload, MARK, issues=False
+        )
+        spec = SendSpec(
+            MARK, REPO, MARK,
+            Destination("github", COMMENTS, "fixture-poster", "fixture-poster"),
+            content_digest(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=True).encode("ascii")),
+            MARK,
+        )
+        # Comment exists with matching id, poster, html_url, and body,
+        # but issue_url points at another issue (#99 instead of #7).
+        self.seed(comments=[{
+            "id": 5000,
+            "body": body,
+            "user": {"login": "fixture-poster"},
+            "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-5000",
+            "issue_url": f"https://api.github.com/repos/{REPO}/issues/99",
+        }])
+        with self.assertRaisesRegex(self.effects.SendError, "confirmation"):
+            transport._readback("5000", spec, "attempt-1", None)
 
     def test_lost_reply_reconciles_exactly_once_without_a_duplicate(self):
         self.board_issue()
