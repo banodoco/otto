@@ -3,7 +3,8 @@
 The types here are the contract between the reader that fills them and the
 renderer that reads their JSON. ``tests/fixtures/pulse_v2_sample.json`` is a
 sample of each zoom and round-trips through :class:`PulseV2`. ``otto pulse``
-still emits ``otto.pulse/1``; :func:`collect_pulse_events` reads nothing yet.
+reads through :func:`collect_pulse_events`; :func:`otto.pulse.build_pulse`
+projects one read into every window.
 
 Document rules:
 
@@ -38,14 +39,34 @@ Document rules:
 * ``asks`` holds every open ask of any role, most urgent first. An ask naming
   ``viewer`` among its ``owners`` needs the viewer; the rest wait on their owners.
   ``owners`` are role names as posted, the owner's handle reading ``owner``.
+* ``workspace`` names the workspace on the document and on every signal row, so a
+  hub merging documents can tell them apart. ``receipt`` identifies an ask across
+  reads. An empty ``workspace`` is omitted.
 """
 from __future__ import annotations
 
-from dataclasses import asdict, dataclass
-from datetime import datetime
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime, timedelta, timezone
 import json
+import os
+from pathlib import Path
+import re
+import subprocess
+from typing import NamedTuple
 
-from .surfaces import Change
+from .core.task_text import LocatedError, read_task_rows
+from .git import git_result
+from .packs.boards.boards import continuation_link
+from .packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
+from .records import load_records
+from .runtime.brief import parse_board_header
+from .runtime.lead_digest import comment_entry
+from .runtime.schedules import derive_routes
+from .surfaces import STEPS, Change, instant
+from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
+                          project_task_states, workspace_remote)
 
 PULSE_SCHEMA_V2 = 'otto.pulse/2'
 #: The default columns, narrowest first.
@@ -83,6 +104,7 @@ class AskItem:
     receipt: str | None = None
     ref: str = ''
     age_s: int | None = None
+    workspace: str = ''
 
 
 @dataclass(frozen=True)
@@ -109,6 +131,7 @@ class CardCheckpoint:
     at: str | None = None
     pr: str | None = None
     verdict: str | None = None
+    workspace: str = ''
 
 
 @dataclass(frozen=True)
@@ -123,6 +146,7 @@ class BlockerItem:
     resolved: bool = False
     resolved_by: str | None = None
     resolved_at: str | None = None
+    workspace: str = ''
 
 
 @dataclass(frozen=True)
@@ -185,11 +209,15 @@ class ChildRow:
 class PulseEventsBundle:
     """What one read of boards, ticks and task records observed.
 
-    ``cards`` is every card read and ``checkpoints`` every transition read,
-    oldest first. ``wakes`` is one
-    ``(lane scope, instant)`` per wake, or ``None`` when no wake source was read;
-    ``last_heard`` is ``(scope, instant)`` of each scope's latest post. ``gaps``
-    names what could not be read.
+    ``cards`` is every card read and ``checkpoints`` every transition read in
+    ``[since, end)``, oldest first. ``wakes`` is one ``(scope, instant)`` per wake,
+    or ``None`` when no board was read; ``last_heard`` is ``(scope, instant)`` of
+    each scope's latest post and ``listening`` the scopes that post to a board.
+    ``notes`` is ``(change id, why it is still open)``, ``awaiting`` the green pull
+    requests only the owner can move, and ``landed_by`` ``(lane, change id)`` for
+    work a lane landed for another owner. ``starts_unread`` and ``ticks_unread``
+    are the projects whose card starts or ticks no source covers. ``gaps`` names
+    what could not be read.
     """
 
     asks: tuple[AskItem, ...] = ()
@@ -200,6 +228,12 @@ class PulseEventsBundle:
     wakes: tuple[tuple[str, str], ...] | None = None
     last_heard: tuple[tuple[str, str], ...] = ()
     gaps: tuple[str, ...] = ()
+    listening: frozenset[str] = frozenset()
+    notes: tuple[tuple[str, str], ...] = ()
+    awaiting: frozenset[str] = frozenset()
+    landed_by: tuple[tuple[str, str], ...] = ()
+    starts_unread: frozenset[str] = frozenset()
+    ticks_unread: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -222,10 +256,15 @@ class PulseV2:
     gaps: tuple[str, ...] = ()
     elapsed_s: float | None = None
     viewer: str = DEFAULT_VIEWER
+    workspace: str = ''
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
-        return dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+        document = dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+        for row in (document, *document['asks'], *document['blockers'], *document['checkpoints']):
+            if not row['workspace']:
+                del row['workspace']
+        return document
 
     def to_json(self) -> str:
         """The document as emitted: compact, so it stays within its size bound."""
@@ -239,12 +278,846 @@ def change_row(change: Change, *, owner: str | None = None) -> dict:
     return row
 
 
+#: A board page, and how many pages one board read may spend.
+COMMENT_PAGE = 100
+COMMENT_PAGE_CAP = 10
+OPEN_PAGE_CAP = 5
+STALE_WAIT_READS = 20
+#: An open pull request untouched this long is backlog, never an active review.
+STALE_REVIEW = timedelta(days=7)
+BACKLOG_NOTE = 'stale_backlog'
+SUMMARY_LIMIT = 160
+TITLE_LIMIT = 80
+
+_TRUSTED_ASSOCIATIONS = frozenset({'OWNER', 'MEMBER', 'COLLABORATOR'})
+_GREEN = frozenset({'success', 'neutral', 'skipped'})
+_FINISHED = frozenset({'done', 'closed', 'cancelled', 'published', 'released', 'historical',
+                       'superseded', 'archived'})
+_ROLE_SUFFIXES = ('-orchestrator', '-dispatcher', '-manager')
+_ROLE_NAME = re.compile(r'`([\w-]+-(?:orchestrator|dispatcher|manager))`')
+_BOARD_LINK = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)|(?<![\w/])#(\d+)\b')
+_PR_REF = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)'
+                     r'|(?<![\w/])(?:([\w.-]+/[\w.-]+))?#(\d+)\b')
+_WAKE = re.compile(r'\s*CLAIM\s+[A-Za-z][\w-]*@\S+\s+lane=([\w.-]+)')
+_LOOP = re.compile(r'^\W{0,4}LOOP:\s*(.+)$')
+_RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(\S+)', re.IGNORECASE)
+_OPEN_LOOPS = frozenset({'PENDING', 'RE_STALLED'})
+_BLOCK_LINE = re.compile(r'^\W{0,4}block', re.IGNORECASE)
+_BLOCKED_COUNT = re.compile(r'\bblocked=(\d+)')
+_BLOCKED_CHECK_IN = re.compile(r'^check-in:\s*blocked\b', re.MULTILINE)
+_VERDICT = re.compile(r'\b(ACCEPT|HOLD)\b')
+#: A verdict a post states: a verdict, re-check or return naming ``ACCEPT`` or ``HOLD``.
+_STATED_VERDICT = re.compile(r'(?i:verdict|re-check|returned|returns)\b[^A-Z\n]{0,12}(ACCEPT|HOLD)\b'
+                             r'|\b(ACCEPT|HOLD)\b[^\w\n]{0,4}(?i:verdict)\b')
+#: How far before its verdict a card may be named.
+_VERDICT_REACH = 80
+#: A card whose whole job is a review: it is the verdict's subject when a line names several.
+_REVIEW_STOP = re.compile(r'(?:^|-)(?:R|RS\d*|RT\d*|RA|R-verify(?:-\d+)?)$')
+_CONDITIONAL = re.compile(r'\bACCEPT\W{0,3}[|/]\W{0,3}HOLD\b'
+                          r'|(?i:\b(?:on|until|if|after|awaiting|expect\w*|for)\s+\W*(?:an?\s+)?)(?:ACCEPT|HOLD)\b'
+                          r'|(?i:\b(?:until|once|when|if)\b[^.]{0,30}\breturns\b)')
+_RESTATEMENT = re.compile(r'^\W*(?:LOOP|expect|gate|check-in|LAST|RIGHT|NEXT|reply_to|cursors)\b',
+                          re.IGNORECASE)
+_WORD = re.compile(r'[A-Za-z][A-Za-z0-9]*(?:[-.][A-Za-z0-9]+)*')
+_TASK_REF = re.compile(r'\btask:([\w.-]+)/([\w.-]*\w)')
+_TASK_FIELD = re.compile(r'^\W{0,4}tasks?:\s*(.+)$', re.MULTILINE)
+_START_TYPES = frozenset({'GO', 'RESERVE', 'RESERVED', 'STARTED'})
+_START_LINE = re.compile(r'^\W{0,4}(?:GO|RESERVED|STARTED)\b')
+_PR_SUBJECT = re.compile(r'\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b')
+#: Words before or after a pull request that make its mention a wait on it.
+_WAITS_BEFORE = re.compile(r'\b(?:merg(?:e|ing)(?: of)?|review of|waits? (?:on|for)|waiting (?:on|for)|blocked (?:on|by)|'
+                           r'pending|awaiting|after|until|landing of)\b[^.;,#]{0,40}$', re.IGNORECASE)
+_WAITS_AFTER = re.compile(r'^[^.;,]{0,30}?\b(?:to merge|to land|merges|lands)\b', re.IGNORECASE)
+_PROGRESS_HEADER = re.compile(r'^\|.*\|\s*Progress\s*\|', re.MULTILINE)
+_SLUG_JOIN = re.compile(r'(?<=[a-z0-9])-(?=[a-z])')
+_READ_ERRORS = (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError)
+
+
+def login(value) -> str:
+    """A GitHub login compared across spellings: ``app/x``, ``x[bot]`` and ``@x`` are ``x``."""
+    return str(value or '').strip().lstrip('@').casefold().removeprefix('app/').removesuffix('[bot]')
+
+
+def short(text, limit: int) -> str:
+    text = ' '.join(str(text or '').split())
+    return text if len(text) <= limit else text[:limit - 1].rstrip() + '…'
+
+
+def project_of(graph, scope: str | None) -> str | None:
+    """``project:<slug>`` for a task scope, else ``scope``."""
+    return graph.project_of(scope) if scope and scope.startswith('task:') else scope
+
+
+def change_owner(graph, scope: str | None) -> str | None:
+    """The lane, else the project, whose counts include a change in ``scope``; ``None`` is unplaced."""
+    home = project_of(graph, scope)
+    if home in graph.lane_projects:
+        return home
+    if home in graph.project_tasks:
+        return min((lane for lane, projects in graph.lane_projects.items() if home in projects),
+                   default=home)
+    return None
+
+
+def _clock(at: datetime) -> str:
+    return at.astimezone(timezone.utc).strftime('%H:%M')
+
+
+def _number(ref: str) -> str:
+    return ref.rpartition('#')[2]
+
+
+@dataclass
+class _Declared:
+    """What the workspace's records say about boards, roles and trust."""
+
+    boards: dict
+    roles: dict  # role -> every scope that declares it
+    trusted: set
+    lane_prefixes: dict
+    waiting: list
+
+    def scopes_of(self, graph, role: str) -> tuple[str, ...]:
+        """The scopes ``role`` serves, the one its name is closest to first."""
+        slug = next((role[:-len(s)] for s in _ROLE_SUFFIXES if role.endswith(s)), '')
+        if declared := self.roles.get(role):
+            return tuple(sorted(declared, key=lambda s: (
+                -len(os.path.commonprefix((s.partition(':')[2], slug))), s)))
+        return tuple(s for s in ('lane:' + slug, 'project:' + slug)
+                     if slug and (s in graph.lane_projects or s in graph.project_tasks))[:1]
+
+    def scope_of(self, graph, role: str) -> str | None:
+        return next(iter(self.scopes_of(graph, role)), None)
+
+
+def _declarations(workspace, graph, records, repository: str) -> _Declared:
+    boards, roles, trusted, waiting = defaultdict(set), defaultdict(set), set(), []
+    check_in = workspace.config.orchestration.check_in
+    for record in records:
+        ref = str(record.ref)
+        finished = str(record.status or '').casefold() in _FINISHED
+        if ref in graph.scopes and not finished and (text := record.fields.get('Waiting on')):
+            waiting.append((ref, text, record.source.path))
+        if ref not in graph.lane_projects and ref not in graph.release_lanes or finished:
+            continue
+        try:
+            text = (workspace.root / record.source.path).read_text(encoding='utf-8')
+        except OSError:
+            continue
+        for route in derive_routes([(ref, text)], default_check_in=check_in)['routes']:
+            boards[route['board']].add(ref)
+            for role in {route['role'], route['session']}:
+                roles[role].add(ref)
+            trusted.update(map(login, route['trusted']))
+        if link := _BOARD_LINK.search(record.fields.get('Board') or ''):
+            board = f'{link[1]}#{link[2]}' if link[1] else repository and f'{repository}#{link[3]}'
+            if board:
+                boards[board].add(ref)
+        for key in ('Orchestrator', 'Dispatcher'):
+            if role := _ROLE_NAME.search(record.fields.get(key) or ''):
+                roles[role[1]].add(ref)
+    prefixes = {lane.partition(':')[2]: lane for lane in graph.lane_projects}
+    declared = _Declared(dict(boards), dict(roles), trusted, prefixes, waiting)
+    for role in roles:
+        for suffix in _ROLE_SUFFIXES:
+            if role.endswith(suffix) and (lane := declared.scope_of(graph, role)) in graph.lane_projects:
+                prefixes[role[:-len(suffix)]] = lane
+    return declared
+
+
+def _repository_root(root: Path) -> Path:
+    return next((d for d in (root, *root.parents) if (d / '.git').exists()), root)
+
+
+def _owner_logins(top: Path) -> set[str]:
+    """The people CODEOWNERS names; a post or an ask of theirs is the owner's."""
+    for name in ('.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS'):
+        try:
+            lines = (top / name).read_text(encoding='utf-8').splitlines()
+        except OSError:
+            continue
+        return {login(word) for line in lines if not line.lstrip().startswith('#')
+                for word in line.split()[1:] if word.startswith('@') and '/' not in word}
+    return set()
+
+
+class _Post(NamedTuple):
+    board: str
+    comment_id: int
+    url: str
+    at: datetime
+    role: str
+    to: str
+    type: str
+    reply_to: str
+    message_id: str
+    summary: str
+    body: str
+
+
+def _installed_app(comment) -> bool:
+    """A bot of a GitHub App: only an app an administrator installed here can post as one."""
+    return ((comment.get('user') or {}).get('type') == 'Bot'
+            and bool(comment.get('performed_via_github_app')))
+
+
+def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
+    """One board's comments updated since ``stamp``, and why the read is short, if it is."""
+    repo, _, number = board.partition('#')
+    comments: list = []
+    try:
+        for page in range(1, COMMENT_PAGE_CAP + 1):
+            rows = read(f'/repos/{repo}/issues/{number}/comments?since={stamp}'
+                        f'&per_page={COMMENT_PAGE}&page={page}')
+            if not isinstance(rows, list):
+                raise ValueError('invalid comments response')
+            comments.extend(rows)
+            if len(rows) < COMMENT_PAGE:
+                return comments, None
+    except _READ_ERRORS as exc:
+        return comments, f'board {board}: unread: {exc}'
+    return comments, f'board {board}: comments truncated at {COMMENT_PAGE_CAP} pages'
+
+
+def _post(comment, board: str, end: datetime, trusted, owners) -> tuple[_Post | None, dict | None]:
+    """A trusted comment as a post, and the successor board it names."""
+    entry = comment_entry(comment, board=board, moment=end, header_parser=parse_board_header)
+    if entry is None:
+        return None, None
+    author = login(entry['author'])
+    body = comment.get('body') or ''
+    if not (author in trusted or comment.get('author_association') in _TRUSTED_ASSOCIATIONS
+            or _installed_app(comment) and (entry['structured'] or _WAKE.match(body))):
+        return None, None
+    header = parse_field_block(body) if entry['structured'] else {}
+    if entry['structured']:
+        role = (entry['from'].split() or [''])[0].strip('`').lstrip('@')
+        role = 'owner' if login(role) in owners else role
+    else:
+        role = 'owner' if author in owners else ''
+    post = _Post(board, entry['comment_id'], entry['url'] or '', instant(entry['posted_at']), role,
+                 entry['to'], entry['type'], header.get('reply_to', ''),
+                 header.get('message_id', ''), entry['summary'], body)
+    return post, continuation_link(body, 'successor')
+
+
+def _read_posts(boards, read, since, end, trusted, owners, gaps) -> tuple[list[_Post], set[str]]:
+    """Trusted posts created in ``[since, end)``, oldest first, and the boards read.
+
+    ``boards`` gains every successor board the posts name, under its predecessor's scopes.
+    """
+    stamp = since.astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%M:%SZ')
+    wave, answered, posts = list(boards), set(), []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        while wave:
+            successors = []
+            fetched = pool.map(lambda board: _board_comments(read, board, stamp), wave)
+            for board, (comments, gap) in zip(wave, fetched):
+                if gap:
+                    gaps.append(gap)
+                else:
+                    answered.add(board)
+                for comment in comments:
+                    try:
+                        post, link = _post(comment, board, end, trusted, owners)
+                    except _READ_ERRORS as exc:
+                        gaps.append(f'board {board}: unreadable comment: {exc}')
+                        continue
+                    if link:
+                        successor = f"{link['repository']}#{link['issue']}"
+                        if successor not in boards:
+                            boards[successor] = boards[board]
+                            successors.append(successor)
+                    if post and since <= post.at < end:
+                        posts.append(post)
+            wave = successors
+    posts.sort(key=lambda post: (post.at, post.comment_id or 0))
+    return posts, answered
+
+
+def _wakes(graph, declared, posts):
+    """Each orchestrator or lead wake, and the latest post heard from each scope."""
+    wakes, heard = [], {}
+    for post in posts:
+        if wake := _WAKE.match(post.body):
+            scope = next((s for s in ('lane:' + wake[1], 'project:' + wake[1]) if s in graph.scopes),
+                         graph.workspace)
+            wakes.append((scope, post.at.isoformat()))
+            scopes = (scope,)
+        else:
+            scopes = declared.scopes_of(graph, post.role)
+        for row in (*scopes, graph.workspace):
+            heard[row] = post.at  # posts are oldest first
+    return wakes, heard
+
+
+def _blockers(graph, declared, posts, workspace: str) -> list[BlockerItem]:
+    """Posted blocks, resolved by a lead or owner answer or by their author unblocking."""
+    items: list[dict] = []
+    for post in posts:
+        ruler = post.role in ('owner', 'lead') or post.role.endswith('-lead')
+        open_items = [item for item in items if not item['resolved_at']]
+        if ruler and (post.type in RESOLUTION_MESSAGE_TYPES or post.type == 'PROSE-OWNER'):
+            for item in open_items:
+                refs = [ref for ref in (item['comment_id'], item['message_id']) if ref]
+                if any(ref in post.reply_to or ref in post.body for ref in refs):
+                    item.update(resolved_by=post.role, resolved_at=post.at)
+        count = _BLOCKED_COUNT.search(post.body)
+        unblocked = post.type in ('STATUS', 'ACK') and bool(count) and int(count[1]) == 0
+        if unblocked:
+            for item in open_items:
+                if item['author'] == post.role:
+                    item.update(resolved_by=post.role, resolved_at=post.at)
+            continue
+        check_in = _BLOCKED_CHECK_IN.search(post.body)
+        if post.type == 'BLOCKED':
+            if any(post.message_id and item['message_id'] == post.message_id for item in items):
+                continue  # a corrected repost of the same block
+            summary = post.summary
+        elif check_in and not any(item['author'] == post.role and item['board'] == post.board
+                                  for item in open_items):
+            summary = next((line.strip(' *-') for line in post.body.splitlines()
+                            if _BLOCK_LINE.match(line)), 'check-in: blocked')
+        else:
+            continue
+        scopes = declared.boards.get(post.board, ())
+        items.append(dict(board=post.board, author=post.role, message_id=post.message_id,
+                          comment_id=str(post.comment_id), summary=short(summary, SUMMARY_LIMIT),
+                          scope=declared.scope_of(graph, post.role)
+                          or (next(iter(scopes)) if len(scopes) == 1 else None),
+                          opened_at=post.at, resolved_by=None, resolved_at=None))
+    return [BlockerItem(ref=item['board'], scope=item['scope'], summary=item['summary'],
+                        author=item['author'], opened_at=item['opened_at'].isoformat(),
+                        resolved=bool(item['resolved_at']), resolved_by=item['resolved_by'],
+                        resolved_at=item['resolved_at'] and item['resolved_at'].isoformat(),
+                        workspace=workspace)
+            for item in items]
+
+
+def _loops(posts):
+    """The newest word on each loop ref, and what each role's latest ledger names.
+
+    A role's latest post carrying ``LOOP:`` lines is its whole ledger; across
+    roles the newest ledger naming a ref decides it, so a later
+    ``VERIFIED_MOVING`` or ``resolved:`` closes an earlier ``PENDING``.
+    """
+    ledgers = {}
+    for post in posts:
+        if 'LOOP:' in post.body:
+            ledgers[post.role] = post
+    newest, named = {}, {}
+    for role, post in sorted(ledgers.items(), key=lambda item: item[1].at):
+        mentioned = defaultdict(list)
+        for line in post.body.splitlines():
+            line = line.replace('`', '')
+            if match := _LOOP.match(line):
+                ref, *parts = (part.strip() for part in match[1].split('|'))
+                state = parts[0].split()[0].upper() if parts and parts[0] else ''
+                mentioned[ref].append((state, dict(part.partition('=')[::2] for part in parts[1:])))
+            elif match := _RESOLVED.match(line):
+                mentioned[match[1]]
+        named[role] = tuple(mentioned)
+        newest.update((ref, (post, entries)) for ref, entries in mentioned.items())
+    return newest, named
+
+
+def _deadline(expect: str) -> tuple[str, str | None]:
+    action, at, deadline = expect.rpartition('@')
+    if not at:
+        action, deadline = deadline, ''
+    try:
+        parsed = instant(deadline.strip().rstrip('.')).isoformat()
+    except ValueError:
+        parsed = None
+    action = action.strip()
+    return action if ' ' in action else _SLUG_JOIN.sub(' ', action), parsed
+
+
+def _loop_asks(graph, declared, newest, owners, pulls, merged, end, workspace) -> list[AskItem]:
+    asks = []
+    for ref, (post, entries) in newest.items():
+        target, _, topic = ref.partition(':')
+        if target in merged:
+            continue  # the pull request it waits on has landed
+        pull = pulls.get(target)
+        for state, fields in entries:
+            if state not in _OPEN_LOOPS:
+                continue
+            named = (role.strip().lstrip('@') for role in fields.get('owner', '').split(';'))
+            roles = tuple(dict.fromkeys('owner' if login(role) in owners else role
+                                        for role in named if role))
+            if not roles:
+                continue
+            action, deadline = _deadline(fields.get('expect', ''))
+            receipt = fields.get('receipt', '').partition(',')[0].strip()
+            if pull:
+                scope = pull['owner']
+            else:
+                lanes = {declared.scope_of(graph, role) for role in roles} - {None, *graph.release_lanes}
+                if len(lanes) != 1:
+                    lanes = declared.boards.get(target, set()) - set(graph.release_lanes)
+                scope = next(iter(lanes)) if len(lanes) == 1 else None
+            since = pull['since'] if pull else None
+            asks.append(AskItem(
+                owners=roles, scope=scope,
+                subject=short(topic or (pull and pull['title']) or target, TITLE_LIMIT),
+                action=short(action, SUMMARY_LIMIT), since=since and since.isoformat(),
+                deadline=deadline, receipt=receipt if receipt.startswith('https://') else post.url,
+                ref=target, age_s=since and int((end - since).total_seconds()), workspace=workspace))
+    return asks
+
+
+def _with_awaiting(asks, awaiting, pulls, end, workspace) -> list[AskItem]:
+    """One owner ask per green pull request awaiting the owner, folding in any posted one."""
+    for key in awaiting:
+        pull = pulls[key]
+        mention = re.compile(rf'[#-]{_number(key)}\b')
+        posted = [ask for ask in asks if 'owner' in ask.owners and (
+            ask.ref == key or mention.search(ask.action) or ask.receipt == pull['url'])]
+        facts = dict(scope=pull['owner'], ref=key, since=pull['since'].isoformat(),
+                     subject=short(pull['title'] or key, TITLE_LIMIT - 15) + ' · checks green',
+                     age_s=int((end - pull['since']).total_seconds()))
+        first = replace(posted[0], **facts) if posted else AskItem(
+            owners=('owner',), action='review and merge', receipt=pull['url'],
+            workspace=workspace, **facts)
+        asks = [ask for ask in asks if ask not in posted] + [first]
+    return asks
+
+
+def _open_pulls(graph, changes, end) -> dict[str, dict]:
+    """Every pull request still in review at ``end``, keyed by change id."""
+    latest = {}
+    for change in changes:
+        if change.at < end and '#' in change.id:
+            held = latest.get(change.id)
+            if not held or STEPS.index(change.step) >= STEPS.index(held.step):
+                latest[change.id] = change
+    return {key: dict(title=c.title, url=c.url, draft=c.draft, updated=c.at, since=c.at,
+                      owner=change_owner(graph, c.scope), payload=None)
+            for key, c in latest.items()
+            if c.step == 'in-review' and (not c.closed_at or c.closed_at >= end)}
+
+
+def _review_state(pulls, read, owners, end, gaps):
+    """Fill ``pulls`` from the live open list; returns notes and the pulls awaiting the owner."""
+    for repo in sorted({key.partition('#')[0] for key in pulls}):
+        try:
+            for page in range(1, OPEN_PAGE_CAP + 1):
+                rows = read(f'/repos/{repo}/pulls?state=open&per_page={COMMENT_PAGE}&page={page}')
+                if not isinstance(rows, list):
+                    raise ValueError('invalid pulls response')
+                for row in rows:
+                    if pull := pulls.get(f"{repo}#{row['number']}"):
+                        pull.update(payload=row, title=pull['title'] or row.get('title') or '',
+                                    url=pull['url'] or row.get('html_url') or '',
+                                    draft=pull['draft'] or bool(row.get('draft')),
+                                    updated=instant(row['updated_at']) if row.get('updated_at')
+                                    else pull['updated'])
+                if len(rows) < COMMENT_PAGE:
+                    break
+        except _READ_ERRORS as exc:
+            gaps.append(f'{repo}: open pull requests unread: {exc}')
+    notes, awaiting = {}, {}
+    for key, pull in pulls.items():
+        repo, _, number = key.partition('#')
+        pull['url'] = pull['url'] or f'https://github.com/{repo}/pull/{number}'
+        if end - pull['updated'] > STALE_REVIEW:
+            notes[key] = BACKLOG_NOTE
+        elif pull['draft']:
+            notes[key] = 'draft'
+        elif pull['payload']:
+            asked = sorted(u['login'] for u in pull['payload'].get('requested_reviewers') or ()
+                           if login(u.get('login')) in owners)
+            if not asked:
+                continue
+            try:
+                runs = read(f"/repos/{repo}/commits/{pull['payload']['head']['sha']}"
+                            f'/check-runs?per_page={COMMENT_PAGE}')['check_runs']
+            except _READ_ERRORS as exc:
+                gaps.append(f'{key}: checks unread: {exc}')
+                continue
+            if runs and all(r.get('status') == 'completed' and r.get('conclusion') in _GREEN
+                            for r in runs):
+                awaiting[key] = asked[0]
+                notes[key] = f'waiting on @{asked[0]}: review and merge'
+    return notes, awaiting
+
+
+def _cards_in(text: str, projects, index, known, *, explicit: bool = False) -> set[str]:
+    """The cards ``text`` names, preferring ``projects``; an ambiguous id names none.
+
+    A bare word names a card only when it looks like one (a digit or a hyphen),
+    unless ``explicit`` says the text is a task field.
+    """
+    found = {card for slug, task in _TASK_REF.findall(text) if (card := f'task:{slug}/{task}') in known}
+    for word in _WORD.findall(_TASK_REF.sub(' ', text)):
+        if word not in index or not (explicit or '-' in word or any(c.isdigit() for c in word)):
+            continue
+        near = [card for card in index[word] if 'project:' + card[5:].partition('/')[0] in projects]
+        matches_ = near or index[word]
+        if len(matches_) == 1:
+            found.add(matches_[0])
+    return found
+
+
+def _subject_card(text: str, projects, index, known) -> str | None:
+    """The card a verdict is about: the review stop last named before it, else the last card."""
+    named = [card for word in _WORD.findall(text) for card in _cards_in(word, projects, index, known)]
+    stops = [card for card in named if _REVIEW_STOP.search(card.partition('/')[2])]
+    return (stops or named or [None])[-1]
+
+
+class _Points:
+    """The earliest instant of each card transition."""
+
+    def __init__(self):
+        self.rows = {}
+
+    def add(self, card, state, at, evidence, *, pr=None, verdict=None):
+        key = (card, state, verdict, pr if state == 'landed' else None)
+        held = self.rows.get(key)
+        if held is None or at < held[0]:
+            self.rows[key] = (at, evidence, pr)
+
+
+def _event_heads(workspace, gaps) -> dict[str, str]:
+    """``plan -> commit`` of every task event ref, fetched once and written to no ref."""
+    remote = workspace_remote(workspace)
+
+    def run(*args):
+        return subprocess.run(['git', *args], cwd=workspace.root, text=True, capture_output=True,
+                              check=False, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0'})
+
+    listed = (run('ls-remote', remote, REF_PREFIX + '*') if remote else
+              run('for-each-ref', '--format=%(objectname)%09%(refname)', REF_PREFIX))
+    if listed.returncode:
+        gaps.append('task-event refs not on remote: they could not be listed')
+        return {}
+    heads = {name.removeprefix(REF_PREFIX): oid for oid, _, name in
+             (line.partition('\t') for line in listed.stdout.splitlines())
+             if name.startswith(REF_PREFIX)}
+    missing = [plan for plan, oid in heads.items()
+               if run('cat-file', '-e', f'{oid}^{{commit}}').returncode]
+    if remote and missing:
+        fetched = run('fetch', '--no-tags', '--quiet', '--no-write-fetch-head', '--refmap=', remote,
+                      *(REF_PREFIX + plan for plan in missing))
+        if fetched.returncode:
+            gaps.append(f'task-event refs unread: {short(fetched.stderr, SUMMARY_LIMIT)}')
+            heads = {plan: oid for plan, oid in heads.items() if plan not in missing}
+    return heads
+
+
+def _task_events(workspace, plans, end, points, gaps):
+    """Card states from the event refs, and the projects whose ref was read."""
+    heads = _event_heads(workspace, gaps)
+    states, read_projects = {}, set()
+    for plan in sorted(heads.keys() & plans):
+        try:
+            events = [e for e in TaskEventStore(workspace.root, plan).read(heads[plan])
+                      if instant(e.ts) < end]
+        except (TaskEventError, ValueError) as exc:
+            gaps.append(f'{REF_PREFIX}{plan}: unread: {exc}')
+            continue
+        read_projects.add('project:' + plan)
+        folded = project_task_states(events)
+        states.update((f'task:{plan}/{task}', state) for task, state in folded.items())
+        for event in events:
+            card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
+            evidence = f'task event {_clock(at)}'
+            if event.kind == 'claim':
+                points.add(card, 'started', at, evidence)
+            elif event.kind == 'tick' and folded[event.task_id].done:
+                points.add(card, 'ticked', at, evidence)
+            if verdict := (event.meta or {}).get('verdict'):
+                points.add(card, 'reviewed', at, evidence,
+                           verdict='ACCEPT' if verdict == 'ACCEPT' else 'HOLD')
+    return states, read_projects
+
+
+def _task_tables(workspace, graph, records):
+    """``(project -> task table path, card -> row)`` as the checkout records them."""
+    paths, rows, progress = {}, {}, set()
+    for record in records:
+        project = str(record.ref)
+        source = Path(record.source.path)
+        if record.ref.kind != 'project' or project not in graph.project_tasks or source.name != 'plan.md':
+            continue
+        path = source.with_name('tasks.md')
+        try:
+            text = (workspace.root / path).read_text(encoding='utf-8')
+            table = read_task_rows(text, path=str(path))
+        except (OSError, ValueError, LocatedError):
+            continue
+        paths[project] = path.as_posix()
+        if _PROGRESS_HEADER.search(text):
+            progress.add(project)
+        rows.update((f'task:{record.ref.id}/{row.task_id}', row) for row in table
+                    if row.well_formed and row.task_id)
+    return paths, rows, progress
+
+
+def _git_ticks(workspace, paths, since, end, points, repository, gaps) -> set[str]:
+    """Ticks and review badges committed in the window; returns the projects it could read."""
+    if not paths:
+        return set()
+    root = workspace.root
+    shallow = git_result(root, 'rev-parse', '--is-shallow-repository')
+    baseline = git_result(root, 'log', '-1', '--first-parent', '--format=%H',
+                          f'--before={since.isoformat()}', 'HEAD')
+    if baseline.returncode:
+        gaps.append('card ticks unread: no git history')
+        return set()
+    if not baseline.stdout.strip() and shallow.stdout.strip() == 'true':
+        gaps.append('card ticks unread: shallow clone with no tick baseline')
+        return set()
+    log = git_result(root, 'log', '--first-parent', '--reverse', '--diff-merges=first-parent',
+                     f'--since={since.isoformat()}', f'--until={end.isoformat()}',
+                     '--format=%x00%H%x09%cI%x09%s', '--name-only', '--relative', '--',
+                     *paths.values())
+    if log.returncode:
+        gaps.append('card ticks unread: git log failed')
+        return set()
+    projects = {path: project for project, path in paths.items()}
+
+    def rows_at(revision, path):
+        shown = git_result(root, 'show', f'{revision}:./{path}')
+        if shown.returncode:
+            return {}
+        return {row.task_id: row.progress.strip() for row in read_task_rows(shown.stdout, path=path)
+                if row.well_formed and row.task_id}
+
+    for chunk in filter(None, log.stdout.split('\0')):
+        header, *changed = chunk.strip().splitlines()
+        commit, stamp, subject = header.split('\t', 2)
+        at = instant(stamp)
+        if not since <= at < end:
+            continue
+        match = _PR_SUBJECT.search(subject)
+        number = match and (match[1] or match[2])
+        pr = number and repository and f'{repository}#{number}'
+        evidence = f'#{number} {_clock(at)}' if number else f'{commit[:8]} {_clock(at)}'
+        for path in filter(projects.__contains__, changed):
+            slug = projects[path].partition(':')[2]
+            try:
+                before, after = rows_at(commit + '^', path), rows_at(commit, path)
+            except (ValueError, LocatedError) as exc:
+                gaps.append(f'{path}: unread at {commit[:8]}: {exc}')
+                continue
+            for task, cell in after.items():
+                prior = before.get(task, '')
+                card = f'task:{slug}/{task}'
+                if is_complete(cell) and not is_complete(prior):
+                    points.add(card, 'ticked', at, evidence, pr=pr)
+                if REVIEWED.match(cell) and not REVIEWED.match(prior):
+                    points.add(card, 'reviewed', at, evidence, pr=pr,
+                               verdict='HOLD' if 'HOLD' in cell.partition('(')[0] else 'ACCEPT')
+    return set(paths)
+
+
+def _board_points(graph, declared, posts, index, known, points):
+    """Card starts and review verdicts that trusted posts announce."""
+    for post in posts:
+        home = declared.scope_of(graph, post.role)
+        scopes = (home,) if home else declared.boards.get(post.board, ())
+        projects = set().union(*(graph.descendants(s) for s in scopes if s in graph.scopes), set())
+        where = f'#{_number(post.board)} {_clock(post.at)}'
+        lines = post.body.replace('`', '').splitlines()
+        announced = []
+        if post.type in _START_TYPES:
+            fields = _TASK_FIELD.findall(post.body.replace('`', ''))
+            announced = [(field, True) for field in fields] or [(post.summary, False)]
+        announced += [(line, False) for line in lines if _START_LINE.match(line)]
+        for text, explicit in announced:
+            for card in _cards_in(text, projects, index, known, explicit=explicit):
+                points.add(card, 'started', post.at, f'{post.type} on {where}')
+        for line in lines:
+            if _RESTATEMENT.match(line) or _CONDITIONAL.search(line):
+                continue
+            if not (verdict := _STATED_VERDICT.search(line)):
+                continue
+            named = line[max(0, verdict.start() - _VERDICT_REACH):verdict.end()]
+            if card := _subject_card(named, projects, index, known):
+                points.add(card, 'reviewed', post.at, f'board {where}',
+                           verdict=verdict[1] or verdict[2])
+
+
+def _change_points(graph, changes, known, points):
+    """Starts, landings and review reports the repositories show."""
+    for change in changes:
+        card = change.scope
+        if card not in known:
+            continue
+        number = change.id.rpartition('#')[2] if '#' in change.id else ''
+        pr = change.id if number else None
+        evidence = f'#{number} {_clock(change.at)}' if number else f'{change.branch} {_clock(change.at)}'
+        if change.step in ('in-progress', 'in-review'):
+            points.add(card, 'started', change.at, evidence, pr=pr)
+        elif not change.promoted:
+            if change.role == 'deliverable':
+                points.add(card, 'landed', change.at, evidence, pr=pr)
+            verdict = _VERDICT.search(change.title)
+            if verdict and ('review' in change.title.lower() or change.branch.startswith('review/')):
+                points.add(card, 'reviewed', change.at, evidence, pr=pr, verdict=verdict[1])
+
+
+def _card_rows(graph, rows, event_states, points, changes, pulls, notes, since):
+    """Where every card stands now."""
+    seen = defaultdict(dict)
+    for (card, state, _, _), (at, _, _) in points.rows.items():
+        seen[card][state] = max(at, seen[card].get(state, at))
+    working = defaultdict(list)
+    for change in changes:
+        pull = pulls.get(change.id)
+        if change.step == 'in-progress' or (change.step == 'in-review' and pull and not pull['draft']
+                                            and notes.get(change.id) != BACKLOG_NOTE):
+            working[change.scope].append(change.at)
+    cards = []
+    for project, tasks in graph.project_tasks.items():
+        for card in tasks:
+            row, events, held = rows.get(card), event_states.get(card), seen.get(card, {})
+            done = None if row is None else is_complete(row.progress.strip())
+            if events and events.done is not None:
+                done = events.done
+            landed, reviewed = held.get('landed'), held.get('reviewed')
+            stopped = max(filter(None, (landed, reviewed)), default=None)
+            if done:
+                state = 'reviewed' if reviewed and not landed else 'landed'
+            elif (any(stopped is None or at > stopped for at in working.get(card, ()))
+                    or events and events.claimer):
+                state = 'in_progress'
+            elif landed:
+                state = 'landed'
+            elif reviewed:
+                state = 'reviewed'
+            else:
+                state = 'in_progress' if 'started' in held and held['started'] >= since else 'todo'
+            title = short(row.outcome, 72) if row else ''
+            cards.append(CardRow(id=card, project=project, state=state, ticked=done, title=title))
+    return cards
+
+
+def _stale_waits(graph, waiting, merged, read, end, repository, prefix) -> list[StaleWait]:
+    """Authored waits on a pull request that has already merged."""
+    found, asked = {}, dict(merged)
+    reads = 0
+    for scope, text, source in waiting:
+        for match in _PR_REF.finditer(text):
+            repo, number = match[1] or match[3] or repository, match[2] or match[4]
+            key = f'{repo}#{number}'
+            waits = (_WAITS_BEFORE.search(text[:match.start()].rstrip('[`( '))
+                     or _WAITS_AFTER.match(text[match.end():].lstrip('])` ')))
+            if not repo or (scope, key) in found or not waits:
+                continue
+            if key not in asked:
+                if reads == STALE_WAIT_READS:
+                    continue
+                reads += 1
+                try:
+                    stamp = read(f'/repos/{repo}/pulls/{number}').get('merged_at')
+                    asked[key] = stamp and instant(stamp)
+                except _READ_ERRORS:
+                    asked[key] = None  # an issue number, or a repository this token cannot read
+            if asked[key] and asked[key] < end:
+                found[scope, key] = StaleWait(scope, key, asked[key].isoformat(),
+                                              (prefix / source).as_posix())
+    return list(found.values())
+
+
 def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: datetime,
-                         read) -> PulseEventsBundle:
+                         read, records=None, historical: bool = False) -> PulseEventsBundle:
     """Signals between ``since`` and ``end`` for the scopes of ``graph``.
 
     ``changes`` are the repository changes already read, so nothing is fetched
-    twice; ``read`` is the budgeted GitHub GET. Reads nothing yet: the empty
-    bundle says so, its ``wakes`` being ``None``.
+    twice; ``read`` is the budgeted GitHub GET. ``historical`` skips what only the
+    present can answer: which open pull requests are green and awaiting review.
     """
-    return PulseEventsBundle()
+    records = load_records(workspace).records if records is None else records
+    name = graph.workspace
+    entries = workspace.repositories.entries
+    repository = next((repo.ref for repo in entries), '')
+    top = _repository_root(workspace.root)
+    owners = _owner_logins(top)
+    declared = _declarations(workspace, graph, records, repository)
+    gaps: list[str] = []
+    merged = {c.id: c.at for c in changes
+              if c.step in ('accepted', 'live') and not c.promoted and '#' in c.id}
+    # Whoever merged here holds write access, so their posts are trusted too.
+    trusted = declared.trusted | {login(c.merger) for c in changes if c.merger}
+
+    if not declared.boards:
+        gaps.append('no board declared: wakes, asks and blockers unread')
+    posts, answered = _read_posts(declared.boards, read, since, end, trusted, owners, gaps)
+    wakes, heard = _wakes(graph, declared, posts)
+    listening = {scope for board in answered for scope in declared.boards[board]}
+    listening.update(heard)
+
+    pulls = _open_pulls(graph, changes, end)
+    if historical:
+        notes, awaiting = {key: 'draft' for key, pull in pulls.items() if pull['draft']}, {}
+        for key, pull in pulls.items():
+            repo, _, number = key.partition('#')
+            pull['url'] = pull['url'] or f'https://github.com/{repo}/pull/{number}'
+        gaps.append('review state (checks, requested reviewers) is not readable at a past instant')
+    else:
+        notes, awaiting = _review_state(pulls, read, owners, end, gaps)
+
+    newest, named = _loops(posts)
+    asks = _loop_asks(graph, declared, newest, owners, pulls, merged, end, name)
+    asks = _with_awaiting(asks, awaiting, pulls, end, name)
+    asks.sort(key=lambda ask: (ask.deadline or '~', ask.since or '~', ask.ref, ask.action))
+
+    index, known = defaultdict(list), set()
+    for tasks in graph.project_tasks.values():
+        for card in tasks:
+            index[card.partition('/')[2]].append(card)
+            known.add(card)
+    points = _Points()
+    carded = {project for project, tasks in graph.project_tasks.items() if tasks}
+    event_states, event_projects = _task_events(
+        workspace, {project.partition(':')[2] for project in carded}, end, points, gaps)
+    starts_unread = carded - event_projects
+    if starts_unread and not event_projects:
+        gaps.append('task-event refs not on remote: card starts are unread')
+    elif starts_unread:
+        have = ', '.join(sorted(p.partition(':')[2] for p in event_projects)[:5])
+        gaps.append(f'task-event refs not on remote for {len(starts_unread)} projects: '
+                    f'card starts are read for {have} only')
+    paths, rows, progress = _task_tables(workspace, graph, records)
+    committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress - event_projects)},
+                           since, end, points, repository, gaps)
+    ticks_unread = carded - event_projects - committed
+    _board_points(graph, declared, posts, index, known, points)
+    _change_points(graph, changes, known, points)
+    cards = _card_rows(graph, rows, event_states, points, changes, pulls, notes, since)
+    by_id = {*merged, *pulls}
+    checkpoints = [
+        CardCheckpoint(card=card.partition('/')[2], project='project:' + card[5:].partition('/')[0],
+                       state=state, evidence=evidence, at=at.isoformat(),
+                       pr=pr if pr in by_id else None, verdict=verdict, workspace=name)
+        for (card, state, verdict, _), (at, evidence, pr) in points.rows.items()
+        if card in known and since <= at < end]
+    checkpoints.sort(key=lambda row: (row.at, row.project, row.card, row.state))
+
+    lane_ledgers = {ref.partition(':')[0]: scope for role, refs in named.items()
+                    if (scope := declared.scope_of(graph, role)) in graph.lane_projects
+                    for ref in refs}
+    landed_by = []
+    for change in changes:
+        if change.step not in ('accepted', 'live') or change.promoted or not since <= change.at < end:
+            continue
+        owner = change_owner(graph, change.scope)
+        prefix, slash, _ = change.branch.partition('/')
+        lander = (slash and declared.lane_prefixes.get(prefix)) or lane_ledgers.get(change.id)
+        if owner and lander and lander != owner:
+            landed_by.append((lander, change.id))
+
+    return PulseEventsBundle(
+        asks=tuple(asks), blockers=tuple(_blockers(graph, declared, posts, name)),
+        stale_waits=tuple(_stale_waits(graph, declared.waiting, merged, read, end, repository,
+                                       workspace.root.relative_to(top))),
+        cards=tuple(cards), checkpoints=tuple(checkpoints),
+        wakes=tuple(wakes) if answered else None,
+        last_heard=tuple((scope, at.isoformat()) for scope, at in heard.items()),
+        gaps=tuple(gaps), listening=frozenset(listening), notes=tuple(notes.items()),
+        awaiting=frozenset(awaiting), landed_by=tuple(dict.fromkeys(landed_by)),
+        starts_unread=frozenset(starts_unread), ticks_unread=frozenset(ticks_unread))
