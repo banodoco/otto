@@ -142,7 +142,7 @@ The mechanical allowlist checks the full current parser.
 | `transitions` | — | — | — |
 | `transitions list` | — | — | — |
 | `transitions show` | `name` | — | — |
-| `pulse` | `scope` | `--at`, `--json`, `--window` | output |
+| `pulse` | `scope` | `--at`, `--for`, `--full`, `--json`, `--window` | output, role/actor |
 | `task` | — | — | — |
 | `task ready` | `scope` | `--at`, `--free`, `--json`, `--window-seconds` | output |
 | `task flow` | `scope` | `--at`, `--json`, `--window-seconds` | output |

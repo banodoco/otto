@@ -198,7 +198,10 @@ FLAT_MODULES = {
     # ``project_ci`` is the ``otto ci`` command surface: it plans a merge's scope
     # from trusted Git inputs, so it too sits in ``application``.
     "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli project_ci",
-    # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
+    # ``otto/__main__.py`` is the ``python -m otto`` door into ``otto.cli``: it owns
+    # the entry point and nothing else, so it sits in the ``cli`` stratum beside it.
+    "cli": "__main__",
+    # ``cli`` is otherwise classified by ``STRATUM_DIRECTORIES``.
 }
 
 
