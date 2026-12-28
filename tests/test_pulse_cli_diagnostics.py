@@ -103,7 +103,7 @@ class PulseLoadDiagnostics(unittest.TestCase):
             encoding="utf-8")
         status, output, error = self.invoke("pulse", "--json")
         self.assertEqual((status, error), (0, ""))
-        self.assertIn("verdict", json.loads(output))
+        self.assertEqual(json.loads(output)["schema"], "otto.pulse/2")
 
 
 HEALTHY = 'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
@@ -199,7 +199,7 @@ class PulseModuleEntryPoint(unittest.TestCase):
             result = self.run_module("--root", name, "pulse", "--json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(result.stderr, "")
-        self.assertIn("verdict", json.loads(result.stdout))
+        self.assertEqual(json.loads(result.stdout)["schema"], "otto.pulse/2")
 
 
 if __name__ == "__main__":

@@ -12,16 +12,24 @@ from unittest import mock
 
 from otto import adherence
 from otto.config import load_workspace
+from otto.packs.boards.boards import continuation_link
+from otto.packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
 from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
-from otto.pulse_events import (AskItem, PulseEventsBundle, collect_pulse_events)
+from otto.pulse_events import AskItem, BoardCodec, PulseEventsBundle, collect_pulse_events
+from otto.runtime.lead_digest import comment_entry
+from otto.runtime.schedules import derive_routes
 from otto.surfaces import Change, instant
 from test_config import MINIMAL
 import test_pulse_v2_contract as contract
 
 END = instant('2026-12-10T12:00:00Z')
 SINCE = END - timedelta(hours=24)
+
+
+CODEC = BoardCodec(comment_entry, parse_field_block, continuation_link, RESOLUTION_MESSAGE_TYPES,
+                   derive_routes)
 
 
 def ago(hours):
@@ -276,7 +284,7 @@ class Collected(unittest.TestCase):
                                  scope_graph.lane_projects, graph().project_tasks)
         return scope_graph, collect_pulse_events(
             workspace, graph=scope_graph, changes=list(changes), since=SINCE, end=END,
-            read=reader, records=records)
+            read=reader, records=records, board_codec=CODEC)
 
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
         full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
@@ -391,7 +399,8 @@ class EveryZoom(unittest.TestCase):
             for zoom, scope in (('workspace', None), ('lane', 'lane:alpha'), ('project', 'project:a')):
                 result = read_pulse(workspace, scope=scope, end=END, sources=workspace_scope_graph(workspace),
                                     invoke=None, read=reader, dates=lambda _, shas: {},
-                                    adherence=adherence, contracts=dispatch_types, control_dir=tmp)
+                                    adherence=adherence, contracts=dispatch_types, control_dir=tmp,
+                                    board_codec=CODEC)
                 documents[zoom] = json.loads(result.to_json())
         self.assertTrue(all(f'since={stamp(SINCE)}' in path for path in reader.paths if '/comments?' in path))
         workspace_row = documents['workspace']['summary']

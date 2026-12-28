@@ -1072,13 +1072,14 @@ def _proof_changes(snapshot, registry, end):
 
 def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts, scope=None,
                current=None, windows=None, viewer=DEFAULT_VIEWER, end=None, historical=False,
-               control_dir=None, progress=None):
+               control_dir=None, progress=None, board_codec=None):
     """Read the sources once, without a checkpoint. Only registered readers execute.
 
     Give ``end`` (and optionally ``windows``) for an ``otto.pulse/2``
     :class:`~otto.pulse_events.PulseV2`, or ``current``, one window, for the
-    ``otto.pulse/1`` report. ``adherence`` and ``contracts`` (the dispatch task
-    types) are bound by the caller. The adherence record is read from the
+    ``otto.pulse/1`` report. ``adherence``, ``contracts`` (the dispatch task
+    types) and ``board_codec`` (a :class:`~otto.pulse_events.BoardCodec`, read by
+    ``otto.pulse/2`` only) are bound by the caller. The adherence record is read from the
     supervisor's ``control_dir``, else ``<workspace>/control``. ``progress``, when
     given, is told what is being read; repositories report from worker threads.
     """
@@ -1091,12 +1092,16 @@ def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts,
     if end is None:
         raise ValueError('read_pulse needs the instant its windows end at')
     return _read_document(workspace, end=instant(end), windows=tuple(windows or WINDOWS),
-                          viewer=viewer, **ports)
+                          viewer=viewer, board_codec=board_codec, **ports)
 
 
 def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
-                     contracts, progress):
-    """The graph, task inventory, surface rows and repository changes from ``since``."""
+                     contracts, progress, dispatched):
+    """The graph, task inventory, surface rows and repository changes from ``since``.
+
+    Without ``dispatched`` the dispatch reader is not run: task state comes from
+    the records and no proof binds a change.
+    """
     graph, records, waits = sources
     errors, repo_changes, surface_rows, tips = [], [], [], []
     registry = workspace.repositories
@@ -1106,7 +1111,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
 
     def dispatch(when):
         """``(snapshot, error)``; no reader is run for a workspace without dispatch."""
-        if not workspace.config.dispatch:
+        if not (dispatched and workspace.config.dispatch):
             return None, None
         try:
             return invoke('dispatch.snapshot', when, since)['snapshot'], None
@@ -1199,18 +1204,21 @@ def _adherence_ticks(workspace, adherence, control_dir):
 
 
 def _read_document(workspace, *, scope, end, windows, viewer, historical, sources, invoke, read,
-                   dates, adherence, contracts, control_dir, progress):
-    """One ``otto.pulse/2`` read: the widest window only, cut into the others."""
+                   dates, adherence, contracts, control_dir, progress, board_codec):
+    """One ``otto.pulse/2`` read: the widest window only, cut into the others.
+
+    It skips the dispatch reader, which reads every dispatch board's whole
+    history and alone costs more than this read's time bound. The document takes
+    card states and waits from records, event refs and recent board posts.
+    """
     started = monotonic()
     since = end - timedelta(seconds=max(map(duration, windows)))
     seen = _observe_sources(workspace, scope=scope, end=end, since=since, historical=historical,
                             sources=sources, invoke=invoke, read=read, dates=dates, contracts=contracts,
-                            progress=progress)
+                            progress=progress, dispatched=False)
     graph, records = seen.graph, seen.records
     check_in = workspace.config.orchestration.check_in
     errors, gaps = seen.errors, []
-    if seen.dispatch_error:
-        errors.append(seen.dispatch_error)
     moved = set()
     if historical:
         moved = _moved_since(workspace, _kind_patterns(workspace), end)
@@ -1221,13 +1229,10 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
     if progress:
         progress('reading boards, task records and open reviews')
     events = collect_pulse_events(workspace, graph=graph, changes=changes, since=since, end=end,
-                                  read=read, records=records, historical=historical)
+                                  read=read, records=records, board_codec=board_codec,
+                                  historical=historical)
 
-    tasks, observed = None, frozenset()
-    if seen.snapshot:
-        tasks, observed = seen.snapshot.tasks, frozenset(graph.project_tasks)
-    elif seen.inventory:
-        _, tasks, observed, *_ = seen.inventory
+    _, tasks, observed, *_ = seen.inventory
     ticks, record, error = _adherence_ticks(workspace, adherence, control_dir)
     slots = {}
     if error or not record.is_file():
@@ -1253,7 +1258,7 @@ def _read_report(workspace, *, scope, current, historical, sources, invoke, read
     check_in = workspace.config.orchestration.check_in
     seen = _observe_sources(workspace, scope=scope, end=end, since=previous.start,
                             historical=historical, sources=sources, invoke=invoke, read=read,
-                            dates=dates, contracts=contracts, progress=progress)
+                            dates=dates, contracts=contracts, progress=progress, dispatched=True)
     graph, records, waits = seen.graph, seen.records, seen.waits
     live, snapshot, stale, inventory = seen.live, seen.snapshot, seen.stale, seen.inventory
     dispatch, dispatch_error, errors = seen.dispatch, seen.dispatch_error, seen.errors

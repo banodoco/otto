@@ -13,11 +13,11 @@ from otto import gh
 from otto.config import load_workspace
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
-from otto.cli import _read_pulse as read_pulse
 from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.pulse import _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
 from otto.surfaces import PAGE_CAP, classify, repository_changes
+from test_pulse import read_report as read_pulse
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW, graph
 from test_policies import POLICY_PATH, _commit, _git

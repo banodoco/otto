@@ -1,7 +1,8 @@
 """Exercise public pulse rows and the legacy readers on real dispatch carriers."""
 from contextlib import redirect_stdout
 from dataclasses import replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from functools import partial
 import io
 import json
 import os
@@ -12,14 +13,19 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from otto import adherence, cli
+from otto import adherence, cli, gh
 from otto.packs.boards import health
 from otto.adherence import Tick, window_key
 from otto.config import load_workspace
-from otto.packs.delivery.dispatch_types import BoardCoverage, Card, Finding, ScopeGraph, TaskState
+from otto.declarations import Invocation, load_rule_registry
+from otto.packs.delivery import dispatch_types
+from otto.packs.delivery.dispatch_types import (BoardCoverage, Card, Finding, ScopeGraph, TaskState,
+                                                workspace_scope_graph)
+from otto.packs.delivery.dispatch_views import Window
 from otto.idle_detection import assess_session_activity
 from otto.policies import BranchPolicy, BranchPolicySet
-from otto.pulse import build_pulse, pulse_slots, render_pulse
+from otto.pulse import build_pulse, duration, pulse_slots, read_pulse, render_pulse
+from otto.runtime.lanes import CONTROL_ENV
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
 from otto.surfaces import Change
 from test_config import MINIMAL
@@ -27,6 +33,24 @@ from test_dispatch_events import BOARD, World
 from test_dispatch_views import WINDOW, WORKER, HEALTHY, snapshot, v01_snapshot, at, event
 from test_idle_detection_experiments import HealthState, hourly_samples, live_health, NOW
 from test_runtime_extract import _open_pr, NOW as PR_NOW
+
+def read_report(workspace, *, scope=None, window='24h', at=None, read=None, dates=None):
+    """The ``otto.pulse/1`` library read; ``otto pulse`` itself emits ``otto.pulse/2``."""
+    end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
+    readers = load_rule_registry(workspace).readers
+
+    def invoke(name, when, since):
+        arguments = {'at': when.isoformat(), 'since': since.isoformat()}
+        return readers[name].func(Invocation('pulse', workspace.root, arguments,
+                                             workspace=workspace)).values
+
+    return read_pulse(workspace, scope=scope, current=Window.ending_at(end, duration(window)),
+                      historical=at is not None, sources=workspace_scope_graph(workspace), invoke=invoke,
+                      read=read or partial(gh.read, operation='pulse'),
+                      dates=dates or partial(gh.commit_dates, operation='branch-tips'),
+                      adherence=adherence, contracts=dispatch_types,
+                      control_dir=os.environ.get(CONTROL_ENV))
+
 
 A, B, C, D = ('task:alpha/' + letter for letter in 'ABCD')
 X = 'task:beta/X'
@@ -171,11 +195,7 @@ steps = {approved = "accepted", drafting = "in-progress"}
             (root / 'second.md').write_text('# Second\n\n**Status:** drafting\n**Owner:** second-manager\n'
                                             '**Updated:** 2026-12-01T10:00:00Z\n')
             before = set(root.iterdir())
-            out = io.StringIO()
-            with redirect_stdout(out):
-                code = cli.main(['--root', str(root), 'pulse', 'project:first', '--window', '3h', '--json'])
-            self.assertEqual(code, 0)
-            report = json.loads(out.getvalue())
+            report = read_report(load_workspace(root), scope='project:first', window='3h')
             blocker = report['roots'][0]
             self.assertEqual((blocker['id'], blocker['owner'], blocker['action']),
                              ('project:second', 'second-manager', 'complete prerequisite'))
@@ -285,7 +305,7 @@ class RepositoryCoverage(unittest.TestCase):
                 raise OSError('offline')
             return reader([pull(7, '10T10:00', merged='10T11:00')])(path)
 
-        report = cli._read_pulse(self.load('["org/good", "org/down"]'), read=read, at=WINDOW.end,
+        report = read_report(self.load('["org/good", "org/down"]'), read=read, at=WINDOW.end,
                                  window='3h')
         self.assertEqual(report['verdict'], 'UNKNOWN')
         self.assertEqual(report['output']['live'], ['org/good#7'])
@@ -295,7 +315,7 @@ class RepositoryCoverage(unittest.TestCase):
         self.assertIn('offline', render_pulse(report))
 
     def test_an_overdue_review_outranks_branch_motion_when_sources_are_complete(self):
-        report = cli._read_pulse(self.load('["org/app"]'), at=WINDOW.end, window='3h',
+        report = read_report(self.load('["org/app"]'), at=WINDOW.end, window='3h',
                                  read=reader([pull(1, '01T09:00')], branches=['new']),
                                  dates=lambda _, shas: dict.fromkeys(shas, '2026-12-10T10:30:00Z'))
         self.assertEqual(report['output']['in_progress'], ['org/app:new'])
@@ -304,7 +324,7 @@ class RepositoryCoverage(unittest.TestCase):
     def test_both_review_populations_reconcile_oldest_first(self):
         pulls = [pull(12, '10T09:30', closed='10T11:00'), pull(11, '10T10:00'),
                  *(pull(n, f'{n:02d}T09:00') for n in (9, 3, 7, 1, 5, 8, 2, 6, 4)), pull(10, '09T10:00')]
-        report = cli._read_pulse(self.load('["org/app"]'), read=reader(pulls), at=WINDOW.end, window='3h')
+        report = read_report(self.load('["org/app"]'), read=reader(pulls), at=WINDOW.end, window='3h')
         self.assertEqual([row['id'] for row in report['reviews']],
                          [f'org/app#{n}' for n in range(1, 12)])
         self.assertEqual(report['output']['in_review'], ['org/app#11'])
@@ -373,7 +393,7 @@ class ExpectedSchedule(unittest.TestCase):
             pack_workspace(root)
             record_tick(Path(tmp), 'other', 10)
             with mock.patch.dict(os.environ, {'OTTO_LANE_CONTROL': str(Path(tmp) / 'control')}):
-                lane, project, card = (cli._read_pulse(load_workspace(root), scope=scope, read=reader(),
+                lane, project, card = (read_report(load_workspace(root), scope=scope, read=reader(),
                                                        at=None, window='3h')
                                        for scope in ('lane:alpha', 'project:alpha', 'task:alpha/A1'))
         self.assertEqual((lane['verdict'], lane['effort']['wakes']), ('DARK', 0))
@@ -391,7 +411,7 @@ class HistoricalReads(unittest.TestCase):
             subprocess.run(['git', *args], cwd=self.root, env=env, check=True, capture_output=True)
 
     def read(self, pulls):
-        return cli._read_pulse(load_workspace(self.root), read=reader(pulls), at=WINDOW.end, window='3h')
+        return read_report(load_workspace(self.root), read=reader(pulls), at=WINDOW.end, window='3h')
 
     def test_later_edits_never_change_what_an_earlier_instant_reports(self):
         with TemporaryDirectory() as tmp:

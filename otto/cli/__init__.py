@@ -2631,12 +2631,17 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     from datetime import datetime, timezone
     from functools import partial
     from .. import adherence, gh
+    from ..packs.boards.boards import continuation_link
+    from ..packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
     from ..packs.delivery import dispatch_types
     from ..declarations import Invocation, load_rule_registry
     from ..packs.delivery.dispatch_types import workspace_scope_graph
     from ..packs.delivery.dispatch_views import Window
     from ..pulse import duration, read_pulse
+    from ..pulse_events import BoardCodec
     from ..runtime.lanes import CONTROL_ENV
+    from ..runtime.lead_digest import comment_entry
+    from ..runtime.schedules import derive_routes
 
     spans = tuple(windows) if windows else ((window,) if isinstance(window, str) else tuple(window))
     end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
@@ -2653,7 +2658,9 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         read=read or partial(gh.read, operation="pulse"),
         dates=dates or partial(gh.commit_dates, operation="branch-tips"),
         adherence=adherence, contracts=dispatch_types,
-        control_dir=os.environ.get(CONTROL_ENV), progress=progress)
+        control_dir=os.environ.get(CONTROL_ENV), progress=progress,
+        board_codec=BoardCodec(comment_entry, parse_field_block, continuation_link,
+                               RESOLUTION_MESSAGE_TYPES, derive_routes))
     if "windows" in inspect.signature(read_pulse).parameters:
         return read_pulse(workspace, scope=scope, windows=spans,
                           viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)

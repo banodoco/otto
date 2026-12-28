@@ -46,6 +46,7 @@ Document rules:
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta, timezone
@@ -58,12 +59,6 @@ from typing import NamedTuple
 
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
-from .packs.boards.boards import continuation_link
-from .packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
-from .records import load_records
-from .runtime.brief import parse_board_header
-from .runtime.lead_digest import comment_entry
-from .runtime.schedules import derive_routes
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
                           project_task_states, workspace_remote)
@@ -271,6 +266,33 @@ class PulseV2:
         return json.dumps(self.to_dict(), ensure_ascii=False, separators=(',', ':'))
 
 
+@dataclass(frozen=True)
+class BoardCodec:
+    """The board parsers, bound by the caller as the adherence record and task types are.
+
+    ``entry`` is ``lead_digest.comment_entry``, ``fields`` reads a post's leading
+    ``name: value`` block, ``successor`` is ``continuation_link``, ``resolutions``
+    the message types that answer an ask and ``routes`` ``schedules.derive_routes``.
+    The parsers live above this module, so importing them would close an import cycle.
+    """
+
+    entry: Callable[..., dict | None]
+    fields: Callable[[str], dict[str, str]]
+    successor: Callable[[str, str], dict | None]
+    resolutions: tuple[str, ...]
+    routes: Callable[..., dict]
+
+    def header(self, body: str) -> dict | None:
+        """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
+        text = body.lstrip('\n')
+        fields = self.fields(text)
+        if not {'from', 'to', 'type'} <= fields.keys():
+            return None
+        _, *rest = re.split(r'\n[ \t\r]*\n', text, maxsplit=1)
+        return dict(from_role=fields['from'], to_role=fields['to'], msg_type=fields['type'],
+                    body=''.join(rest))
+
+
 def change_row(change: Change, *, owner: str | None = None) -> dict:
     """``change`` as a ``changes`` or ``open_prs`` row."""
     row = {key: owner if key == 'owner' else getattr(change, key) for key in CHANGE_ROW_KEYS}
@@ -390,7 +412,7 @@ class _Declared:
         return next(iter(self.scopes_of(graph, role)), None)
 
 
-def _declarations(workspace, graph, records, repository: str) -> _Declared:
+def _declarations(workspace, graph, records, repository: str, codec) -> _Declared:
     boards, roles, trusted, waiting = defaultdict(set), defaultdict(set), set(), []
     check_in = workspace.config.orchestration.check_in
     for record in records:
@@ -404,7 +426,7 @@ def _declarations(workspace, graph, records, repository: str) -> _Declared:
             text = (workspace.root / record.source.path).read_text(encoding='utf-8')
         except OSError:
             continue
-        for route in derive_routes([(ref, text)], default_check_in=check_in)['routes']:
+        for route in codec.routes([(ref, text)], default_check_in=check_in)['routes'] if codec else ():
             boards[route['board']].add(ref)
             for role in {route['role'], route['session']}:
                 roles[role].add(ref)
@@ -479,9 +501,10 @@ def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
     return comments, f'board {board}: comments truncated at {COMMENT_PAGE_CAP} pages'
 
 
-def _post(comment, board: str, end: datetime, trusted, owners) -> tuple[_Post | None, dict | None]:
+def _post(comment, board: str, end: datetime, trusted, owners,
+          codec: BoardCodec) -> tuple[_Post | None, dict | None]:
     """A trusted comment as a post, and the successor board it names."""
-    entry = comment_entry(comment, board=board, moment=end, header_parser=parse_board_header)
+    entry = codec.entry(comment, board=board, moment=end, header_parser=codec.header)
     if entry is None:
         return None, None
     author = login(entry['author'])
@@ -489,7 +512,7 @@ def _post(comment, board: str, end: datetime, trusted, owners) -> tuple[_Post | 
     if not (author in trusted or comment.get('author_association') in _TRUSTED_ASSOCIATIONS
             or _installed_app(comment) and (entry['structured'] or _WAKE.match(body))):
         return None, None
-    header = parse_field_block(body) if entry['structured'] else {}
+    header = codec.fields(body) if entry['structured'] else {}
     if entry['structured']:
         role = (entry['from'].split() or [''])[0].strip('`').lstrip('@')
         role = 'owner' if login(role) in owners else role
@@ -498,10 +521,10 @@ def _post(comment, board: str, end: datetime, trusted, owners) -> tuple[_Post | 
     post = _Post(board, entry['comment_id'], entry['url'] or '', instant(entry['posted_at']), role,
                  entry['to'], entry['type'], header.get('reply_to', ''),
                  header.get('message_id', ''), entry['summary'], body)
-    return post, continuation_link(body, 'successor')
+    return post, codec.successor(body, 'successor')
 
 
-def _read_posts(boards, read, since, end, trusted, owners, gaps) -> tuple[list[_Post], set[str]]:
+def _read_posts(boards, read, since, end, trusted, owners, codec, gaps) -> tuple[list[_Post], set[str]]:
     """Trusted posts created in ``[since, end)``, oldest first, and the boards read.
 
     ``boards`` gains every successor board the posts name, under its predecessor's scopes.
@@ -519,7 +542,7 @@ def _read_posts(boards, read, since, end, trusted, owners, gaps) -> tuple[list[_
                     answered.add(board)
                 for comment in comments:
                     try:
-                        post, link = _post(comment, board, end, trusted, owners)
+                        post, link = _post(comment, board, end, trusted, owners, codec)
                     except _READ_ERRORS as exc:
                         gaps.append(f'board {board}: unreadable comment: {exc}')
                         continue
@@ -551,13 +574,13 @@ def _wakes(graph, declared, posts):
     return wakes, heard
 
 
-def _blockers(graph, declared, posts, workspace: str) -> list[BlockerItem]:
+def _blockers(graph, declared, posts, resolutions, workspace: str) -> list[BlockerItem]:
     """Posted blocks, resolved by a lead or owner answer or by their author unblocking."""
     items: list[dict] = []
     for post in posts:
         ruler = post.role in ('owner', 'lead') or post.role.endswith('-lead')
         open_items = [item for item in items if not item['resolved_at']]
-        if ruler and (post.type in RESOLUTION_MESSAGE_TYPES or post.type == 'PROSE-OWNER'):
+        if ruler and (post.type in resolutions or post.type == 'PROSE-OWNER'):
             for item in open_items:
                 refs = [ref for ref in (item['comment_id'], item['message_id']) if ref]
                 if any(ref in post.reply_to or ref in post.body for ref in refs):
@@ -1024,42 +1047,55 @@ def _stale_waits(graph, waiting, merged, read, end, repository, prefix) -> list[
 
 
 def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: datetime,
-                         read, records=None, historical: bool = False) -> PulseEventsBundle:
+                         read, records, board_codec: BoardCodec | None = None,
+                         historical: bool = False) -> PulseEventsBundle:
     """Signals between ``since`` and ``end`` for the scopes of ``graph``.
 
     ``changes`` are the repository changes already read, so nothing is fetched
-    twice; ``read`` is the budgeted GitHub GET. ``historical`` skips what only the
-    present can answer: which open pull requests are green and awaiting review.
+    twice; ``read`` is the budgeted GitHub GET and ``records`` the workspace's
+    loaded records. Without ``board_codec`` no board is read, and a gap says so.
+    ``historical`` skips what only the present can answer: which open pull
+    requests are green and awaiting review.
     """
-    records = load_records(workspace).records if records is None else records
     name = graph.workspace
     entries = workspace.repositories.entries
     repository = next((repo.ref for repo in entries), '')
     top = _repository_root(workspace.root)
     owners = _owner_logins(top)
-    declared = _declarations(workspace, graph, records, repository)
+    declared = _declarations(workspace, graph, records, repository, board_codec)
     gaps: list[str] = []
     merged = {c.id: c.at for c in changes
               if c.step in ('accepted', 'live') and not c.promoted and '#' in c.id}
     # Whoever merged here holds write access, so their posts are trusted too.
     trusted = declared.trusted | {login(c.merger) for c in changes if c.merger}
 
-    if not declared.boards:
-        gaps.append('no board declared: wakes, asks and blockers unread')
-    posts, answered = _read_posts(declared.boards, read, since, end, trusted, owners, gaps)
+    pulls = _open_pulls(graph, changes, end)
+    review_gaps: list[str] = []
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        # Boards and open reviews are independent reads.
+        review = None if historical else pool.submit(_review_state, pulls, read, owners, end,
+                                                     review_gaps)
+        posts, answered = [], set()
+        if board_codec is None:
+            gaps.append('board posts unread: no board parser was bound')
+        elif not declared.boards:
+            gaps.append('no board declared: wakes, asks and blockers unread')
+        else:
+            posts, answered = _read_posts(declared.boards, read, since, end, trusted, owners,
+                                          board_codec, gaps)
     wakes, heard = _wakes(graph, declared, posts)
     listening = {scope for board in answered for scope in declared.boards[board]}
     listening.update(heard)
 
-    pulls = _open_pulls(graph, changes, end)
-    if historical:
+    if review is None:
         notes, awaiting = {key: 'draft' for key, pull in pulls.items() if pull['draft']}, {}
         for key, pull in pulls.items():
             repo, _, number = key.partition('#')
             pull['url'] = pull['url'] or f'https://github.com/{repo}/pull/{number}'
         gaps.append('review state (checks, requested reviewers) is not readable at a past instant')
     else:
-        notes, awaiting = _review_state(pulls, read, owners, end, gaps)
+        notes, awaiting = review.result()
+        gaps.extend(review_gaps)
 
     newest, named = _loops(posts)
     asks = _loop_asks(graph, declared, newest, owners, pulls, merged, end, name)
@@ -1112,7 +1148,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
             landed_by.append((lander, change.id))
 
     return PulseEventsBundle(
-        asks=tuple(asks), blockers=tuple(_blockers(graph, declared, posts, name)),
+        asks=tuple(asks),
+        blockers=tuple(_blockers(graph, declared, posts,
+                                 board_codec.resolutions if board_codec else (), name)),
         stale_waits=tuple(_stale_waits(graph, declared.waiting, merged, read, end, repository,
                                        workspace.root.relative_to(top))),
         cards=tuple(cards), checkpoints=tuple(checkpoints),
