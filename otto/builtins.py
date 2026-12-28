@@ -47,13 +47,12 @@ OVERRIDABLE_GUARD_CODES = {
 class Refusal(Refused):
     """A built-in precondition failed; carries the refusal Gate (P1-0b).
 
-    This is the named built-in carrier on the one outcome channel: it keeps
-    its name (so the two ``declarations.py`` boundary translations — the
-    effect-path ``_GateFailure(gate)`` and the record-path
-    ``ValueError(gate.message)`` — keep working until their atomic removal at
-    ``P3-4``) while becoming a ``Refused``/``ValueError`` so an intervening
-    ``except ValueError`` cannot silently lose it. ``str()`` is the gate
-    message, unchanged.
+    This is the named built-in carrier on the one outcome channel: it is a
+    ``Refused`` (and so a ``ValueError``) carrying its ``Gate``, raised by the
+    guard and effect factories and caught as itself by the effect-prep path —
+    the caller holds the same object, so no boundary translation is needed and
+    an intervening ``except ValueError`` cannot silently lose it. ``str()`` is
+    the gate message.
     """
 
     def __init__(self, gate: Gate):

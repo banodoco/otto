@@ -164,7 +164,7 @@ class CatchMatrixTests(unittest.TestCase):
     swallow a refusal a caller needed to rethrow unchanged.
     """
 
-    #: The two boundary translations kept until their atomic removal at P3-4.
+    #: Where the two temporary boundary translations lived until P3-4.
     TRANSLATION_SITE = "declarations.py"
 
     def _try_blocks(self, path):
@@ -203,13 +203,16 @@ class CatchMatrixTests(unittest.TestCase):
         self.assertEqual(offenders, [],
                          f"specific refusal handler after a broad ValueError: {offenders}")
 
-    def test_the_two_declaration_boundary_translations_are_still_present(self):
+    def test_the_two_declaration_boundary_translations_are_gone(self):
+        # P3-4 removed both translations atomically: the effect path catches the
+        # carrier itself and keeps its Gate, and the record path lets the refusal
+        # cross the boundary unchanged (so `code` survives, which the old
+        # `ValueError(gate.message)` translation dropped).
         text = (PKG / self.TRANSLATION_SITE).read_text(encoding="utf-8")
-        # Effect path -> _GateFailure(gate); record path -> ValueError(message).
-        self.assertIn("except _builtins.Refusal as exc:\n        raise _GateFailure(exc.gate)",
-                      text)
-        self.assertIn("except _builtins.Refusal as exc:\n        raise ValueError(exc.gate.message)",
-                      text)
+        self.assertNotIn("_GateFailure", text)
+        self.assertNotIn("raise ValueError(exc.gate.message)", text)
+        self.assertIn("except _builtins.Refusal as exc:\n"
+                      "            prep_gates.append(exc.gate)", text)
 
 
 class HealthExitTests(unittest.TestCase):

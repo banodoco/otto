@@ -22,17 +22,12 @@ from .dispatch_types import (
     CapacityProjection, DispatchEvent, DispatchSnapshot, EventRef, NativeRef,
     Finding, ScopeSignal, TaskState, EventEvidence, canonical_task, frozen, utc,
 )
-
-
-class Refusal(ValueError):
-    def __init__(self, code, detail):
-        self.code = code
-        super().__init__(detail)
+from .outcomes import Refused
 
 
 def require(test, code, detail):
     if not test:
-        raise Refusal(code, detail)
+        raise Refused(code, detail)
 
 
 def _finding(code, detail, binding, event_id=None, task=None, *, blocking=True, owner=None, action="reconcile"):
@@ -387,7 +382,7 @@ def _status(ports, old, new, event):
         if matches:
             new = replace(new, state=matches[0].to)
         elif old.phase != new.phase or old.lifecycle != new.lifecycle:
-            raise Refusal("move-refused", "no declared moving rule for current state")
+            raise Refused("move-refused", "no declared moving rule for current state")
     status = manifest.statuses.get(new.state)
     require(status is not None and status.terminal == (new.lifecycle == "done"),
             "status-unresolved", "declared status does not match lifecycle")
@@ -521,7 +516,7 @@ def _task_event(ports, state, event, scope, actors, proofs, invocation, accepted
                             for o in capacity.values() for r in o.receipts) else "unverified-ticket")
                     unknown = replace(state, possible_writer=True, allocation_unknown_reason=reason,
                                       writer_charge=1, charge_component="unknown")
-                    return unknown, Refusal("allocation-unknown", "resume-without-current-admission: " + reason)
+                    return unknown, Refused("allocation-unknown", "resume-without-current-admission: " + reason)
                 new = replace(state, phase="active", current_stop=None, possible_writer=False,
                               allocation_unknown_reason=None)
     elif kind == "delivery-observed":
@@ -552,7 +547,7 @@ def _task_event(ports, state, event, scope, actors, proofs, invocation, accepted
     elif kind == "merged":
         return _terminal(ports, state, event, proofs, invocation, scope), None
     else:
-        raise Refusal("move-refused", "event has no task reduction")
+        raise Refused("move-refused", "event has no task reduction")
     return _status(ports, state, new, event), None
 
 
@@ -590,7 +585,7 @@ def condition_confirmation(condition, stamp, *, card, actors, authority, invocat
                     "condition-evidence", "unverified or foreign condition evidence")
         require(all(authority.condition_predicate(invocation, name, condition) is True
                     for name in stamp["conditions"]), "condition-predicate", "decision conditions not met")
-    except (Refusal, FormError, ValueError, TypeError, KeyError) as exc:
+    except (FormError, ValueError, TypeError, KeyError) as exc:
         return None, str(exc)
     return stamp["id"], None
 
@@ -898,14 +893,14 @@ def read_dispatch(invocation, ports):
                                              owner="admission-coordinator", action="reconcile-allocation"))
                     continue
             accepted[event.ref] = event
-        except (Refusal, ValueError, KeyError, TypeError, AttributeError) as exc:
-            code = exc.code if isinstance(exc, Refusal) else "event-unresolved"
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            code = exc.code if isinstance(exc, Refused) else "event-unresolved"
             findings.append(_finding(code, exc, binding, evidence.ref.event_id, payload.get("task")))
     for task, state in list(states.items()):
         if state.card and state.card.terminal_evidence is not None and state.lifecycle != "done":
             try:
                 states[task] = _terminal(ports, state, None, proofs, invocation, graph.project_of(task))
-            except Refusal as exc:
+            except Refused as exc:
                 findings.append(Finding(exc.code, state.card.source, str(exc), "records-owner", "verify-closure", task))
     stamps = list(observation.decision_stamps)
     stamps.extend(e.data for e in accepted.values() if e.kind in {"decision-recorded", "decision-revoked"}

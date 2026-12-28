@@ -199,12 +199,16 @@ class Finding:
     blocking: bool = True
 
     def to_dict(self):
-        """Project through the one ``Finding`` projection (P1-3).
+        """Project through the one ``Finding`` projection (P1-3, terminal at P3-4).
 
         ``otto.health.project_finding`` is the single home; this module stays
         free of ``otto.health`` (and its ``boards`` dependency) at import time,
-        so the import is deliberately local. The carrier keeps its name and
-        fields until ``P3-4`` migrates it onto ``Outcome``/``Refused``.
+        so the import is deliberately local. The record stays the dispatch
+        pack's own diagnostic: a code-bearing finding that is not raised is
+        neither ``Outcome`` (whose ``ok``/``code`` invariant forbids it) nor
+        ``Refused`` (which nothing here raises), so it reads *through* the one
+        P1-0b projection rather than being folded onto the reflection side of
+        the channel.
         """
         from .health import project_finding
         return project_finding(self)
