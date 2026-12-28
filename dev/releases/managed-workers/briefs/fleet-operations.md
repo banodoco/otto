@@ -11,6 +11,8 @@
 
 **Status:** active
 
+**Board:** [Fleet operations #422](https://github.com/banodoco/otto/issues/422).
+
 **State:** The [owner handoff](https://github.com/banodoco/otto/issues/174#issuecomment-7782920746) assigned Fleet execution to Cloud on 16 December 2026. The [GH-1 launch](https://github.com/banodoco/otto/issues/422#issuecomment-7783287666) exercised one local author slot. Check the current journal before assigning work.
 
 **Advisor:** The [release advisory lead](../../managed-workers.md), `otto-lead`. Send focused exceptions with evidence and a recommendation. Routine sequencing stays with the orchestrator. Keep independent verdicts separate.
