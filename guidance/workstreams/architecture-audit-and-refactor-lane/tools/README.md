@@ -19,7 +19,7 @@ The verifier reads the lane's own artifacts — the release master, the lane bri
 | --- | --- |
 | Dependency reachability | every task id another task depends on exists in the same pack, so the dependency graph is a real DAG and not a dangling reference |
 | Stop gating | a counted stop strictly precedes the card it gates, so a load-bearing card cannot run before its review has passed |
-| Counted stops present | every stop named in the manifest's `stops` appears as a `tasks.md` row and carries its `rounds used` counter |
+| Counted stops present | every stop named in the manifest's `stops` appears as a `tasks.md` row; a committed `rounds used` counter is optional (the event-backed contract records the round on the plan's task event ref) and, when written, must be the exact counted form |
 | Manifest validity | the review-stops patch parses as TOML with exactly one `[projects]` table, so the guard never has to resolve an ambiguous manifest |
 | Link resolution | every relative link in the lane's files resolves, so a dropped-in record is never a broken reference |
 | No stale counts | the philosophy carries no hardcoded live count (comma-grouped integers, `N LOC`, `N modules`, `N files`), so a figure is always read from its source rather than typed once and drifting |
@@ -32,4 +32,4 @@ The verifier is the programmatic gate in the [convergence loop](../convergence-l
 
 ## Completion
 
-The lane passes its own verifier when `verify_lane.py --lane-dir <lane>` exits zero: every dependency resolves, every counted stop precedes its gate and carries its counter, the manifest is one valid `[projects]` table, every link resolves and no stale count remains in the philosophy. Only then is the manifest merged and the lane delivered.
+The lane passes its own verifier when `verify_lane.py --lane-dir <lane>` exits zero: every dependency resolves, every counted stop precedes its gate and appears as a well-formed `tasks.md` row (its counter exact when written), the manifest is one valid `[projects]` table with unique non-empty stops, every link resolves and no stale count remains in the philosophy. Only then is the manifest merged and the lane delivered.
