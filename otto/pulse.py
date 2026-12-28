@@ -1475,7 +1475,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         start = control_since if control_since and repo.role == 'control' else since
         return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
-                                  on_progress=progress)
+                                  zoom=scope, on_progress=progress)
 
     # Repositories are independent reads; results keep the declared order.
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:

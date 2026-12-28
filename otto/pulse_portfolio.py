@@ -218,7 +218,7 @@ class _Elsewhere:
     def open_pulls(self, page_cap):
         return [], True
 
-    def review_states(self, page_cap):
+    def review_states(self, page_cap, numbers):
         return {}
 
     def files(self, numbers, page_cap):

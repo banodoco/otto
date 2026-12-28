@@ -174,6 +174,14 @@ otto --root <hub> pulse portfolio [--for <role>] [--window <w>] [--full] [--json
 The default render fits 45 lines. `--json` emits `otto.pulse.portfolio/1` under
 100 KB with a count of anything left out; `--json --full` leaves nothing out.
 
+## On a host that refuses GraphQL
+
+A broker `gh` serves REST reads only, one round trip each. There pulse reads pushed
+branches, commit dates, comparisons and changed files from a blobless git mirror of
+each repository under `~/.cache/otto/git-mirror`, fetched once per read, and spends
+the API on pull request listings and boards. Where git cannot fetch a repository,
+its reads go over REST as before. `OTTO_GIT_MIRROR=0` turns the mirror off.
+
 ## The four axes
 
 Each scope reports four orthogonal axes, so throughput is never confused with

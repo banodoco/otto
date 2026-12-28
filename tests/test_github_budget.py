@@ -128,6 +128,20 @@ class BoundedRetryTests(unittest.TestCase):
         self.assertEqual(transport.calls, 3)
         self.assertEqual(slept, [1.0, 1.0])  # no sleep after the final attempt
 
+    def test_the_default_secondary_backoff_is_reported_at_once_not_slept(self):
+        clock, sleep, slept = clocked()
+        transport = Scripted(Reply(403, {}, {"message": "secondary rate limit; please slow down"}))
+        result = GitHubBudget(sleep=sleep, clock=clock).read(CORE, transport)
+        self.assertEqual((result.status, result.reason), (gb.UNKNOWN, gb.THROTTLED))
+        self.assertEqual((transport.calls, slept), (1, []))
+
+    def test_the_waits_of_one_read_add_up_to_less_than_the_bound(self):
+        clock, sleep, slept = clocked()
+        transport = Scripted(Reply(429, {"retry-after": "40"}))
+        result = GitHubBudget(sleep=sleep, clock=clock, max_wait=60.0).read(CORE, transport)
+        self.assertEqual(result.status, gb.UNKNOWN)
+        self.assertEqual((transport.calls, slept), (2, [40.0]))
+
     def test_a_transient_server_error_retries_then_gives_up(self):
         clock, sleep, slept = clocked()
         budget = GitHubBudget(sleep=sleep, clock=clock, max_attempts=2, transient_backoff=5.0)
