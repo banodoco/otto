@@ -131,15 +131,19 @@ otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
 
 - `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`
   or `blocked` when it is one of those; any other stall holds until the scope
-  reads `MOVING`.
-- `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post) or
+  reads `MOVING`. A `blocked` stall that names pull requests — in `ref:`,
+  `stall:` or `expect:` — is judged about **those** pull requests alone: it
+  clears once they have merged, closed or been replaced, and a block naming none
+  of them no longer holds it.
+- `expect` is what must come true: `pr:<owner/repo#N>` (merged after the post),
+  `closed:<owner/repo#N>` (closed without merging after the post, and still
+  closed — a merged or reopened pull request does not prove it) or
   `card:<project>/<card>` (started or landed after it, as a task event or a
   repository change shows; a board post does not count). Several are comma
-  separated, and all must happen. Those two are the only proof kinds: `ci:`,
-  `placed:` and `tag:` are refused as unverified, and so is
-  `closed:<owner/repo#N>` — the close line a task-close flow posts — which no
-  reader proves yet. A record naming one is refused at post time, and one that
-  reached the board unchecked appears under `GAPS`.
+  separated, and all must happen. Those three are the only proof kinds: `ci:`,
+  `placed:` and `tag:` are refused as unverified, and a record naming one is
+  refused at post time — one that reached the board unchecked appears under
+  `GAPS`.
 - `deadline` is at most 12 hours ahead. Two minutes after it the action reads
   `LATE`.
 - Optional: `owner:`; `ref:` (the block's comment URL, or the pull request the
@@ -148,7 +152,11 @@ otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
   `origin:` (the first attempt's comment URL, on a repeat).
 
 The line reads `acted` with a verified launch receipt, `asked` with an open
-routed `REQUEST`, and otherwise `reported`. It reads `WORKED` only when the proof
+routed `REQUEST`, and otherwise `reported`. It reads `asked` too when `owner:`
+names another role — not the record's own author — and the author posted a
+`RULING` to that owner about the same subject (the record's `ref:`, its
+`request:`, or a pull request or card its `expect:` names) in the same run,
+between the post and its `deadline`. It reads `WORKED` only when the proof
 has come true **and** the stall is gone; if the stall remains, it reads
 `fix landed … ago, still silent · NO RECORDED ACTION`. An edited post reads as
 unknown. After a missed deadline, a repeat must change `do:` or `owner:`, and the
@@ -165,14 +173,19 @@ records already on the board, never from anything the author declares.
 check-in `LAST` label, and the read follows those lines, never the prose beside
 them. `resolved: <repo#N>` closes the loop it names, for any sender, and is the
 line to write when a `LOOP:` line is dropped because its work is done. A `STATUS`
-that carries a new ledger and leaves an open loop out of it instead reads
-`loop DROPPED: <role> left N unresolved out of its ledger: …` under `GAPS`,
-unless the pull request the loop named has since merged and its `expect` asked
-for nothing past the merge; a `STATUS` carrying no `LOOP:` line at all is not
-read as a ledger and closes nothing. Only `PENDING` and
-`RE_STALLED` count as open, so a loop written `VERIFIED_MOVING` stops being an
-ask, and ledgers older than 24 hours are outside the read entirely. The form and
-the four rules: [closed-loop carry-over](../guidance/workstreams/check-in.md#closed-loop-carry-over).
+that carries a new ledger and leaves an open loop out of it is reported as a
+**`dropped`** finding against that author — the open loops its newer ledger left
+out, newest first, with the ledger that dropped the newest — carried in the
+`otto.pulse/2` document as `dropped` (emitted only when there is one) rather than
+counted as a coverage gap, unless the pull request the loop named has since
+merged and its `expect` asked for nothing past the merge; a `STATUS` carrying no
+`LOOP:` line at all is not read as a ledger and closes nothing. Only `PENDING`
+and `RE_STALLED` count as open, so a loop written `VERIFIED_MOVING` stops being
+an ask — until what it expected falls due, when it is an ask again. Copies of one
+obligation across ledgers merge into one ask, keeping every action and watcher
+and the earliest deadline. Ledgers older than 24 hours are outside the read. The
+form and the four rules:
+[closed-loop carry-over](../guidance/workstreams/check-in.md#closed-loop-carry-over).
 
 A lane whose own work is moving still shows each project under it whose
 intervention is late or not working. The compact workspace, release and lane
