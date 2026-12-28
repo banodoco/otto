@@ -8,8 +8,10 @@ call of its own. Running the out-of-process tool that produces a result is the
 granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
 the ratchet state live in :mod:`otto.pack_manifest`.
 """
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 import argparse
@@ -101,15 +103,36 @@ def _blank(match):
     return re.sub(r"[^\n]", " ", match.group())
 
 
+_link_scans = ContextVar("link_scans", default=None)
+
+
 def _live_links(root, path):
     text = read(root, path)
+    if "](" not in text:
+        return
+    # Links, anchors and workspace adapters can visit the same document.
+    # Cache only the parse, by exact text, never file or target existence.
+    scans = _link_scans.get()
+    if scans is None:
+        yield from _scan_links(text)
+    else:
+        if text not in scans:
+            scans[text] = tuple(_scan_links(text))
+        yield from scans[text]
+
+
+def _scan_links(text):
     # Keep offsets and line breaks while ignoring the same fences as the
     # compatibility checks, then inline code spans, which are masked only
     # after fenced blocks so fences are already gone.
     live = _FENCE.sub(_blank, text)
     live = _CODE_SPAN.sub(_blank, live)
+    line, previous = 1, 0
     for hit in LINK.finditer(live):
-        yield text.count("\n", 0, hit.start()) + 1, hit.group(1)
+        # Large task tables have thousands of links. Count each gap once.
+        line += text.count("\n", previous, hit.start())
+        previous = hit.start()
+        yield line, hit.group(1)
 
 
 def _collect_local_links(root: Path, path: Path, *, located=False, message=None):
@@ -149,6 +172,29 @@ def local_links(root: Path, path: Path, *, located=False, message=None) -> list[
     return _format_local_findings(path, missing, existing, ignored, message=message)
 
 
+def local_links_batch(root: Path, paths, *, located=False, message=None, policy=None) -> list[str]:
+    """Check an ordered set of Markdown sources with one Git ignore query.
+
+    Callers select their live sources. Missing sources produce a finding in
+    place, so the remaining files still get checked.
+    """
+    rows = []
+    targets = []
+    for path in paths:
+        if error := _missing_source(root, path, policy):
+            missing, existing = [(0, error)], []
+        else:
+            try:
+                missing, existing = _collect_local_links(root, path, located=located, message=message)
+            except FileNotFoundError:
+                missing, existing = [(0, f"{path.as_posix()}: missing Markdown source")], []
+        rows.append((path, missing, existing))
+        targets.extend(existing)
+    ignored = _gitignored_targets(root, targets)
+    return [finding for path, missing, existing in rows
+            for finding in _format_local_findings(path, missing, existing, ignored, message=message)]
+
+
 def _has_git_dir(root: Path) -> bool:
     current = root.resolve()
     return any((parent / ".git").exists() for parent in (current, *current.parents))
@@ -168,7 +214,8 @@ def _gitignored_targets(root: Path, existing) -> set:
     import subprocess
     resolved_root = root.resolve()
     names = {}
-    for _, _, _, resolved in existing:
+    # A large project table may link to the same file hundreds of times.
+    for resolved in dict.fromkeys(row[3] for row in existing):
         try:
             name = resolved.resolve().relative_to(resolved_root).as_posix()
         except (OSError, ValueError):
@@ -191,10 +238,20 @@ def _gitignored_targets(root: Path, existing) -> set:
     return ignored
 
 def _markdown_paths(root, excluded=None):
-    return sorted(p.relative_to(root) for p in root.rglob("*.md")
-                  if ".git" not in p.relative_to(root).parts
-                  and ".generated" not in p.relative_to(root).parts
-                  and (excluded is None or not p.is_relative_to(excluded)))
+    # Prune generated and Git trees before traversing them. A checkout can
+    # contain thousands of generated files and a complete Git history.
+    paths = []
+    for directory, folders, files in os.walk(root):
+        here = Path(directory)
+        if excluded is not None and here.is_relative_to(excluded):
+            folders.clear()
+            continue
+        folders[:] = [name for name in folders if name not in (".git", ".generated")
+                      and here / name != excluded]
+        relative = here.relative_to(root)
+        paths.extend(relative / name for name in (*folders, *files) if name.endswith(".md")
+                     and here / name != excluded)
+    return sorted(paths)
 
 
 def _source_paths(root, excluded, policy):
@@ -234,6 +291,7 @@ def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
     """
     root = context.root
 
+    @cache  # Only for this pass. A later check may see refreshed views.
     def anchors(relative):
         return {anchor for _, _, anchor in markdown_heading_anchors(read(root, relative))}
 
@@ -332,6 +390,7 @@ def _removed_sources(workspace, kind, tracked, subjects):
 def _software_changes(workspace, base, batch, name):
     """Yield the affected canonical records and the two document versions."""
     from . import records, templates
+    from .core.records import Record
     from .ids import RecordRef, SourceLocation, identity_from_path
 
     root = workspace.root
@@ -351,7 +410,7 @@ def _software_changes(workspace, base, batch, name):
         removed = set(_removed_sources(workspace, declaration, tracked, subjects))
         for path in sorted(removed):
             ref = RecordRef(kind, identity_from_path(kind, workspace.ids[kind], path))
-            subjects.append(records.Record(ref, SourceLocation(path, 1)))
+            subjects.append(Record(ref, SourceLocation(path, 1)))
 
     for record in subjects:
         path = record.source.path
@@ -368,6 +427,7 @@ def _software_changes(workspace, base, batch, name):
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
     from . import lifecycle, records, templates
+    from .core.records import Record
     from .delivery_guards import _project_done, _state
 
     base = templates._base_commit(workspace.root, context.base)
@@ -411,7 +471,7 @@ def _software_findings(workspace, context, name, body, assess, reviews, approval
                 continue
             if not body.strip():
                 raise ValueError("supply the PR assessment")
-            if not isinstance(evidence, records.Record) or evidence.ref != record.ref:
+            if not isinstance(evidence, Record) or evidence.ref != record.ref:
                 raise ValueError(f"supply verified evidence for {record.ref}")
             if name == "planning-evidence" and "pending" in evidence.fields:
                 required.append("next-decision")
@@ -967,8 +1027,8 @@ def _evaluate_declared_tables(workspace, batch, tables):
     and row state gates pass, and any named local gate hook accepts it.
     Invalid or gated rows emit nothing and materialize no record.
     """
+    from .core.records import RelationshipRow
     from .ids import LocatedError
-    from .records import RelationshipRow
     from .tables import resolve_document
     tables = tuple(tables)
     for table in tables:
@@ -2727,26 +2787,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             workspace, schema=schema, batch=batch, index=current, composed=composed)
 
     def markdown_links(context):
-        errors = []
         located = (True if links_policy is None or links_policy.located is None
                    else links_policy.located)
         msg = links_policy.message if links_policy else None
-        per_file = []
-        all_existing = []
-        for path in _source_paths(root, excluded, links_policy):
-            if missing_src := _missing_source(root, path, links_policy):
-                per_file.append((None, missing_src, None, None))
-                continue
-            missing, existing = _collect_local_links(root, path, located=located, message=msg)
-            per_file.append((path, None, missing, existing))
-            all_existing.extend(existing)
-        ignored = _gitignored_targets(root, all_existing)
-        for path, missing_src, missing, existing in per_file:
-            if missing_src is not None:
-                errors.append(missing_src)
-                continue
-            errors.extend(_format_local_findings(path, missing, existing, ignored, message=msg))
-        return errors
+        return local_links_batch(root, _source_paths(root, excluded, links_policy),
+                                 located=located, message=msg, policy=links_policy)
 
     view_error = None
     declared_views, preflight = (), []
@@ -2952,11 +2997,15 @@ def _messages(context, entry, *, ordered=False):
 
 def run_registry(context, registry, *, ordered=False):
     failed = False
-    for entry in registry:
-        if _applicable(context, entry):
-            for message in _messages(context, entry, ordered=ordered):
-                print(f"ERROR {entry.id}: {message}")
-                failed = True
+    token = _link_scans.set({})
+    try:
+        for entry in registry:
+            if _applicable(context, entry):
+                for message in _messages(context, entry, ordered=ordered):
+                    print(f"ERROR {entry.id}: {message}")
+                    failed = True
+    finally:
+        _link_scans.reset(token)
     return int(failed)
 
 

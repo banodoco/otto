@@ -6,11 +6,16 @@ The helpers enforce shape and order; they do not judge the quality of prose.
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from pathlib import Path
 from typing import Pattern
 
 
-def _heading_spans(text: str, level: int) -> list[tuple[str, int, int]]:
+# Skill builds and index renderers read several sections of each document
+# repeatedly. Key the bounded cache by the text itself so edits take effect
+# immediately, even when they leave size and timestamps unchanged.
+@lru_cache(maxsize=256)
+def _heading_spans(text: str, level: int) -> tuple[tuple[str, int, int], ...]:
     """Find real Markdown headings, not examples inside backtick/tilde fences."""
     if level < 1 or level > 6:
         raise ValueError("heading level must be 1..6")
@@ -18,22 +23,24 @@ def _heading_spans(text: str, level: int) -> list[tuple[str, int, int]]:
     fence: str | None = None
     fence_size = 0
     offset = 0
+    heading = re.compile(re.escape("#" * level) + r" (.+)")
+    fence_open = re.compile(r"^[ ]{0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})")
     for line in text.splitlines(keepends=True):
         plain = line.rstrip("\r\n")
         if fence is not None:
             if re.fullmatch(r"[ ]{0,3}" + re.escape(fence) + "{" + str(fence_size) + r",}[ \t]*", plain):
                 fence, fence_size = None, 0
         else:
-            opening = re.match(r"^[ ]{0,3}(" + re.escape(chr(96)) + r"{3,}|~{3,})", plain)
+            opening = fence_open.match(plain)
             if opening:
                 marker = opening.group(1)
                 fence, fence_size = marker[0], len(marker)
             else:
-                match = re.fullmatch(re.escape("#" * level) + r" (.+)", plain)
+                match = heading.fullmatch(plain)
                 if match:
                     found.append((match.group(1).strip(), offset, offset + len(line)))
         offset += len(line)
-    return found
+    return tuple(found)
 
 
 def headings(text: str, level: int = 2) -> list[str]:

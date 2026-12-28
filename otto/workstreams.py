@@ -507,7 +507,7 @@ def _child_list(body: str, children: dict[str, str]) -> str:
 
 def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...],
                     root: Path, config: SkillConfig, *, portable: bool,
-                    composed=None) -> str:
+                    composed=None, use_index=None) -> str:
     """Render selected navigation without redirecting authored links.
 
     Named overlays declared in ``[guidance.overlays]`` compose after the
@@ -559,7 +559,9 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
     if document.parent_id:
         parent = by_id[document.parent_id]
         body += f"\nParent workstream — [{_label(parent.title)}]({link(parent)})\n"
-    uses = guidance_uses(root, config, inventory, composed=composed).get(document.canonical_id, ())
+    if use_index is None:
+        use_index = guidance_uses(root, config, inventory, composed=composed)
+    uses = use_index.get(document.canonical_id, ())
     if uses:
         body += "\n## Used by\n\n"
         for use in uses:

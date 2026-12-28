@@ -588,7 +588,8 @@ class GitHistoryTests(TemplateFixture):
         base = self.init()
         self.write("reader.py", (
             "from otto.ids import RecordRef, SourceLocation\n"
-            "from otto.records import Record, RecordBatch\n"
+            "from otto.core.records import Record\n"
+            "from otto.records import RecordBatch\n"
             "def read(workspace):\n"
             "    return RecordBatch(tuple(Record(RecordRef('project', 'stable'), SourceLocation(path, 2))\n"
             "                             for path in workspace.sources['project']))\n"))

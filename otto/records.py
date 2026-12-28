@@ -13,52 +13,13 @@ if TYPE_CHECKING:
 from urllib.parse import urlparse
 
 from . import markdown
-from .config import DeclarationSourceMap, RecordKind, Workspace, _inside
+from .config import DeclarationSourceMap, Workspace, _inside
 from .core.documents import REPO as _REPO
+from .core.records import Record, RelationshipRow
 from .core.task_text import live_lines
+from .core.workspace import RecordKind
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
 from .lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
-
-
-@dataclass(frozen=True)
-class Record:
-    ref: RecordRef
-    source: SourceLocation
-    title: str | None = None
-    status: str | None = None
-    fields: Mapping[str, str] = field(default_factory=dict)
-    field_locations: Mapping[str, SourceLocation] = field(default_factory=dict)
-    empty_occurrences: frozenset[str] = field(default_factory=frozenset)
-
-    def __post_init__(self):
-        object.__setattr__(self, "fields", MappingProxyType(dict(self.fields)))
-        object.__setattr__(self, "field_locations", MappingProxyType(dict(self.field_locations)))
-        object.__setattr__(self, "empty_occurrences", frozenset(self.empty_occurrences))
-
-    @property
-    def status_location(self) -> SourceLocation | None:
-        if self.status is None:
-            return None
-        return self.field_locations.get("status", self.field_locations.get("Status", self.source))
-
-    @property
-    def template_location(self) -> SourceLocation | None:
-        return self.field_locations.get("Template")
-
-
-@dataclass(frozen=True)
-class RelationshipRow:
-    """An authored row, before OT's configured graph semantics are applied."""
-
-    source: RecordRef
-    kind: str
-    target: RecordRef
-    role: str
-    source_path: str
-    source_line: int
-    # Only the validated declared-row emission seam sets this marker.
-    # An authored header/relationship edge keeps its ordinary pair identity.
-    declared_membership: bool = field(default=False, kw_only=True)
 
 
 @dataclass(frozen=True)

@@ -17,7 +17,8 @@ from otto.pipelines import (
     effective_bounds, list_pipelines, load_pipeline, load_pipeline_inventory,
     load_pipelines, show_pipeline, traverse,
 )
-from otto.records import Record, RecordBatch, RelationshipRow, load_records
+from otto.core.records import Record, RelationshipRow
+from otto.records import RecordBatch, load_records
 from otto.relationships import RelationKind, Relationship, RelationshipIndex, RelationshipSchema
 
 
@@ -465,7 +466,8 @@ class MarketingQueries(FixtureWorkspace):
                    "| --- | --- |\n| clear-example | Clear example |\n")
         self.write(self.adapter,
                    "from otto.ids import RecordRef, SourceLocation\n"
-                   "from otto.records import Record, RecordBatch\n"
+                   "from otto.core.records import Record\n"
+                   "from otto.records import RecordBatch\n"
                    "def load_strategy_goals(workspace):\n"
                    "    return RecordBatch((Record(RecordRef('goal', 'clear-example'), "
                    "SourceLocation('strategy.md', 7), 'Clear example'),))\n"

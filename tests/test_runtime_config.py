@@ -29,12 +29,14 @@ from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
 from otto.config import (
+    load_workspace,
+    preflight_runtime,
+)
+from otto.core.workspace import (
     DEFAULT_CHECK_IN,
     DEFAULT_ISOLATION,
     RuntimeConfig,
     UnverifiedRuntime,
-    load_workspace,
-    preflight_runtime,
     runtime_capability_schema,
 )
 from otto.ids import LocatedError

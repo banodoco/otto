@@ -506,8 +506,11 @@ class DispatchSnapshot:
     decisions: Mapping
     findings: tuple[Finding, ...]
     retained_evidence: tuple[EventEvidence, ...] = ()
+    #: ``logical_board -> scopes`` each declared binding speaks for. A board absent
+    #: here may speak for any scope.
+    board_scopes: Mapping = field(default_factory=dict)
 
     def __post_init__(self):
         for name in ("coverage", "capacity", "allocations", "actors", "events", "scope_signals",
-                     "tasks", "decisions", "findings", "retained_evidence"):
+                     "tasks", "decisions", "findings", "retained_evidence", "board_scopes"):
             object.__setattr__(self, name, frozen(getattr(self, name)))

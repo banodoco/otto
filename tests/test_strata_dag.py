@@ -175,7 +175,7 @@ FLAT_MODULES = {
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
-        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
+        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views work_supply"),
     "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
@@ -186,7 +186,9 @@ FLAT_MODULES = {
     # ``task_events_cli`` is the ``otto task-events`` command surface (UP-5): like
     # ``dated_cli``/``plan_cli`` it binds an engine store to a parser and handler,
     # so ``cli`` reaches the event ref through ``application`` and no lower.
-    "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli",
+    # ``project_ci`` is the ``otto ci`` command surface: it plans a merge's scope
+    # from trusted Git inputs, so it too sits in ``application``.
+    "application": "pack_cli tool_runner dated_cli plan_cli plan_text task_events_cli project_ci",
     # ``cli`` is classified by ``STRATUM_DIRECTORIES``.
 }
 
@@ -690,9 +692,9 @@ session_logs.capture -> hosts.omp_controller
 session_logs.inventory -> hosts hosts.omp_controller
 session_logs.restore -> hosts.session_index hosts.worker_checkpoint
 shared_reads -> boards
-tables -> templates
 templates -> git
 wake -> boards hosts.worker_checkpoint hosts.worker_health shared_reads
+work_supply -> checkin
 """)
 BASELINE_LAZY_EDGES = _pairs("""
 boards -> hosts
@@ -746,11 +748,11 @@ conformance contribution contribution_auto_merge contribution_setup corresponden
 delivery delivery_guards delivery_navigation dispatch_admission dispatch_capacity
 dispatch_commands dispatch_config dispatch_decisions dispatch_events dispatch_holders
 dispatch_known_red dispatch_ports dispatch_queues dispatch_review dispatch_state dispatch_types
-dispatch_views effects gh health host_profile impact runtime.lanes managed_models pipelines provisioning
+dispatch_views effects gh health host_profile impact managed_models pipelines provisioning
 records relationships runs runtime runtime.allocation runtime.brief runtime.github_authority
-runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor
-shared_reads skills.builder skills.documents skills.installer software_lifecycle tables
-templates transitions views wake workspace workstreams
+runtime.lanes runtime.launch runtime.quick_chat runtime.supervisor shared_reads skills.builder
+skills.documents skills.installer software_lifecycle templates transitions views wake
+workstreams
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.

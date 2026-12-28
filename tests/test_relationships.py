@@ -8,7 +8,8 @@ import unittest
 
 from otto.config import DeclarationSourceMap, load_workspace, read_declaration
 from otto.ids import RecordRef as SharedRecordRef, SourceLocation
-from otto.records import Record, RecordBatch, RelationshipRow
+from otto.core.records import Record, RelationshipRow
+from otto.records import RecordBatch
 from otto.relationships import (
     EnablerRule, RecordRef, Relationship, RelationshipError, RelationshipIndex,
     RelationshipSchema, cardinality_bounds,

@@ -1,5 +1,6 @@
-"""Declared branch policies, the trusted-``main`` pull-request base check, and
-the ref-only reader for the tool trust grant.
+"""Declared branch policies, the trusted-``main`` pull-request base check, the
+one attribution rule every report reader shares, and the ref-only reader for
+the tool trust grant.
 
 A workspace declares, once, which base branch each project's pull requests must
 target. The declaration is read only from a trusted ref (``origin/main`` or a
@@ -83,6 +84,10 @@ class PolicyError(ValueError):
     """A declaration that cannot be trusted is refused, never defaulted."""
 
 
+class PolicyMissing(PolicyError):
+    """The trusted source declares no policy at all, as opposed to an unreadable one."""
+
+
 def _branch_name(value, label):
     """Reject a ref git itself would refuse, so a verdict never rests on one."""
     if (not isinstance(value, str) or not value or value != value.strip()
@@ -143,19 +148,76 @@ class BranchPolicySet:
     projects: Mapping[str, BranchPolicy]
 
     def resolve(self, project_slug):
-        """The concrete policy for ``project_slug``, or a refusal when none exists.
+        """The concrete policy for ``project_slug``, or a refusal when none exists."""
+        slug = _slug(project_slug, "project_slug")
+        policy = self.policy_for(slug)
+        if policy is None:
+            raise PolicyError(
+                f"no declared policy for project {slug!r} and no default: refusing rather than guessing")
+        return slug, policy
+
+    def policy_for(self, slug):
+        """``resolve`` for readers that report rather than refuse: ``None`` when undeclared.
 
         A ``project-branch`` with no slug is a template: a ``[default]`` entry
         that gives every unnamed project the base ``project/<slug>``.
         """
-        slug = _slug(project_slug, "project_slug")
         policy = self.projects.get(slug) or self.default
-        if policy is None:
-            raise PolicyError(
-                f"no declared policy for project {slug!r} and no default: refusing rather than guessing")
-        if policy.kind == PROJECT_BRANCH and policy.slug is None:
-            return slug, BranchPolicy(PROJECT_BRANCH, f"project/{slug}", slug=slug)
-        return slug, policy
+        if policy is not None and policy.kind == PROJECT_BRANCH and policy.slug is None:
+            return BranchPolicy(PROJECT_BRANCH, f"project/{slug}", slug=slug)
+        return policy
+
+    def integrates(self, branch: str) -> bool:
+        """Whether ``branch`` is a declared integration base other than the trunk.
+
+        This says a merge into it is legitimate, not whose it is: several
+        projects may share one base (see :func:`claimants`).
+        """
+        if branch == self.trunk:
+            return False
+        if any(policy.matches(branch) for policy in self.projects.values()):
+            return True
+        if self.default is None:
+            return False
+        if self.default.kind == PROJECT_BRANCH and self.default.slug is None:
+            prefix, _, slug = branch.partition("/")
+            return prefix == "project" and slug not in self.projects and bool(_SLUG.fullmatch(slug))
+        return self.default.matches(branch)
+
+
+def branch_in_scope(branch: str, slug: str) -> bool:
+    branch = branch.removeprefix("refs/heads/")
+    return bool(slug) and any(branch == prefix or branch.startswith(prefix + "/")
+                              for prefix in (slug, f"lane/{slug}", f"project/{slug}"))
+
+
+def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) -> tuple[str, ...]:
+    """Which of ``scopes`` (``project:x``, ``lane:y``) a pull request's branches name.
+
+    The one precedence every reader uses. A project's declared integration base
+    claims a pull request by its base or head; a claim several projects share is
+    narrowed by the head. With no declared claim the head's slug prefix decides.
+    One entry is attribution, several are shared (attributed to no one of them),
+    none is unassigned. Titles are never read.
+    """
+    declared, by_head = [], []
+    if policies is not None:
+        for scope in scopes:
+            kind, _, slug = scope.partition(":")
+            policy = policies.policy_for(slug) if kind == "project" else None
+            if policy is None or policy.base == policies.trunk:
+                continue
+            if policy.matches(head):
+                by_head.append(scope)
+                declared.append(scope)
+            elif policy.matches(base):
+                declared.append(scope)
+    if len(declared) == 1:
+        return tuple(declared)
+    named = [scope for scope in scopes if branch_in_scope(head, scope.partition(":")[2])]
+    if declared:
+        return tuple(by_head or [scope for scope in declared if scope in named] or declared)
+    return tuple(named)
 
 
 def _policy(entry, label, key_slug, trunk):
@@ -266,7 +328,7 @@ def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
         try:
             text = target.read_text(encoding="utf-8")
         except FileNotFoundError as exc:
-            raise PolicyError(f"trusted branch policy is missing at {target}") from exc
+            raise PolicyMissing(f"trusted branch policy is missing at {target}") from exc
         except (OSError, UnicodeError) as exc:
             raise PolicyError(f"trusted branch policy cannot be read at {target}: {exc}") from exc
         return text, _git(root, "rev-parse", "HEAD").strip()
@@ -278,7 +340,7 @@ def read_source_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
         text = _git(base, "show", f"{ref}:{path}")
     except PolicyError as exc:
         if "does not exist in" in str(exc) or "exists on disk, but not in" in str(exc):
-            raise PolicyError(f"trusted branch policy is missing at {ref}:{path}") from exc
+            raise PolicyMissing(f"trusted branch policy is missing at {ref}:{path}") from exc
         raise
     return text, _git(base, "rev-parse", f"{ref}^{{commit}}").strip()
 
@@ -291,6 +353,35 @@ def load_policy(source, *, repo=None, path=DEFAULT_POLICY_PATH):
     except tomllib.TOMLDecodeError as exc:
         raise PolicyError(f"trusted branch policy is not valid TOML: {exc}") from exc
     return parse_policy(data), policy_commit
+
+
+def _resolves(root, ref):
+    try:
+        _git(root, "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+    except PolicyError:
+        return False
+    return True
+
+
+def trusted_policies(root, *, path=DEFAULT_POLICY_PATH) -> BranchPolicySet | None:
+    """The declaration governing the workspace at ``root``, as committed on the trusted ref.
+
+    The ref is ``origin/main``, or the remote's default branch where there is no
+    ``main``. ``None`` when that ref declares no policy. The working tree never
+    supplies one: a declaration sitting there with no readable trusted ref is
+    refused rather than applied or silently dropped.
+    """
+    root, path = Path(root), policy_path(path)
+    ref = next((ref for ref in (DEFAULT_POLICY_REF, "origin/HEAD") if _resolves(root, ref)), None)
+    if ref is None:
+        if (root / path).is_file():
+            raise PolicyError(f"{path} cannot be trusted: no {DEFAULT_POLICY_REF} to read it from")
+        return None
+    prefix = _git(root, "rev-parse", "--show-prefix").strip()
+    try:
+        return load_policy(ref, repo=root, path=prefix + path)[0]
+    except PolicyMissing:
+        return None
 
 
 def read_source_trust(source, *, repo=None, path=DEFAULT_TRUST_PATH):

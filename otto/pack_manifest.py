@@ -878,7 +878,7 @@ def _satisfies(version: str, op: str, spec: str) -> bool:
 def verify_selection(root: os.PathLike[str] | str, selection: Any) -> tuple[PackRefusal, ...]:
     """Check one ``[[packs]]`` entry's bytes against what the workspace recorded.
 
-    ``selection`` is an ``otto.config.PackSelection`` (read by attribute so this
+    ``selection`` is an ``otto.core.workspace.PackSelection`` (read by attribute so this
     engine layer never imports the workspace layer). A ``wheel`` pack's bytes are
     pinned by Otto's own release and are not re-read here. A ``git`` pack must
     be present at its vendor path, load as a valid pack of the recorded id, and

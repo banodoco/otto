@@ -27,8 +27,7 @@ from pathlib import Path
 from typing import Any
 
 from ..git import git_result
-from ..policies import BranchPolicy
-from ..surfaces import branch_in_scope
+from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
 
 
@@ -676,8 +675,8 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
 
 
 def _task_rows(text: str) -> tuple[Any, ...]:
-    """The one card-row reader (``otto.templates.read_task_rows``), imported late."""
-    from ..templates import read_task_rows
+    """The one card-row reader (``otto.core.task_text.read_task_rows``), imported late."""
+    from ..core.task_text import read_task_rows
     return read_task_rows(text)
 
 
@@ -689,8 +688,8 @@ def _pull_row(pull: Mapping[str, Any]) -> dict[str, Any]:
         "author": str((user or {}).get("login") or "") if isinstance(user, Mapping) else "",
         "url": pull.get("html_url") or "",
         "draft": bool(pull.get("draft")),
-        "head_ref": str((pull.get("head") or {}).get("ref") or "")
-        if isinstance(pull.get("head"), Mapping) else "",
+        "head_ref": _pull_head_ref(pull),
+        "base_ref": _pull_base_ref(pull),
         "state": str(pull.get("state") or ""),
         "created_at": pull.get("created_at"),
         "merged_at": pull.get("merged_at"),
@@ -943,33 +942,54 @@ def scope_task_buckets(buckets: Mapping[str, Any], *, lane: str | None = None,
     }
 
 
-def _pull_in_scope(head_ref: str, *, lane: str | None, lane_projects: Sequence[str],
-                   project: str | None, policy: BranchPolicy | None = None) -> bool:
-    """Only branch identity can assign a PR; a title is never a scope."""
-    if project is None and lane is None:
-        return True
-    scopes = (project,) if project is not None else (lane, *lane_projects)
-    return any(branch_in_scope(head_ref, scope) for scope in scopes) or bool(
-        policy and policy.kind != "direct-to-main" and (policy.slug is None or policy.slug in scopes)
-        and policy.matches(head_ref))
+def _zoomed_pulls(pulls: Sequence[Mapping[str, Any]], *, lane: str | None,
+                  lane_projects: Sequence[str], project: str | None,
+                  projects: Sequence[str], policies: BranchPolicySet | None) -> list[Mapping[str, Any]]:
+    """The pull requests a lane or project zoom sees; a title is never a scope.
+
+    Attribution is ``otto pulse``'s (:func:`otto.policies.claimants`) over every
+    known project. A claim several projects share is in each of their zooms,
+    marked ``shared_projects`` because it belongs to no one of them.
+    """
+    if project is not None:
+        zoom = {f"project:{project}"}
+        lanes: tuple[str, ...] = ()
+    else:
+        zoom = {f"lane:{lane}", *(f"project:{slug}" for slug in lane_projects)}
+        lanes = (f"lane:{lane}",)
+    known = [*projects, *lane_projects, *(policies.projects if policies else ())]
+    if project is not None:
+        known.append(project)
+    scopes = (*dict.fromkeys(f"project:{slug}" for slug in known), *lanes)
+    seen: list[Mapping[str, Any]] = []
+    for pull in pulls:
+        claims = claimants(policies, scopes, _pull_base_ref(pull), _pull_head_ref(pull))
+        if zoom.isdisjoint(claims):
+            continue
+        shared = [claim.partition(":")[2] for claim in claims if claim.startswith("project:")]
+        seen.append({**pull, "shared_projects": shared} if len(shared) > 1 else pull)
+    return seen
 
 
 def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None = None,
                         lane_projects: Sequence[str] = (),
                         project: str | None = None,
-                        policy: BranchPolicy | None = None) -> list[dict[str, Any]]:
-    """Filter each repo's opened/merged/closed lists to the zoom."""
+                        projects: Sequence[str] = (),
+                        policies: BranchPolicySet | None = None) -> list[dict[str, Any]]:
+    """Filter each repo's opened/merged/closed lists to the zoom.
+
+    ``projects`` names every project the caller knows, so a base shared with a
+    project outside the zoom is still marked shared.
+    """
     if lane is None and project is None:
         return [dict(pull) for pull in pulls]
     scoped: list[dict[str, Any]] = []
     for pull in pulls:
         row = dict(pull)
         for bucket in ("opened", "merged", "closed"):
-            row[bucket] = [
-                item for item in (pull.get(bucket) or [])
-                if _pull_in_scope(_pull_head_ref(item), lane=lane, lane_projects=lane_projects,
-                                  project=project, policy=policy)
-            ]
+            row[bucket] = _zoomed_pulls(pull.get(bucket) or (), lane=lane,
+                                        lane_projects=lane_projects, project=project,
+                                        projects=projects, policies=policies)
         scoped.append(row)
     return scoped
 
@@ -1115,7 +1135,7 @@ def _checks_state(pull: Mapping[str, Any]) -> str:
 
 
 def _pull_base_ref(pull: Mapping[str, Any]) -> str:
-    base = pull.get("base_ref") or pull.get("baseRef")
+    base = pull.get("base_ref") or pull.get("baseRef") or pull.get("baseRefName")
     if not base:
         nested = pull.get("base")
         base = nested.get("ref") if isinstance(nested, Mapping) else nested
@@ -1175,6 +1195,7 @@ def _queue_item(pull: Mapping[str, Any], *, base_ref: str, checks: str,
     return {
         "repo": _pull_repo(pull),
         "number": pull.get("number"),
+        **({"shared_projects": pull["shared_projects"]} if "shared_projects" in pull else {}),
         "title": _collapse(pull.get("title"), 120),
         "url": str(pull.get("url") or pull.get("html_url") or ""),
         "author": str((pull.get("user") or {}).get("login")
@@ -1194,14 +1215,16 @@ def classify_open_pr_queue(
     now: datetime | None = None,
     stale_hours: float = STALE_OPEN_PR_HOURS,
     wip_limit: int = DEFAULT_WIP_LIMIT,
-    default_branch: str = "main",
-    policy: BranchPolicy | None = None,
+    default_branch: str | None = None,
+    policies: BranchPolicySet | None = None,
     prior_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bucket the standing open-PR queue into accountable next actions.
 
-    ``ready`` — not a draft, on the default branch, no conflict and every check
-    passing. ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
+    ``ready`` — not a draft, on a valid base, no conflict and every check
+    passing. A valid base is the trunk (``default_branch``, else the trunk
+    ``policies`` declares, else ``main``) or a declared integration base.
+    ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
     ``failing_ci`` or ``stale_over_48h``, each carrying the exact reason and one
     accountable Lead/Chairman next action (never an automatic age closure).
     ``active`` — healthy in-flight work. ``held`` — a recorded ``hold`` label,
@@ -1216,6 +1239,7 @@ def classify_open_pr_queue(
     """
     moment = _now(now)
     limit = int(wip_limit)
+    trunk = default_branch or (policies.trunk if policies else "main")
     ready: list[dict[str, Any]] = []
     needs_decision: list[dict[str, Any]] = []
     active: list[dict[str, Any]] = []
@@ -1235,7 +1259,7 @@ def classify_open_pr_queue(
 
         conflicting = _pull_conflicting(pull)
         reasons: list[str] = []
-        valid_base = policy.matches(base_ref) if policy is not None else base_ref == default_branch
+        valid_base = base_ref == trunk or bool(policies and policies.integrates(base_ref))
         if not valid_base:
             reasons.append("non_trunk_base")
         if conflicting:
@@ -1355,7 +1379,7 @@ def build_lead_digest(
     prior_open_queue: Mapping[str, Any] | None = None,
     wip_limit: int = DEFAULT_WIP_LIMIT,
     pack_obligations: Sequence[Mapping[str, Any]] | None = None,
-    policy: BranchPolicy | None = None,
+    policies: BranchPolicySet | None = None,
 ) -> dict[str, Any]:
     """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
 
@@ -1369,6 +1393,9 @@ def build_lead_digest(
     ``open_pr_queue`` from :func:`classify_open_pr_queue`, scoped to the same
     zoom, with ``prior_open_queue`` giving the stateless delta and ``wip_limit``
     the open-PR cap. ``None`` (the default) leaves the report exactly as before.
+
+    ``policies`` is the declaration read from the trusted ref
+    (:func:`otto.policies.trusted_policies`), never from a working tree.
     """
     inputs = inputs or DigestInputs()
     moment = _now(now)
@@ -1442,10 +1469,11 @@ def build_lead_digest(
     if lane:
         for workspace in inputs.workspaces:
             lane_projects |= scope_lane_projects(workspace, lane)
-        pulls = scope_pull_requests(pulls, lane=lane, lane_projects=sorted(lane_projects),
-                                    policy=policy)
-    elif project:
-        pulls = scope_pull_requests(pulls, project=project, policy=policy)
+    known_projects = sorted({str(slug) for workspace in inputs.workspaces
+                             for slug in (workspace.get("hierarchy") or {}).get("by_id") or {}})
+    zoom = {"lane": lane, "lane_projects": sorted(lane_projects), "project": project,
+            "projects": known_projects, "policies": policies}
+    pulls = scope_pull_requests(pulls, **zoom)
 
     cards_by_repo = {str(pull.get("repo") or ""): merged_card_ids(pull) for pull in pulls}
     for workspace_report in workspace_reports:
@@ -1470,16 +1498,9 @@ def build_lead_digest(
                      for row in pack_obligations]
     open_pr_queue: dict[str, Any] | None = None
     if open_pulls is not None:
-        selected = list(open_pulls)
-        if lane or project:
-            selected = [
-                pull for pull in selected
-                if _pull_in_scope(_pull_head_ref(pull), lane=lane,
-                                  lane_projects=sorted(lane_projects), project=project,
-                                  policy=policy)
-            ]
+        selected = _zoomed_pulls(open_pulls, **zoom) if lane or project else list(open_pulls)
         open_pr_queue = classify_open_pr_queue(selected, now=moment,
-                                              policy=policy,
+                                              policies=policies,
                                               wip_limit=wip_limit,
                                               prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)

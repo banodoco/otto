@@ -18,8 +18,8 @@ import unittest
 
 from otto.accounting import schema
 from otto.config import (ACCOUNTING_KEYS, ACCOUNTING_REQUIRED, BREAKER_MODES,
-                         DEFAULT_PUBLIC_SUMMARY, PUBLIC_SUMMARY_MODES,
-                         load_workspace)
+                         PUBLIC_SUMMARY_MODES, load_workspace)
+from otto.core.workspace import DEFAULT_PUBLIC_SUMMARY
 from otto.ids import LocatedError
 
 

@@ -208,6 +208,8 @@ def _parser() -> argparse.ArgumentParser:
     body.add_argument("--event", type=Path)
     body.add_argument("--body-file", type=Path)
 
+    from .. import project_ci
+    project_ci.add_arguments(commands.add_parser("ci", help="plan or run project checks at a Git root"))
     impact = commands.add_parser("impact", help="describe affected proof in shadow mode")
     from ..impact import add_arguments
     add_arguments(impact)
@@ -1037,8 +1039,12 @@ def _parser() -> argparse.ArgumentParser:
     from ..wake import add_arguments as add_wake_arguments
     add_wake_arguments(commands)
 
-    from ..runtime.lanes import add_arguments as add_lanes_arguments
+    from ..runtime.lanes import add_accounting_arguments, add_arguments as add_lanes_arguments
     add_lanes_arguments(commands)
+    # CA-2: ``otto accounting ingest-local`` / ``session-usage`` — registered from
+    # this module because ``cli``'s one legal lazy edge into the runtime pack is
+    # already ``otto.runtime.lanes`` (the P3-1 strata-DAG baseline).
+    add_accounting_arguments(commands)
 
     schedules = commands.add_parser(
         "schedules",
@@ -2559,13 +2565,15 @@ def _transitions_inspect(args) -> int:
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers."""
+    import os
     from datetime import datetime, timezone
     from functools import partial
-    from .. import adherence, gh
+    from .. import adherence, dispatch_types, gh
     from ..declarations import Invocation, load_rule_registry
     from ..dispatch_types import workspace_scope_graph
     from ..dispatch_views import Window
     from ..pulse import duration, read_pulse
+    from ..runtime.lanes import CONTROL_ENV
 
     end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
     current = Window.ending_at(end, duration(window))
@@ -2578,20 +2586,100 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None):
 
     return read_pulse(workspace, scope=scope, current=current, historical=at is not None,
                       sources=workspace_scope_graph(workspace), invoke=invoke,
-                      read=read or partial(gh.read, operation="pulse"), adherence=adherence)
+                      read=read or partial(gh.read, operation="pulse"), adherence=adherence,
+                      contracts=dispatch_types, control_dir=os.environ.get(CONTROL_ENV))
 
 
+#: The version of the ``otto pulse`` diagnostic document. ``LOAD FAILED`` shares
+#: the channel and the versioning convention of every other structured Otto
+#: report, so a consumer reads one field to know the shape it is parsing.
+_PULSE_SCHEMA_VERSION = "pulse/1"
 
-    parts = [status]
-    if state.held:
-        parts.append(f"held ({state.hold_reason})" if state.hold_reason else "held")
-    for name in ("claimer", "route", "board_ref"):
-        value = getattr(state, name)
-        if value:
-            parts.append(f"{name}={value}")
-    if state.commit:
-        parts.append(f"commit={state.commit}")
-    return " · ".join(parts)
+
+def _pulse_declaration_facts(root: Path) -> tuple[str | None, str | None]:
+    """The ``[adapters]`` module and ``[otto]`` pin read straight from ``otto.toml``.
+
+    The declaration may be the very thing that failed to load, so this is a
+    tolerant best-effort read: anything unparseable yields ``None`` rather than
+    raising and masking the original failure.
+    """
+    import tomllib
+    try:
+        data = tomllib.loads((Path(root) / "otto.toml").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    adapters = data.get("adapters")
+    adapter = adapters.get("module") if isinstance(adapters, dict) else None
+    pin = data.get("otto")
+    declared = None
+    if isinstance(pin, dict) and pin.get("commit"):
+        declared = str(pin["commit"])
+        if pin.get("tag"):
+            declared += f" ({pin['tag']})"
+    return (str(adapter) if adapter else None), declared
+
+
+def _pulse_load_remedy(cause: str, adapter: str | None, declared_pin: str | None) -> str:
+    """One actionable next step for a failed workspace or adapter load."""
+    text = cause.lower()
+    if "no otto.toml" in text or "not an existing directory" in text:
+        return ("point --root at a workspace containing otto.toml, or create one "
+                "with `otto new` / `otto setup`")
+    if "cannot load adapter" in text or "cannot import" in text or "no module named" in text:
+        step = (f"migrate the workspace adapter ({adapter}) to the installed Otto API "
+                if adapter else "migrate the workspace adapter to the installed Otto API ")
+        step += f"(otto {__version__})"
+        if declared_pin:
+            step += f", or align the [otto] pin ({declared_pin}) with the installed package"
+        return step
+    return "fix the workspace declaration, then rerun `otto pulse`"
+
+
+def _pulse_load_failure(args, exc: BaseException) -> int:
+    """Emit the structured ``LOAD FAILED`` diagnostic for one failed pulse load."""
+    root = Path(args.root)
+    try:
+        workspace = str(root.resolve())
+    except OSError:
+        workspace = str(root)
+    adapter, declared_pin = _pulse_declaration_facts(root)
+    cause = str(exc) or exc.__class__.__name__
+    payload = {
+        "schema_version": _PULSE_SCHEMA_VERSION,
+        "verdict": "LOAD_FAILED",
+        "workspace": workspace,
+        "adapter": adapter,
+        "declared_pin": declared_pin,
+        "cause": cause,
+        "remedy": _pulse_load_remedy(cause, adapter, declared_pin),
+    }
+    if args.json:
+        emitter.out(json.dumps(payload, indent=2, sort_keys=True))
+    else:
+        emitter.err(f"LOAD FAILED · {workspace}")
+        emitter.err(f"  adapter: {adapter or '-'}")
+        emitter.err(f"  declared pin: {declared_pin or '-'}")
+        emitter.err(f"  cause: {cause}")
+        emitter.err(f"  remedy: {payload['remedy']}")
+    return 1
+
+
+def _pulse_command(args) -> int:
+    """``otto pulse``: load the workspace, then render one report.
+
+    A workspace or adapter that will not load is a structured ``LOAD FAILED``
+    diagnostic on the one channel, never a bare traceback or a silent success.
+    """
+    from ..pulse import render_pulse
+    try:
+        workspace = load_workspace(args.root, validate_registrations=False)
+    except (OSError, ValueError, RuntimeError) as exc:
+        return _pulse_load_failure(args, exc)
+    report = _read_pulse(workspace, scope=args.scope, window=args.window, at=args.at)
+    emitter.out(json.dumps(report, indent=2, sort_keys=True) if args.json else render_pulse(report))
+    return 0
 
 
 def _task_views_dispatch(args, workspace, *, snapshot_provider=None, health_provider=None) -> int:
@@ -4781,6 +4869,9 @@ def main(argv: list[str] | None = None) -> int:
                                                                    package_root=PACKAGE_ROOT))
             emitter.out(render_workstreams(result, args.format), end="")
             return 0
+        if args.command == "ci":
+            from .. import project_ci
+            return project_ci.run(args.root, args)
         if args.command == "impact":
             from ..impact import run
             return run(args.root, args, registry_factory=_workspace_registry)
@@ -4843,11 +4934,7 @@ def main(argv: list[str] | None = None) -> int:
             from ..usage import run_usage_command
             return run_usage_command(args)
         if args.command == "pulse":
-            from ..pulse import render_pulse
-            workspace = load_workspace(args.root, validate_registrations=False)
-            report = _read_pulse(workspace, scope=args.scope, window=args.window, at=args.at)
-            emitter.out(json.dumps(report, indent=2, sort_keys=True) if args.json else render_pulse(report))
-            return 0
+            return _pulse_command(args)
         if args.command == "task-events":
             from ..task_events_cli import run as run_task_events
             return run_task_events(args, out=emitter.out)
@@ -4864,6 +4951,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "lanes":
             from ..runtime.lanes import run_lanes_command
             return run_lanes_command(args)
+        if args.command == "accounting":
+            from ..runtime.lanes import run_accounting_command
+            return run_accounting_command(args)
         if args.command == "schedules":
             return _schedules_command(args)
         if args.command == "adherence":

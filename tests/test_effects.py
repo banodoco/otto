@@ -1555,6 +1555,59 @@ class GhCliTransportTests(unittest.TestCase):
             self.effects.github_api("GET", "/repos/" + REPO, credentials=Credentials(destination))
         self.assertEqual(self.load()["calls"], [])
 
+    def test_rest_transport_encodes_json_mapping_and_list_payloads_to_ascii_bytes(self):
+        from otto.send import Credentials, Destination
+        destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
+                                  "fixture-poster")
+        creds = Credentials(destination, (("token", "tok-test"),))
+        seen = []
+
+        class _FakeResponse:
+            status = 200
+
+            def read(self):
+                return b'{"ok": true}'
+
+        class _FakeConn:
+            def __init__(self, host, timeout=None):
+                self.host = host
+                self.timeout = timeout
+
+            def request(self, method, endpoint, body=None, headers=None):
+                seen.append((self.host, method, endpoint, body))
+
+            def getresponse(self):
+                return _FakeResponse()
+
+            def close(self):
+                pass
+
+        with patch.object(self.effects.http.client, "HTTPSConnection", _FakeConn):
+            out_dict = self.effects.github_api(
+                "PATCH", ISSUES + "/comments/5000", {"body": "caf\u00e9"}, credentials=creds)
+            out_list = self.effects.github_api(
+                "PATCH", ISSUES + "/7/labels", ["bug", "triage"], credentials=creds)
+        self.assertEqual(out_dict, {"ok": True})
+        self.assertEqual(out_list, {"ok": True})
+        self.assertEqual(seen[0], ("api.github.com", "PATCH", ISSUES + "/comments/5000",
+                                   b'{"body": "caf\\u00e9"}'))
+        self.assertEqual(seen[1], ("api.github.com", "PATCH", ISSUES + "/7/labels",
+                                   b'["bug", "triage"]'))
+
+    def test_rest_transport_refuses_invalid_payload_before_connecting(self):
+        from otto.send import Credentials, Destination
+        destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
+                                  "fixture-poster")
+        creds = Credentials(destination, (("token", "tok-test"),))
+
+        def _forbid_connect(*args, **kwargs):
+            raise AssertionError("HTTPSConnection must not be opened for invalid payload")
+
+        with patch.object(self.effects.http.client, "HTTPSConnection", _forbid_connect):
+            for bad in (object(), 123, {"bad": object()}):
+                with self.assertRaisesRegex(ValueError, "^invalid GitHub board request$"):
+                    self.effects.github_api("PATCH", ISSUES + "/7", bad, credentials=creds)
+
     def test_preflight_probes_the_target_repository_and_never_user(self):
         self.board_issue()
         effect = self.effects.comment_issue(REPO, 7, "message", MARK)

@@ -28,17 +28,18 @@ from urllib.parse import quote
 
 from . import __version__, markdown
 from .checks import Context
-from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
-                     _path_reason, load_workspace, read_declaration)
+from .config import Workspace, _path_reason, load_workspace, read_declaration
 from .core.documents import matches as _matches
+from .core.records import Record
 from .core.resources import PACKAGE_ROOT, resource_root
+from .core.workspace import EffectiveSetting, OrganisationSelection, RecordKind
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
     _table_break, _tables, _task_cell, _task_table, live_lines, read_task_rows,
 )
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .records import Record, RecordBatch, _read_source, load_records
+from .records import RecordBatch, _read_source, load_records
 from .task_events import projection_violations
 
 

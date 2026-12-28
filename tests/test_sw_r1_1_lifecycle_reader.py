@@ -26,7 +26,7 @@ from otto.declarations import Invocation, StateRead, load_rule_registry
 from otto.dispatch_commands import CommandInputs, role_pair
 from otto.dispatch_types import ActorBinding, ActorKey
 from otto.ids import RecordRef, SourceLocation
-from otto.records import Record
+from otto.core.records import Record
 from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
                                      is_placeholder, normalise_pack,
                                      owner_decision_findings, pack_revision,

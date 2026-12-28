@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records 161 verb paths including the root, the `board repair-root` and `board reset-reserved` additions, and UP-5's `task-events sync|emit|show`.
+This table records 165 verb paths including the root, the `board repair-root` and `board reset-reserved` additions, UP-5's `task-events sync|emit|show`, and project CI.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
@@ -59,6 +59,10 @@ The mechanical allowlist checks the full current parser.
 | `packs decline` | `id`, `pass_id` | `--authority`, `--json` | output; writes the one legal skip as a visible `declined` shard (PK-11b) |
 | `packs reopen` | `id`, `pass_id` | `--json` | output; returns a declined pass to `selected` (PK-11b) |
 | `check` | — | `--base`, `--body-file`, `--event` | — |
+| `ci` | — | — | — |
+| `ci plan` | `base`, `candidate` | `--github` | — |
+| `ci run` | — | `--base`, `--projects`, `--receipt`, `--scope`, `--tree` | — |
+| `ci audit` | `failures` | `--github`, `--receipt` | — |
 | `impact` | — | `--base`, `--candidate`, `--full`, `--groups` | — |
 | `gh` | — | — | — |
 | `gh read` | `endpoint` | `--operation` | — |
