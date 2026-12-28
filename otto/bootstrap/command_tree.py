@@ -171,8 +171,10 @@ def _parser() -> argparse.ArgumentParser:
     calibrate = commands.add_parser(
         "calibrate",
         help="calibrate the agent arms against a task corpus, blind and deterministic")
-    from ..calibration import cli as calibration_cli
-    calibration_cli.add_arguments(calibrate)
+    # The registration itself, not the ``cli/`` command surface: §2 forbids
+    # ``bootstrap`` from importing ``cli/``.
+    from ..calibration import arguments as calibration_arguments
+    calibration_arguments.add_arguments(calibrate)
 
     packs = commands.add_parser("packs", help="inspect and validate packs")
     from .. import pack_cli

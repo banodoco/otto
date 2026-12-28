@@ -286,7 +286,7 @@ The owner approves the brief.
         # Simulate the evidence boundary only. This is not an installed-package proof.
         evidence = cli._setup_package()
         evidence["installed_vcs_commit"] = proposed
-        with patch.object(cli, "_setup_package", return_value=evidence):
+        with patch("otto.bootstrap.workspace_setup._setup_package", return_value=evidence):
             preview = json.loads(self.upgrade(root, *args))
             self.assertEqual(preview["context"]["changes"], [
                 {"section": "otto", "key": "commit", "before": prior["otto"]["commit"], "after": proposed}])

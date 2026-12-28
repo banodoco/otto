@@ -244,7 +244,8 @@ class CatalogueTests(unittest.TestCase):
             templates.organisation_selection("projects", package_root=root)
 
     def test_unverified_pin_refuses_before_writing(self):
-        with patch.object(cli, "_verify_release_pin", side_effect=ValueError("incorrect Otto release pin")):
+        with patch("otto.engine.repo_setup._verify_release_pin",
+                   side_effect=ValueError("incorrect Otto release pin")):
             error = self.command("new", self.root, "--pin-commit", "1" * 40,
                                  "--pin-tag", "v1", "--template", "projects", status=1)
         self.assertIn("incorrect Otto release pin", error)
@@ -254,7 +255,7 @@ class CatalogueTests(unittest.TestCase):
         commit = "2" * 40
         evidence = cli._setup_package()
         evidence["installed_vcs_commit"] = commit
-        with patch.object(cli, "_setup_package", return_value=evidence):
+        with patch("otto.bootstrap.workspace_setup._setup_package", return_value=evidence):
             conflict = self.command("new", self.root, "--pin-commit", "3" * 40,
                                     "--pin-tag", "v1", status=1)
             self.assertIn("contradicts", conflict)

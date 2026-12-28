@@ -329,8 +329,8 @@ class ScopedCallerTests(unittest.TestCase):
             "OTTO_EXPECTED_HEAD": HEAD, "OTTO_REQUIRED_CHECKS": json.dumps(CHECKS),
             "GH_TOKEN": "fixture-only",
         }
-        self.enterContext(patch.object(planning.cli, "_setup_git", return_value="c" * 40))
-        self.pin = self.enterContext(patch.object(planning.cli, "_verify_release_pin"))
+        self.enterContext(patch.object(planning.repo_setup, "_setup_git", return_value="c" * 40))
+        self.pin = self.enterContext(patch.object(planning.repo_setup, "_verify_release_pin"))
         self.project = self.enterContext(patch.object(planning, "_trusted_target", return_value=self.venue.target))
 
     def call(self, **kwargs):

@@ -684,9 +684,6 @@ hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health packs.boards.boards
 impact -> packs.guidance.agent_tests
 packs.delivery.contribution -> packs.boards.boards
-packs.delivery.contribution_auto_merge -> cli
-packs.delivery.contribution_setup -> cli
-packs.delivery.delivery -> cli
 packs.delivery.delivery_guards -> packs.boards.boards
 packs.delivery.dispatch_commands -> packs.boards.boards
 packs.delivery.dispatch_ports -> packs.boards.boards
@@ -715,7 +712,7 @@ calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> cli packs.delivery.delivery_guards packs.delivery.dispatch_review runtime.allocation
+checks -> packs.delivery.delivery_guards packs.delivery.dispatch_review runtime.allocation
     runtime.routing skills.builder
 cli -> adherence declarations gh host_profile hosts hosts.base hosts.linux_scheduler
     hosts.omp_controller hosts.omp_relay hosts.session_index impact markdown packs.boards.boards
@@ -730,7 +727,7 @@ cli -> adherence declarations gh host_profile hosts hosts.base hosts.linux_sched
     usage wake
 config -> declarations packs.boards.correspondence packs.delivery.delivery_guards
     packs.delivery.dispatch_config packs.delivery.dispatch_ports runtime.schedules templates
-declarations -> cli packs.delivery.dispatch_commands packs.delivery.dispatch_ports
+declarations -> packs.delivery.dispatch_commands packs.delivery.dispatch_ports
     packs.delivery.software_lifecycle
 effects -> packs.boards.boards packs.delivery.dispatch_capacity
 gh -> packs.boards.boards
@@ -744,19 +741,13 @@ packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
 templates -> cli packs.delivery.delivery_navigation skills.documents
-transitions -> cli packs.delivery.delivery_guards
+transitions -> packs.delivery.delivery_guards
 views -> packs.delivery.delivery_navigation packs.delivery.lifecycle packs.guidance.workstreams
     skills.documents
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
-checks -> cli
-declarations -> cli
-packs.delivery.contribution_auto_merge -> cli
-packs.delivery.contribution_setup -> cli
-packs.delivery.delivery -> cli
 templates -> cli
-transitions -> cli
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
 adherence builtins calibration.capture calibration.card calibration.cli calibration.controller

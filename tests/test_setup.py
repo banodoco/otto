@@ -393,7 +393,7 @@ class SetupTests(unittest.TestCase):
                 raise OSError("fixture: second effect failed before publication")
             original(directory, path, content)
 
-        with patch("otto.cli._setup_create", side_effect=fail_second):
+        with patch("otto.engine.repo_setup._setup_create", side_effect=fail_second):
             result = cli.apply_setup(root, root, files, preview_id=preview["preview_id"], **options)
         self.assertEqual(result["status"], "partial")
         self.assertEqual(result["completed"], ["fixture/one.txt"])
