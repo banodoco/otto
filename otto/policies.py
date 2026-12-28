@@ -189,9 +189,16 @@ class BranchPolicySet:
 
 
 def branch_in_scope(branch: str, slug: str) -> bool:
+    """Whether ``branch`` names ``slug`` by the conventions a workspace writes.
+
+    The scope itself, or a lane, project, records or review branch under it: a
+    project's records branch and its reviews are its own work even though the
+    card they carry lives on the task event ref, not in the branch name.
+    """
     branch = branch.removeprefix("refs/heads/")
     return bool(slug) and any(branch == prefix or branch.startswith(prefix + "/")
-                              for prefix in (slug, f"lane/{slug}", f"project/{slug}"))
+                              for prefix in (slug, f"lane/{slug}", f"project/{slug}",
+                                             f"records/{slug}", f"review/{slug}"))
 
 
 def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) -> tuple[str, ...]:

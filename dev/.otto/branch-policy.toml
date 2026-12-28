@@ -1,0 +1,17 @@
+# Otto dev's declared branch policy, read only from the trusted ref
+# (`origin/main`) by `otto/policies.py`. It is the one declaration a reader may
+# trust for "which base branch does work land on".
+#
+# Every project here lands on `main`. Card branches are cut per card and their own
+# name carries the scope they belong to — `task/<project-slug>/<card>` for a card,
+# `lane/<lane>` for a lane, `records/<project-slug>/…` and `review/<project-slug>/…`
+# for a project's records and reviews — so `otto pulse` attributes a change by the
+# branch's own name rather than by a title. No project uses a separate integration
+# branch today; a release that starts one declares it here as `project-branch` or
+# a `release-train` pattern, so the base it is held to is never guessed.
+
+schema = 1
+trunk = "main"
+
+[default]
+kind = "direct-to-main"

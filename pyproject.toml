@@ -60,6 +60,7 @@ include-package-data = false
     "guidance/**/*.json",
     "guidance/**/*.toml",
     "docs/contract.md",
+    "docs/pulse.md",
 ]
 
 [tool.setuptools.dynamic]

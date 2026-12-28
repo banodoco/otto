@@ -92,6 +92,7 @@ class PackagingTests(unittest.TestCase):
                     for folder in ("templates", "guidance")
                     for p in (SOURCE / folder).rglob("*") if p.is_file()}
         expected.add(Path("docs/contract.md"))
+        expected.add(Path("docs/pulse.md"))
         self.assertEqual(found, expected)
         return found
 

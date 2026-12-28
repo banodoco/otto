@@ -13,7 +13,7 @@
 - **One boundary rule.** A reviewed pull request is opened only for a decision a reviewer could reasonably refuse; execution events, evidence and projections each have their own home, computed on read and frozen once at `Final`.
 - **Served, not green.** Adherence is renamed `GREEN`/`RED` → `SERVED`/`MISSED` and effort is a denominator only, so a pulse never reports health it cannot observe.
 
-**Status:** queued
+**Status:** active
 
 **Owner:** Unassigned
 

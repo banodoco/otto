@@ -272,6 +272,22 @@ class AttributionTests(PolicyCase):
         self.assertEqual(self.claims("trunk", "direct/x"), ["direct"])
         self.assertEqual(self.claims("trunk", "feat/x"), [])
 
+    def test_a_projects_records_and_review_branches_name_it(self):
+        scopes = ("project:alpha", "lane:alpha-train")
+
+        def named(head):
+            return claimants(None, scopes, "trunk", head)
+
+        # A workspace writes a project's records and its reviews under the
+        # project's own slug; both are its work, not unassigned work.
+        self.assertEqual(named("records/alpha"), ("project:alpha",))
+        self.assertEqual(named("records/alpha/rs1"), ("project:alpha",))
+        self.assertEqual(named("review/alpha/A-1"), ("project:alpha",))
+        self.assertEqual(named("lane/alpha-train/one"), ("lane:alpha-train",))
+        # A branch that names no scope is unassigned, never guessed.
+        self.assertEqual(named("feat/unlabelled"), ())
+        self.assertEqual(named("alphabet"), ())
+
     def test_every_declared_base_is_a_valid_integration_base(self):
         for branch in ("release/19/main", "release/19/plan-04", "release/19/plan-11"):
             with self.subTest(branch=branch):

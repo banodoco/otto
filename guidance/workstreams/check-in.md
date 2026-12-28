@@ -88,6 +88,12 @@ A **Fast Pulse** is cheap and event-driven: it reads only what changed since the
 
 A **Deep Dive** is a fresh, independent look at the level below, run only when its cadence makes it due and on its **own scheduled pointer or trigger**, never a soft clause buried inside a pulse, so it fires on schedule and is never skipped by a busy pulse tick.
 
+### Read the facts, never re-derive them
+
+Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
+
+The read is honest by construction, and a check-in keeps it that way. A scope whose sources are incomplete reads `UNKNOWN` rather than a verdict it cannot support, `coverage.reasons` names the axis, the source, its owner and the repair action, and a change no branch places is disclosed as `unattributed` instead of being counted into the scope you asked about. An `UNKNOWN` or `partial coverage` line is itself a finding to post — never a gap to fill with an estimate, and never a reason to fall back to re-pasting the board. Full command reference: [Read the pulse](../../docs/pulse.md).
+
 ### Deep Dive — the fresh-eyes pattern
 
 - **Fresh top-level session.** Launch a fresh, read-only route `T` session given **only its structured brief** — its scope and its operational boards, rendered by `otto comms dive-brief --pass 1`. The brief **carries no prior `DEEP` records and no curated summary**: the audited role prepares no dossier, and a summary would pass that role's blind spots straight through. The workspace **Deep Dive log** is named in the brief as a **"Pass 2 only"** link — never opened in Pass 1, and `--pass 1` refuses the log address outright — and Pass 1 skips any older dive comments still sitting on its operational boards.
