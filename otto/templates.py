@@ -38,6 +38,7 @@ from .core.task_text import (
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .records import Record, RecordBatch, _read_source, load_records
+from .task_events import projection_violations
 
 
 def _resource_root(module_file: Path) -> Path:
@@ -899,6 +900,7 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
 
         rows = ()
         if tasks is not None:
+            errors.extend(projection_violations(tasks, (authored / "tasks.md").as_posix()))
             try:
                 rows = read_task_rows(tasks, shape.task_header,
                                       path=(authored / "tasks.md").as_posix())

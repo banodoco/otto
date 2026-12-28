@@ -23,6 +23,7 @@ from .ids import RecordRef
 from .markdown import named_field_matches
 from .records import load_records, live_lines
 from .relationships import RelationshipIndex, RelationshipSchema
+from .task_events import REF_PREFIX, live_task_states, overlay_task_rows
 from .templates import PACKAGE_ROOT, _tables, check_pack_shape, read_task_rows
 from .transitions import Decision, Gate, Guard, Transition
 
@@ -177,15 +178,28 @@ def _read(workspace, path):
     return target.read_text(encoding="utf-8")
 
 
-def _tasks(workspace, project):
+def _task_events(events_root, project):
+    """The plan name and its live event states (empty without an event ref)."""
+    plan = Path(project.source.path).parent.name
+    return plan, live_task_states(events_root, plan) or {}
+
+
+def _tasks(workspace, project, *, events_root=None, events=None):
+    """``tasks.md`` rows with the plan's event ref, when present, overlaid.
+
+    ``events_root`` names the repository that holds the ref when ``workspace``
+    is an exported snapshot of committed planning source.
+    """
     path = Path(project.source.path).with_name("tasks.md")
-    return read_task_rows(_read(workspace, path))
+    rows = read_task_rows(_read(workspace, path))
+    plan, states = events or _task_events(events_root or workspace.root, project)
+    return overlay_task_rows(rows, states, plan)
 
 
-def _project_done(workspace, project, *, composed=None):
+def _project_done(workspace, project, *, composed=None, events_root=None):
     if _state(project) != "done":
         return [f"{project.source.path}: {project.ref} is not done"]
-    rows = _tasks(workspace, project)
+    rows = _tasks(workspace, project, events_root=events_root)
     errors = check_pack_shape(workspace, (project,), composed=composed)
     if not rows:
         errors.append(f"{project.ref}: completion has no task evidence")
@@ -195,13 +209,14 @@ def _project_done(workspace, project, *, composed=None):
     return errors
 
 
-def _lane_done(workspace, records, index, lane, *, composed=None):
+def _lane_done(workspace, records, index, lane, *, composed=None, events_root=None):
     return [error
             for edge in index.outgoing(lane, "includes-project")
-            for error in _project_done(workspace, records[edge.target], composed=composed)]
+            for error in _project_done(workspace, records[edge.target], composed=composed,
+                                       events_root=events_root)]
 
 
-def _invariants(workspace, records, index, *, composed=None):
+def _invariants(workspace, records, index, *, composed=None, events_root=None):
     errors = []
     owners = {}
     for ref, record in records.items():
@@ -222,7 +237,8 @@ def _invariants(workspace, records, index, *, composed=None):
         # Historical lanes under historical releases are not re-judged using
         # today's project state; a later run may have continued that project.
         if state == "done" and current:
-            errors.extend(_lane_done(workspace, records, index, ref, composed=composed))
+            errors.extend(_lane_done(workspace, records, index, ref, composed=composed,
+                                     events_root=events_root))
         if state in READY:
             for parent in parents:
                 if _state(records[parent]) == "done" and not current:
@@ -234,7 +250,8 @@ def _invariants(workspace, records, index, *, composed=None):
     # Project completion is checked for current governed projects only.
     for ref in sorted(owners):
         if _state(records[ref]) == "done":
-            errors.extend(_project_done(workspace, records[ref], composed=composed))
+            errors.extend(_project_done(workspace, records[ref], composed=composed,
+                                        events_root=events_root))
     return errors
 
 
@@ -439,12 +456,19 @@ def _dispatch_task_readiness(workspace, project, task, *, composed=None):
     return errors
 
 
-def _task_ready(workspace, project, task, *, composed=None):
+def _task_ready(workspace, project, task, *, composed=None, events_root=None):
     errors = check_pack_shape(workspace, (project,), composed=composed)
+    events = plan, states = _task_events(events_root or workspace.root, project)
+    live = states.get(task)
+    if live is not None and live.held:
+        errors.append(f"{project.ref}: task {task} is held on {REF_PREFIX}{plan}"
+                      + (f": {live.hold_reason}" if live.hold_reason else ""))
     dispatched = _dispatch_task_readiness(workspace, project, task, composed=composed)
     if dispatched is not None:
+        if live is not None and live.done:
+            errors.append(f"{project.ref}: task {task} is not open")
         return errors + dispatched
-    rows = _tasks(workspace, project)
+    rows = _tasks(workspace, project, events=events)
     matches = [row for row in rows if row.task_id == task and row.well_formed]
     if len(matches) != 1:
         return errors + [f"{project.ref}: unknown or ambiguous task {task}"]
@@ -572,7 +596,7 @@ def resolve_card_evidence(reader, *, repository, root_issue, run, plan, card,
     return ready[-1] if ready else None
 
 
-def _live_scopes(workspace, records, index, selected):
+def _live_scopes(workspace, records, index, selected, *, events_root=None):
     """Authoritative open scope evidence for the manager's overlap decision.
 
     An overlap is a diagnostic, not automatically a conflicting assignment.
@@ -586,7 +610,7 @@ def _live_scopes(workspace, records, index, selected):
             project = records[edge.target]
             if project.ref == selected or _state(project) in HISTORY:
                 continue
-            for row in _tasks(workspace, project):
+            for row in _tasks(workspace, project, events_root=events_root):
                 if row.well_formed and row.task_id and row.progress.startswith("[ ]"):
                     scopes.append((str(lane), str(project.ref), row.task_id, row.scope))
     return tuple(scopes)
@@ -612,7 +636,10 @@ def inspect_current_delivery(workspace, args, *, composed=None):
         with TemporaryDirectory(prefix="otto-delivery-source-") as directory:
             live = _source_snapshot(workspace, args.source, Path(directory))
             records, index = _graph(live)
-            errors = _invariants(live, records, index, composed=composed)
+            # The snapshot holds committed planning; execution state stays on
+            # the planning repository's local event refs.
+            errors = _invariants(live, records, index, composed=composed,
+                                 events_root=workspace.root)
             release, lane = _selection(records, index, args)
             project = _ref(records, "project", args.project)
             if project not in {edge.target for edge in index.outgoing(lane, "includes-project")}:
@@ -626,8 +653,10 @@ def inspect_current_delivery(workspace, args, *, composed=None):
                 records[release].source.path, records[lane].source.path,
                 records[project].source.path, pack / "inputs.md", pack / "tasks.md")))
             errors.extend(_run_start(live, records[project], args))
-            errors.extend(_task_ready(live, records[project], args.task, composed=composed))
-            return errors, _live_scopes(live, records, index, project)
+            errors.extend(_task_ready(live, records[project], args.task, composed=composed,
+                                      events_root=workspace.root))
+            return errors, _live_scopes(live, records, index, project,
+                                        events_root=workspace.root)
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)], ()
 
@@ -646,7 +675,8 @@ def _completion(workspace, args, *, composed=None):
             live = _source_snapshot(workspace, args.source, Path(directory))
             records, index = _graph(live)
             release, lane = _selection(records, index, args)
-            errors = _invariants(live, records, index, composed=composed)
+            errors = _invariants(live, records, index, composed=composed,
+                                 events_root=workspace.root)
             if _state(records[release]) not in READY or _state(records[lane]) not in READY | {"done"}:
                 errors.append("completion requires the current governing release and lane")
             paths = [records[release].source.path, records[lane].source.path]
@@ -654,7 +684,8 @@ def _completion(workspace, args, *, composed=None):
                 path = Path(records[edge.target].source.path)
                 paths.extend((path, path.with_name("inputs.md"), path.with_name("tasks.md")))
             errors.extend(_same_selected(workspace, live, paths))
-            errors.extend(_lane_done(live, records, index, lane, composed=composed))
+            errors.extend(_lane_done(live, records, index, lane, composed=composed,
+                                     events_root=workspace.root))
             return list(dict.fromkeys(errors))
     except (OSError, UnicodeError, ValueError) as exc:
         return [str(exc)]
@@ -877,7 +908,7 @@ def inspect_qualification(workspace, args):
             live = _source_snapshot(workspace, identity["source"], Path(directory))
             records, index = _graph(live)
             release = _ref(records, "release", identity["release"])
-            errors = _invariants(live, records, index)
+            errors = _invariants(live, records, index, events_root=workspace.root)
             if _state(records[release]) not in READY:
                 errors.append("qualification requires an active or running release")
             paths = [records[release].source.path]

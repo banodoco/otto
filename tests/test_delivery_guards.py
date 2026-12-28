@@ -18,6 +18,7 @@ from otto.checks import Context, workspace_registry
 from otto.delivery import delivery_setup
 from otto.config import load_workspace
 from otto.delivery_guards import resolve_card_evidence
+from otto.task_events import TaskEventStore, new_event
 from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
@@ -224,6 +225,31 @@ class DeliveryGuardsTests(unittest.TestCase):
             "| A-1 Work | N | A-2 |"))
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+
+    def test_event_ref_overlays_task_state_without_progress_commits(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
+            "| A-2 Prerequisite | N | — | src/other.py | test proof | [ ] |\n"
+            "| A-1 Work | N | A-2 |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events = TaskEventStore(self.repo, "first")
+        events.append_with_retry([new_event("first", "A-2", "tick", "worker")])
+        receipt = self.invoke()
+        self.assertTrue(receipt.ok, receipt)
+        events.append_with_retry([new_event("first", "A-1", "hold", "owner", reason="wait")])
+        self.assertRefused(self.invoke(), "task A-1 is held on refs/otto/tasks/first: wait")
+        events.append_with_retry([new_event("first", "A-1", "unhold", "owner"),
+                                  new_event("first", "A-1", "tick", "worker")])
+        self.assertRefused(self.invoke(), "task A-1 is not open")
+
+    def test_generated_event_status_cannot_be_committed(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace(
+            "test proof | [ ] |",
+            "test proof | [ ] (otto:task-event-projection refs/otto/tasks/first) |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "generated task-event status must not be committed")
 
     def test_run_start_binds_whole_manager_and_session_tokens(self):
         token = delivery_guards._has_token
