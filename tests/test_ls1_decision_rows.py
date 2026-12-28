@@ -109,6 +109,35 @@ class NonSoftwareOrganisationTests(unittest.TestCase):
         self.assertEqual([row.typed for row in rows], [False, False])
 
 
+class RepeatedTargetTests(unittest.TestCase):
+    """``blocks`` names one thing or several, and never silently loses the type."""
+
+    def test_a_repeated_target_reads_as_one_blocks_binding(self):
+        # The starter writes the target as ``<card, phase or scope>``, so an
+        # author who lists two of them must not get an untyped, wider row.
+        row = ("- [ ] [actor: owner, blocks: task:alpha/A-2, task:alpha/A-3, "
+               "status: open] Approve both cards.")
+        decisions = _open_decisions(decision_body(row))
+        self.assertEqual(len(decisions), 1)
+        self.assertTrue(decisions[0].typed)
+        self.assertEqual(decisions[0].blocks, "task:alpha/A-2, task:alpha/A-3")
+        self.assertEqual(decisions[0].status, "open")
+
+    def test_a_directive_that_degrades_into_prose_is_refused_at_its_line(self):
+        row = ("- [ ] [actor: owner, blocks: task:alpha/A-2, status: open, "
+               "see the plan] Approve.")
+        with self.assertRaises(ValueError) as caught:
+            _open_decisions(decision_body(row))
+        self.assertIn("line 3", str(caught.exception))
+        self.assertIn("neither a binding nor a", str(caught.exception))
+
+    def test_prose_that_merely_starts_with_a_bracket_stays_untyped(self):
+        # No binding key is ever read, so nothing is refused and nothing is
+        # inferred: the migration is unchanged.
+        rows = _open_decisions(decision_body(LINK_ROW, LEGACY_ROW))
+        self.assertEqual([row.typed for row in rows], [False, False])
+
+
 class MigrationTests(unittest.TestCase):
     """Every pre-existing ``## Owner decisions`` row keeps reading until typed."""
 
