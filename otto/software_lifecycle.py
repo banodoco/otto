@@ -20,6 +20,8 @@ is wired by ``software_close_state`` and the packaged rules factory.
 """
 from __future__ import annotations
 
+from dataclasses import dataclass
+from datetime import datetime, timezone
 import hashlib
 import re
 from collections.abc import Mapping
@@ -150,34 +152,264 @@ def bold_fields(text: str) -> dict[str, str]:
     return fields
 
 
-def _section(text: str, title: str) -> str | None:
-    """Return the body of the ``## <title>`` section, exclusive of headings."""
+def _section_span(text: str, title: str) -> tuple[str, int] | None:
+    """The ``## <title>`` section: its body and the offset the body starts at."""
     headings = list(_HEADING.finditer(text))
     for index, heading in enumerate(headings):
         if heading.group("level") != "##" or heading.group("title").strip().lower() != title.lower():
             continue
         end = next((h.start() for h in headings[index + 1:]), len(text))
-        return text[heading.end():end].strip()
+        return text[heading.end():end], heading.end()
     return None
 
 
-def owner_decision_findings(text: str, path: str):
-    """Unchecked ``- [ ]`` items under ``## Owner decisions`` as findings.
+def _section(text: str, title: str) -> str | None:
+    """Return the body of the ``## <title>`` section, exclusive of headings."""
+    span = _section_span(text, title)
+    return span[0].strip() if span is not None else None
 
-    An unresolved owner decision is surfaced, never silently treated as
-    evidence; a reader that hid it would let an active project claim past it.
+
+# ---------------------------------------------------------------------------
+# LS-2: the software template's own decision authority.
+#
+# A decision row carries its actor, the card or phase it holds (``blocks``) and
+# its ``status`` (LS-1's one neutral grammar, ``otto/views.py``). This template
+# -- not Core -- says which declared role decides what: placement, sequencing and
+# review-budget allowances are the lead's, acted on under the workspace's
+# **explicit, bounded** delegation, while spend, permissions, credentials and
+# security, scope add/drop, irreversible deletion and publication stay with the
+# owner. No role name is hardcoded in Core, and no second vocabulary is added
+# here: the roles are the declared ones and the actions are the declared ones.
+#
+# A hold is scoped strictly to the ``blocks`` target its row names, so an
+# unresolved later-phase credential decision cannot prevent authorized earlier
+# work -- while an unauthorized early start still fails closed. Authority is
+# read **only** as the workspace's trusted effective ledger
+# (``otto.permissions``, ``SP``): the packaged defaults while the declaration is
+# unenrolled, so an enrolled-file-shaped ``.otto/permissions.toml`` the
+# workspace merely carries is inert.
+# ---------------------------------------------------------------------------
+
+#: The two roles this template distinguishes. Both are members of the one
+#: declared role vocabulary (``otto.permissions.ROLES``).
+LEAD_ROLE = "lead"
+OWNER_ROLE = "owner"
+
+#: The declared permission actions the template's own decisions resolve through:
+#: placement (``lane.dispatch``), sequencing (``lane.sequence``) and a
+#: review-budget allowance (``repo.pr.review``).
+LEAD_ACTIONS = ("lane.dispatch", "lane.sequence", "repo.pr.review")
+
+#: The evidence field the two templates' ``decision-authority`` guard reads: the
+#: deciding role of the hold that applies to this invocation, or ``""``.
+DECISION_AUTHORITY = "decision-authority"
+
+#: The commands whose invocation acts on one card rather than the whole project.
+_CARD_COMMANDS = frozenset({"task-new", "task-close", "review-start", "review-verdict"})
+
+
+@dataclass(frozen=True)
+class Delegation:
+    """The workspace's trusted effective authority for this template's decisions.
+
+    ``rules`` are the explicit, bounded grants the effective ledger carries for
+    the template's lead actions; ``error`` is why the ledger could not be
+    trusted at all. An unread ledger is reported, never assumed: silently
+    treating it as authority would let a session widen its own scope.
     """
-    from .transitions import Decision
 
-    body = _section(text, "Owner decisions")
-    if not body:
-        return ()
-    return tuple(
-        Decision("pending-scope", line.group("text").strip(),
-                 f"{path}#owner-decisions", deciding_role="owner",
-                 step="record the accepted scope")
-        for line in _UNCHECKED.finditer(body)
-    )
+    rules: tuple = ()
+    error: str | None = None
+
+    @property
+    def authorized(self) -> bool:
+        return bool(self.rules) and self.error is None
+
+
+@dataclass(frozen=True)
+class DecisionRead:
+    """One pack's ``## Owner decisions``: its findings and its deciding role.
+
+    ``findings`` are the holds that apply to the invocation's scope;
+    ``authority`` is the most senior deciding role among them (``""`` when no
+    hold applies), the value the ``decision-authority`` guard reads.
+    """
+
+    findings: tuple = ()
+    authority: str = ""
+
+
+def trusted_delegation(root, *, at=None) -> Delegation:
+    """The workspace's trusted effective delegation, through ``otto.permissions``.
+
+    ``otto.permissions.load_workspace_permissions`` is the one reader, consumed
+    read-only: a workspace whose declaration does not enrol a ledger (the
+    top-level ``permissions`` key) resolves the **packaged defaults**, so a
+    ledger file the workspace merely carries under ``.otto/`` is inert and can
+    never widen the answer, and an enrolled ledger is read through the same
+    protected-branch/pin resolution. A ledger that cannot be trusted is refused
+    rather than defaulted.
+    """
+    from . import permissions
+
+    try:
+        ledger, _ = permissions.load_workspace_permissions(Path(root))
+    except (permissions.PermissionError, OSError, UnicodeError, ValueError) as exc:
+        return Delegation(error=str(exc))
+    return Delegation(bounded_delegation(ledger, at=at) or ())
+
+
+def bounded_delegation(ledger, *, actor: str = LEAD_ROLE, actions=LEAD_ACTIONS, at=None):
+    """The explicit, bounded grants the effective ledger carries, or ``()``.
+
+    Every declared template action must resolve ``go`` for the actor through the
+    ledger's own ``resolve``, and each must be carried by an **explicit**
+    amendment of a base rule (``supersedes`` beside its canonical
+    ``supersedes_hash``) that is **bounded** by an ``expires`` or a ``ceiling``.
+    The packaged defaults carry no amendment, so an absent delegation resolves
+    ``()`` rather than the lead's blanket ``go``; an expired grant is not live;
+    and a revoked one -- a base rule that changed after the grant was authored
+    -- is refused by ``otto.permissions`` itself, never silently widened.
+    """
+    from .permissions import GO
+
+    at = at or datetime.now(timezone.utc)
+    grants: list = []
+    for action in actions:
+        if ledger.resolve(actor, action, at=at).decision != GO:
+            return ()
+        grant = _explicit_grant(ledger, actor=actor, action=action, at=at)
+        if grant is None:
+            return ()
+        if grant not in grants:
+            grants.append(grant)
+    return tuple(grants)
+
+
+def _explicit_grant(ledger, *, actor: str, action: str, at):
+    """The explicit, bounded, live grant authorising ``(actor, action)``, if any."""
+    from .permissions import GO, rule_content_hash
+
+    by_id = {rule.id: rule for rule in ledger.rules}
+    for rule in ledger.rules:
+        if rule.supersedes is None or not rule.live(at):
+            continue
+        if rule.decision != GO or not (rule.actor_matches(actor)
+                                       and rule.action_matches(action)):
+            continue
+        if rule.expires is None and rule.ceiling is None:
+            continue                       # explicit, but unbounded
+        base = by_id.get(rule.supersedes)
+        if base is None or rule.supersedes_hash != rule_content_hash(base):
+            continue                       # revoked: the base rule changed
+        return rule
+    return None
+
+
+def invocation_scope(invocation) -> str | None:
+    """The card, phase or project identity one invocation acts on."""
+    name = project_name(invocation.arguments)
+    if name is None:
+        return None
+    row = invocation.arguments.get("task")
+    if invocation.command in _CARD_COMMANDS and row:
+        task = str(row)
+        task = task.split("/", 1)[1] if task.startswith("task:") else task
+        return f"task:{name}/{task}"
+    return f"project:{name}"
+
+
+def _targets(blocks: str) -> tuple[str, ...]:
+    return tuple(part.strip() for part in re.split(r"[,;]", blocks) if part.strip())
+
+
+def _names(target: str, scope: str) -> bool:
+    """Whether one ``blocks`` target names exactly this invocation's scope.
+
+    A target holds the identity it names; a project holds every card inside it,
+    and a card may be named by its bare id within the project. A target in
+    another project -- or a phase this identity is not in -- holds nothing: a
+    hold is scoped strictly to what it names.
+    """
+    if target == scope:
+        return True
+    project, _, task = scope.partition("/")
+    name = project.split(":", 1)[1] if ":" in project else project
+    if target == f"project:{name}":
+        return True
+    return bool(task) and target in (f"task:{name}/{task}", task)
+
+
+def _holds(blocks: str | None, scope: str | None) -> bool:
+    """Whether a row's ``blocks`` binding holds this invocation's scope."""
+    if not blocks or scope is None:
+        # An untyped (migrating) row holds the whole project; a read with no
+        # invocation scope surfaces every hold rather than guessing one.
+        return True
+    return any(_names(target, scope) for target in _targets(blocks))
+
+
+def _decision_row(row, *, path, delegation, at, scope):
+    """``(finding, deciding_role)`` for one row, or ``(None, "")`` when scoped out."""
+    from .transitions import Decision, Gate
+
+    if not _holds(row.blocks, scope):
+        return None, ""
+    source = f"{path}#owner-decisions"
+    name = f"{row.text} (blocks {row.blocks})" if row.blocks else row.text
+    actor = row.actor or OWNER_ROLE      # migration: an untyped row is the owner's
+    if actor != LEAD_ROLE:
+        # Every other declared role keeps its own decision: an owner decision
+        # still requires the owner, and no row is silently widened to the lead.
+        return (Decision("pending-scope", name, source, deciding_role=actor,
+                         step="record the accepted scope"), actor)
+    delegation = delegation or Delegation(error="no trusted permission ledger was read")
+    if not delegation.authorized:
+        detail = (f"the enrolled permission ledger is refused: {delegation.error}"
+                  if delegation.error else
+                  "the trusted effective ledger carries no explicit, bounded "
+                  "delegation for the lead's placement, sequencing and "
+                  "review-budget actions")
+        return (Gate("delegation-refused", f"{name!r} is a lead decision, and {detail}",
+                     source, step="record an explicit, bounded delegation in the "
+                                  "enrolled permission ledger, or take it to the owner"),
+                OWNER_ROLE)
+    return None, LEAD_ROLE
+
+
+def owner_decision_findings(text: str, path: str, *, delegation=None, at=None,
+                            scope: str | None = None) -> DecisionRead:
+    """The unresolved ``- [ ]`` rows under ``## Owner decisions`` (LS-1, LS-2).
+
+    One row is one decision: its actor binding (LS-1's neutral grammar), the
+    card or phase it holds (``blocks``) and its ``status``. This reader resolves
+    which rows hold this invocation's scope and who decides them -- the lead's
+    own placement, sequencing and review-budget decisions are acted on under the
+    workspace's explicit, bounded delegation, and every other row stays with the
+    role it binds, so an owner decision still requires the owner. An untyped row
+    migrates unchanged and reads as the owner's. A decision is never silent: an
+    unresolved one is surfaced, never treated as evidence.
+    """
+    from .permissions import RANK
+    from .views import _read_decision_row
+
+    span = _section_span(text, "Owner decisions")
+    if span is None:
+        return DecisionRead()
+    body, start = span
+    findings: list = []
+    roles: list[str] = []
+    for match in _UNCHECKED.finditer(body):
+        line = text.count("\n", 0, start + match.start()) + 1
+        row = _read_decision_row(match.group("text").strip(), line)
+        finding, role = _decision_row(row, path=path, delegation=delegation,
+                                      at=at, scope=scope)
+        if finding is not None:
+            findings.append(finding)
+        if role:
+            roles.append(role)
+    authority = max(roles, key=lambda role: RANK.get(role, -1)) if roles else ""
+    return DecisionRead(tuple(findings), authority)
 
 
 def pack_revision(pack_dir: Path) -> str:
@@ -188,12 +420,19 @@ def pack_revision(pack_dir: Path) -> str:
     return digest.hexdigest()
 
 
-def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]:
+def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
+                   scope: str | None = None) -> tuple[dict[str, str], tuple]:
     """Compose the evidence vocabulary for one project from its authored pack.
 
     Reads ``projects/<name>/{plan,inputs,tasks}.md`` only; git and TD facts
     are joined by the caller. Missing documents yield no fields, so the guards
     refuse rather than fabricate.
+
+    ``scope`` is the card, phase or project identity the invocation acts on
+    (``invocation_scope``); a decision row whose ``blocks`` target does not name
+    it is recorded but does not hold it. ``delegation`` is the workspace's
+    trusted effective authority (``trusted_delegation``), resolved here when the
+    caller does not supply one.
     """
     name = project_ref.split(":", 1)[1] if ":" in project_ref else project_ref
     pack_dir = Path(root) / "projects" / name
@@ -207,7 +446,13 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
         for key, value in bold_fields(text).items():
             fields.setdefault(key, value)
         if document == "inputs.md":
-            findings.extend(owner_decision_findings(text, f"projects/{name}/{document}"))
+            read = owner_decision_findings(
+                text, f"projects/{name}/{document}",
+                delegation=(delegation if delegation is not None
+                            else trusted_delegation(root, at=at)),
+                at=at, scope=scope)
+            findings.extend(read.findings)
+            fields[DECISION_AUTHORITY] = read.authority
         if document == "plan.md" and "completion" not in fields:
             # Plan `## Completion` is the fallback only when it carries
             # authored prose; the starter's instruction is a placeholder.
@@ -241,6 +486,7 @@ def normalise_pack(root: Path, project_ref: str) -> tuple[dict[str, str], tuple]
             fields["dependencies"] = fields["critical-path"]
         elif depends:
             fields["dependencies"] = ", ".join(dict.fromkeys(depends))
+    fields.setdefault(DECISION_AUTHORITY, "")
     return fields, tuple(findings)
 
 def _is_vacant(pack_dir: Path) -> bool:
@@ -391,7 +637,7 @@ def read_lifecycle(invocation, composed=None):
     if name is None:
         return StateRead({}, ())
     pack_dir = root / "projects" / name
-    fields, findings = normalise_pack(root, name)
+    fields, findings = normalise_pack(root, name, scope=invocation_scope(invocation))
     findings = list(findings)
     path = f"projects/{name}/inputs.md"
     # The argument carries the identity; the pack carries the evidence.
