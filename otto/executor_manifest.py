@@ -95,9 +95,10 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 import hashlib
-import json
 import re
 import tomllib
+
+from otto.core.invocation_id import InvocationIdentityError, canonical_invocation_id as _identity
 
 __all__ = [
     "SCHEMA",
@@ -810,12 +811,19 @@ def normalise_usage(usage: Mapping | None) -> dict:
 
 
 def canonical_invocation_id(*, pack_id: str, root_session_id: str, entry_id: str, timestamp: str) -> str:
-    """A canonical ``invocation_id`` aligned with ``CA-1a.0``'s origin lineage.
+    """The canonical ``invocation_id`` — ``CA-1a.0``'s origin-lineage identity.
 
-    The unit of identity is the assistant message's ``(entry_id, timestamp)``
-    pair within its ``root_session_id`` — never the file path — so a copy, a
-    fork or a retry of the same attempt collapses to one row. ``pack_id`` joins
-    the identity so two executors never share a row.
+    Delegates to :func:`otto.core.invocation_id.canonical_invocation_id`, the one
+    authoritative home (re-exported by :mod:`otto.accounting.schema`), so the
+    executor receipt and the release gate share a single id. The unit of
+    identity is the assistant message's
+    ``(root_session_id, entry_id, timestamp)`` triple — never the file path — so
+    a copy, a fork or a retry of the same attempt collapses to one row.
+
+    ``pack_id`` is **not** part of the identity: it is a required
+    :class:`ExecutorReceipt` field that joins the receipt to accounting at the
+    value level, so it is validated here but never hashed. A blank input, or an
+    identity the canonical home refuses, is an :class:`ExecutorManifestError`.
     """
     for label, value in (
         ("pack_id", pack_id),
@@ -823,16 +831,13 @@ def canonical_invocation_id(*, pack_id: str, root_session_id: str, entry_id: str
         ("entry_id", entry_id),
         ("timestamp", timestamp),
     ):
-        if not isinstance(value, str) or not value:
+        if not isinstance(value, str) or not value.strip():
             raise ExecutorManifestError(f"canonical_invocation_id: {label} must be a non-empty string")
-    payload = {
-        "pack_id": pack_id,
-        "root_session_id": root_session_id,
-        "entry_id": entry_id,
-        "timestamp": timestamp,
-    }
-    canonical = json.dumps(payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
-    return "inv-" + hashlib.sha256(canonical.encode("utf-8")).hexdigest()
+    try:
+        return _identity(root_session_id=root_session_id, entry_id=entry_id,
+                         session_timestamp=timestamp)
+    except InvocationIdentityError as exc:
+        raise ExecutorManifestError(f"canonical_invocation_id: {exc}") from None
 
 
 @dataclass(frozen=True)

@@ -33,8 +33,17 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
+import math
 import re
 from typing import Iterable, Mapping
+
+from otto.core.invocation_id import (
+    DISTINCT_ATTEMPT_FIXTURE,
+    DISTINCT_ATTEMPT_FIXTURE_ID,
+    IDENTITY_FIXTURE,
+    IDENTITY_FIXTURE_ID,
+)
+from otto.core.invocation_id import InvocationIdentityError, canonical_invocation_id as _identity
 
 # --------------------------------------------------------------------------- #
 # Schema versions and rule keys
@@ -165,13 +174,17 @@ def canonical_invocation_id(*, root_session_id, entry_id, session_timestamp) -> 
     one id, because it is derived from the immutable
     ``(root_session_id, entry_id, session_timestamp)`` triple rather than from
     the file that happens to contain the line.
+
+    The one home is :func:`otto.core.invocation_id.canonical_invocation_id`;
+    this name re-exports it and reports its refusal as this module's own
+    :class:`SchemaError`, so a malformed identity is refused here exactly as
+    every other malformed row is.
     """
-    payload = {
-        "root_session_id": _text(root_session_id, "root_session_id"),
-        "entry_id": _text(entry_id, "entry_id"),
-        "session_timestamp": _timestamp(session_timestamp, "session_timestamp"),
-    }
-    return digest(canonical_json(payload))
+    try:
+        return _identity(root_session_id=root_session_id, entry_id=entry_id,
+                         session_timestamp=session_timestamp)
+    except InvocationIdentityError as exc:
+        raise SchemaError(str(exc)) from None
 
 
 def lineage_key(record: Mapping) -> tuple:
@@ -233,7 +246,10 @@ def _amount(value, where):
         return None
     if isinstance(value, bool) or not isinstance(value, (int, float)) or value < 0:
         raise SchemaError(f"{where} must be a non-negative number or {UNKNOWN!r}")
-    return float(value)
+    amount = float(value)
+    if not math.isfinite(amount):
+        raise SchemaError(f"{where} must be a finite number or {UNKNOWN!r}")
+    return amount
 
 
 def _tokens(value, keys, where):
@@ -362,6 +378,9 @@ def make_v2_row(**fields) -> dict:
     supplied it must already match them. ``observed_at`` defaults to now, as it
     does for a v1 record.
     """
+    unknown = sorted(set(fields) - set(V2_LEAF_EVENT_FIELDS))
+    if unknown:
+        raise SchemaError(f"v2 leaf row: unknown field(s): {', '.join(unknown)}")
     identity = {name: fields.get(name) for name in V2_IDENTITY_FIELDS}
     if not fields.get("observed_at"):
         fields["observed_at"] = datetime.now(timezone.utc).isoformat()
@@ -415,6 +434,8 @@ def _scalar(text: str, line: int):
             raise PricingError(f"unterminated {quote} string at line {line}")
         body = value[1:-1]
         return body.replace("''", "'") if quote == "'" else _unescape(body, line)
+    if value[:1] in ("&", "*", "!"):
+        raise PricingError(f"anchors, aliases and tags are not supported (line {line})")
     if value == "[]":
         return []
     if value == "{}":
@@ -693,7 +714,7 @@ def _validate_pricing(data) -> Pricing:
             raise PricingError(f"models.{model}: must be a non-empty list of entries")
         parsed = [_entry(model, item, f"models.{model}[{index}]")
                   for index, item in enumerate(entries)]
-        moments = [entry.effective_from for entry in parsed]
+        moments = [entry.effective_at for entry in parsed]
         if moments != sorted(moments):
             raise PricingError(f"models.{model}: entries must be ordered by effective_from")
         if len(set(moments)) != len(moments):
