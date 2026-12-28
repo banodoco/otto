@@ -428,7 +428,7 @@ INTERVENTION_DEADLINE_MAX = timedelta(hours=12)
 _INTERVENTION_LIST_MAX = 5
 _SCOPE = re.compile(r"(?:workspace|release|lane|project):[\w.-]+|task:[\w.-]+/[\w.-]+")
 #: The proofs a reader can check independently of whoever posted the record.
-_PROOF = re.compile(r"pr:([\w.-]+/[\w.-]+#[1-9]\d*)|card:([\w.-]+/[\w.-]*\w)")
+_PROOF = re.compile(r"(pr|closed):([\w.-]+/[\w.-]+#[1-9]\d*)|card:([\w.-]+/[\w.-]*\w)")
 _DEFERRED_PROOF = re.compile(r"(ci|placed|tag):")
 
 
@@ -441,7 +441,8 @@ def parse_intervention(fields: Mapping[str, str], posted_at: datetime, *,
     """One ``INTERVENTION`` field block, typed, or ``ValueError`` saying why not.
 
     ``on`` is one or more scopes; ``expect`` one or more of
-    ``pr:<owner/repo#N>`` (that pull request merges) and
+    ``pr:<owner/repo#N>`` (that pull request merges),
+    ``closed:<owner/repo#N>`` (it is closed without merging, and stays closed) and
     ``card:<project>/<card>`` (that card starts or lands), all of which must
     come true; ``deadline`` an instant with an offset, after ``posted_at`` and
     within :data:`INTERVENTION_DEADLINE_MAX` of it (``skew`` forgives a reader
@@ -460,9 +461,10 @@ def parse_intervention(fields: Mapping[str, str], posted_at: datetime, *,
         if match is None:
             if _DEFERRED_PROOF.match(token):
                 raise ValueError(f"expect: {token!r}: ci:, placed: and tag: proofs are not "
-                                 "verified yet; use pr: or card:")
-            raise ValueError(f"expect: {token!r} is not pr:<owner/repo#N> or card:<project>/<card>")
-        proofs.append(("pr", match[1]) if match[1] else ("card", match[2]))
+                                 "verified yet; use pr:, closed: or card:")
+            raise ValueError(f"expect: {token!r} is not pr:<owner/repo#N>, "
+                             "closed:<owner/repo#N> or card:<project>/<card>")
+        proofs.append((match[1], match[2]) if match[1] else ("card", match[3]))
     if not 0 < len(proofs) <= _INTERVENTION_LIST_MAX:
         raise ValueError(f"expect: must name 1 to {_INTERVENTION_LIST_MAX} proofs")
     text = fields["deadline"].strip()
