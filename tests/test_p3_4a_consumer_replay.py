@@ -18,7 +18,7 @@ Otto pin                     declared by
 ===========================  =========================================
 
 The declaration bytes — ``otto.toml`` and the two records the preview names —
-are vendored under ``evidence/rs3-f8-inputs/``, and
+are vendored under ``tests/fixtures/p3_4a_consumer_replay/``, and
 :class:`LiveConsumerTests` re-verifies them against the consumer repository
 (the only network-dependent class here). Each baseline is then replayed twice,
 through the pinned PK-5b reader (``b98bd550:otto/templates.py``, loaded beside
@@ -68,7 +68,7 @@ from tests.record_p3_4a_pre_conversion import PRE_CONVERSION_REF, pre_conversion
 
 REPO = Path(__file__).resolve().parents[1]
 EVIDENCE = REPO / "dev/projects/p3-strata-cli-and-pack-composition/evidence"
-INPUTS = EVIDENCE / "rs3-f8-inputs"
+INPUTS = REPO / "tests/fixtures/p3_4a_consumer_replay"
 REPLAY = EVIDENCE / "rs3-f8-consumer-replay.json"
 CONSUMER_REPOSITORY = "https://github.com/banodoco/astrid-marketing"
 

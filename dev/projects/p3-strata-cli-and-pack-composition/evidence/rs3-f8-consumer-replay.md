@@ -7,9 +7,10 @@ Finding: [`rs3-round-1.md`](rs3-round-1.md) §Finding 8. Branch
 Finding 8's two join conditions were that no consumer replay exists (only the
 abstract four-template control) and that no upgrade preview was recorded. This
 directory now holds both: `rs3-f8-consumer-replay.json` is the pinned reader's
-derivation for the consumer's two recorded baselines, `rs3-f8-inputs/` is the
-consumer's own bytes, and `tests/test_p3_4a_consumer_replay.py` requires the
-converted reader and the pinned one to reproduce it field by field.
+derivation for the consumer's two recorded baselines,
+`tests/fixtures/p3_4a_consumer_replay/` is the consumer's own bytes, and
+`tests/test_p3_4a_consumer_replay.py` requires the converted reader and the
+pinned one to reproduce it field by field.
 
 ## Inputs, exactly
 
@@ -25,10 +26,11 @@ where `astrid-marketing` declares them. The consumer is a hand-declared
 workspace — no `[organisation]`, no `[[packs]]` — so its organisation surface
 resolves through the wheel's own catalogue and nothing else.
 
-Vendored under `rs3-f8-inputs/astrid-marketing-<pin>/` (four files per baseline:
-`otto.toml`, the owner record `projects/into-the-minkhole/README.md`, the intake
-record, and the workspace's own adapter module `scripts/workspace.py` /
-`scripts/candidate_adapter.py`). Every one of those bytes is compared with
+Vendored under `tests/fixtures/p3_4a_consumer_replay/astrid-marketing-<pin>/`,
+four files per baseline: `otto.toml`, the owner record
+`projects/into-the-minkhole/README.md`, the intake record, and the workspace's
+own adapter module `scripts/workspace.py` / `scripts/candidate_adapter.py`.
+Every one of those bytes is compared with
 `git show <replayed_from>:<path>` in a live clone by
 `LiveConsumerTests.test_the_vendored_bytes_are_the_consumer_s_live_blobs`, so a
 substituted input fails rather than replaying a workspace that is not this
@@ -144,30 +146,36 @@ The snapshot this branch started from failed four of its own tests:
 
 ## Check scope for the vendored fixtures (orchestrator ruling, before/after)
 
-**Before:** `check (source)` and `check (pinned)` both failed `otto check` with
-`markdown-links` ERRORs, every one inside
-`dev/projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**` — for
+**Before:** the fixtures sat at
+`dev/projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**`,
+inside the checked `dev/` root, and `check (source)` and `check (pinned)` both
+failed `otto check` with `markdown-links` ERRORs, every one inside them — for
 example `projects/into-the-minkhole/README.md:28 ->
 ../../templates/video-production/README.md`, a link the consumer's own tree
-resolves and this fixture set deliberately does not copy.
-
-**Ruling:** these files are byte-verified replay fixtures — every byte is
-compared with `git show <replayed_from>:<path>` in a live clone — so their path
-fidelity is part of the evidence, not authored prose. The scope is narrowed at
-the check's own configuration instead: `dev/otto.toml` declares
+resolves and this fixture set deliberately does not copy. The first pass
+narrowed the scope at the check's own configuration instead: `dev/otto.toml`
+declared
 
 ```toml
 [check_policies.markdown-links]
 exclude = ["projects/p3-strata-cli-and-pack-composition/evidence/rs3-f8-inputs/**"]
 ```
 
-No `files` key, no other path excluded: `CheckPolicy.includes` leaves every
-authored document in the repository link-checked. No fixture was renamed and
-the check was not disabled.
+with no `files` key and no other path excluded, so `CheckPolicy.includes` left
+every authored document link-checked. That worked, but `dev/otto.toml` is a
+CODEOWNERS path (`@peteromallet`), so the workspace edit was itself a merge
+obstacle — and these bytes are byte-verified replay fixtures, not authored
+prose, so no exception is owed at all once they sit outside the checked root.
 
-**After:** `cd dev && otto skills build && otto check` exits 0 with no
+**After:** the fixtures moved verbatim to `tests/fixtures/p3_4a_consumer_replay/`
+(`git mv`; the two `astrid-marketing-<pin>/` subtrees and all eight files are
+byte-identical), and `tests/test_p3_4a_consumer_replay.py` reads them from
+`REPO / "tests/fixtures/p3_4a_consumer_replay"`. `otto check` never walks
+`tests/`, so **no `check_policies` exclusion is needed and `dev/otto.toml` is
+untouched — byte-identical to `main`** (`git diff origin/main -- dev/otto.toml`
+prints nothing). `cd dev && otto skills build && otto check` exits 0 with no
 `markdown-links` finding (run here as
 `python3 -c "from otto.cli import main; sys.exit(main())" check` with this
 checkout on `PYTHONPATH`, because the worker image has no `otto` console
 script), and `python3 -m unittest tests.test_p3_4a_consumer_replay -v` still
-reports `Ran 17 tests in 160.733s` / `OK`.
+reports `Ran 17 tests` / `OK`.
