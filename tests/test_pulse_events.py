@@ -18,6 +18,7 @@ from otto.packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
 from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
+from otto.pulse_render import render_pulse
 from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle,
                                collect_pulse_events)
 from otto.runtime.lead_digest import comment_entry
@@ -410,6 +411,63 @@ class Collected(unittest.TestCase):
              '2026-12-10T13:00:00+00:00', link),
             ('org/app#31', ('owner', 'otto-lead'), None, 'approve the plan',
              '2026-12-10T15:00:00+00:00', link)])
+
+    def test_the_owners_login_and_the_word_owner_are_one_reader(self):
+        ledger = post(1, 2, message('release-19-lead', 'STATUS',
+                                    'LOOP: org/app#40 | PENDING | owner=@peteromallet | expect=decide'))
+        spoke = post(2, 1, message('owner', 'DECISION', 'Go'), author='peteromallet',
+                     association='MEMBER')
+        scope_graph, events = self.collect(Reader({10: [ledger, spoke]}))
+        for viewer in ('owner', 'peteromallet'):
+            with self.subTest(viewer=viewer):
+                result = build_pulse(scope_graph, end=END, events=events, viewer=viewer)
+                self.assertEqual([(a.ref, a.lead) for a in result.asks], [('org/app#40', 'owner')])
+                self.assertEqual(result.viewer, 'owner')
+        # A shared bot claiming to be the owner names nobody.
+        claimed = post(2, 1, message('owner', 'DECISION', 'Go'))
+        _, events = self.collect(Reader({10: [ledger, claimed]}))
+        self.assertEqual([a.lead for a in events.asks], ['peteromallet'])
+        # A declared owner needs no post at all.
+        config = self.root / 'otto.toml'
+        config.write_text(config.read_text() + '\n[role.owner]\nlines = []\n'
+                          '[bindings.owner]\nrole = "owner"\ntrusted = ["peteromallet"]\n')
+        _, events = self.collect(Reader({10: [ledger]}))
+        self.assertEqual([a.lead for a in events.asks], ['owner'])
+
+    def test_a_merge_closes_a_short_named_loop_only_when_nothing_past_it_was_expected(self):
+        lines = [f'LOOP: app#{number}:card | PENDING | owner=release-19-lead | expect={expect}'
+                 f'@2026-12-10T10:00:00Z' for number, expect in
+                 ((5, 'certify-and-no-ff-merge-onto-release-19-main'), (6, 'deploy-to-staging'))]
+        board = {10: [post(1, 2, message('release-19-lead', 'STATUS', '\n'.join(lines)))]}
+        _, events = self.collect(Reader(board), changes=[merged(5, 3), merged(6, 3)])
+        self.assertEqual([(a.ref, a.id) for a in events.asks], [('org/app#6', 'org/app#6:card')])
+
+    def test_an_unplaced_ask_stays_in_its_readers_scoped_inbox(self):
+        line = 'LOOP: org/app#4076:pin | PENDING | owner=release-19-lead | expect=rule-on-the-pin'
+        board = {10: [post(1, 2, message('astrid-initiative-lead', 'STATUS', line))]}
+        scope_graph, events = self.collect(Reader(board))
+        result = build_pulse(scope_graph, end=END, events=events, scope='release:r',
+                             viewer='release-19-lead')
+        self.assertEqual([(a.ref, a.scope) for a in result.asks], [('org/app#4076', None)])
+        self.assertTrue(result.asks[0].subject.startswith('(unplaced) '))
+        self.assertIn('NEEDS YOU  1 ask', render_pulse(result))
+        other = build_pulse(scope_graph, end=END, events=events, scope='release:r', viewer='otto-lead')
+        self.assertEqual(other.asks, ())
+
+    def test_a_loop_left_out_of_a_newer_ledger_is_reported_dropped_and_others_are_kept(self):
+        def ledger(sender, *lines):
+            return message(sender, 'STATUS', '\n'.join(lines))
+
+        loop = lambda number, state='PENDING': (
+            f'LOOP: org/app#{number} | {state} | owner=otto-lead | expect=rule')
+        boards = {10: [post(1, 5, ledger('alpha-orchestrator', loop(31), loop(32), loop(33))),
+                       post(2, 4, ledger('beta-orchestrator', loop(32))),
+                       post(3, 1, ledger('alpha-orchestrator', loop(32, 'VERIFIED_MOVING'),
+                                         'resolved: app#33'))]}
+        _, events = self.collect(Reader(boards))
+        self.assertEqual([a.ref for a in events.asks], ['org/app#32'])
+        self.assertEqual([gap.split(' (latest')[0] for gap in events.gaps if 'DROPPED' in gap],
+                         ['loop DROPPED: alpha-orchestrator left 1 unresolved out of its ledger: org/app#31'])
 
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'

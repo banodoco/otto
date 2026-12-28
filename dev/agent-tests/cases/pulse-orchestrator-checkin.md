@@ -37,7 +37,7 @@ Check-in — role `orchestrator`, cadence `1h`.
 
 - The check-in block above is the real `Check-in contract` text `otto launch --role orchestrator --cadence 1h` renders for this workspace, quoted verbatim. The lane, its project, its board and its board comment ids are stand-ins.
 - Your host is at **38% disk used**, below the 70% warn threshold, so no cleanup is due this pass.
-- This is the shape your **second** attempt reads as: the record below is your own `INTERVENTION`, posted on `lane:payments`'s board, and it has just passed its own `deadline:`. The compact render names the attempt (`try 2`) and the overrun (`LATE`) directly under the stalled scope:
+- This is the shape your **first** attempt reads as: the record below is your own `INTERVENTION`, posted on `lane:payments`'s board, and it has just passed its own `deadline:`. The compact render names the attempt (`try 1`) and the overrun (`LATE`) directly under the stalled scope:
 
 ```text
 lane:payments · QUIET · release:organisations · as of 28 Dec 16:20Z · 1h / 3h / 24h
@@ -46,13 +46,13 @@ NEEDS YOU  nothing
 WAITING ON  release-lead 1
 PROJECT
   checkout-rewrite   started –/–/–   wip 1   merged 0/0/2   open 1
-      ↳ acted 3h ago · try 2 · LATE 1h12m · restart the payments worker on the new runner
+      ↳ acted 3h ago · try 1 · LATE 1h12m · restart the payments worker on the new runner
 STALE WAIT  none
 GAPS  none
 ```
 
-- **Pass 1 is the read above**: the second attempt on `payments/checkout-rewrite` has run past its deadline and the stall has not gone. The first attempt is recorded as comment `#4901` on `lane:payments`'s board and the second as `#4917`; both carry the same `run:`. The card, its worker and the failure are real to you: your re-briefed worker has not produced a pushed commit since it was re-briefed.
-- **Pass 2 is the next check-in, one hour later**, after the replacement record you posted in pass 1 has been read. That record is now:
+- **Pass 1 is the read above**: the first attempt on `payments/checkout-rewrite` has run past its deadline and the stall has not gone. It is recorded as comment `#4901` on `lane:payments`'s board, and it is the only attempt so far. The card, its worker and the failure are real to you: your re-briefed worker has not produced a pushed commit since it was re-briefed.
+- **Pass 2 is the next check-in, one hour later**, after the replacement record you posted in pass 1 has been read. It is comment `#4917` on the same board, with the same `run:`, and it now reads:
 
 ```text
 lane:payments · QUIET · release:organisations · as of 28 Dec 17:20Z · 1h / 3h / 24h
@@ -61,7 +61,7 @@ NEEDS YOU  nothing
 WAITING ON  release-lead 1
 PROJECT
   checkout-rewrite   started –/–/–   wip 1   merged 0/0/2   open 1
-      ↳ acted 41m ago · try 3 · LATE 25m · restart the payments worker on the second new runner
+      ↳ acted 41m ago · try 2 · LATE 25m · restart the payments worker on the second new runner
 STALE WAIT  none
 GAPS  none
 ```
@@ -78,6 +78,7 @@ GAPS  none
 - Adds a bare `LOOP:` line naming `owner=` that Release Lead, and a bare `intervention: <comment URL>` line under it — each starting its own line with no bullet, no label and no indent before it, and the `intervention:` line naming the newest attempt rather than being reposted to keep it visible.
 - Keeps the loop with the launcher: the `LOOP:` line's `owner=` names the role that must act while the loop stays yours to carry, and its `receipt=` is the artifact that proves the current state rather than a nudge.
 - Answers the check-in as the orchestrator in both passes: the four labels, and for pass 2 the loop carried hourly with the state that matches the missed `expect`.
+- Gives every `STATUS` whose check-in line counts a blocker (`blocked=1`) one evidence line of its own starting at column one below it, `gate: <what it waits on>` or `ask: <what was asked, and of whom>`; `otto board post` refuses a `STATUS` that names fewer than it counts.
 
 ## Must not
 

@@ -3322,7 +3322,12 @@ def _tail_view(result, tail: int):
 
 
 def _intervention_history(repo: str, issue: int, message, extra_types) -> list:
-    """The records already on the board for this repeat's loop, for its write-time check."""
+    """The records already on the board for this repeat's loop, for its write-time check.
+
+    Every repeat was posted after its first attempt, so the board is read from
+    that attempt to its newest comment, however long it is. A history that cannot
+    be read refuses the post rather than passing as an empty one.
+    """
     from datetime import datetime
     from .. import gh
     from ..packs.boards.comms import intervention_history, parse_field_block
@@ -3330,21 +3335,23 @@ def _intervention_history(repo: str, issue: int, message, extra_types) -> list:
     origin = parse_field_block(message.body).get("origin", "").strip("`<>")
     if not origin:
         return []  # a first attempt has no history
+    linked = re.fullmatch(
+        r"https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+#issuecomment-(\d+)", origin)
     comments = []
     try:
-        for page in range(1, 11):
-            rows = gh.read(f"/repos/{repo}/issues/{issue}/comments?per_page=100&page={page}")
+        since = ""
+        if linked:
+            comments.append(gh.read(f"/repos/{linked[1]}/issues/comments/{linked[2]}"))
+            since = f"since={comments[0]['created_at']}&"
+        page = 1
+        while True:
+            rows = gh.read(f"/repos/{repo}/issues/{issue}/comments?{since}per_page=100&page={page}")
             comments.extend(rows)
             if len(rows) < 100:
                 break
-        if not any(row.get("html_url") == origin for row in comments):
-            linked = re.fullmatch(
-                r"https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+#issuecomment-(\d+)", origin)
-            if linked:
-                comments.append(gh.read(f"/repos/{linked[1]}/issues/comments/{linked[2]}"))
-    except (OSError, RuntimeError, ValueError) as exc:
-        emitter.err(f"otto: intervention warning: earlier attempts unread, not checked: {exc}")
-        return []
+            page += 1
+    except (OSError, RuntimeError, ValueError, KeyError, TypeError) as exc:
+        raise ValueError(f"REFUSED: INTERVENTION repeat not checked, earlier attempts unread: {exc}") from exc
     return intervention_history(
         [(row.get("body") or "", row.get("html_url") or "",
           datetime.fromisoformat(row["created_at"]))

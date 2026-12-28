@@ -49,11 +49,12 @@ from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_policies
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
-                           STALLED_STATES, STATE_LOOKBACK, WINDOWS, WORKED_SHOWN, ChildRow,
-                           PulseEventsBundle, PulseV2, WindowCounts, acting_known, age_text,
-                           change_owner, change_row, collect_pulse_events, intervention_phrase,
-                           intervention_state, intervention_urgency, login, prefetch_boards,
-                           project_of, record_category, resolve_viewer, short)
+                           STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS, WORKED_SHOWN,
+                           ChildRow, PulseEventsBundle, PulseV2, WindowCounts, acting_known,
+                           age_text, change_owner, change_row, collect_pulse_events,
+                           intervention_phrase, intervention_state, intervention_urgency,
+                           is_comment_url, login, named_pulls, prefetch_boards, project_of,
+                           record_category, resolve_viewer, short)
 # Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
 from .pulse_events import PORTFOLIO_SCHEMA, PortfolioDocument, PortfolioWorkspaceRow
 # Re-exported: callers import the renderer from here as well as from its own module.
@@ -762,12 +763,18 @@ MOVING_WITHIN = timedelta(hours=3)
 _STALL_WORDS = ('silent', 'dark', 'jammed', 'blocked')
 
 
-def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole):
-    """``(present, what)`` for one scope's stall; ``present`` is ``None`` when unread."""
+def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole, posted):
+    """``(present, what)`` for one scope's stall; ``present`` is ``None`` when unread.
+
+    A block reads cleared only when one is seen resolved since ``posted``: one
+    that aged out of the read proves nothing.
+    """
     if word == 'blocked':
-        if any(not b.resolved and b.scope and _under(graph, b.scope, scope) for b in blockers):
+        under = [b for b in blockers if b.scope and _under(graph, b.scope, scope)]
+        if any(not b.resolved for b in under):
             return True, 'blocked'
-        return (False if boards_whole else None), ''
+        cleared = any(instant(b.resolved_at) >= posted for b in under)
+        return (False if boards_whole and cleared else None), ''
     if scope.startswith('task:'):
         card = cards.get(scope)
         if card is None:
@@ -789,7 +796,34 @@ def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole)
     return (False, '') if row.state == 'MOVING' else (True, row.state.lower())
 
 
-def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole):
+def _jam(graph, item, opened, gone, replaced):
+    """Whether what ``item`` found jammed still is; ``present`` is ``None`` when it
+    could not be read, and ``()`` is returned when the record points at nothing.
+
+    The jam is the pull request ``ref:`` or ``stall:`` names; else a review under
+    ``on:`` that was already overdue at the post and is still open; else the one
+    ``expect:`` names. ``gone`` have merged or closed and ``replaced`` are
+    superseded. Another merge under the same scope clears nothing.
+    """
+    named = named_pulls(item.ref) or named_pulls(item.stall)
+    if not named:
+        posted = instant(item.posted_at)
+        if any(c.role == 'deliverable' and c.scope and key not in replaced and posted - c.at > OVERDUE
+               and any(_under(graph, c.scope, scope) for scope in item.on_scopes)
+               for key, c in opened.items()):
+            return True, 'jammed'
+        named = tuple(proof.target for proof in item.proofs if proof.kind == 'pr')
+    if not named:
+        return ()
+    if any(key in opened and key not in replaced for key in named):
+        return True, 'jammed'
+    met = {proof.target for proof in item.proofs if proof.met}
+    if all(key in gone or key in replaced or key in met for key in named):
+        return False, ''
+    return None, ''
+
+
+def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole, gone, replaced):
     """``item`` with its state settled against the stall as the scopes show it."""
     joined = [b for b in blockers if item.ref and b.receipt == item.ref]
     words = item.stall.casefold().split()
@@ -799,12 +833,18 @@ def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole
         stalled, still = held, 'blocked' if held else ''
     elif word not in _STALL_WORDS and item.ref in opened:
         stalled, still = True, 'in review'
+    elif word == 'jammed' and (jam := _jam(graph, item, opened, gone, replaced)):
+        stalled, still = jam
     else:
-        found = [_holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole)
+        posted = instant(item.posted_at)
+        found = [_holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole, posted)
                  for scope in item.on_scopes]
         stalled, still = next((hit for hit in found if hit[0]), (False, ''))
         if not stalled and any(present is None for present, _ in found):
             stalled = None
+    # A named block the read no longer holds proves nothing cleared.
+    if not joined and stalled is False and is_comment_url(item.ref):
+        stalled = None
     return replace(item, still=still, state=intervention_state(item.proofs, item.due_in_s,
                                                               stalled, item.edited))
 
@@ -850,6 +890,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     events = events or PulseEventsBundle()
     slots = slots or {}
     selected = resolve_scope(graph, scope)
+    if login(viewer) in events.owner_logins:
+        viewer = DEFAULT_VIEWER
     windows = tuple(sorted(dict.fromkeys(windows), key=duration))
     spans = [(name, end - timedelta(seconds=duration(name))) for name in windows]
     since = spans[-1][1]
@@ -1048,8 +1090,11 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     recent_s = (end - recent).total_seconds()
     boards_whole = events.boards_unread == 0
     known = acting_known(boards_unread, event_gaps)
+    gone = originals.keys() | {key for key, c in latest.items() if c.closed_at and c.closed_at < end}
+    replaced = {key for key in opened
+                if 'superseded' in (notes.get(key), states.get(key))}
     judged = sorted((_judge(graph, item, opened, row_for, events.blockers, cards, recent_s,
-                            boards_whole) for item in events.interventions),
+                            boards_whole, gone, replaced) for item in events.interventions),
                     key=lambda item: (intervention_urgency(vars(item)), item.acted_ago_s))
     judged = [item for item in judged if any(map(within, item.on_scopes))]
     # A release row is a subtotal the render reads off its lanes, so it places nothing.
@@ -1091,9 +1136,16 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             return 0 if ask.ref in events.awaiting else 1
         return 2 if me in map(login, ask.watchers) else 3
 
-    asks = sorted((ask for ask in events.asks if within(ask.scope) or ask.ref in open_refs),
-                  key=lambda ask: (urgency(ask), ask.deadline or '~', ask.since or '~', ask.ref,
-                                   ask.action))
+    def inbox():
+        """The asks this scope holds, and the viewer's own that no scope could be read for."""
+        for ask in events.asks:
+            if within(ask.scope) or ask.ref in open_refs:
+                yield ask
+            elif ask.scope is None and me in map(login, (ask.lead, *ask.watchers)):
+                yield replace(ask, subject=short(f'(unplaced) {ask.subject}', TITLE_LIMIT))
+
+    asks = sorted(inbox(), key=lambda ask: (urgency(ask), ask.deadline or '~', ask.since or '~',
+                                            ask.ref, ask.action))
     kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
     # A card still running keeps the older rows that say so.
     listed_points = [row for row in every if row[0] in kept and (row[1] >= since or row[0] in running)]
