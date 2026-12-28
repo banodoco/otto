@@ -24,6 +24,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Astrid Dev implementation and fleet qualification](fleet-qualification/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [Goals and contributions across workspaces](goals-and-contributions/plan.md) (queued) | No lane declared |
 | [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
 | [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (active) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (active) |
@@ -84,6 +85,8 @@ The [qualification milestones](../releases/managed-workers.md#what-counts-as-wor
 [Workspace delivery](../releases/workspace-delivery.md) closed at v0.4.0. Validation retains CI-5S and CI-5T in its [backlog](change-aware-validation/tasks.md). SW-7 and SW-8 carry the template transfer.
 
 ## Queued follow-up
+
+- [Goals and contributions across workspaces](goals-and-contributions/plan.md) asks what a person agreed to do, what they did and which goals changed. Start with a fictional week across two workspaces. Scope and review decisions are [pending](goals-and-contributions/inputs.md#owner-decisions).
 
 - [Operational control](../releases/operational-control.md) is awaiting [Actor agenda #630](https://github.com/banodoco/otto/pull/630), [Momentum and stall visibility #634](https://github.com/banodoco/otto/pull/634) and [Otto Controller #636](https://github.com/banodoco/otto/pull/636). Confirm landing and allocation before adding lane membership.
 - [Extensions](../releases/extensions.md) can prove pack composition and provider reconciliation independently. Joint adoption needs both.
