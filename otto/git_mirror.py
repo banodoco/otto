@@ -7,6 +7,9 @@ answers all of them locally and spends no API quota. Only a host that can fetch
 the repository is answered this way; otherwise :meth:`GitMirror.sync` is
 ``False`` and the caller keeps reading REST.
 
+Waiting for a mirror's lock and every git command run against a monotonic
+deadline, so a held lock or a hung git costs a bounded wait and then REST.
+
 Mirrors live under ``${XDG_CACHE_HOME:-~/.cache}/otto/git-mirror``;
 ``OTTO_GIT_MIRROR=0`` turns them off.
 """
@@ -18,11 +21,15 @@ import os
 from pathlib import Path
 import subprocess
 import threading
+import time
 
 #: Branch heads, and every pull request's head, which outlives its deleted branch.
 REFSPECS = ("+refs/heads/*:refs/heads/*", "+refs/pull/*/head:refs/pull/*")
-#: Seconds one git command may take; a large repository's first fetch is the slowest.
-TIMEOUT = 180
+#: Seconds one sync may spend altogether, waiting for the mirror's lock and then
+#: fetching; a large repository's first fetch is the slowest.
+SYNC_BUDGET = 180.0
+#: Seconds one batch of local reads may spend; a blobless mirror may fetch a missing object.
+READ_BUDGET = 60.0
 
 
 class MirrorError(RuntimeError):
@@ -31,6 +38,27 @@ class MirrorError(RuntimeError):
 
 def enabled() -> bool:
     return os.environ.get("OTTO_GIT_MIRROR", "1") != "0"
+
+
+def read_deadline() -> float:
+    """The :func:`time.monotonic` instant a batch of local reads started now must end by."""
+    return time.monotonic() + READ_BUDGET
+
+
+def lock_before(handle, deadline: float) -> bool:
+    """Take an exclusive ``flock`` on ``handle`` by the :func:`time.monotonic` instant
+    ``deadline``; ``False`` when it is still held elsewhere then."""
+    pause = 0.01
+    while True:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            return True
+        except BlockingIOError:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return False
+            time.sleep(min(pause, remaining))
+            pause = min(pause * 2, 0.5)
 
 
 def _root() -> Path:
@@ -42,42 +70,55 @@ class GitMirror:
     """A bare, blobless mirror of ``owner/name``, fetched at most once per instance.
 
     Every method but :meth:`sync` raises :class:`MirrorError` when the mirror
-    lacks what was asked for.
+    lacks what was asked for, or cannot answer by ``deadline`` (:func:`read_deadline`
+    when none is given).
     """
 
-    def __init__(self, repository: str, *, remote: str | None = None):
+    def __init__(self, repository: str, *, remote: str | None = None,
+                 budget: float = SYNC_BUDGET):
         self.remote = remote or f"https://github.com/{repository}.git"
         self.path = _root() / f"{repository.casefold()}.git"
+        self.budget = budget
         self._lock = threading.Lock()
         self._synced: bool | None = None
 
     def sync(self) -> bool:
-        """Fetch the heads; ``False`` when git cannot reach the repository."""
-        with self._lock:
+        """Fetch the heads; ``False`` when git cannot reach the repository, or waiting
+        for its lock and fetching do not finish within the budget."""
+        deadline = time.monotonic() + self.budget
+        if not self._lock.acquire(timeout=self.budget):
+            return False
+        try:
             if self._synced is None:
                 try:
-                    self._fetch()
+                    self._fetch(deadline)
                     self._synced = True
                 except (MirrorError, OSError):
                     self._synced = False
             return self._synced
+        finally:
+            self._lock.release()
 
-    def _fetch(self) -> None:
+    def _fetch(self, deadline: float) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with open(self.path.with_suffix(".lock"), "w", encoding="utf-8") as handle:
-            fcntl.flock(handle, fcntl.LOCK_EX)
-            self._git("init", "--quiet", "--bare")
-            self._git("config", "remote.origin.url", self.remote)
+            if not lock_before(handle, deadline):
+                raise MirrorError("another process still holds the mirror")
+            self._git(deadline, "init", "--quiet", "--bare")
+            self._git(deadline, "config", "remote.origin.url", self.remote)
             # A connection that moves nothing is given up, so REST can answer instead.
-            self._git("-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
+            self._git(deadline, "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
                       "fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head",
                       "--filter=blob:none", "origin", *REFSPECS)
 
-    def _git(self, *args: str) -> str:
+    def _git(self, deadline: float, *args: str) -> str:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise MirrorError("no time left for git")
         try:
             result = subprocess.run(
                 ["git", f"--git-dir={self.path}", *args], capture_output=True, encoding="utf-8",
-                errors="replace", timeout=TIMEOUT, check=False,
+                errors="replace", timeout=remaining, check=False,
                 env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise MirrorError("git could not complete") from exc
@@ -85,27 +126,32 @@ class GitMirror:
             raise MirrorError(f"git failed (exit {result.returncode})")
         return result.stdout
 
-    def branches(self, since: datetime) -> list[tuple[str, str, str]]:
+    def branches(self, since: datetime, deadline: float | None = None
+                 ) -> list[tuple[str, str, str]]:
         """``(branch, head sha, commit date)`` of each head committed since ``since``."""
-        listed = self._git("for-each-ref", "refs/heads", "--format="
+        listed = self._git(deadline or read_deadline(), "for-each-ref", "refs/heads", "--format="
                            "%(refname:lstrip=2)%00%(objectname)%00%(committerdate:iso-strict)")
         return [(branch, sha, at) for branch, sha, at in
                 (line.split("\0") for line in listed.splitlines())
                 if datetime.fromisoformat(at) >= since]
 
-    def compare(self, base: str, head: str, files: bool) -> dict:
-        """``{'ahead_by', 'files'}`` of commit ``head`` against branch ``base``, as REST
-        compares them; files are listed only when asked and ``head`` is ahead."""
+    def compare(self, base: str, head: str, files: bool, deadline: float | None = None) -> dict:
+        """``{'ahead_by', 'files', 'truncated'}`` of commit ``head`` against branch
+        ``base``, as REST compares them; files are listed only when asked and ``head``
+        is ahead, and git lists every one."""
+        deadline = deadline or read_deadline()
         base = f"refs/heads/{base}"
-        ahead = int(self._git("rev-list", "--count", f"{base}..{head}", "--"))
-        return {"ahead_by": ahead, "files": self._changed(base, head) if files and ahead else []}
+        ahead = int(self._git(deadline, "rev-list", "--count", f"{base}..{head}", "--"))
+        return {"ahead_by": ahead, "truncated": False,
+                "files": self._changed(base, head, deadline) if files and ahead else []}
 
-    def pull_files(self, row: dict) -> list[dict]:
+    def pull_files(self, row: dict, deadline: float | None = None) -> list[dict]:
         """The changed files of a REST pull request ``row``, as its files listing names them."""
         # GitHub diffs against the base commit the row names, not the base branch's tip.
-        return self._changed(row["base"]["sha"], row["head"]["sha"])
+        return self._changed(row["base"]["sha"], row["head"]["sha"], deadline or read_deadline())
 
-    def _changed(self, base: str, head: str) -> list[dict]:
+    def _changed(self, base: str, head: str, deadline: float) -> list[dict]:
         # Without rename detection a rename lists both paths, and no blob is needed.
-        listed = self._git("diff", "--no-renames", "--name-only", "-z", f"{base}...{head}", "--")
+        listed = self._git(deadline, "diff", "--no-renames", "--name-only", "-z",
+                           f"{base}...{head}", "--")
         return [{"filename": path} for path in listed.split("\0") if path]

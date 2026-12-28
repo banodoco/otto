@@ -681,6 +681,8 @@ class BrokeredGh(FakeGh):
             body = [dict(filename='src/a.py')]
         elif '/check-runs' in endpoint:
             body = {'total_count': 1, 'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+        elif '/status?' in endpoint:
+            body = {'state': 'pending', 'total_count': 0, 'statuses': []}
         elif '/git/commits/' in endpoint:
             body = {'committer': {'date': '2026-12-10T10:30:00Z'}}
         elif '/compare/' in endpoint:
@@ -790,10 +792,11 @@ class BatchedReads(unittest.TestCase):
         self.assertEqual(run.calls.count('files'), 2)
 
         unread, = source.compare([('main', 'new', False)])
-        self.assertEqual(unread, {'ahead_by': 2, 'files': []})
+        self.assertEqual(unread, {'ahead_by': 2, 'files': [], 'truncated': False})
         for _ in range(2):  # another workspace wants the files of the same comparison
             answer, = source.compare([('main', 'new', True)])
-            self.assertEqual(answer, {'ahead_by': 2, 'files': [{'filename': 'src/new.py'}]})
+            self.assertEqual(answer, {'ahead_by': 2, 'files': [{'filename': 'src/new.py'}],
+                                      'truncated': False})
         self.assertEqual(run.calls.count('compare'), 1)
         self.assertEqual(sum('/compare/' in call for call in run.calls), 1)
 
@@ -849,6 +852,8 @@ class ScopedReviewChecks(unittest.TestCase):
                 checked.append(path.split('/commits/')[1].split('/')[0])
                 body = {'total_count': 1,
                         'check_runs': [{'status': 'completed', 'conclusion': 'success'}]}
+            elif '/status?' in path:
+                body = {'state': 'pending', 'total_count': 0, 'statuses': []}
             else:
                 raise AssertionError(path)
             return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
@@ -871,6 +876,65 @@ class ScopedReviewChecks(unittest.TestCase):
     def test_the_workspace_reads_every_head(self):
         self.assertEqual(self.read_checks(None),
                          (sorted(self.HEADS.values()), {1: 'SUCCESS', 2: 'SUCCESS'}))
+
+
+class RestReviewChecks(unittest.TestCase):
+    """Over REST a head is green only when its check runs and its commit statuses say so."""
+
+    def state(self, *, runs=('success',), status=None, total=None):
+        def run(command, text=''):
+            path = command[-1]
+            if '/check-runs' in path:
+                found = [{'status': 'completed' if value else 'queued', 'conclusion': value}
+                         for value in runs]
+                body = {'total_count': total or len(found), 'check_runs': found}
+            elif '/status?' in path:
+                if status == 'unreadable':
+                    return subprocess.CompletedProcess(command, 1, 'HTTP/2.0 502\n\n{}', '')
+                body = {'state': status or 'pending', 'total_count': int(bool(status))}
+            else:
+                raise AssertionError(path)
+            return subprocess.CompletedProcess(command, 0, f'HTTP/2.0 200\n\n{json.dumps(body)}', '')
+
+        source = gh.RepositoryBatch('org/app', run=run, scope='test')
+        row = source._with_checks(dict(head={'sha': 'a' * 40},
+                                       requested_reviewers=[{'login': 'owner'}]))
+        return row.get('check_state')
+
+    def test_a_failing_or_pending_legacy_status_outweighs_green_check_runs(self):
+        with mock.patch.dict(os.environ, {'OTTO_GH_CACHE': '0'}):
+            for given, expected in (
+                    ({'status': 'failure'}, 'FAILURE'), ({'status': 'pending'}, 'PENDING'),
+                    ({'status': 'success'}, 'SUCCESS'), ({}, 'SUCCESS'),
+                    ({'runs': (), 'status': 'success'}, 'SUCCESS'),
+                    ({'runs': ('failure',), 'status': 'success'}, 'FAILURE')):
+                with self.subTest(given=given):
+                    self.assertEqual(self.state(**given), expected)
+
+    def test_what_was_not_read_whole_is_never_green(self):
+        with mock.patch.dict(os.environ, {'OTTO_GH_CACHE': '0'}):
+            for given in ({'status': 'unreadable'}, {'runs': ()},
+                          {'status': 'success', 'total': 101}):
+                with self.subTest(given=given):
+                    self.assertIsNone(self.state(**given))
+
+
+class ComparisonCompleteness(unittest.TestCase):
+    """GitHub's REST comparison stops at 300 files; a mirror's lists every one."""
+
+    APP = Repository('org/app', control=('dev/**',))
+
+    def test_a_rest_comparison_of_300_files_is_truncated(self):
+        def read(path):
+            if '/compare/' in path:
+                return {'ahead_by': 1, 'files': [{'filename': f'src/{n}.py'} for n in range(300)]}
+            if '/branches?' in path:
+                return [{'name': 'wide', 'commit': {'sha': 'w'}}]
+            return []
+
+        changes, errors = repository_changes(
+            self.APP, read, dates=tips, since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={})
+        self.assertEqual((changes, errors), ([], ['org/app:wide: truncated file list']))
 
 
 class MirroredBrokerHost(unittest.TestCase):
@@ -955,6 +1019,21 @@ class MirroredBrokerHost(unittest.TestCase):
                           ('org/app#2', 'live'): 'deliverable',
                           ('org/app:pushed', 'in-progress'): 'deliverable'})
         self.assertEqual(len(read), 1 + 1)  # the two pull request listings
+
+    def test_a_mirrored_comparison_of_300_files_is_complete(self):
+        def write():
+            (self.remote / 'src' / 'wide').mkdir()
+            for number in range(301):
+                (self.remote / 'src' / 'wide' / f'{number}.py').write_text('x\n', encoding='utf-8')
+            with mock.patch.dict(os.environ, {'GIT_COMMITTER_DATE': '2026-12-10T10:30:00Z'}):
+                _commit(self.remote, 'wide')
+            return _git(self.remote, 'rev-parse', 'HEAD')
+
+        head = self.branch('wide', write)
+        source = gh.RepositoryBatch('org/app', run=lambda command, text='': subprocess.CompletedProcess(
+            command, 4, '', 'refused'), scope='test', mirror=GitMirror('org/app', remote=str(self.remote)))
+        answer, = source.compare([('main', head, True)])
+        self.assertEqual((len(answer['files']), answer['truncated']), (301, False))
 
     def test_an_unreachable_repository_is_still_read_over_rest(self):
         run = BrokeredGh()

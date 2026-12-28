@@ -27,7 +27,6 @@ import contextlib
 from concurrent.futures import Future, ThreadPoolExecutor
 from dataclasses import asdict, replace
 from datetime import datetime, timezone
-import fcntl
 from functools import partial
 from inspect import getattr_static
 import os
@@ -41,10 +40,12 @@ from time import monotonic
 from typing import NamedTuple
 
 from .git import git_result, git_show
+from .git_mirror import lock_before
 from .pulse import duration
-from .pulse_events import (NO_ACTION, STALLED_STATES, PortfolioDocument, PortfolioWorkspaceRow,
-                           UnknownViewer, age_text, intervention_urgency, short)
-from .pulse_render import boards_unread_text, leads, plural, watches
+from .pulse_events import (NO_ACTION, STALLED_STATES, SUMMARY_LIMIT, PortfolioDocument,
+                           PortfolioWorkspaceRow, UnknownViewer, age_text, intervention_urgency,
+                           login, short)
+from .pulse_render import boards_unread_text, lead_of, leads, plural, watches
 from .repos import REF_PATTERN
 from .surfaces import RestSource
 
@@ -58,6 +59,10 @@ _ERROR_LIMIT = 300
 _NOBODY = 'portfolio-backstop'
 #: Editorial pieces still in hand.
 _PIECE_STATES = ('active', 'queued')
+#: Seconds one read may spend waiting for the checkout lock, then syncing checkouts.
+CHECKOUT_BUDGET = 600.0
+#: Of those, the most spent waiting for another read's lock.
+LOCK_WAIT = 120.0
 _AT_LEAST, _DASH = '\u2265', '\u2013'
 #: What a workspace's ask column reads while its own board was never read whole.
 _INBOX = 'unread'
@@ -86,15 +91,11 @@ class Member(NamedTuple):
 
 
 class Portfolio(NamedTuple):
-    """The emitted document, each read workspace's ``merged_product`` per window as
-    ``(count, is_lower_bound)``, narrowest first, which the render tabulates, the phrase
-    each workspace's ask column must carry while its board is unread, and how many asks
-    name the viewer a watcher rather than the lead who moves them."""
+    """The emitted document, and each read workspace's ``merged_product`` per window as
+    ``(count, is_lower_bound)``, narrowest first, which the render tabulates."""
 
     document: PortfolioDocument
     merged: dict
-    inbox: dict
-    watching: int
 
 
 def repository_of(value: str) -> str:
@@ -135,51 +136,67 @@ def _untrusted(hub_root: Path, ref: str | None, member: Member) -> str:
     return ''
 
 
-def _git(cwd: Path, *args: str) -> str:
-    done = subprocess.run(['git', *args], cwd=cwd, text=True, capture_output=True, check=False,
-                          timeout=600, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0',
-                                            'GIT_LFS_SKIP_SMUDGE': '1'})
+def _git(cwd: Path, deadline: float, *args: str) -> str:
+    """``git`` in ``cwd``, which must end by the :func:`~time.monotonic` ``deadline``."""
+    remaining = deadline - monotonic()
+    if remaining <= 0:
+        raise RuntimeError(f'git {args[0]}: the checkout budget is spent')
+    try:
+        done = subprocess.run(['git', *args], cwd=cwd, text=True, capture_output=True, check=False,
+                              timeout=remaining, env={**os.environ, 'GIT_TERMINAL_PROMPT': '0',
+                                                      'GIT_LFS_SKIP_SMUDGE': '1'})
+    except subprocess.TimeoutExpired as exc:
+        raise RuntimeError(f'git {args[0]}: the checkout budget is spent') from exc
     if done.returncode:
         raise RuntimeError(f'git {args[0]}: {done.stderr.strip() or done.returncode}')
     return done.stdout
 
 
-def sync_checkout(repo: str, *, cache: Path, url: str | None = None) -> Path:
-    """The managed checkout of ``repo`` at its remote default branch's current commit."""
+def sync_checkout(repo: str, *, cache: Path, url: str | None = None,
+                  deadline: float | None = None) -> Path:
+    """The managed checkout of ``repo`` at its remote default branch's current commit,
+    synced by the :func:`~time.monotonic` ``deadline``."""
     url = url or f'https://github.com/{repo}.git'
+    deadline = deadline or monotonic() + CHECKOUT_BUDGET
     path = cache / repo.casefold()
     if not (path / '.git').is_dir():
         fresh = path.with_name(path.name + '.partial')
         shutil.rmtree(fresh, ignore_errors=True)
         fresh.parent.mkdir(parents=True, exist_ok=True)
-        _git(cache, 'clone', '--quiet', '--no-checkout', '--single-branch', '--no-tags',
+        _git(cache, deadline, 'clone', '--quiet', '--no-checkout', '--single-branch', '--no-tags',
              '--filter=blob:limit=256k', *(f'--config={item}' for item in _CLONE_CONFIG), url,
              str(fresh))
         shutil.rmtree(path, ignore_errors=True)
         fresh.rename(path)
     (path / '.git' / 'info').mkdir(exist_ok=True)
     (path / '.git' / 'info' / 'sparse-checkout').write_text(_SPARSE, encoding='utf-8')
-    _git(path, 'remote', 'set-url', 'origin', url)
+    _git(path, deadline, 'remote', 'set-url', 'origin', url)
     head = re.search(r'^ref: refs/heads/(\S+)\tHEAD$',
-                     _git(path, 'ls-remote', '--symref', 'origin', 'HEAD'), re.MULTILINE)
+                     _git(path, deadline, 'ls-remote', '--symref', 'origin', 'HEAD'), re.MULTILINE)
     if not head:
         raise RuntimeError(f'{repo}: the remote names no default branch')
     branch = head[1]
-    _git(path, 'remote', 'set-branches', 'origin', branch)
-    _git(path, 'fetch', '--quiet', '--prune', '--no-tags', 'origin')
-    _git(path, 'remote', 'set-head', 'origin', branch)
-    _git(path, 'checkout', '--quiet', '--force', '--detach', f'refs/remotes/origin/{branch}')
-    _git(path, 'clean', '--quiet', '-ffdx')
+    _git(path, deadline, 'remote', 'set-branches', 'origin', branch)
+    _git(path, deadline, 'fetch', '--quiet', '--prune', '--no-tags', 'origin')
+    _git(path, deadline, 'remote', 'set-head', 'origin', branch)
+    _git(path, deadline, 'checkout', '--quiet', '--force', '--detach',
+         f'refs/remotes/origin/{branch}')
+    _git(path, deadline, 'clean', '--quiet', '-ffdx')
     return path
 
 
 @contextlib.contextmanager
-def _locked(cache: Path):
-    """One portfolio read at a time resets the shared checkouts."""
+def _locked(cache: Path, deadline: float):
+    """One portfolio read at a time resets the shared checkouts: yields whether this
+    one holds them, having waited no later than the :func:`~time.monotonic` ``deadline``."""
     cache.mkdir(parents=True, exist_ok=True)
     with open(cache / 'lock', 'w', encoding='utf-8') as handle:
-        fcntl.flock(handle, fcntl.LOCK_EX)
-        yield
+        yield lock_before(handle, deadline)
+
+
+def _contended(repo: str):
+    """The checkout of a read that never got the lock: unread, never another's to reset."""
+    raise RuntimeError(f'{repo}: another portfolio read holds the managed checkouts')
 
 
 class _SharedReads:
@@ -322,8 +339,10 @@ def read_portfolio(hub, *, read_member, load, records, read, dates, viewer: str,
     if checkout:
         return _read(checkout=checkout, **arguments)
     cache = Path(os.environ.get('XDG_CACHE_HOME') or Path.home() / '.cache') / 'otto' / 'portfolio'
-    with _locked(cache):
-        return _read(checkout=partial(sync_checkout, cache=cache), **arguments)
+    deadline = monotonic() + CHECKOUT_BUDGET
+    with _locked(cache, min(deadline, monotonic() + LOCK_WAIT)) as held:
+        sync = partial(sync_checkout, cache=cache, deadline=deadline) if held else _contended
+        return _read(checkout=sync, **arguments)
 
 
 def _read(*, hub, members, read_member, load, records, viewer, windows, end, progress, read, dates,
@@ -422,28 +441,45 @@ def _ask_key(ask):
 
     ``id`` is the full ``LOOP:`` topic (``astrid-dev#125:R1.4``), so nine obligations on
     one pull request stay nine; ``ref`` is only what they concern and ``lead`` only who
-    moves them, and collapsing on either would read them as one. A post that carried no
-    id at all is identified by everything else it declared.
+    moves them, and collapsing on either would read them as one. The topic is read
+    however it was spelled and only with the same lead. A post that carried no id at
+    all is identified by everything else it declared.
     """
-    ident = str(getattr(ask, 'id', '') or '')
+    ident = ' '.join(str(getattr(ask, 'id', '') or '').split()).casefold()
     if ident:
-        return ('topic', ident)
+        return ('topic', ident, login(lead_of(ask)))
     return ('post',) + tuple(str(getattr(ask, name, '') or '') for name in
                              ('receipt', 'ref', 'scope', 'subject', 'action'))
 
 
-def _merge_asks(first, ask):
-    """Two boards' readings of one obligation: the earliest deadline, and every role named.
+def _merge_asks(first, ask, end):
+    """Two boards' readings of one obligation: the earliest deadline, and every role,
+    receipt and action named; ``first``'s receipt leads.
 
     Merging can only make an obligation read more urgent or reach more roles: the earlier
-    deadline wins whichever board posted it, and no watcher a board named is dropped.
+    deadline and start win whichever board posted them, the age counts from that start to
+    ``end``, and no watcher, evidence or action a board named is dropped.
     """
     owners = tuple(dict.fromkeys((*first.owners, *ask.owners)))
     lead = first.lead or ask.lead
+    receipts = tuple(dict.fromkeys(url for each in (first, ask)
+                                   for url in (each.receipt, *each.sources) if url))
+    actions: dict = {}
+    for action in (*first.action.split(' \u00b7 '), *ask.action.split(' \u00b7 ')):
+        if action:
+            actions.setdefault(action.casefold(), action)
+    since = _earliest(first.since, ask.since)
+    started = _moment(since) if since else float('inf')
+    if started == float('inf'):
+        age = max((a for a in (first.age_s, ask.age_s) if a is not None), default=None)
+    else:
+        age = max(0, int(end.timestamp() - started))
     return replace(first, owners=owners, lead=lead,
                    watchers=tuple(owner for owner in owners if owner != lead),
-                   deadline=_earliest(first.deadline, ask.deadline),
-                   since=_earliest(first.since, ask.since))
+                   deadline=_earliest(first.deadline, ask.deadline), since=since, age_s=age,
+                   action=short(' \u00b7 '.join(actions.values()), SUMMARY_LIMIT),
+                   receipt=receipts[0] if receipts else None,
+                   sources=receipts if len(receipts) > 1 else ())
 
 
 def _earliest(*values):
@@ -520,8 +556,9 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
                     # The same obligation read on another board is still one ask: it keeps
                     # the earliest deadline it was given and every role either board named.
                     name, first, held = seen[key]
-                    seen[key] = (member.name if home and not held else name,
-                                 _merge_asks(first, ask), held or home)
+                    # The home board's copy leads, its receipt the one shown.
+                    seen[key] = (member.name, _merge_asks(ask, first, end), True) \
+                        if home and not held else (name, _merge_asks(first, ask, end), held)
             elif watches(ask, document.viewer):
                 watched.setdefault(key, member.name)
     asks = []
@@ -533,7 +570,7 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         asks.append(row)
     asked = [name for name, _, _ in seen.values()]
 
-    rows, stalls, unread, gaps, merged, inbox = [], [], [], [], {}, {}
+    rows, stalls, unread, gaps, merged = [], [], [], [], {}
     for member in members:
         name = member.name
         document = documents.get(name)
@@ -541,14 +578,14 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             unread.append(f'{name}: unread: {errors[name]}')
             rows.append(PortfolioWorkspaceRow(
                 workspace=name, repo=member.repo, status='unread', verdict='UNREAD',
-                pieces_active=pieces.get(name, 0), error=errors[name], board=member.board))
+                pieces_active=pieces.get(name, 0), error=errors[name], board=member.board,
+                boards_unread=None))
             continue
         summary = document.summary
         stalled = _stalled_rows(name, document)
         stalls += stalled
         if phrase := boards_unread_text(document):
             # A board nobody read can hold asks, so the column says so rather than zero.
-            inbox[name] = phrase
             gaps.append(f'{name}: inbox {phrase}: its asks are a floor, not none')
         merged[name] = tuple((w.merged_product, w.partial) for w in summary.windows)
         widest = summary.windows[-1]
@@ -556,15 +593,23 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             workspace=name, repo=member.repo, status='ok', verdict=summary.state,
             merged_product=widest.merged_product, merged_records=widest.merged_records,
             open_prs=summary.open_prs, asks_for_viewer=asked.count(name), stalls=len(stalled),
-            pieces_active=pieces.get(name, 0), board=member.board))
+            pieces_active=pieces.get(name, 0), board=member.board,
+            boards_unread=document.boards_unread))
         gaps += [f'{name}: {gap}' for gap in document.gaps]
     stalls.sort(key=lambda r: (r['action'] != NO_ACTION, _stall_rank(r['state']),
                                r['workspace'], r['scope']))
-    complete = not errors and not any(low for counts in merged.values() for _, low in counts)
+    inboxes_unread = sum(row.boards_unread != 0 for row in rows)
+    complete = not inboxes_unread and not _floor(rows, merged)
     return Portfolio(PortfolioDocument(
         as_of=end.isoformat(), read_s=read_s, windows=windows, viewer=viewer, complete=complete,
         workspaces=tuple(rows), asks=tuple(asks), stalls=tuple(stalls),
-        gaps=(*unread, *gaps)), merged, inbox, len(watched))
+        gaps=(*unread, *gaps), inboxes_unread=inboxes_unread, watching=len(watched)), merged)
+
+
+def _floor(rows, merged) -> bool:
+    """Whether the output counts are only lower bounds: a workspace or a window unread."""
+    return any(row.status != 'ok' for row in rows) or any(
+        low for counts in merged.values() for _, low in counts)
 
 
 def portfolio_json(document: PortfolioDocument, *, full: bool = False) -> str:
@@ -592,9 +637,10 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     """The human read: at most :data:`HEIGHT` lines of :data:`WIDTH` unless ``full``."""
     document, merged = portfolio.document, portfolio.merged
     rows, windows = document.workspaces, document.windows
-    bound = '' if document.complete else _AT_LEAST
-    # An inbox nobody read can hold asks, so the ask figures are a floor too.
-    asked = _AT_LEAST if bound or portfolio.inbox else ''
+    bound = _AT_LEAST if _floor(rows, merged) else ''
+    # An inbox nobody read can hold asks and stalls, so those are floors too.
+    asked = '' if document.complete else _AT_LEAST
+    watching = f' \u00b7 watching {asked}{document.watching}' if document.watching else ''
     at = datetime.fromisoformat(document.as_of).astimezone(timezone.utc)
     header = [f'portfolio \u00b7 {_verdict(document)} \u00b7 as of {at:%d %b %H:%MZ} \u00b7 '
               f'read in {age_text(document.read_s)} \u00b7 {" / ".join(windows)}']
@@ -604,16 +650,20 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     pieces = sum(row.pieces_active for row in rows)
     header.append(f'merged {totals} \u00b7 records {bound}{sum(r.merged_records for r in rows)} \u00b7 '
                   f'open {bound}{sum(r.open_prs for r in rows)} \u00b7 asks {asked}{len(document.asks)}'
-                  f' \u00b7 stalls {bound}{len(document.stalls)}'
-                  + (f' \u00b7 watching {portfolio.watching}' if portfolio.watching else '')
+                  f' \u00b7 stalls {asked}{len(document.stalls)}{watching}'
                   + (f' \u00b7 pieces {pieces}' if pieces else '')
                   + (f' \u00b7 {unread} unread' if unread else ''))
 
-    title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}' if document.asks else (
-        'NEEDS YOU  nothing' + ('' if document.complete else ' read; some sources unread'))
-    if portfolio.watching:
-        # Told, never owed: a watcher's asks are named here and never counted above.
-        title += f' \u00b7 watching {portfolio.watching}'
+    if document.asks:
+        title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}'
+    elif document.inboxes_unread:
+        title = f'NEEDS YOU  unread \u00b7 {_AT_LEAST}0 asks'
+    elif not document.complete:
+        title = f'NEEDS YOU  {_AT_LEAST}0 asks \u00b7 some sources unread'
+    else:
+        title = 'NEEDS YOU  nothing'
+    # Told, never owed: a watcher's asks are named here and never counted above.
+    title += watching
     # Each part is clipped on its own, so a long action cannot push the subject off the line.
     asks = ['  ' + ' \u00b7 '.join((a['workspace'], a['scope'] or _DASH, short(a['action'], 44),
                                   short(a['subject'], 28), age_text(a['age_s'])))
@@ -633,7 +683,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
         tail = [f'{low}{v}' if counts else _DASH
                 for v in (row.open_prs, row.asks_for_viewer, row.stalls)]
         # A workspace whose board was not read says so, and is never counted as no asks.
-        asks_cell = _INBOX if row.workspace in portfolio.inbox else tail[1]
+        asks_cell = _INBOX if counts and row.boards_unread != 0 else tail[1]
         table.append(f'  {row.verdict:<9}  {row.workspace:<22} {cells[0]:>10}'
                      + ''.join(f' {c:>5}' for c in cells[1:])
                      + f'  {tail[0]:>5} {asks_cell:>6} {tail[2]:>6}'

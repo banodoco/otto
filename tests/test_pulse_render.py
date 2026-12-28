@@ -652,20 +652,29 @@ class Compliance(unittest.TestCase):
     def test_a_dropped_loop_is_shown_to_the_sender_it_names_and_full_shows_every_sender(self):
         document = self.dropped(copy('workspace'))
         folded = render_pulse(document)
-        self.assertIn('DROPPED  2 loops \u00b7 1 loop by another sender (--full)', folded)
+        self.assertIn('DROPPED  3 loops \u00b7 1 loop by another sender (--full)', folded)
         self.assertIn(f'loop DROPPED: {document["viewer"]} left 2 unresolved out of its ledger',
                       folded)
         self.assertNotIn('someone-else', folded)
         full = render_pulse(document, full=True)
-        self.assertIn('DROPPED  2 loops', full)
+        self.assertIn('DROPPED  3 loops', full)
         self.assertNotIn('another sender', full)
         self.assertIn('loop DROPPED: someone-else left 1 unresolved', full)
+
+    def test_one_senders_five_dropped_loops_are_five_in_every_view(self):
+        for scope in ('workspace', 'lane', 'project'):
+            with self.subTest(scope=scope):
+                document = copy(scope)
+                document['dropped'] = [{'sender': 'someone-else', 'refs': [f'#{n}' for n in range(5)],
+                                        'latest': 'https://x/#1', 'summary': 'loop DROPPED: five'}]
+                self.assertIn('DROPPED  5 loops \u00b7 5 loops by another sender (--full)',
+                              render_pulse(document))
 
     def test_a_dropped_loop_another_sender_owns_is_never_put_under_the_viewers_name(self):
         document = self.dropped(copy('workspace'))
         document['viewer'] = 'nobody-appointed'
         folded = render_pulse(document)
-        self.assertIn('DROPPED  2 loops \u00b7 2 loops by another sender (--full)', folded)
+        self.assertIn('DROPPED  3 loops \u00b7 3 loops by 2 other senders (--full)', folded)
         self.assertNotIn('loop DROPPED:', folded)
         self.assertIn('loop DROPPED: someone-else', render_pulse(document, full=True))
 

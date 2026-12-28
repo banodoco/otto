@@ -498,7 +498,8 @@ class PortfolioWorkspaceRow:
     why it could not be read. The counts are that summary's widest window;
     ``asks_for_viewer`` counts the asks naming ``viewer``, ``stalls`` its rows in a
     stalled state, ``pieces_active`` its active rows, and ``board`` the board the
-    read trusts for it.
+    read trusts for it. ``boards_unread`` is its boards not read whole, ``None``
+    when none was; unless ``0``, its asks are a floor.
     """
 
     workspace: str
@@ -513,6 +514,7 @@ class PortfolioWorkspaceRow:
     pieces_active: int = 0
     error: str = ''
     board: str = ''
+    boards_unread: int | None = 0
 
 
 @dataclass(frozen=True)
@@ -521,7 +523,10 @@ class PortfolioDocument:
 
     ``as_of`` is the read's instant and ``read_s`` what it cost; ``windows`` names
     the columns the rows' counts were read in, narrowest first. ``complete`` is
-    ``False`` while any workspace is unread or errored, which ``gaps`` explains.
+    ``False`` while any workspace is unread or errored, a count is a floor, or an
+    inbox was not read whole, which ``gaps`` explains. ``inboxes_unread`` counts
+    the workspaces whose inbox was not, so while it is not ``0`` no ask is not
+    proof of none; ``watching`` counts the asks naming ``viewer`` a watcher.
     ``asks`` and ``stalls`` are the ``otto.pulse/2`` rows themselves, each carrying
     the ``workspace`` it came from, and ``omitted`` counts what :meth:`to_json`
     dropped, per table.
@@ -537,6 +542,8 @@ class PortfolioDocument:
     stalls: tuple[dict, ...] = ()
     gaps: tuple[str, ...] = ()
     omitted: dict[str, int] = field(default_factory=dict)
+    inboxes_unread: int = 0
+    watching: int = 0
 
     def to_dict(self) -> dict:
         """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays."""
@@ -1323,14 +1330,15 @@ def prefetch_boards(workspace, graph, records, codec, read, since, pool) -> dict
 
 
 def _read_posts(boards, read, since, end, trusted, owners, codec, gaps,
-                fetched) -> tuple[list[_Post], list[_Post], set[str]]:
+                fetched) -> tuple[list[_Post], list[_Post], set[str], set[str]]:
     """Trusted posts created in ``[since, end)``, older ones from each board's tail,
-    both oldest first, and the boards read whole since ``since``.
+    both oldest first, the boards whose comments since ``since`` were listed, and the
+    boards read whole: every page listed and every comment parsed.
 
     ``boards`` gains every successor board the posts name, under its predecessor's scopes.
     """
     stamp = _stamp(since)
-    wave, answered, posts, older = list(boards), set(), [], []
+    wave, answered, whole, posts, older = list(boards), set(), set(), [], []
 
     def board_read(board):
         return fetched[board].result() if board in fetched else _read_board(read, board, stamp)
@@ -1341,15 +1349,16 @@ def _read_posts(boards, read, since, end, trusted, owners, codec, gaps,
                 gaps.extend(short_read)
                 if not any(gap.startswith('board ') for gap in short_read):
                     answered.add(board)
-                seen = set()
+                seen, parsed = set(), True
                 for comment in (*comments, *tail):
-                    if comment.get('id') in seen:
-                        continue
-                    seen.add(comment.get('id'))
                     try:
+                        if comment.get('id') in seen:
+                            continue
+                        seen.add(comment.get('id'))
                         post, link = _post(comment, board, end, trusted, owners, codec)
                     except _READ_ERRORS as exc:
                         gaps.append(f'board {board}: unreadable comment: {exc}')
+                        parsed = False
                         continue
                     if link:
                         successor = f"{link['repository']}#{link['issue']}"
@@ -1358,10 +1367,12 @@ def _read_posts(boards, read, since, end, trusted, owners, codec, gaps,
                             successors.append(successor)
                     if post and post.at < end:
                         (posts if post.at >= since else older).append(post)
+                if parsed and not short_read:
+                    whole.add(board)
             wave = successors
     posts.sort(key=lambda post: (post.at, post.comment_id or 0))
     older.sort(key=lambda post: (post.at, post.comment_id or 0))
-    return posts, older, answered
+    return posts, older, answered, whole
 
 
 def _wakes(graph, declared, posts):
@@ -1878,7 +1889,8 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
 
 def _with_awaiting(asks, awaiting, pulls, end, workspace) -> list[AskItem]:
     """One owner ask per green pull request awaiting the owner, folding in one posted
-    ask for it; any other obligation stays its own ask."""
+    ask for it the owner leads. Any other obligation stays its own ask, lead and
+    watchers as posted: one that only names the owner a watcher is its lead's to move."""
     numbers = Counter(_number(key) for key in pulls)
     for key in awaiting:
         pull = pulls[key]
@@ -1891,15 +1903,13 @@ def _with_awaiting(asks, awaiting, pulls, end, workspace) -> list[AskItem]:
             return any(slug.casefold() in names for slug in slugs) or numbers[number] == 1 and (
                 '' in slugs or not slugs and bool(re.search(rf'-{number}\b', text)))
 
-        posted = [ask for ask in asks if 'owner' in ask.owners and (
+        posted = [ask for ask in asks if ask.lead == 'owner' and (
             ask.ref == key or mentions(ask.action) or ask.receipt == pull['url'])]
         posted.sort(key=lambda ask: ask.id != key)
         facts = dict(scope=pull['owner'], ref=key, since=pull['since'].isoformat(),
                      subject=short(pull['title'] or key, TITLE_LIMIT - 15) + ' · checks green',
                      age_s=int((end - pull['since']).total_seconds()))
-        # Only the owner can move it, whoever a posted ask named first.
-        first = replace(posted[0], **facts, lead='owner',
-                        watchers=tuple(o for o in posted[0].owners if o != 'owner')) if posted else AskItem(
+        first = replace(posted[0], **facts) if posted else AskItem(
             owners=('owner',), action='review and merge', receipt=pull['url'],
             workspace=workspace, **facts)
         asks = [ask for ask in asks if ask not in posted[:1]] + [first]
@@ -2613,14 +2623,14 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     with ThreadPoolExecutor(max_workers=1) as pool:
         # Boards and pull request comments are independent reads.
         commented = pool.submit(_pull_comments, read, pulls, trusted, end, comment_gaps)
-        posts, older, answered = [], [], set()
+        posts, older, answered, whole = [], [], set(), set()
         if board_codec is None:
             gaps.append('board posts unread: no board parser was bound')
         elif not declared.boards:
             gaps.append('no board declared: wakes, asks and blockers unread')
         else:
-            posts, older, answered = _read_posts(declared.boards, read, since, end, trusted, owners,
-                                                 board_codec, gaps, fetched or {})
+            posts, older, answered, whole = _read_posts(declared.boards, read, since, end, trusted,
+                                                        owners, board_codec, gaps, fetched or {})
         comments = commented.result()
     gaps.extend(comment_gaps)
     # A person's own account posting ``from: owner`` is the owner's, under either name.
@@ -2755,10 +2765,10 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         awaiting=frozenset(awaiting), landed_by=tuple(dict.fromkeys(landed_by)),
         starts_unread=frozenset(starts_unread), ticks_unread=frozenset(ticks_unread),
         interventions=tuple(interventions),
-        boards_unread=len(declared.boards) - len(answered) if board_codec and declared.boards
+        boards_unread=len(declared.boards) - len(whole) if board_codec and declared.boards
         else None,
         reviews=tuple(states.items()), parked=(*posted, *waits), inactive_lanes=inactive,
-        boards=tuple((board, frozenset(scopes), board in answered)
+        boards=tuple((board, frozenset(scopes), board in whole)
                      for board, scopes in declared.boards.items()),
         owner_logins=frozenset(owners), absent=absent,
         dropped=tuple(_dropped_rows(dropped, merged, superseded)))
