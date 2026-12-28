@@ -1023,6 +1023,9 @@ def _parser() -> argparse.ArgumentParser:
                             f"NEEDS YOU and the rest read WAITING ON (default {DEFAULT_PULSE_VIEWER})")
     pulse.add_argument("--full", action="store_true",
                        help="drill into every row the compact layout folds away")
+    pulse.add_argument("--interventions", action="store_true",
+                       help="list every intervention in scope, most urgent first, with its proof "
+                            "and link; --json already carries them")
     pulse.add_argument("--json", action="store_true")
 
     from ..task_events_cli import add_command as add_task_events

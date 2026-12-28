@@ -37,8 +37,9 @@ from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
-from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, NO_ACTION, PULSE_SCHEMA_V2, STALE_REVIEW,
-                           STALLED_STATES, STATES, WORKED_SHOWN, PulseV2, acting_known, age_text,
+from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
+                           PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
+                           WORKED_SHOWN, PulseV2, acting_known, age_text, intervention_order,
                            intervention_phrase, intervention_urgency, login)
 from .surfaces import STEPS
 
@@ -821,7 +822,32 @@ def _summary_block(doc, *, merged=True):
                         + f'   last heard {_heard_text(doc, summary)}'))
     lines.append(_field('Open PRs now', _open_summary(doc)))
     lines.append(_field('Blockers', _blocked_summary(doc)))
+    lines.append(_field('Interventions', interventions_text(doc.get('interventions') or (),
+                                                           _interventions_unread(doc))))
     return lines
+
+
+def interventions_text(rows, unread: str, *, zeros: bool = True) -> str:
+    """The interventions counted by state; ``zeros`` keeps the states holding none.
+
+    ``unread`` says what was not read, ``''`` for nothing. A count is then a floor, and
+    a zero is left out, since nobody could have observed it.
+    """
+    counts = Counter(row['state'] for row in rows)
+    floor = '\u2265' if unread else ''
+    parts = [f'{floor}{counts[state]} {state}' for state in INTERVENTION_STATES
+             if counts[state] or zeros and not unread]
+    if unread:
+        parts.append(unread)
+    return ' \u00b7 '.join(parts) or 'none recorded'
+
+
+def _interventions_unread(doc) -> str:
+    """What of a scope's interventions this document does not hold; ``''`` for nothing."""
+    if not acting_known(doc.get('boards_unread', 0), doc.get('gaps') or ()):
+        return boards_unread_text(doc) or 'unread (older attempts)'
+    folded = (doc.get('omitted') or {}).get('interventions')
+    return f'{folded} folded' if folded else ''
 
 
 def _split_text(row):
@@ -1165,6 +1191,74 @@ def _blocked_entries(doc, full, actions):
         entries.append((_STALL, line, 'block', group))
         entries.extend(_group(under, group))
     return entries
+
+
+# --- interventions --------------------------------------------------------------------
+
+def render_interventions(report, *, full: bool = False) -> str:
+    """Every intervention ``report`` holds, most urgent first, whatever its row reads.
+
+    ``report`` is an ``otto.pulse/2`` or ``otto.pulse.portfolio/1`` document. No record is
+    folded; ``full`` also leaves each line whole past :data:`WIDTH`.
+    """
+    doc = _document(report)
+    portfolio = doc.get('schema') == PORTFOLIO_SCHEMA
+    if portfolio:
+        scope, at = 'portfolio', doc.get('as_of')
+        names = doc.get('interventions_unread') or ()
+        unread = f'unread ({plural(len(names), "workspace")})' if names else ''
+    else:
+        scope, at = str(doc.get('scope') or ''), doc.get('generated_at')
+        names, unread = (), _interventions_unread(doc)
+    rows = sorted(doc.get('interventions') or (), key=intervention_order)
+    lines = [f'interventions \u00b7 {scope} \u00b7 as of {_stamp(at)}',
+             interventions_text(rows, unread)]
+    if names:
+        lines.append(f'UNREAD  {", ".join(names)}: their interventions may be missing')
+    for row in rows:
+        lines.append('')
+        lines.extend(_intervention_lines(row, portfolio))
+    gaps = [gap for gap in doc.get('gaps') or () if _about_interventions(str(gap))]
+    if gaps:
+        lines.extend(['', 'GAPS', *(f'  - {gap}' for gap in gaps)])
+    # A link cut short opens nothing, so no line carrying one is ever clipped.
+    return '\n'.join(line if full or 'https://' in line else _clip(line) for line in lines)
+
+
+def _intervention_lines(row, portfolio):
+    """One intervention: who moved whom on what, when, what proves it and where it is."""
+    where = ', '.join(row['on_scopes'])
+    if portfolio:
+        where = f'{row["workspace"]} \u00b7 {where}'
+    when = [f"{row['kind_label']} {age_text(row['acted_ago_s'])} ago", f"try {row['attempt']}"
+            + ('+ (lineage unknown)' if row.get('lineage_unknown') else '')]
+    due = row['due_in_s']
+    if row['edited']:
+        when.append('record edited')
+    elif row['state'] == 'WORKED':
+        when.append(f"fix landed {age_text(row['fixed_ago_s'])} ago")
+    elif due is not None:
+        when.append(f'due in {age_text(due)}' if due >= 0 else f'deadline {age_text(-due)} past')
+    proofs = [f"{proof['kind']}:{proof['target']} "
+              + {True: 'met', False: 'not met', None: 'unread'}[proof['met']]
+              for proof in row['proofs']]
+    if row['still']:
+        proofs.append(f"still {row['still']}")
+    dot = ' \u00b7 '
+    lines = [f"{row['state']:<9}{where}{dot}{row['launcher']} \u2192 {row['owner']}",
+             f"  when   {dot.join(when)}",
+             f"  do     {row['do']}",
+             f"  proof  {dot.join(proofs)}",
+             f"  link   {row['receipt']}"]
+    if row['request_receipt']:
+        lines.append(f"  asked  {row['request_receipt']}")
+    return lines
+
+
+def _about_interventions(gap: str) -> bool:
+    """Whether a gap, bare or under a workspace's name, can hide an intervention."""
+    return any(text.startswith(('board ', 'no board declared', 'intervention'))
+               for text in (gap, gap.partition(': ')[2]))
 
 
 # --- project / task ------------------------------------------------------------------

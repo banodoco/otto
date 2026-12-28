@@ -138,6 +138,8 @@ INTERVENTION_TYPE = 'INTERVENTION'
 #: ``pr`` a merge, ``closed`` a closure without one, ``card`` a start or landing.
 PROOF_KINDS = ('pr', 'closed', 'card')
 INTERVENTION_STATES = ('ACTING', 'MISSED', 'WORKED', 'UNKNOWN')
+#: The order an intervention list reads in: what failed first, what worked last.
+_STATE_ORDER = ('MISSED', 'ACTING', 'UNKNOWN', 'WORKED')
 #: ``acted`` proves the launch, ``asked`` an open routed request; ``reported`` neither.
 INTERVENTION_LABELS = ('acted', 'reported', 'asked')
 #: Clock skew a deadline is forgiven before it reads ``LATE``.
@@ -527,9 +529,12 @@ class PortfolioDocument:
     inbox was not read whole, which ``gaps`` explains. ``inboxes_unread`` counts
     the workspaces whose inbox was not, so while it is not ``0`` no ask is not
     proof of none; ``watching`` counts the asks naming ``viewer`` a watcher.
-    ``asks`` and ``stalls`` are the ``otto.pulse/2`` rows themselves, each carrying
-    the ``workspace`` it came from, and ``omitted`` counts what :meth:`to_json`
-    dropped, per table.
+    ``asks``, ``stalls`` and ``interventions`` are the ``otto.pulse/2`` rows
+    themselves, each carrying the ``workspace`` it came from, and ``omitted`` counts
+    what :meth:`to_json` dropped, per table. ``interventions`` holds every state,
+    most urgent first; ``interventions_unread`` names the workspaces whose
+    interventions were not read whole, so while it names any, a count of them is a
+    floor and none is not proof of none.
     """
 
     as_of: str
@@ -544,6 +549,8 @@ class PortfolioDocument:
     omitted: dict[str, int] = field(default_factory=dict)
     inboxes_unread: int = 0
     watching: int = 0
+    interventions: tuple[dict, ...] = ()
+    interventions_unread: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays."""
@@ -574,9 +581,11 @@ def _drop_rows(document, table, keep):
                    **{table: rows[:keep]})
 
 
-#: How an emitted portfolio shrinks, in order: the viewer's asks and the stalls
-#: first, each down to the most urgent few, then away altogether.
-_PORTFOLIO_SHRINK = (('asks', 20), ('stalls', 20), ('asks', 0), ('stalls', 0))
+#: How an emitted portfolio shrinks, in order: the less urgent interventions, then
+#: the viewer's asks and the stalls, each table down to its most urgent few, then
+#: away altogether.
+_PORTFOLIO_SHRINK = (('interventions', 60), ('asks', 20), ('stalls', 20), ('interventions', 20),
+                     ('interventions', 0), ('asks', 0), ('stalls', 0))
 
 
 def _trim_rows(rows, keys, limit, keep=0):
@@ -903,6 +912,13 @@ def intervention_urgency(row) -> int:
     if row['state'] == 'UNKNOWN':
         return 1
     return 0 if (row['due_in_s'] or 0) < -LATE_GRACE.total_seconds() else 3
+
+
+def intervention_order(row) -> tuple:
+    """The sort key of a listed intervention, as a mapping: state, then nearest deadline."""
+    due = row['due_in_s']
+    return (_STATE_ORDER.index(row['state']), due is None, due or 0,
+            row.get('workspace', ''), row['id'])
 
 
 def intervention_phrase(row) -> str:
