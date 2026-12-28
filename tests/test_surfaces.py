@@ -47,8 +47,13 @@ def read_pages(pulls=(), branches=(), files=(), ahead=None):
     return read
 
 
-def observe(read, *, repository=Repository('org/app'), policies=None, proofs=None, end=None):
-    return repository_changes(repository, read, since=WINDOW.start, end=end or WINDOW.end,
+def tips(repository, shas):
+    """Every branch tip was committed at 10:30, inside the window."""
+    return dict.fromkeys(shas, '2026-12-10T10:30:00Z')
+
+
+def observe(read, *, repository=Repository('org/app'), policies=None, proofs=None, dates=tips):
+    return repository_changes(repository, read, dates=dates, since=WINDOW.start, end=WINDOW.end,
                               graph=graph(), proofs=proofs or {}, policies=policies)
 
 
@@ -70,7 +75,7 @@ class Pagination(unittest.TestCase):
         self.assertEqual([c.branch for c in changes], ['b100'])
 
     def test_branches_truncate_only_when_rows_remain_beyond_the_cap(self):
-        with mock.patch('otto.surfaces.PAGE_CAP', 2):
+        with mock.patch('otto.surfaces.BRANCH_PAGE_CAP', 2):
             _, errors = observe(read_pages(branches=[(f'b{i}', f's{i}') for i in range(200)]))
             self.assertEqual(errors, [])
             _, errors = observe(read_pages(branches=[(f'b{i}', f's{i}') for i in range(201)]))
@@ -96,6 +101,47 @@ class Pagination(unittest.TestCase):
                                       repository=app)
         self.assertEqual({c.role for c in changes}, {'deliverable'})
         self.assertEqual(errors, ['org/app#1: files truncated at 1 pages; counted as deliverable'])
+
+
+class BranchCompareCost(unittest.TestCase):
+    """A comparison costs a REST call, so only branches that can be in the window get one."""
+
+    def compared(self, branches, committed, *, ahead=()):
+        calls = []
+        pages = read_pages(branches=branches, ahead=set(ahead))
+
+        def read(path):
+            calls.append(path)
+            return pages(path)
+        changes, errors = observe(read, dates=lambda _, shas: {s: committed[s] for s in shas if s in committed})
+        return [path.rsplit('...', 1)[1] for path in calls if '/compare/' in path], changes, errors
+
+    def test_only_tips_committed_since_the_window_opened_are_compared(self):
+        compared, changes, errors = self.compared(
+            [('stale', 'a'), ('fresh', 'b'), ('later', 'c')],
+            {'a': '2026-12-01T10:00:00Z', 'b': '2026-12-10T10:00:00Z', 'c': '2026-12-10T13:00:00Z'},
+            ahead='abc')
+        self.assertEqual(errors, [])
+        self.assertEqual(compared, ['b', 'c'])
+        self.assertEqual([c.branch for c in changes], ['fresh'])
+
+    def test_comparisons_are_capped_newest_in_window_first_and_reported(self):
+        with mock.patch('otto.surfaces.COMPARE_CAP', 2):
+            compared, _, errors = self.compared(
+                [('one', 'a'), ('two', 'b'), ('three', 'c'), ('later', 'd')],
+                {'a': '2026-12-10T09:10:00Z', 'b': '2026-12-10T11:00:00Z',
+                 'c': '2026-12-10T10:00:00Z', 'd': '2026-12-10T13:00:00Z'})
+        self.assertEqual(compared, ['b', 'c'])
+        self.assertEqual(errors, ['org/app: 2 of 4 branches pushed since the window opened were not compared'])
+
+    def test_an_undatable_tip_is_missing_coverage_not_a_comparison(self):
+        compared, _, errors = self.compared([('gone', 'a')], {})
+        self.assertEqual((compared, errors), ([], ['org/app:gone: tip commit date unavailable']))
+
+        def offline(repository, shas):
+            raise OSError('offline')
+        changes, errors = observe(read_pages(branches=[('one', 'a')], ahead={'a'}), dates=offline)
+        self.assertEqual((changes, errors), ([], ['offline']))
 
 
 DEDICATED = BranchPolicySet('main', None, {'alpha': BranchPolicy('project-branch', 'project/alpha',
@@ -347,7 +393,7 @@ steps = { draft = "in-progress", submitted = "in-review", approved = "accepted",
                         dict(name='new', commit={'sha': 'h3'})]
             self.assertTrue(path.endswith('compare/main...h3'))
             return {'ahead_by': 3, 'commits': [{'commit': {'committer': {'date': '2026-12-10T10:30:00Z'}}}]}
-        changes, errors = repository_changes(Repository('org/app'), read, since=WINDOW.start,
+        changes, errors = repository_changes(Repository('org/app'), read, dates=tips, since=WINDOW.start,
                                               end=WINDOW.end, graph=graph(), proofs={}, policies=policies)
         self.assertEqual(errors, [])
         report = build_pulse(graph(), WINDOW, changes=changes)

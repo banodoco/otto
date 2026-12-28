@@ -69,11 +69,17 @@ def classify(repository: Repository, paths=()) -> str:
 
 PAGE_SIZE = 100
 PAGE_CAP = 20
+#: Agent-run repositories keep thousands of branches; listing them is cheap, comparing is not.
+BRANCH_PAGE_CAP = 100
+#: Branches compared per repository: each costs a REST call from a shared hourly quota.
+COMPARE_CAP = 200
 
 
-def repository_changes(repository, read, *, since, end, graph, proofs, policies=None):
+def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
+    ``dates(repository, shas)`` returns ``{sha: commit time}`` in bulk; only
+    branches whose tip was committed since the window opened are compared.
     ``proofs`` binds ``(repository, head sha)`` or ``(repository, branch)`` to a
     task. Return positive evidence even if some pages or file lists are
     unavailable. Never infer a push from the tip's author date: use commit time,
@@ -126,15 +132,16 @@ def repository_changes(repository, read, *, since, end, graph, proofs, policies=
     def numbered(path, number):
         return path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}&page={number}'
 
-    def every_row(path):
-        """``(rows, complete)``; incomplete only when pages remain beyond ``PAGE_CAP``."""
+    def every_row(path, cap=None):
+        """``(rows, complete)``; incomplete only when pages remain beyond the cap."""
+        cap = cap or PAGE_CAP
         rows = []
-        for number in range(1, PAGE_CAP + 1):
+        for number in range(1, cap + 1):
             page_rows = list_rows(numbered(path, number))
             rows.extend(page_rows)
             if len(page_rows) < PAGE_SIZE:
                 return rows, True
-        return rows, not list_rows(numbered(path, PAGE_CAP + 1))
+        return rows, not list_rows(numbered(path, cap + 1))
 
     def window_pulls():
         """Every pull request the window reaches, newest activity first.
@@ -237,27 +244,50 @@ def repository_changes(repository, read, *, since, end, graph, proofs, policies=
             else:
                 merged.setdefault(base, []).append(change)
     try:
-        branches, complete = every_row('branches')
+        branches, complete = every_row('branches', BRANCH_PAGE_CAP)
     except (OSError, RuntimeError, ValueError) as exc:
         errors.append(str(exc))
         branches = ()
     else:
         if not complete:
-            errors.append(f'{repo}: branches truncated at {PAGE_CAP} pages')
+            errors.append(f'{repo}: branches truncated at {BRANCH_PAGE_CAP} pages')
+    unexamined = []
     for row in branches:
         try:
             branch, head = row['name'], row['commit']['sha']
-            if branch == trunk or (branch, head) in seen_heads or integrates(branch):
-                continue
+            if branch != trunk and (branch, head) not in seen_heads and not integrates(branch):
+                unexamined.append((branch, head))
+        except (KeyError, TypeError) as exc:
+            errors.append(f'{repo}: {exc}')
+    committed = {}
+    if unexamined:
+        try:
+            committed = dates(repo, [head for _, head in unexamined])
+        except (OSError, RuntimeError, ValueError) as exc:
+            errors.append(str(exc))
+            unexamined = []
+    pushed = []
+    for branch, head in unexamined:
+        try:
+            at = instant(committed[head])
+        except (KeyError, TypeError, ValueError):
+            errors.append(f'{repo}:{branch}: tip commit date unavailable')
+            continue
+        if at >= since:
+            pushed.append((at, branch, head))
+    # In-window tips first, newest first; later ones only tell a historical read what moved.
+    pushed.sort(key=lambda row: (row[0] < end, row[0]), reverse=True)
+    if len(pushed) > COMPARE_CAP:
+        errors.append(f'{repo}: {len(pushed) - COMPARE_CAP} of {len(pushed)} branches pushed '
+                      'since the window opened were not compared')
+    for at, branch, head in pushed[:COMPARE_CAP]:
+        try:
             scope, candidates = attribution(branch, '', head)
             home = graph.project_of(scope) if scope and scope.startswith('task:') else scope
             policy = assigned.get(home)
             base = policy.base if policy and not policy.pattern else trunk
             comparison = get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}')
-            if not comparison['ahead_by']:
-                continue
-            at = instant(comparison['commits'][-1]['commit']['committer']['date'])
-            if since <= at < end:
+            if comparison['ahead_by'] and at < end:
                 files = comparison['files'] if needs_paths else ()
                 if len(files) >= 300:
                     errors.append(f'{repo}:{branch}: truncated file list')

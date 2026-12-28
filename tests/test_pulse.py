@@ -295,7 +295,8 @@ class RepositoryCoverage(unittest.TestCase):
 
     def test_an_overdue_review_outranks_branch_motion_when_sources_are_complete(self):
         report = cli._read_pulse(self.load('["org/app"]'), at=WINDOW.end, window='3h',
-                                 read=reader([pull(1, '01T09:00')], branches=['new']))
+                                 read=reader([pull(1, '01T09:00')], branches=['new']),
+                                 dates=lambda _, shas: dict.fromkeys(shas, '2026-12-10T10:30:00Z'))
         self.assertEqual(report['output']['in_progress'], ['org/app:new'])
         self.assertEqual(report['verdict'], 'JAMMED')
 

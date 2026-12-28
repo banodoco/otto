@@ -59,6 +59,7 @@ OPERATION_BUDGET = MappingProxyType({
     "pulse": CORE,
     "ready": CORE,
     "pr-checks": GRAPHQL,
+    "branch-tips": GRAPHQL,
     "search": SEARCH,
 })
 

@@ -10,7 +10,8 @@ it cheap, and both have a single home here:
   which does not count against the rate limit, and the cached body is returned.
 * A pull request's checks come from one batched GraphQL rollup per poll, not one
   REST call per check, and `watch` bounds the polling with a fixed interval, an
-  overall timeout and a wait for the reported rate-limit reset.
+  overall timeout and a wait for the reported rate-limit reset. Commit dates are
+  likewise batched: `commit_dates` spends one GraphQL point per hundred commits.
 
 Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
 `(credential, endpoint)`, written atomically so concurrent processes on one
@@ -434,6 +435,40 @@ def _graphql_limits(payload) -> dict:
     return headers
 
 
+def _graphql(query: str, variables: dict, label: str, *, run, operation: str | None,
+             control: bool, scope: str | None):
+    """POST one GraphQL query, budgeted when ``operation`` names a dashboard read."""
+    body = json.dumps({"query": query, "variables": variables})
+
+    def send():
+        return (run or _run)(
+            ["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
+
+    def parse(result):
+        try:
+            return json.loads(result.stdout or "")
+        except ValueError as exc:
+            raise ValueError("gh api graphql returned invalid JSON") from exc
+
+    if operation is None:
+        result = send()
+        if result.returncode:
+            raise ValueError(f"gh api graphql failed (exit {result.returncode})")
+        return parse(result)
+
+    def request():
+        result = send()
+        if result.returncode:
+            return budget.Reply(502, {}, None)
+        payload = parse(result)
+        return budget.Reply(200, _graphql_limits(payload), payload)
+
+    outcome = _credential(scope).read(operation, request, control=control)
+    if not outcome.known:
+        raise GitHubUnavailable(f"gh {label} {operation} incomplete: {outcome.reason}")
+    return outcome.payload
+
+
 def checks(repository: str, number: int, *, run=None, operation: str | None = None,
            control: bool = False, scope: str | None = None) -> dict:
     """One batched GraphQL request: a pull request's current check rollup.
@@ -445,32 +480,46 @@ def checks(repository: str, number: int, *, run=None, operation: str | None = No
     """
     owner, name = _repository_name(repository).split("/")
     number = _number(number)
-    body = json.dumps({"query": ROLLUP_QUERY,
-                       "variables": {"owner": owner, "name": name, "number": number}})
-    if operation is not None:
-        def request():
-            result = (run or _run)(
-                ["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
-            if result.returncode:
-                return budget.Reply(502, {}, None)
-            try:
-                payload = json.loads(result.stdout or "")
-            except ValueError as exc:
-                raise ValueError("gh api graphql returned invalid JSON") from exc
-            return budget.Reply(200, _graphql_limits(payload), payload)
-
-        outcome = _credential(scope).read(operation, request, control=control)
-        if not outcome.known:
-            raise GitHubUnavailable(f"gh checks {operation} incomplete: {outcome.reason}")
-        return _rollup(outcome.payload, repository, number)
-    result = (run or _run)(["gh", "api", "--hostname", "github.com", "--input", "-", "graphql"], body)
-    if result.returncode:
-        raise ValueError(f"gh api graphql failed (exit {result.returncode})")
-    try:
-        payload = json.loads(result.stdout or "")
-    except ValueError as exc:
-        raise ValueError("gh api graphql returned invalid JSON") from exc
+    payload = _graphql(ROLLUP_QUERY, {"owner": owner, "name": name, "number": number}, "checks",
+                       run=run, operation=operation, control=control, scope=scope)
     return _rollup(payload, repository, number)
+
+
+_OID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def commit_dates(repository: str, shas, *, run=None, operation: str | None = None,
+                 control: bool = False, scope: str | None = None) -> dict[str, str]:
+    """``{sha: committer date}`` for many commits, one GraphQL point per hundred.
+
+    A sha the repository does not hold is absent from the result. With
+    ``operation`` set (``branch-tips`` names this caller) each request is
+    admitted against the GraphQL budget, and an incomplete read raises
+    :class:`GitHubUnavailable` rather than returning a partial answer.
+    """
+    owner, name = _repository_name(repository).split("/")
+    shas = list(dict.fromkeys(shas))
+    if not all(isinstance(sha, str) and _OID.fullmatch(sha) for sha in shas):
+        raise ValueError(f"{repository}: not a commit sha")
+    dates: dict[str, str] = {}
+    for start in range(0, len(shas), 100):
+        batch = shas[start:start + 100]
+        objects = " ".join(f'c{index}: object(oid: "{sha}") {{ ... on Commit {{ committedDate }} }}'
+                           for index, sha in enumerate(batch))
+        payload = _graphql(
+            "query($owner: String!, $name: String!) { rateLimit { cost remaining resetAt } "
+            f"repository(owner: $owner, name: $name) {{ {objects} }} }}",
+            {"owner": owner, "name": name}, "commit dates",
+            run=run, operation=operation, control=control, scope=scope)
+        data = payload.get("data") if isinstance(payload, dict) else None
+        found = data.get("repository") if isinstance(data, dict) else None
+        if not isinstance(found, dict) or payload.get("errors"):
+            raise ValueError(f"GitHub rejected the commit date query for {repository}")
+        for index, sha in enumerate(batch):
+            node = found.get(f"c{index}")
+            if isinstance(node, dict) and isinstance(node.get("committedDate"), str):
+                dates[sha] = node["committedDate"]
+    return dates
 
 
 def _delay(rollup: dict, interval: float, clock) -> float:
