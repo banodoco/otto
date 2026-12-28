@@ -9,10 +9,9 @@ from collections import Counter, defaultdict
 from datetime import timedelta
 from itertools import groupby
 import re
-import tomllib
 
 from .git import git_result
-from .policies import DEFAULT_POLICY_PATH, parse_policy
+from .policies import PolicyError, trusted_policies
 from .surfaces import STEPS, Change, repository_changes
 
 
@@ -280,8 +279,11 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
         overdue = oldest and (window.end - oldest).total_seconds() > 2 * cadence
         unknown_waits = sorted(t for t in waiting if not edges.get(t))
         flow_known = bool(board_ok and not members.intersection(missing) and not members - snapshot.tasks.keys())
+        homes = {graph.project_of(selected)} if card else scopes
         unknown_assignment = selected != graph.workspace and any(
-            c.role == 'deliverable' and not c.scope for c in (*advanced, *reviews.values()))
+            c.role == 'deliverable' and not c.scope
+            and (c.candidates is None or not c.candidates.isdisjoint(homes))
+            for c in (*advanced, *reviews.values()))
         complete = flow_known and not errors and not unknown_assignment and (effort_known or not actionable)
         state = verdict(complete=complete, advanced=moved, accepted=accepted, overdue=overdue,
                         actionable=actionable, waiting=waiting, explained=not unknown_waits,
@@ -352,18 +354,20 @@ def _record_rows(workspace, records, kind):
 
 
 def _proof_changes(snapshot, registry, end):
-    """Bind exact heads. A proof without a PR can still establish review."""
-    proofs, tasks = [], {}
+    """Bind exact heads, and branches one task alone proved. A proof without a PR can
+    still establish review."""
+    proofs, tasks, branches = [], {}, defaultdict(set)
     for event in snapshot.events if snapshot else ():
         if event.kind not in ('proof', 'merged') or event.evidence.created_at >= end:
             continue
         for repo in event.data.get('repositories', ()):
             if not repo['head'] or not registry.names(repo['repository']):
                 continue
-            key = (repo['repository'], repo['head'])
-            tasks[key] = event.task
+            tasks[repo['repository'], repo['head']] = event.task
+            branches[repo['repository'], repo['branch']].add(event.task)
             if event.kind == 'proof':
                 proofs.append((event.task, repo, event.evidence.created_at))
+    tasks.update((key, *found) for key, found in branches.items() if len(found) == 1)
     return tasks, proofs
 
 
@@ -402,8 +406,11 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
         except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
             errors.append(f'{surface.kind}: incomplete surface: {exc}')
 
-    policy_file = workspace.root / DEFAULT_POLICY_PATH
-    policies = parse_policy(tomllib.loads(policy_file.read_text(encoding='utf-8'))) if policy_file.is_file() else None
+    try:
+        policies = trusted_policies(workspace.root)
+    except PolicyError as exc:
+        errors.append(str(exc))
+        policies = None
     proofs, reviews = _proof_changes(snapshot, registry, end)
     for repo in registry.entries:
         evidence, problems = repository_changes(
