@@ -19,22 +19,34 @@ applies_to = "*"
 # at selection time rather than silently downgrading the pack.
 capabilities = ["checks", "workstreams"]
 
-# The declared role vocabulary a workspace selects. A workspace is free to
-# rename or drop any of these; nothing in Core hardcodes them.
+# The declared role vocabulary ``otto packs`` lists (read by
+# ``otto/pack_cli.py``; briefs do NOT read this table). It is separate from the
+# ``role_ladder`` table below, which is the one the brief renderer reads.
 [contributes.roles.facilitator]
 description = "Keeps the operating contract, the role directory and the workstream index current."
 
-# --- the declared role ladder (P3-5) ----------------------------------------
+# --- the declared role briefs (P3-5; the capability is still named ``role_ladder``) ---
 #
-# The org-chart vocabulary — each role's id, the brief's alias for it, its
-# check-in cadence and window, whether it coordinates rather than authors, the
-# lane scope it takes, the default route letter it resolves to, the document a
-# lane brief orients on and the launch prose it falls back to — lives *here* as
-# data, never in Core (philosophy §1, RS0-4). ``otto.runtime.context`` reads this
-# table through the one PK-S loader (``otto/pack_manifest.py``) and derives every
-# taxonomy Core used to hold as a literal; a workspace that renames, re-ranks or
-# drops a role edits this declaration — or selects its own pack that declares the
-# same capability — with **zero** Core change.
+# This is the table the brief renderer reads (``otto.runtime.context``); it is
+# separate from ``[contributes.roles.*]`` above, which only ``otto packs``
+# lists. The order carries NO rank: authorization rank lives only in
+# ``otto/permissions.py``, and "ladder" here is a historical name for an
+# unranked list of role briefs.
+#
+# Each role's id, the brief's alias for it, its check-in cadence and window,
+# whether it coordinates rather than authors, the lane scope it takes, the
+# default route letter it resolves to, the document a lane brief orients on and
+# the launch prose it falls back to live *here* as data (philosophy §1, RS0-4);
+# ``otto.runtime.context`` derives its taxonomies from it.
+#
+# What is true today: the base table is read once, from the wheel's own packs,
+# and cached. A selected pack that declares the same capability can shadow or
+# add a role, but cannot drop one. It is NOT yet true that a workspace can
+# rename or drop a role with zero Core change: ``otto launch`` still hardcodes
+# its five ``--role`` names (``otto/cli/__init__.py``) and
+# ``otto/runtime/launch.py`` still branches on "leader"/"orchestrator"/"manager".
+# No scheduled card owns closing that gap yet; it is recorded as finding B2 in
+# dev/projects/p3-strata-cli-and-pack-composition/evidence/rt1-round-1.md.
 #
 # Nothing here activates on load and nothing here grants authority: the table is
 # inert data that starts no host, reads no network and spends nothing. The
@@ -55,6 +67,8 @@ description = "Keeps the operating contract, the role directory and the workstre
 #   default_role    a bare launch renders this role when the caller names none
 #   authors         this role works one card and opens its PR
 #   read_only       this role's brief is read-only
+#   escalation      the role a typed ``TOOL-FAULT`` escalation is addressed to
+#                   (the brief's fail-fast rule names it; first marked wins)
 
 [[contributes.role_ladder]]
 id = "lead"
@@ -127,6 +141,7 @@ Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.
 
 [[contributes.role_ladder]]
 id = "chairman"
+escalation = true
 prose = """
 # Role: chairman
 
