@@ -81,7 +81,7 @@ inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
 [[effects]]
 id = "close-row"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, event = { literal = "tick" } }
 
 [[effects]]
 id = "merged-post"

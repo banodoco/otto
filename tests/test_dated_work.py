@@ -5,10 +5,12 @@ import io
 import json
 from pathlib import Path
 import shutil
+import subprocess
 import tempfile
 import unittest
 
 from otto import cli, dated_edit, dated_source, dated_work
+from otto.task_events import TaskEventStore, new_event
 
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples/dated-work"
@@ -298,3 +300,23 @@ class Dates(DatedCase):
         self.assertTrue(self.rows(at=late)["A"]["completed"])
         with self.assertRaises(ValueError):
             self.rows(zone="Missing/Zone")
+
+
+class TypedHoldEvent(DatedCase):
+    """F7: a card held by a typed task-event survives zero status prose."""
+
+    def test_typed_hold_event_holds_a_card_with_no_status_prose(self):
+        self.confirm()
+        self.assertNotIn("Held", self.tasks.read_text())
+        self.assertEqual(self.rows()["V"]["state"], "waiting")
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True, capture_output=True)
+        store = TaskEventStore(self.root / "projects/launch", "launch")
+        store.append([new_event("launch", "V", "hold", "agent:design-1",
+                                reason="awaiting legal clearance")], expected=store.head())
+        row = self.rows()["V"]
+        self.assertEqual(row["state"], "held")
+        self.assertTrue(row["event_held"])
+        self.assertEqual(row["event_hold_reason"], "awaiting legal clearance")
+        self.assertIn("awaiting legal clearance", row["reasons"])
+        self.assertFalse(row["eligible"])
+        self.assertNotIn("event_held", self.rows()["C"])

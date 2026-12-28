@@ -121,6 +121,8 @@ register = "register_checks"
 
 DONE = "| T-1 Build | N | — | lib | test build | [x] [MERGED](https://example.org/merged/17) |"
 HOLD = "| Q Independent review | S | T-1 | 1 | read only | [x] [HOLD](https://example.org/report/1) |"
+#: A consumed HOLD is not an acceptance; only its ticked fix rows clear it.
+FIX = "| Q.1 Fix the finding | S | Q | lib | test fix | [x] [MERGED](https://example.org/merged/16) |"
 LINK = "| bridges-gap | gap:coverage | primary |"
 PLANNING = {"prior-art": "existing CI run #9", "approach": "reuse the suite",
             "challenge": "independent critique #16", "completion": "reject the broken sample"}
@@ -158,12 +160,18 @@ class Witness:
         self.inputs.write_text("# Inputs\n\n## Planning evidence\n\nReuse CI run #9.\n\n"
                                "## Owner decisions\n\nOwner approved the scope in #17.\n\n"
                                "## Source identities\n\nRun #9 at the project base.\n\n## References\n")
-        self.tasks.write_text(self.tasks.read_text().replace("| | | | | | |", DONE + "\n" + HOLD))
+        self.tasks.write_text(self.tasks.read_text().replace(
+            "| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            "| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
+            + DONE + "\n" + HOLD))
         origin = "dev/" if self.otto else "plans/"
         self.planning = {**PLANNING, "decision-source": origin + "owner/17"}
         self.git("init", "-q")
         self.git("config", "core.autocrlf", "false")
         self.base = self.snapshot()
+
+    def clear_hold(self):
+        self.tasks.write_text(self.tasks.read_text().replace(HOLD, HOLD + "\n" + FIX))
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.repo), *args], text=True).strip()
@@ -226,6 +234,8 @@ class SoftwareDecisionTests(unittest.TestCase):
 
     def test_registered_pr_only_and_no_unrelated_claim(self):
         for w in self.witnesses():
+            w.clear_hold()
+            w.base = w.snapshot()
             entries = w.registry()
             self.assertEqual(tuple(entries), IDS)
             self.assertEqual({e.trigger for e in entries.values()}, {"pr"})
@@ -246,6 +256,8 @@ class SoftwareDecisionTests(unittest.TestCase):
         for w in self.witnesses():
             w.plan.write_text(w.plan.read_text().replace("active", "done").replace(LINK, ""))
             check = "completion-assessment"
+            self.assertIn("incomplete task", str(w.check(check, COMPLETION)))
+            w.clear_hold()
             self.assertEqual(w.check(check, COMPLETION), [])
             for field in COMPLETION:
                 with self.subTest(witness=w.ref, field=field):
@@ -254,7 +266,7 @@ class SoftwareDecisionTests(unittest.TestCase):
             w.tasks.write_text(w.tasks.read_text().replace("merged/17", "merged/99"))
             self.assertIn("custody", str(w.check(check, COMPLETION)))
             w.tasks.write_text(w.tasks.read_text().replace("merged/99", "merged/17")
-                               .replace("[x] [HOLD]", "[ ] [HOLD]"))
+                               .replace(FIX, FIX.replace("[x]", "[ ]")))
             self.assertIn("incomplete task", str(w.check(check, COMPLETION)))
 
     def test_new_and_changed_gap_need_independent_closure(self):

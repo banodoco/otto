@@ -51,7 +51,7 @@ Fill the real files:
 
 - `plan.md`: the outcome, selected gap, scope, owner, approach, sequence, handoff and completion evidence. Use the actual status; do not call a draft accepted.
 - `inputs.md`: source identities, supporting evidence, actual decisions, open choices and their next action. Record each open owner decision as a top-level unchecked item under Owner decisions; retain the decision and date when checked. Include the issue link if one exists.
-- `tasks.md`: at least the first bounded task, with a unique ID, outcome, route, dependencies, scope, focused proof and open progress box. Name an independently useful first action. For non-code work, proof can mean inspecting the actual artefact against agreed criteria; it need not be a test suite. A task may be research or design before implementation if that is the smallest useful result.
+- `tasks.md`: at least the first bounded task, with a unique ID, outcome, route, dependencies, scope and focused proof. Name an independently useful first action. For non-code work, proof can mean inspecting the actual artefact against agreed criteria; it need not be a test suite. A task may be research or design before implementation if that is the smallest useful result.
 
 Keep project-specific drafts, evidence and other non-pack files in the project folder beside `plan.md`, `inputs.md` and `tasks.md`; link them from the relevant project record.
 
@@ -67,7 +67,7 @@ Record the actual start decision, accountable session, scope, permissions, limit
 
 ## Boards
 
-Decide only how this first task will be handed off if a separate session is needed. A workspace can use GitHub issues or a durable Markdown thread under the [board procedure](workstreams/boards.md). Use its message format; record task progress in the task list and consequential decisions in the project. Otto does not create external boards, grant permission to contact people, or resume sessions.
+Decide only how this first task will be handed off if a separate session is needed. A workspace can use GitHub issues or a durable Markdown thread under the [board procedure](workstreams/boards.md). Use its message format; record each card's execution state on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), not in `tasks.md`, and consequential decisions in the project. Otto does not create external boards, grant permission to contact people, or resume sessions.
 
 ## Pipelines
 

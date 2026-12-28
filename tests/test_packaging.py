@@ -92,6 +92,7 @@ class PackagingTests(unittest.TestCase):
                     for folder in ("templates", "guidance")
                     for p in (SOURCE / folder).rglob("*") if p.is_file()}
         expected.add(Path("docs/contract.md"))
+        expected.add(Path("docs/pulse.md"))
         self.assertEqual(found, expected)
         return found
 
@@ -149,8 +150,8 @@ class PackagingTests(unittest.TestCase):
                     content = f"{title}\n\n**Template:** {name}\n{rest}"
                 if document == "tasks.md" and name == "loop":
                     content = content.replace(
-                        "| | | | | | |",
-                        "| **LOOP-1** Observe | N | — | Example | Record observation | [ ] |",
+                        "| | | | | |",
+                        "| **LOOP-1** Observe | N | — | Example | Record observation |",
                     )
                 self.write(pack / document, content)
             if name == "loop":

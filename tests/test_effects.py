@@ -1721,6 +1721,70 @@ class GhCliTransportTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "could not be verified"):
                 self.effects._github_cli_api_pages(COMMENTS + "?per_page=100")
 
+    def test_logical_board_enrollment_scans_large_board_in_one_paginated_gh_api_call(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}",
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        router = self.effects._BoardRouter(
+            REPO, 7, "Act", "message_id: routed-1", "run-1", "logical-1", False
+        )
+        floor = router._initial_floor(7, {"comments": 0}, reader=None)
+        effect = self.routed_post()
+        self.assertEqual(floor, 250)
+        enrollment_calls = [
+            c for c in self.load()["calls"]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertEqual(len(enrollment_calls), 1)
+        self.assertEqual(enrollment_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate"])
+
+        before_post = len(self.load()["calls"])
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        post_list_calls = [
+            c for c in self.load()["calls"][before_post:]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertTrue(post_list_calls)
+        self.assertTrue(
+            all(c[4:] == [COMMENTS + "?per_page=100", "--paginate"] for c in post_list_calls),
+            post_list_calls,
+        )
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertEqual(store.metadata("segment", f"{REPO}#7")["floor"], 251)
+
+        before_second = len(self.load()["calls"])
+        second = self.run_effects(self.routed_post("routed-2"))
+        self.assertTrue(second.ok, second.errors)
+        second_list_calls = [
+            c for c in self.load()["calls"][before_second:]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertLess(len(second_list_calls), len(post_list_calls))
+        self.assertTrue(
+            all(c[4:] == [COMMENTS + "?per_page=100", "--paginate"] for c in second_list_calls),
+            second_list_calls,
+        )
+
+    def test_logical_board_enrollment_rejects_malformed_comment_on_gh_transport(self):
+        self.board_issue()
+        self.seed(comments=[{"id": "not-an-int", "body": "bad"}])
+        receipt = self.run_effects(self.routed_post())
+        self.assertFalse(receipt.ok)
+        self.assertIn("malformed native comment during board enrollment", " ".join(receipt.errors))
+        self.assertEqual([c for c in self.load()["calls"] if c[1:3] == ["issue", "comment"]], [])
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertIsNone(store.metadata("segment", f"{REPO}#7"))
+
     def test_direct_comment_readback_rejects_cross_issue_spoof(self):
         from otto.send import Destination, SendSpec, content_digest
 

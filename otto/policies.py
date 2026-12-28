@@ -40,6 +40,9 @@ Declare the policy in ``.otto/branch-policy.toml``::
     kind = "release-train"
     pattern = "release/9/plan-*"      # base: any matching branch
 
+A ``task/<project>/…`` head names that project unless another project's own
+declared base already claims the pull request.
+
 Invoke it without the ``otto`` command surface::
 
     python3 -m otto.policies check-pr --project alpha --base project/alpha \\
@@ -186,9 +189,16 @@ class BranchPolicySet:
 
 
 def branch_in_scope(branch: str, slug: str) -> bool:
+    """Whether ``branch`` names ``slug`` by the conventions a workspace writes.
+
+    The scope itself, or a lane, project, records or review branch under it: a
+    project's records branch and its reviews are its own work even though the
+    card they carry lives on the task event ref, not in the branch name.
+    """
     branch = branch.removeprefix("refs/heads/")
     return bool(slug) and any(branch == prefix or branch.startswith(prefix + "/")
-                              for prefix in (slug, f"lane/{slug}", f"project/{slug}"))
+                              for prefix in (slug, f"lane/{slug}", f"project/{slug}",
+                                             f"records/{slug}", f"review/{slug}"))
 
 
 def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) -> tuple[str, ...]:
@@ -214,6 +224,10 @@ def claimants(policies: BranchPolicySet | None, scopes, base: str, head: str) ->
                 declared.append(scope)
     if len(declared) == 1:
         return tuple(declared)
+    kind, _, rest = head.removeprefix("refs/heads/").partition("/")
+    task_project = "project:" + rest.partition("/")[0]
+    if kind == "task" and "/" in rest and task_project in scopes:
+        return (task_project,)
     named = [scope for scope in scopes if branch_in_scope(head, scope.partition(":")[2])]
     if declared:
         return tuple(by_head or [scope for scope in declared if scope in named] or declared)

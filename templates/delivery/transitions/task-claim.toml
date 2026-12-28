@@ -11,6 +11,8 @@ arguments = [
 # P2-5: the generic task-row/board-post section. The row is written by the one
 # writer and the post is a declared effect; the policy that decides whether this
 # holder may take this row arrives as state, never as a consumer-local branch.
+# ``Progress`` is execution state: reading it projects the plan's task event ref
+# over tasks.md, and writing it appends an event, never a tasks.md edit.
 [state]
 reader = "software.lifecycle"
 
@@ -69,7 +71,7 @@ inputs = { record = { binding = "card" }, field = { literal = "Progress" }, valu
 [[effects]]
 id = "reserve-row"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, event = { literal = "claim" }, holder = { arg = "holder" } }
 
 [[effects]]
 id = "reservation-post"

@@ -22,6 +22,9 @@ from typing import Callable, Mapping
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
+from .task_events import (STATUS_COLUMN, TaskEventStore, card_status, project_task_states,
+                          review_spent,
+                          workspace_remote)
 from .templates import _tables, _task_cell
 from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
                           OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
@@ -395,6 +398,11 @@ class RowHandle:
     section: str | None = None
     file: str | None = None
     key_mode: str | None = None
+    #: Set for a ``tasks.md`` task card: ``(plan, task id, committed status or
+    #: None, observed event ref commit or None)``. Its ``Progress`` cell is
+    #: projected from the plan's authoritative task event ref and written there,
+    #: bound to that commit; the file may not carry the column at all.
+    card: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -1909,7 +1917,15 @@ def _resolve_bindings(workspace, decl, env, records):
                                   f"binding {spec['name']!r} cannot be read: {exc}", src))
                 continue
             header = tuple(spec["header"])
+            # A task card's status column is execution state on the event ref;
+            # current packs commit the table without it.
+            card_table = (Path(rel).name == "tasks.md" and STATUS_COLUMN in header
+                          and header[0] in ("Task / outcome", "Task", "Unit / outcome", "Unit"))
+            physical = header
             found = _find_tables(text, header, spec.get("section"))
+            if card_table and found == []:
+                physical = tuple(c for c in header if c != STATUS_COLUMN)
+                found = _find_tables(text, physical, spec.get("section"))
             if found is None:
                 gates.append(Gate("binding-missing",
                                   f"binding {spec['name']!r} section {spec.get('section')!r} not found", src))
@@ -1931,10 +1947,10 @@ def _resolve_bindings(workspace, decl, env, records):
                 gates.append(Gate("binding-unresolved",
                                   f"binding {spec['name']!r} key could not be resolved", src))
                 continue
-            key_idx = [header.index(c) for c in spec["key_columns"]]
+            key_idx = [physical.index(c) for c in spec["key_columns"]]
             matches = []
             for _line_no, cells in rows:
-                if len(cells) != len(header):
+                if len(cells) != len(physical):
                     continue
                 if spec.get("key_mode") == "task-id":
                     if _task_cell(cells[0])[0] == key_vals[0]:
@@ -1946,10 +1962,27 @@ def _resolve_bindings(workspace, decl, env, records):
                                   f"binding {spec['name']!r} matched {len(matches)} rows", src,
                                   step="resolve exactly one row"))
                 continue
+            values = dict(zip(physical, matches[0]))
+            card = None
+            if card_table and (task_id := _task_cell(matches[0][0])[0]) is not None:
+                plan = Path(rel).parent.name
+                try:
+                    store = TaskEventStore(root, plan, remote=workspace_remote(workspace))
+                    observed = store.tip() if store.in_repository() else None
+                    states = project_task_states(store.read(observed)) if observed else {}
+                except (OSError, ValueError) as exc:
+                    gates.append(Gate("binding-unresolved",
+                                      f"binding {spec['name']!r} task events unreadable: {exc}", src))
+                    continue
+                card = (plan, task_id, values.get(STATUS_COLUMN), observed)
+                state = states.get(task_id)
+                values[STATUS_COLUMN] = card_status(card[2], state, plan)
+                # Guards read the spent round here, never from the status wording.
+                values["review_consumed"] = "true" if review_spent(card[2], state) else "false"
             handles[spec["name"]] = RowHandle(
                 spec["name"], owner, rel, header, tuple(spec["key_columns"]),
-                tuple(key_vals), MappingProxyType(dict(zip(header, matches[0]))),
-                spec.get("section"), rel_file, spec.get("key_mode"))
+                tuple(key_vals), MappingProxyType(values),
+                spec.get("section"), rel_file, spec.get("key_mode"), card)
     return handles, gates
 
 
@@ -1970,9 +2003,12 @@ def _field_value(handle, field):
 
 def _builtin_effects(workspace, decl, entry, bound, env, source):
     from . import builtins as _builtins
+    authority = None if decl is None else decl.authority
+    who = None if authority is None else _actor(_resolve(authority.get("actor"), env))
     effects = _builtins.effect_for(
         entry["builtin"], root=workspace.root, workspace=workspace,
-        bound=bound, source=source, list_join=entry.get("list_join"))
+        bound=bound, source=source, list_join=entry.get("list_join"),
+        actor=":".join(part for part in who or () if part) or "otto")
     return effects, True
 
 

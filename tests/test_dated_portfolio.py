@@ -5,12 +5,14 @@ import json
 from pathlib import Path
 import re
 import shutil
+import subprocess
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
 from otto import dated_source, dated_work
 from otto.dated_portfolio import portfolio
+from otto.task_events import TaskEventStore, new_event
 
 AT = "2027-01-11T09:00:00Z"
 OBSERVED = "2027-01-11T08:30:00Z"
@@ -464,3 +466,18 @@ class Portfolio(unittest.TestCase):
         self.entries.reverse()
         self.save_registry()
         self.assertEqual(result, self.read())
+
+    def test_event_only_change_invalidates_an_older_grant(self):
+        """F7: an event-only change moves the revision an older grant pinned."""
+        entry = self.add(folder=".")
+        root = self.base / entry["root"]
+        subprocess.run(["git", "init", "-q", str(root)], check=True, capture_output=True)
+        granted = self.read()
+        self.assertFalse(granted["partial"])
+        self.assertTrue(granted["items"])
+        store = TaskEventStore(root / "notes", "notes")
+        store.append([new_event("notes", "A", "hold", "role:sealed-producer", reason="frozen")],
+                     expected=store.head())
+        stale = self.read()
+        self.assertTrue(stale["partial"])
+        self.assertEqual(stale["items"], [])

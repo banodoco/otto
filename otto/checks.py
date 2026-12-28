@@ -2529,8 +2529,31 @@ def _base_ratchet(root: Path, base: str) -> dict[str, float]:
             for pack, floors in state.items() for check, floor in floors.items()}
 
 
+def _workspace_prefix(root: Path) -> str:
+    """The workspace root's path prefix inside its Git repository, or ``""``.
+
+    The workspace is ``dev/`` inside the repository in this project, so Git
+    reports diff paths and blob names repository-relative (``dev/otto.toml``)
+    while every name a check compares against is workspace-relative. A root
+    outside any repository, or a broken Git, degrades to ``""`` — the
+    repository-root case — so nothing here can crash a check.
+    """
+    from . import templates
+
+    try:
+        return templates._git(root, "rev-parse", "--show-prefix").strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def _changed_paths(root: Path, base: str) -> "set[str] | None":
-    """The paths changed against ``base``, or ``None`` when there is no base."""
+    """The workspace-relative paths changed against ``base``, or ``None``.
+
+    ``None`` still marks a missing base or a diff Git could not run. On a
+    nested workspace root each repository-relative diff path is stripped of the
+    workspace prefix, and a path outside the workspace is dropped, so the names
+    compared against are the ones the checks read under the workspace root.
+    """
     if not base:
         return None
     from . import templates
@@ -2539,7 +2562,11 @@ def _changed_paths(root: Path, base: str) -> "set[str] | None":
         diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
     except (OSError, ValueError):
         return None
-    return {line.strip() for line in diff.splitlines() if line.strip()}
+    prefix = _workspace_prefix(root)
+    paths = (line.strip() for line in diff.splitlines() if line.strip())
+    if not prefix:
+        return set(paths)
+    return {path[len(prefix):] for path in paths if path.startswith(prefix)}
 
 
 def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
@@ -2673,11 +2700,15 @@ def _changed_shards(root: Path, changed) -> "list[tuple[str, object, str]]":
 
 
 def _base_text(root: Path, base: str, path: str) -> str:
-    """The bytes of ``path`` at ``base``; a path absent there is the empty text."""
+    """The bytes of ``path`` at ``base``; a path absent there is the empty text.
+
+    ``path`` is workspace-relative, so the workspace prefix is restored before
+    Git resolves the blob in the repository.
+    """
     from . import templates
 
     try:
-        return templates._git(root, "show", f"{base}:{path}")
+        return templates._git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
     except (OSError, ValueError):
         return ""
 

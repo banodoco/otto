@@ -454,15 +454,18 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
         _cell_value(suffix)
 
     def change(cells):
-        value = cells[column]
-        if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
-            raise ValueError("tick requires a leading [ ] or [x]")
-        return {column: ("[x]" + value[3:] if suffix is None
-                         else "[x]" + (" " + suffix if suffix else ""))}
+        return {column: _ticked_cell(cells[column], suffix)}
 
     return _row_effect(root, path, header, key, key_column, task_id, (column,),
                        change, "tick row", section=section,
                        heading_level=heading_level, match=match)
+
+
+def _ticked_cell(value: str, suffix: str | None) -> str:
+    """``value`` with its leading box ticked, keeping the tail unless replaced."""
+    if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
+        raise ValueError("tick requires a leading [ ] or [x]")
+    return "[x]" + value[3:] if suffix is None else "[x]" + (" " + suffix if suffix else "")
 
 
 def _repository_name(repo):
@@ -1505,13 +1508,25 @@ class _BoardRouter:
         # Reserve each unobserved prior confirmation and every ambiguous
         # native attempt conservatively.
         visible = set()
-        for page in range(1, 10001):
-            items = reader.get_comments_page(self.repo, number, page)
+
+        def collect(items):
             for item in items:
                 native = item.get("id") if isinstance(item, dict) else None
                 if type(native) is not int or native < 1:
                     raise ValueError("malformed native comment during board enrollment")
                 visible.add(str(native))
+
+        if board_transport_mode() == "gh":
+            # Scan all pages in one broker subprocess (one token mint) instead
+            # of N sequential subprocesses that cross command deadlines and
+            # leave board enrollment uncommitted on high-volume boards.
+            for items in _github_cli_api_pages(endpoint + "?per_page=100"):
+                collect(items)
+            return max(issue["comments"], len(visible)) + sum(
+                native is None or native not in visible for native in legacy)
+        for page in range(1, 10001):
+            items = reader.get_comments_page(self.repo, number, page)
+            collect(items)
             if len(items) < 100:
                 return max(issue["comments"], len(visible)) + sum(
                     native is None or native not in visible for native in legacy)

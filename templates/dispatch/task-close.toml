@@ -1,6 +1,6 @@
 version = 1
 name = "task-close"
-description = "Reconcile a lagging progress row against the verified TD terminal receipt"
+description = "Reconcile a lagging card status against the verified TD terminal receipt"
 arguments = [
   { name = "project", type = "string", position = 1, required = true },
   { name = "task", type = "string", position = 2, required = true },
@@ -140,4 +140,4 @@ inputs = { record = { state = "evidence" }, field = { literal = "progress" } }
 id = "repair-progress"
 builtin = "update-row"
 purpose = "fix"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, event = { literal = "tick" } }

@@ -645,10 +645,13 @@ def parse_manifest(raw, source):
 
     bindings = p.table(raw["bindings"], ("bindings",), {"source", "cards", "actors", "authority", "boards", "proofs"},
                        {"capacity_observer", "promotion", "decision_authority", "command_store",
-                        "command_inputs", "projection"})
+                        "command_inputs",
+                        # Retired: commands record task events. Still accepted so one
+                        # manifest serves a workspace pinned to an earlier release.
+                        "projection"})
     p.text(bindings["source"], ("bindings", "source"))
     p.rules(bindings, ("bindings",), set(bindings) - {"source"})
-    command_bindings = {"command_store", "command_inputs", "projection", "promotion", "decision_authority"}
+    command_bindings = {"command_store", "command_inputs", "promotion", "decision_authority"}
     if {"command_store", "command_inputs"} & set(bindings):
         missing = command_bindings - set(bindings)
         if missing:
