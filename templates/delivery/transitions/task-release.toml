@@ -69,7 +69,7 @@ inputs = { record = { state = "evidence" }, field = { literal = "reservation" } 
 [[effects]]
 id = "release-row"
 builtin = "update-row"
-inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } } }
+inputs = { target = { binding = "card" }, values = { Progress = { state = "evidence.record.fields.progress" } }, event = { literal = "release" } }
 
 [[effects]]
 id = "release-post"

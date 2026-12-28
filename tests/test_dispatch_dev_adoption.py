@@ -40,7 +40,7 @@ from otto.dispatch_types import (
 from otto.send import (
     Confirmation, Credentials, Destination, SendSpec, safe_send, content_digest,
 )
-from otto.transitions import Effect, invoke
+from otto.transitions import invoke
 from test_dispatch_admission import FakePromotionVenue, verified_binding
 from test_dispatch_commands import Authority
 from test_dispatch_events import CASES, FakeProofs, capacity_receipt
@@ -139,7 +139,6 @@ class State:
         self.proofs.closure_records.add((TASK, "close-1"))
         self.runs, self.proof_refs, self.selections = {}, {}, {}
         self.rulings, self.evidence = {}, set()
-        self.progress, self.projections = {}, []
         self.venue = FakePromotionVenue(())
         self.stop_receipt, self.closure = "stopped-1", "close-1"
         self.branches = ({"repository": REPO, "branch": "task/task-dispatch-and-flow/TD-5a",
@@ -261,19 +260,6 @@ class State:
 
         return PromotionPort(select, prepare, self.venue.readback, post_no_effect)
 
-    def projection(self, invocation):
-        def prepare(inv, task, kind, event_id, text):
-            value = (kind, event_id, text)
-
-            def apply():
-                self.progress[task] = value
-                self.projections.append(value)
-                return "projection " + task
-
-            return Effect("fixture projection " + kind, "change",
-                          lambda: self.progress.get(task) != value, apply)
-        return prepare
-
     def known_red(self, invocation):
         return {"entries": (), "authorized_deciders": (self.orchestrator.ref,)}
 
@@ -288,7 +274,7 @@ class State:
         return {"cards": self.read_cards, "actors": self.read_actors, "boards": self.board_readers,
                 "authority": self.authority, "proofs": self.read_proofs,
                 "capacity": self.capacity, "command_store": self.store_port,
-                "command_inputs": self.inputs, "projection": self.projection,
+                "command_inputs": self.inputs,
                 "promotion": self.promotion, "decision_authority": self.decision_authority,
                 "known_red": self.known_red, "slots": self.slots,
                 "hb_reader": self.hb_reader}

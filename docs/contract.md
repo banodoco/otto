@@ -1609,7 +1609,7 @@ and `task-release.toml` are installed as ordinary DT declarations by the
 workspace. There is no separate runner. The workspace registers the command
 decision adapters before `bind_dispatch_rules`, then calls
 `bind_command_rules` on that registry. Its manifest names distinct trusted
-`command_inputs`, `command_store`, `projection`, `promotion`, and
+`command_inputs`, `command_store`, `promotion`, and
 `decision_authority` bindings. The command reader composes the existing
 `dispatch.snapshot`; fresh reads under the shared guard use the same
 invocation-local factory. Command arguments name the exact task, session,
@@ -1632,9 +1632,9 @@ The Card adapter supplies any full pre-claim note as opaque
 payload, followed by a blank line and the entire note, before hashing and
 preparing the HB request. A reservation without a note is byte-identical.
 The shared reader strictly validates the typed portion and does not
-interpret the prose as policy. The generated progress projection may
-reference the exact reservation rather than copying the note into the cell.
-All note bytes remain on the verified original board post.
+interpret the prose as policy. The task event references the exact
+reservation rather than copying the note. All note bytes remain on the
+verified original board post.
 
 Release names the exact held actor, generation and attempt, verified stop
 or authorized-transfer evidence, all repository branch/head facts (or
@@ -1642,9 +1642,13 @@ explicit no branch), reason, and complete current holder notes. The
 existing public held guard authorizes the checked RELEASE; transfer uses
 the same release identity and requires a later ordinary claim. A removed
 row can release its retained board reservation without creating or changing
-a nonexistent row. Projection is a registered workspace effect prepared
-before writes, executed only after the exact event is observed, and
-must not overwrite a later holder's projection.
+a nonexistent row.
+
+After the exact board event is observed, each command appends it to the
+plan's task event ref `refs/otto/tasks/<plan>` (`claim`, `release`, or a
+`tick` carrying the landed head and closure receipt) — never to `tasks.md`.
+The event id derives from the board event, so a replay records nothing new,
+and a replayed older event never overrides a later holder's state.
 
 Accept requires the current held proof, exact original receipt per
 repository, current authority and review requirements, verified base,

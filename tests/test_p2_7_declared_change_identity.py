@@ -26,12 +26,14 @@ on disk) stays a clean no-op.
 """
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
 from otto.config import load_workspace
+from otto.task_events import TaskEventStore, live_task_states, new_event
 from otto.declarations import invoke_declared, resolve_declared
 from otto.transitions import invoke
 
@@ -361,7 +363,7 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         holder = tempfile.TemporaryDirectory()
         self.addCleanup(holder.cleanup)
         self.root = Path(holder.name).resolve()
-        (self.root / ".git").mkdir()
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
         (self.root / "transitions").mkdir()
         (self.root / "projects/alpha").mkdir(parents=True)
         (self.root / "otto.toml").write_text(PACKAGED_TOML, encoding="utf-8")
@@ -374,6 +376,7 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
             (self.root / "transitions" / f"{name}.toml").write_bytes(
                 self.declarations[name])
         self.workspace = load_workspace(self.root)
+        COMMENTS.clear()
         env = patch.dict(os.environ, {
             "GH_TOKEN": "offline-board-token",
             "OTTO_BOARD_TRANSPORT": "rest",
@@ -389,10 +392,8 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
         return (self.root / "projects/alpha/tasks.md").read_text(encoding="utf-8")
 
     def progress(self, task):
-        for line in self.tasks().splitlines():
-            if line.startswith(f"| {task} "):
-                return line.split("|")[-2].strip()
-        raise AssertionError(f"task row {task} is missing")
+        """The card's status as the task event ref records it."""
+        return live_task_states(self.root, "alpha")[task].status
 
     def test_task_claim_reserves_both_tasks_through_the_durable_ledger(self):
         first = invoke(self.workspace, "task-claim", ("alpha", "A-1", "--session", "s",
@@ -401,17 +402,28 @@ class ShippedLifecycleIdentityTests(unittest.TestCase):
                                                       "--holder", "manager-1"))
         self.assertEqual(first.status, "applied", first.render())
         self.assertEqual(second.status, "applied", second.render())
-        self.assertEqual(tuple(first.changed), ("projects/alpha/tasks.md",))
-        self.assertEqual(tuple(second.changed), ("projects/alpha/tasks.md",))
+        self.assertEqual(tuple(first.changed), ("refs/otto/tasks/alpha",))
+        self.assertEqual(tuple(second.changed), ("refs/otto/tasks/alpha",))
         self.assertEqual(self.progress("A-1"), "[x] claimed A-1")
         self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
+        states = live_task_states(self.root, "alpha")
+        self.assertEqual((states["A-1"].claimer, states["A-2"].claimer), ("manager-1",) * 2)
+
+    def test_a_claim_after_a_release_is_a_new_change_not_a_replay(self):
+        argv = ("alpha", "A-1", "--session", "s", "--holder", "manager-1")
+        self.assertEqual(invoke(self.workspace, "task-claim", argv).status, "applied")
+        TaskEventStore(self.root, "alpha").append_with_retry(
+            [new_event("alpha", "A-1", "release", "manager-1")])
+        again = invoke(self.workspace, "task-claim", argv)
+        self.assertEqual(again.status, "applied", again.render())
+        self.assertEqual(live_task_states(self.root, "alpha")["A-1"].claimer, "manager-1")
 
     def test_review_start_records_both_tasks_through_the_durable_ledger(self):
         first = invoke(self.workspace, "review-start", ("alpha", "A-1"))
         second = invoke(self.workspace, "review-start", ("alpha", "A-2"))
         self.assertEqual(first.status, "applied", first.render())
         self.assertEqual(second.status, "applied", second.render())
-        self.assertEqual(tuple(second.changed), ("projects/alpha/tasks.md",))
+        self.assertEqual(tuple(second.changed), ("refs/otto/tasks/alpha",))
         self.assertEqual(self.progress("A-1"), "[x] claimed A-1")
         self.assertEqual(self.progress("A-2"), "[x] claimed A-2")
 
