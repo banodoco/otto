@@ -328,16 +328,23 @@ class Budget(Case):
         self.assertGreater(len(render_pulse(result, full=True).splitlines()), HEIGHT)
         self.assertLess(len(result.to_json().encode()), 100_000)
 
-    def test_thousands_of_interventions_stay_under_the_size_bound_and_say_so(self):
+    def test_only_the_emitted_copy_is_trimmed_to_the_size_bound(self):
         events = self.collect(Github({10: [intervention(1, 1)]}, single=merged_pull(5, 30)))
         item = events.interventions[0]
         many = tuple(replace(item, id=f'fixture|{n}', do='d' * 160) for n in range(2000))
-        result = build_pulse(self.graph, end=END, events=replace(events, interventions=many))
-        self.assertLess(len(result.to_json().encode()), 100_000)
-        self.assertTrue(any(gap.startswith('size bound: ') for gap in result.gaps))
-        kept = {entry.id for entry in result.interventions}
-        for row in (result.summary, *result.children):
-            self.assertLessEqual(set(row.action_ids), kept)
+        changes = [merged(n, n / 100, title='t' * 200) for n in range(1, 700)]
+        result = build_pulse(self.graph, end=END, events=replace(events, interventions=many),
+                             changes=changes)
+        emitted = result.to_json()
+        self.assertLess(len(emitted.encode()), 100_000)
+        document = json.loads(emitted)
+        self.assertTrue(any(gap.startswith('size bound: ') for gap in document['gaps']))
+        kept = {entry['id'] for entry in document.get('interventions', ())}
+        for row in (document['summary'], *document['children']):
+            self.assertLessEqual(set(row['action_ids']), kept)
+        self.assertEqual(document['summary']['windows'][-1]['merged_product'], 699)
+        self.assertEqual((len(result.changes), len(result.interventions)), (699, 2000))
+        self.assertIn('LANDED  699 merges in 24h', render_pulse(result))
 
 
 class Authority(Case):
@@ -383,6 +390,7 @@ class Viewer(Case):
         for name, role in (('alpha', 'alpha-orchestrator'), ('lane:beta', 'beta-orchestrator'),
                            ('alpha-orchestrator', 'alpha-orchestrator'), ('owner', 'owner'),
                            ('chairman', 'chairman'), ('@boss', 'owner'),
+                           ('project-manager', 'project-manager'),
                            ('@peteromallet', 'peteromallet'), ('otto-lead', 'otto-lead'),
                            ('release-19-lead', 'release-19-lead')):
             with self.subTest(name=name):

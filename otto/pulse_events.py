@@ -13,7 +13,9 @@ Document rules:
 * ``windows`` names the columns, narrowest first, each ending at
   ``generated_at``; every row's ``windows`` follows that order. An
   ``active=False`` row moved nothing in any of them and carries none.
-* A workspace document stays under 100 KB: emit :meth:`PulseV2.to_json`.
+* An emitted workspace document stays under 100 KB: emit :meth:`PulseV2.to_json`.
+  The object, and so a render of it, stays whole; only the emitted copy is
+  trimmed, a gap counting what it dropped. No count and no scope row is lost.
 * A change, open pull request, card or signal is stored once, in its top-level
   table; rows refer to changes and cards by ``id``. ``changes`` holds the merges of the widest
   window, newest first; ``open_prs`` the pull requests open at
@@ -71,6 +73,8 @@ from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, 
                           project_task_states, workspace_remote)
 
 PULSE_SCHEMA_V2 = 'otto.pulse/2'
+#: An emitted ``otto.pulse/2`` document stays under this many bytes.
+SIZE_LIMIT = 100_000
 #: The default columns, narrowest first.
 WINDOWS = ('1h', '3h', '24h')
 #: Whose asks read ``NEEDS YOU`` unless a reader names another role.
@@ -352,8 +356,85 @@ class PulseV2:
         return document
 
     def to_json(self) -> str:
-        """The document as emitted: compact, so it stays within its size bound."""
-        return json.dumps(self.to_dict(), ensure_ascii=False, separators=(',', ':'))
+        """The document as emitted: compact and within :data:`SIZE_LIMIT`, trimming a
+        copy one step at a time until it fits."""
+        document = self
+        for step in (None, *_SHRINK):
+            if step:
+                document = step(document)
+            text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
+            if len(text.encode()) < SIZE_LIMIT:
+                break
+        return text
+
+
+def _trim_rows(rows, keys, limit, keep=0):
+    return tuple(row if index < keep else {**row, **{key: short(row[key], limit) if limit else ''
+                                                      for key in keys}}
+                 for index, row in enumerate(rows))
+
+
+def _shorten_reader_text(document):
+    return replace(document, changes=_trim_rows(document.changes, ('title',), 48),
+                   open_prs=_trim_rows(document.open_prs, ('title',), 48),
+                   cards=tuple(replace(c, title=short(c.title, 32)) for c in document.cards),
+                   asks=tuple(replace(a, subject=short(a.subject, 40), action=short(a.action, 60))
+                              for a in document.asks))
+
+
+def _drop_merge_detail(document):
+    return replace(document, changes=_trim_rows(document.changes, ('url', 'branch', 'base', 'author',
+                                                                   'merger'), 0, keep=40),
+                   cards=tuple(replace(c, title='') for c in document.cards))
+
+
+def _drop_merge_titles(document):
+    return replace(document, changes=_trim_rows(document.changes, ('title',), 0, keep=40))
+
+
+def _shorten_action_text(document):
+    return replace(document,
+                   interventions=tuple(replace(i, do=short(i.do, 48), stall=short(i.stall, 24))
+                                       for i in document.interventions),
+                   summary=replace(document.summary, action=short(document.summary.action, 80)),
+                   children=tuple(replace(r, action=short(r.action, 80)) for r in document.children),
+                   blockers=tuple(replace(b, summary=short(b.summary, 48)) for b in document.blockers))
+
+
+def _fold_interventions(document, keep):
+    """Keep the ``keep`` most urgent interventions and say how many were dropped."""
+    dropped = len(document.interventions) - keep
+    if dropped <= 0:
+        return document
+    kept = document.interventions[:keep]  # already most urgent first
+    ids = {item.id for item in kept}
+    trimmed = lambda r: replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
+    return replace(document, interventions=kept, summary=trimmed(document.summary),
+                   children=tuple(map(trimmed, document.children)),
+                   gaps=(*document.gaps, f'size bound: {dropped} interventions folded'))
+
+
+def _fold_changes(document, keep):
+    """Keep the ``keep`` newest merges, and any a row names as landed for others."""
+    named = {key for r in (document.summary, *document.children) for key in r.landed_for_others}
+    kept = tuple(row for index, row in enumerate(document.changes)
+                 if index < keep or row['id'] in named)
+    if len(kept) == len(document.changes):
+        return document
+    ids = {row['id'] for row in (*kept, *document.open_prs)}
+    return replace(document, changes=kept,
+                   checkpoints=tuple(point if point.pr is None or point.pr in ids
+                                     else replace(point, pr=None) for point in document.checkpoints),
+                   gaps=(*document.gaps,
+                         f'size bound: {len(document.changes) - len(kept)} older merges not listed'))
+
+
+#: How an emitted copy shrinks, in order: reader text first, then whole entries, the
+#: least urgent interventions before the oldest merges.
+_SHRINK = (_shorten_reader_text, _drop_merge_detail, _drop_merge_titles, _shorten_action_text,
+           *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
+           *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 0)),
+           lambda d: _fold_interventions(d, 0))
 
 
 @dataclass(frozen=True)
@@ -1273,6 +1354,11 @@ def _stale_waits(graph, waiting, merged, read, end, repository, prefix) -> list[
     return list(found.values())
 
 
+#: Role names a post can address that no record has to declare.
+_GENERIC_ROLES = ('owner', 'chairman', 'lead', 'orchestrator', 'dispatcher', 'manager',
+                  'project-manager', 'worker')
+
+
 class UnknownViewer(ValueError):
     """``--for`` named no role this workspace could address."""
 
@@ -1281,7 +1367,7 @@ def resolve_viewer(workspace, graph, records, codec, viewer: str) -> str:
     """The role ``viewer`` reads as: a lane id means its orchestrator, a code
     owner's handle means ``owner``; anything no post could address is refused."""
     name = str(viewer or '').strip()
-    if name in ('owner', 'chairman', 'lead'):
+    if name in _GENERIC_ROLES:
         return name
     owners = _owner_logins(_repository_root(workspace.root))
     if name.startswith('@') or login(name) in owners:

@@ -52,7 +52,7 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            WINDOWS, WORKED_SHOWN, ChildRow, PulseEventsBundle, PulseV2,
                            WindowCounts, acting_known, change_owner, change_row, collect_pulse_events,
                            intervention_phrase, intervention_state, intervention_urgency, login,
-                           project_of, resolve_viewer, short)
+                           project_of, resolve_viewer)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse
 from .surfaces import STEPS, Change, instant, repository_changes
@@ -558,8 +558,6 @@ def _report(graph, window, *, snapshot=None, scope=None, changes=(), waits=(), t
     return result
 
 
-#: An emitted ``otto.pulse/2`` document stays under this many bytes.
-SIZE_LIMIT = 100_000
 _PR_ERROR = re.compile(r'^([\w.-]+/[\w.-]+#\d+):')
 
 
@@ -939,70 +937,6 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         gaps=tuple(dict.fromkeys((*errors, *events.gaps, *gaps))), elapsed_s=elapsed_s,
         viewer=viewer, workspace=graph.workspace, interventions=tuple(judged),
         boards_unread=events.boards_unread)
-    return _bounded(document)
-
-
-def _fold_interventions(document, keep):
-    """Keep the ``keep`` most urgent interventions and say how many were dropped."""
-    dropped = len(document.interventions) - keep
-    if dropped <= 0:
-        return document
-    kept = document.interventions[:keep]  # already most urgent first
-    ids = {item.id for item in kept}
-    trimmed = lambda r: replace(r, action_ids=tuple(i for i in r.action_ids if i in ids))
-    return replace(document, interventions=kept, summary=trimmed(document.summary),
-                   children=tuple(map(trimmed, document.children)),
-                   gaps=(*document.gaps, f'size bound: {dropped} interventions folded'))
-
-
-def _fold_changes(document, keep):
-    """Keep the ``keep`` newest merges, and any a row names as landed for others."""
-    named = {key for r in (document.summary, *document.children) for key in r.landed_for_others}
-    kept = tuple(row for index, row in enumerate(document.changes)
-                 if index < keep or row['id'] in named)
-    if len(kept) == len(document.changes):
-        return document
-    ids = {row['id'] for row in (*kept, *document.open_prs)}
-    return replace(document, changes=kept,
-                   checkpoints=tuple(point if point.pr is None or point.pr in ids
-                                     else replace(point, pr=None) for point in document.checkpoints),
-                   gaps=(*document.gaps,
-                         f'size bound: {len(document.changes) - len(kept)} older merges not listed'))
-
-
-def _bounded(document):
-    """Shorten reader text until the document fits, then drop whole entries, a gap
-    saying how many: the least urgent interventions first, then the oldest merges.
-    No count and no scope row is ever lost."""
-    def trim(rows, keys, limit, keep=0):
-        return tuple(row if index < keep else {**row, **{key: short(row[key], limit) if limit else ''
-                                                          for key in keys}}
-                     for index, row in enumerate(rows))
-
-    steps = (lambda d: replace(d, changes=trim(d.changes, ('title',), 48),
-                               open_prs=trim(d.open_prs, ('title',), 48),
-                               cards=tuple(replace(c, title=short(c.title, 32)) for c in d.cards),
-                               asks=tuple(replace(a, subject=short(a.subject, 40),
-                                                  action=short(a.action, 60)) for a in d.asks)),
-             lambda d: replace(d, changes=trim(d.changes, ('url', 'branch', 'base', 'author', 'merger'),
-                                               0, keep=40),
-                               cards=tuple(replace(c, title='') for c in d.cards)),
-             lambda d: replace(d, changes=trim(d.changes, ('title',), 0, keep=40)),
-             lambda d: replace(d, interventions=tuple(replace(i, do=short(i.do, 48),
-                                                              stall=short(i.stall, 24))
-                                                      for i in d.interventions),
-                               summary=replace(d.summary, action=short(d.summary.action, 80)),
-                               children=tuple(replace(r, action=short(r.action, 80))
-                                              for r in d.children),
-                               blockers=tuple(replace(b, summary=short(b.summary, 48))
-                                              for b in d.blockers)),
-             *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
-             *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 0)),
-             lambda d: _fold_interventions(d, 0))
-    for step in steps:
-        if len(document.to_json().encode()) < SIZE_LIMIT:
-            return document
-        document = step(document)
     return document
 
 
