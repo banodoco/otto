@@ -1,19 +1,21 @@
 {
-  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured 11 of 28 workstreams covered by the committed cases. `tested_workstreams` is that covered set; `allowed_untested` is the workstream set permitted to stay uncovered. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
+  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured an initial covered set; `tested_workstreams` is the covered set kept current, and `allowed_untested` is the workstream set permitted to stay uncovered. PK-13a added manage-packs.md and author-pack.md as tested. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
   "workstreams_dir": "guidance/workstreams",
   "cases_dir": "dev/agent-tests/cases",
   "floor": {
-    "measured": "Surface B(b)",
-    "tested": 11,
-    "total": 28,
-    "ratio": 0.3929
+    "measured": "Surface B(b) + PK-13a",
+    "tested": 13,
+    "total": 38,
+    "ratio": 0.3421
   },
   "tested_workstreams": [
+    "author-pack.md",
     "boards.md",
     "check-in.md",
     "declare-a-command.md",
     "green.md",
     "hand-over.md",
+    "manage-packs.md",
     "merge.md",
     "queue-sweep.md",
     "release-lane-delivery.md",

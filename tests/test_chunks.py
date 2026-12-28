@@ -305,8 +305,8 @@ class ChunkTemplateTests(unittest.TestCase):
 
     def test_both_the_before_and_after_checks_require_the_layer_boundary(self):
         boundary = text(BOUNDARY)
-        self.assertIn("| **Otto core** |", boundary)
-        self.assertIn("| **Template** |", boundary)
+        self.assertIn("| **Core** |", boundary)
+        self.assertIn("| **Packs** |", boundary)
         self.assertIn("| **Workspace** |", boundary)
         for relative in ("guidance/workstreams/sense-check.md", "guidance/workstreams/plan.md",
                          REVIEW_FORM):
