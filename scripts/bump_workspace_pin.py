@@ -1,0 +1,523 @@
+#!/usr/bin/env python3
+"""Decide and prepare one workspace's Otto pin move for ``otto-pin-bump.yml``.
+
+This script never holds a write token: ``prepare`` reads GitHub and the two
+side-by-side checkouts, edits the workspace's ``otto.toml``, runs the caller's
+``prove`` command without any token, and writes a plan plus a binary patch. The
+workflow's publish job does every push, pull request and merge.
+
+    prepare        select a target, edit the pin, prove it, write the plan
+    check-state    judge named check runs (JSON on stdin) for the merge gate
+    checks-failed  rewrite a plan's title and body after those checks fail
+"""
+from __future__ import annotations
+
+import argparse
+import copy
+import hashlib
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+import urllib.error
+import urllib.request
+from dataclasses import dataclass
+from datetime import datetime, timezone
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from otto.config import set_declaration_value  # noqa: E402
+from otto.core.declaration_text import parse_declaration  # noqa: E402
+
+OTTO_REPO = "banodoco/otto"
+#: Otto's required checks on ``main``. ``check (pinned)`` and ``review-limits``
+#: are deliberately absent: neither says whether this commit works.
+REQUIRED_CHECKS = ("unittest (3.11)", "unittest (3.13)", "check (source)")
+BRANCH = "chore/otto-pin-bump"
+TRAILER = "Otto-Pin-Bump"
+HOLD_FILE = ".otto/pin-hold"
+BLOCKED_LABEL = "otto-pin-blocked"
+#: How far back from ``main`` target selection looks for a fully green commit.
+MAX_CANDIDATES = 100
+MAX_OUTPUT = 30_000
+PROVE_TIMEOUT = 30 * 60
+
+_SHA = re.compile(r"[0-9a-f]{40}")
+_MARKER = re.compile(r"<!-- otto-pin-bump (\{.*?\}) -->")
+#: Never visible to the prove command: credentials, and the runner files a
+#: command could use to steer later workflow steps.
+_SECRET_ENV = re.compile(r"TOKEN|SECRET|PRIVATE_KEY|PASSWORD|^ACTIONS_|"
+                         r"^GITHUB_(ENV|PATH|OUTPUT|STATE|STEP_SUMMARY)$")
+
+
+class PinBumpError(Exception):
+    """The automation cannot proceed; the workflow run goes red."""
+
+
+def git(repo: Path, *args: str, check: bool = True) -> subprocess.CompletedProcess:
+    result = subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True)
+    if check and result.returncode != 0:
+        raise PinBumpError(f"git {' '.join(args)} failed: {result.stderr.strip()}")
+    return result
+
+
+def is_ancestor(repo: Path, older: str, newer: str) -> bool:
+    return git(repo, "merge-base", "--is-ancestor", older, newer, check=False).returncode == 0
+
+
+class GitHub:
+    """Read-only REST access; tests substitute any object with ``get``."""
+
+    def __init__(self, token: str | None):
+        self.token = token
+
+    def get(self, path: str):
+        headers = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+        if self.token:
+            headers["Authorization"] = f"Bearer {self.token}"
+        request = urllib.request.Request("https://api.github.com" + path, headers=headers)
+        try:
+            with urllib.request.urlopen(request, timeout=30) as response:
+                return json.load(response)
+        except urllib.error.URLError as exc:
+            raise PinBumpError(f"GitHub read {path} failed: {exc}") from exc
+
+
+def check_runs(github, repo: str, sha: str) -> list[dict]:
+    runs: list[dict] = []
+    page = 1
+    while True:
+        body = github.get(f"/repos/{repo}/commits/{sha}/check-runs"
+                          f"?filter=latest&per_page=100&page={page}")
+        runs += body["check_runs"]
+        if not body["check_runs"] or len(runs) >= body["total_count"]:
+            return runs
+        page += 1
+
+
+def latest_runs(runs: list[dict], names) -> dict[str, dict]:
+    """The newest run of each named check, ignoring runs that never judged it."""
+    latest: dict[str, dict] = {}
+    for run in runs:
+        name = run["name"]
+        if name not in names or run.get("conclusion") in ("cancelled", "stale", "action_required"):
+            continue
+        if name not in latest or run["id"] > latest[name]["id"]:
+            latest[name] = run
+    return latest
+
+
+def check_state(runs: list[dict], names) -> tuple[str, list[str]]:
+    """``success``, ``failure`` (with the failed names) or ``pending``."""
+    latest = latest_runs(runs, names)
+    failed = [name for name in names if name in latest and latest[name]["status"] == "completed"
+              and latest[name]["conclusion"] != "success"]
+    if failed:
+        return "failure", failed
+    if all(name in latest and latest[name]["status"] == "completed" for name in names):
+        return "success", []
+    return "pending", []
+
+
+def select_target(github, otto: Path, current: str, main: str) -> str:
+    """The newest green ``main`` commit strictly ahead of ``current``, else ``current``."""
+    if not is_ancestor(otto, current, main):
+        raise PinBumpError(f"pinned Otto {current} is not reachable from {OTTO_REPO} main; "
+                           "pin an explicit main commit to recover")
+    candidates = git(otto, "rev-list", "--first-parent", f"--max-count={MAX_CANDIDATES}",
+                     f"{current}..{main}").stdout.split()
+    for sha in candidates:
+        if not is_ancestor(otto, current, sha):
+            continue
+        runs = [run for run in check_runs(github, OTTO_REPO, sha)
+                if (run.get("app") or {}).get("slug") == "github-actions"]
+        if check_state(runs, REQUIRED_CHECKS)[0] == "success":
+            return sha
+    return current
+
+
+def foreign_commits(repo: Path, base: str, head: str, bot_login: str) -> list[str]:
+    """Commits on the bump branch that the automation did not wholly author.
+
+    Author, committer and trailer must all be the automation's: a person who
+    amends or cherry-picks a bot commit keeps one of them but not the committer.
+    """
+    bot = re.compile(rf"(\d+\+)?{re.escape(bot_login)}@users\.noreply\.github\.com")
+    log = git(repo, "log", f"--format=%H%x00%ae%x00%ce%x00"
+              f"%(trailers:key={TRAILER},valueonly)%x00%s%x1e", f"{base}..{head}").stdout
+    foreign = []
+    for record in filter(str.strip, log.split("\x1e")):
+        sha, author, committer, trailer, subject = record.strip("\n").split("\x00")
+        if not (bot.fullmatch(author) and bot.fullmatch(committer) and trailer.strip() == "auto"):
+            foreign.append(f"{sha[:8]} {subject}")
+    return foreign
+
+
+def verify_only(original: dict, edited: str, changes: dict[tuple[str, str], str]) -> None:
+    """Refuse an edit that means anything other than exactly ``changes``."""
+    expected = copy.deepcopy(original)
+    for (table, key), value in changes.items():
+        expected[table][key] = value
+    if parse_declaration(edited)[0] != expected:
+        raise PinBumpError("the pin edit would change more than "
+                           + ", ".join(".".join(path) for path in changes))
+
+
+def edit_declaration(text: str, changes: dict[tuple[str, str], str]) -> str:
+    """Rewrite exactly the named string values, keeping every other byte."""
+    data, source = parse_declaration(text)
+    edited = text
+    for (table, key), value in changes.items():
+        if data[table][key] != value:
+            edited = set_declaration_value(edited, source, (table, key), value,
+                                           current=data[table][key])
+    verify_only(data, edited, changes)
+    return edited
+
+
+def install_target(otto: Path, commit: str, scratch: Path) -> Path:
+    """Install Otto at ``commit`` into its own venv and return the venv."""
+    source, venv = scratch / "otto-target", scratch / "venv"
+    git(otto, "worktree", "add", "--quiet", "--detach", str(source), commit)
+    try:
+        for command in ([sys.executable, "-m", "venv", str(venv)],
+                        [str(venv / "bin/python"), "-m", "pip", "install", "--quiet", str(source)]):
+            result = subprocess.run(command, capture_output=True, text=True)
+            if result.returncode != 0:
+                raise PinBumpError(f"cannot install Otto {commit}: {result.stderr.strip()}")
+    finally:
+        git(otto, "worktree", "remove", "--force", str(source), check=False)
+    return venv
+
+
+def target_organisation(venv: Path, name: str) -> tuple[str, str]:
+    """``(version, sha256)`` of an organisation as the target Otto digests it."""
+    code = ("import json, sys; from otto.templates import organisation_selection; "
+            "s = organisation_selection(sys.argv[1]); print(json.dumps([s.version, s.sha256]))")
+    result = subprocess.run([str(venv / "bin/python"), "-I", "-c", code, name],
+                            capture_output=True, text=True)
+    if result.returncode != 0:
+        raise ValueError(f"the target Otto cannot select organisation {name!r}:\n{result.stderr}")
+    version, digest = json.loads(result.stdout)
+    return version, digest
+
+
+def run_prove(command: str, cwd: Path, venv: Path) -> tuple[int, str]:
+    env = {key: value for key, value in os.environ.items()
+           if not _SECRET_ENV.search(key) and key not in ("PYTHONPATH", "PYTHONHOME")}
+    env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
+    env["VIRTUAL_ENV"] = str(venv)
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    try:
+        result = subprocess.run(["bash", "-eo", "pipefail", "-c", command], cwd=cwd, env=env,
+                                stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                text=True, errors="replace", timeout=PROVE_TIMEOUT)
+    except subprocess.TimeoutExpired:
+        return 124, f"prove did not finish within {PROVE_TIMEOUT // 60} minutes"
+    return result.returncode, result.stdout
+
+
+def failure_digest(code: int, output: str, *paths: Path) -> str:
+    """Identify a failure across runs, ignoring colours, temp paths and timings."""
+    text = re.sub(r"\x1b\[[0-9;]*[A-Za-z]", "", output)
+    for path in paths:
+        text = text.replace(str(path.resolve()), "<path>").replace(str(path), "<path>")
+    text = re.sub(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?", "<time>", text)
+    text = re.sub(r"\b\d+(\.\d+)?\s?(ms|s|seconds?)\b", "<duration>", text)
+    return hashlib.sha256(f"{code}\n{text}".encode()).hexdigest()
+
+
+def guidance_changes(otto: Path, old: str, new: str) -> list[str]:
+    diff = git(otto, "diff", "--name-status", "--no-renames", old, new, "--", "guidance/")
+    return [line.replace("\t", " ") for line in diff.stdout.splitlines()]
+
+
+def guidance_report(otto: Path, old: str, new: str) -> list[str]:
+    # An explicit commit may recover from a pin that Otto's history no longer holds.
+    if git(otto, "cat-file", "-e", f"{old}^{{commit}}", check=False).returncode:
+        return ["The previous pin is not in Otto's history, so guidance changes are unknown."]
+    changed = guidance_changes(otto, old, new)
+    if not changed:
+        return ["No guidance files changed."]
+    return ["Changed guidance files:", *(f"- `{line}`" for line in changed)]
+
+
+def marker_of(pr: dict | None) -> dict:
+    found = _MARKER.findall((pr or {}).get("body") or "")
+    return json.loads(found[-1]) if found else {}
+
+
+def _fenced(output: str) -> str:
+    if len(output) > MAX_OUTPUT:
+        output = "… (earlier output omitted)\n" + output[-MAX_OUTPUT:]
+    ticks = max((len(run) for run in re.findall("`+", output)), default=0)
+    fence = "`" * max(3, ticks + 1)
+    return f"{fence}text\n{output.rstrip()}\n{fence}"
+
+
+@dataclass(frozen=True)
+class Request:
+    workspace: Path  # the consumer checkout, on its default branch with all branches
+    workspace_root: str
+    otto: Path  # a full banodoco/otto checkout
+    repository: str  # consumer owner/name
+    default_branch: str
+    commit: str  # "", "latest" or a 40-hex commit
+    prove: str
+    checks: tuple[str, ...]
+    out: Path
+    bot_login: str = "github-actions[bot]"
+    actor: str = ""
+    dispatch: str = ""
+
+
+def prepare(request: Request, github, *, install=install_target,
+            organisation=target_organisation, now: datetime | None = None) -> dict:
+    """Return the plan, writing ``changes.patch`` and message files when publishing."""
+    commit = request.commit.strip().lower()
+    if commit not in ("", "latest") and not _SHA.fullmatch(commit):
+        raise PinBumpError(f"commit must be blank, 'latest' or a 40-character SHA, not {commit!r}")
+    scheduled, explicit = commit == "", bool(_SHA.fullmatch(commit))
+    workspace = request.workspace.resolve()
+    root = (workspace / request.workspace_root).resolve()
+    if not root.is_relative_to(workspace):
+        raise PinBumpError(f"workspace_root {request.workspace_root!r} leaves the checkout")
+    toml_path, hold_path = root / "otto.toml", root / HOLD_FILE
+    hold_relative = hold_path.relative_to(workspace).as_posix()
+
+    text = toml_path.read_text(encoding="utf-8")
+    data, _ = parse_declaration(text)
+    pin = data.get("otto")
+    if not isinstance(pin, dict) or not _SHA.fullmatch(str(pin.get("commit", ""))):
+        raise PinBumpError("[otto] must declare a 40-character commit")
+    if "tag" in pin:
+        raise PinBumpError(f"[otto] declares tag {pin['tag']!r}; tagged pins are moved by hand")
+    current = pin["commit"]
+    plan = {"current": current, "target": current, "default_branch": request.default_branch,
+            "base_sha": git(workspace, "rev-parse", "HEAD").stdout.strip(),
+            "branch_sha": "", "pr_number": None, "hold": explicit}
+
+    def stop(status: str, message: str) -> dict:
+        return {**plan, "status": status, "message": message}
+
+    if scheduled and hold_path.exists():
+        return stop("held", f"{hold_relative} holds the pin at {current[:8]}; run with "
+                            f"commit=latest to resume.\n{hold_path.read_text(encoding='utf-8')}")
+
+    owner = request.repository.split("/")[0]
+    pulls = github.get(f"/repos/{request.repository}/pulls?head={owner}:{BRANCH}"
+                       "&state=all&sort=created&direction=desc&per_page=30")
+    open_pr = next((pr for pr in pulls if pr["state"] == "open"), None)
+    ref = git(workspace, "rev-parse", "--verify", "--quiet",
+              f"refs/remotes/origin/{BRANCH}", check=False)
+    branch_sha = ref.stdout.strip() if ref.returncode == 0 else ""
+    plan.update(branch_sha=branch_sha, pr_number=open_pr["number"] if open_pr else None)
+    pending_hold = bool(open_pr and branch_sha) and git(
+        workspace, "cat-file", "-e", f"{branch_sha}:{hold_relative}", check=False).returncode == 0
+
+    if scheduled and pending_hold:
+        return stop("held", f"open pull request #{open_pr['number']} holds the pin; merge or "
+                            "close it, or run with commit=latest")
+    # A branch whose tip was already merged holds nothing that could be lost.
+    merged = any(pr.get("merged_at") and pr["head"]["sha"] == branch_sha for pr in pulls)
+    if branch_sha and not merged:
+        foreign = foreign_commits(workspace, f"refs/remotes/origin/{request.default_branch}",
+                                  branch_sha, request.bot_login)
+        if foreign:
+            return stop("human_commits", f"{BRANCH} has commits the automation did not make, so it "
+                        "is left alone (merge it, or delete the branch):\n" + "\n".join(foreign))
+    if scheduled and open_pr:
+        running = latest_runs(check_runs(github, request.repository, open_pr["head"]["sha"]),
+                              request.checks)
+        if any(run["status"] != "completed" for run in running.values()):
+            return stop("in_progress", f"checks are still running on #{open_pr['number']}")
+
+    main = "refs/remotes/origin/main"
+    if explicit:
+        if git(request.otto, "cat-file", "-e", f"{commit}^{{commit}}", check=False).returncode \
+                or not is_ancestor(request.otto, commit, main):
+            raise PinBumpError(f"{commit} is not reachable from {OTTO_REPO} main")
+        target = commit
+    else:
+        target = select_target(github, request.otto, current, main)
+    plan["target"] = target
+
+    resume = commit == "latest" and hold_path.exists()
+    already_held = hold_path.exists() and f'commit = "{commit}"' in hold_path.read_text("utf-8")
+    if target == current and not resume and not (explicit and not already_held):
+        if commit == "latest" and pending_hold:
+            return stop("close", f"closing #{open_pr['number']}, which would have held the pin")
+        return stop("current", f"no newer green Otto than {current[:8]}" if not explicit
+                    else f"already held at {current[:8]}")
+
+    marker = marker_of(open_pr)
+    if scheduled and marker.get("checks_failed") and marker.get("target") == target \
+            and marker.get("base") == plan["base_sha"]:
+        return stop("unchanged_blocked", f"#{open_pr['number']} already reports these failed checks")
+
+    with tempfile.TemporaryDirectory(prefix="otto-pin-bump-") as scratch_name:
+        scratch = Path(scratch_name)
+        venv = install(request.otto, target, scratch)
+        changes = {("otto", "commit"): target}
+        code, output = 0, ""
+        if "organisation" in data:
+            try:
+                version, digest = organisation(venv, data["organisation"]["name"])
+                changes[("organisation", "version")] = version
+                changes[("organisation", "sha256")] = digest
+            except ValueError as exc:
+                code, output = 1, str(exc)
+        toml_path.write_text(edit_declaration(text, changes), encoding="utf-8")
+        if explicit:
+            moment = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+            reason = f"commit={commit} requested" + (f" by {request.actor}" if request.actor else "")
+            hold_path.parent.mkdir(exist_ok=True)
+            hold_path.write_text(f'commit = "{target}"\nreason = {json.dumps(reason)}\n'
+                                 f'held_at = "{moment}"\n', encoding="utf-8")
+        elif resume:
+            hold_path.unlink()
+        if code == 0:
+            code, output = run_prove(request.prove, root, venv)
+        digest_of_failure = failure_digest(code, output, scratch, workspace) if code else ""
+
+    if code and marker.get("target") == target and marker.get("failure") == digest_of_failure \
+            and marker.get("hold") == explicit:
+        return stop("unchanged_blocked", f"#{open_pr['number']} already reports this failure")
+
+    old8, new8 = current[:8], target[:8]
+    if old8 != new8:
+        subject = f"Otto pin: {old8} → {new8}"
+    else:
+        subject = f"Otto pin: hold at {new8}" if explicit else f"Otto pin: resume from {new8}"
+    context = [f"Compare: https://github.com/{OTTO_REPO}/compare/{current}...{target}", "",
+               *guidance_report(request.otto, current, target)]
+    if explicit:
+        context += ["", f"Writes `{hold_relative}`: scheduled bumps stop until a run "
+                        "with `commit=latest`."]
+    elif resume:
+        context += ["", f"Removes `{hold_relative}`: scheduled bumps resume."]
+    if code:
+        lines = [f"`prove` exited {code} with Otto `{target}`:", "", _fenced(output), "", *context,
+                 "", "Fix the workspace on its default branch and the next run retries. Or push a "
+                     "fix to this branch and merge it yourself: the automation never touches a "
+                     "branch holding someone else's commit."]
+        title = f"Blocked: Otto {new8} fails otto check"
+    else:
+        lines = [f"Moves `[otto].commit` from `{current}` to `{target}`.", "", *context]
+        if request.dispatch:
+            lines += ["", f"Checks run by dispatching `{request.dispatch}` on this branch. Ignore "
+                          "GitHub's “approve workflows” banner, if it appears."]
+        title = subject
+    state = {"target": target, "base": plan["base_sha"], "failure": digest_of_failure,
+             "hold": explicit}
+    lines += ["", f"<!-- otto-pin-bump {json.dumps(state)} -->"]
+
+    git(workspace, "add", "--all")
+    if hold_path.exists():
+        git(workspace, "add", "--force", "--", hold_relative)
+    request.out.mkdir(parents=True, exist_ok=True)
+    patch = subprocess.run(["git", "-C", str(workspace), "diff", "--cached", "--binary",
+                            "--no-renames", plan["base_sha"]], capture_output=True, check=True)
+    (request.out / "changes.patch").write_bytes(patch.stdout)
+    (request.out / "body.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    (request.out / "commit.txt").write_text(f"{subject}\n\n{TRAILER}: auto\n", encoding="utf-8")
+    plan["title"] = title
+    return stop("blocked" if code else "bump", title)
+
+
+def checks_failed(plan: dict, body: str, repository: str, head: str,
+                  failed: str) -> tuple[str, str]:
+    """Title and body for a pin that proved locally but failed the caller's checks."""
+    title = f"Blocked: Otto {plan['target'][:8]} fails {failed}"
+    state = {"target": plan["target"], "base": plan["base_sha"], "checks_failed": True,
+             "hold": plan["hold"]}
+    return title, (f"`prove` passed, but required checks failed ({failed}): "
+                   f"https://github.com/{repository}/commit/{head}/checks\n\n"
+                   f"{_MARKER.sub('', body).rstrip()}\n\n<!-- otto-pin-bump {json.dumps(state)} -->\n")
+
+
+def parse_checks(raw: str) -> tuple[str, ...]:
+    try:
+        names = json.loads(raw)
+    except json.JSONDecodeError as exc:
+        raise PinBumpError(f"checks must be a JSON array of check names: {exc}") from exc
+    if not isinstance(names, list) or not names \
+            or not all(isinstance(name, str) and name for name in names):
+        raise PinBumpError("checks must be a non-empty JSON array of check names")
+    return tuple(names)
+
+
+def _json_stream(text: str):
+    """Each JSON value in ``text``; ``gh api --paginate`` concatenates one per page."""
+    decoder, index = json.JSONDecoder(), 0
+    text = text.strip()
+    while index < len(text):
+        value, index = decoder.raw_decode(text, index)
+        yield value
+        while index < len(text) and text[index].isspace():
+            index += 1
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    plan_parser = commands.add_parser("prepare")
+    for name in ("workspace", "otto", "out", "repository", "default-branch", "prove", "checks"):
+        plan_parser.add_argument(f"--{name}", required=True)
+    for name, default in (("workspace-root", "."), ("commit", ""), ("actor", ""),
+                          ("bot-login", "github-actions[bot]"), ("dispatch", "")):
+        plan_parser.add_argument(f"--{name}", default=default)
+    state_parser = commands.add_parser("check-state")
+    state_parser.add_argument("--checks", required=True)
+    failed_parser = commands.add_parser("checks-failed")
+    for name in ("out", "repository", "head", "failed"):
+        failed_parser.add_argument(f"--{name}", required=True)
+    args = parser.parse_args(argv)
+
+    try:
+        if args.command == "check-state":
+            runs = [run for page in _json_stream(sys.stdin.read()) for run in page]
+            state, failed = check_state(runs, parse_checks(args.checks))
+            print(state)
+            print(", ".join(failed))
+            return 0
+        out = Path(args.out)
+        if args.command == "checks-failed":
+            plan = json.loads((out / "plan.json").read_text(encoding="utf-8"))
+            title, body = checks_failed(plan, (out / "body.md").read_text(encoding="utf-8"),
+                                        args.repository, args.head, args.failed)
+            (out / "plan.json").write_text(json.dumps({**plan, "title": title}), encoding="utf-8")
+            (out / "body.md").write_text(body, encoding="utf-8")
+            return 0
+        request = Request(
+            workspace=Path(args.workspace), workspace_root=args.workspace_root,
+            otto=Path(args.otto).resolve(), repository=args.repository,
+            default_branch=args.default_branch, commit=args.commit, prove=args.prove,
+            checks=parse_checks(args.checks), out=out, bot_login=args.bot_login,
+            actor=args.actor, dispatch=args.dispatch)
+        plan = prepare(request, GitHub(os.environ.get("GH_TOKEN")))
+    except PinBumpError as error:
+        print(f"::error::bump_workspace_pin: {error}", file=sys.stderr)
+        return 1
+
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "plan.json").write_text(json.dumps(plan), encoding="utf-8")
+    print(json.dumps(plan, indent=2))
+    if plan["status"] == "human_commits":
+        print(f"::warning::{BRANCH} holds someone else's commits; the pin was not moved")
+    if os.environ.get("GITHUB_OUTPUT"):
+        with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as handle:
+            handle.write(f"status={plan['status']}\nbase_sha={plan['base_sha']}\n")
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as handle:
+            handle.write(f"**{plan['status']}**: {plan['message']}\n")
+    # An operator's explicit request that was not carried out must not look green.
+    if plan["status"] == "human_commits" and _SHA.fullmatch(args.commit.strip().lower()):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
