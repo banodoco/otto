@@ -24,6 +24,116 @@ capabilities = ["checks", "workstreams"]
 [contributes.roles.facilitator]
 description = "Keeps the operating contract, the role directory and the workstream index current."
 
+# --- the declared role ladder (P3-5) ----------------------------------------
+#
+# The org-chart vocabulary — each role's id, the brief's alias for it, its
+# check-in cadence and window, whether it coordinates rather than authors, the
+# lane scope it takes, the default route letter it resolves to, the document a
+# lane brief orients on and the launch prose it falls back to — lives *here* as
+# data, never in Core (philosophy §1, RS0-4). ``otto.runtime.context`` reads this
+# table through the one PK-S loader (``otto/pack_manifest.py``) and derives every
+# taxonomy Core used to hold as a literal; a workspace that renames, re-ranks or
+# drops a role edits this declaration — or selects its own pack that declares the
+# same capability — with **zero** Core change.
+#
+# Nothing here activates on load and nothing here grants authority: the table is
+# inert data that starts no host, reads no network and spends nothing. The
+# *authorization* vocabulary (who may do what) is a different, trusted fact and
+# deliberately does **not** live in a selectable pack: see ``otto/permissions.py``.
+#
+# Field meanings:
+#   id              the role id a brief is rendered for (``BRIEF_ROLES``)
+#   canonical       the guidance role id (defaults to ``id``); what ``id`` aliases
+#   cadence/scope   the check-in contract, for a role that continues
+#   lane            this role may take lane scope (``LANE_ROLES``)
+#   lane_always     lane scope even when the caller supplies reference docs
+#   coordinates     this role coordinates rather than authors one card
+#   route           the default route letter when no routing document resolves
+#   lane_orientation  the workspace-relative docs a lane brief orients on
+#   prose           the launch prose rendered when the caller supplies none
+#   release_rubric  this role's brief carries the release launch rubric
+#   default_role    a bare launch renders this role when the caller names none
+#   authors         this role works one card and opens its PR
+#   read_only       this role's brief is read-only
+
+[[contributes.role_ladder]]
+id = "lead"
+canonical = "leader"
+cadence = "3h"
+scope = "release and workspace throughput, cross-lane bottlenecks, systemic fixes and owner rulings"
+lane = true
+coordinates = true
+release_rubric = true
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: lead
+
+Own the release end-to-end: keep its lanes moving, rule on the decisions
+only the lead can make, and report throughput, bottlenecks and next movers.
+"""
+
+[[contributes.role_ladder]]
+id = "orchestrator"
+cadence = "1h"
+scope = "cross-project lane flow, dispatch and lane friction"
+lane = true
+lane_always = true
+coordinates = true
+route = "N"
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: orchestrator
+
+Own the lane end-to-end: keep the never-slips work moving, unblock green
+cards, delegate, and report where each project stands and who acts next.
+"""
+
+[[contributes.role_ladder]]
+id = "manager"
+cadence = "1h"
+scope = "the assigned project's cards, workers and pull requests"
+lane = true
+coordinates = true
+lane_orientation = ["guidance/roles/orchestrator.md"]
+prose = """
+# Role: manager
+
+Own one assignment end-to-end: judge scope and evidence, unblock its cards,
+and deliver a verified candidate with its proof attached.
+"""
+
+[[contributes.role_ladder]]
+id = "worker"
+default_role = true
+authors = true
+route = "N"
+prose = """
+# Role: worker
+
+Execute one focused, well-scoped task end-to-end inside your isolated
+worktree, prove it with the focused tests, and open one focused PR.
+"""
+
+[[contributes.role_ladder]]
+id = "reviewer"
+read_only = true
+route = "review"
+prose = """
+# Role: reviewer
+
+Read-only. Inspect the diff and the evidence; judge against the contract.
+Return ACCEPT or HOLD with numbered, blocking/non-blocking findings.
+"""
+
+[[contributes.role_ladder]]
+id = "chairman"
+prose = """
+# Role: chairman
+
+Own the machinery: adjudicate typed `TOOL-FAULT` escalations, keep the
+fleet and its lanes honest, and rule on the decisions no lane can make.
+"""
+
 # --- The ``projects`` workspace template (P3-4a) -----------------------------
 #
 # A workspace template is a **named pack selection plus starter values**: the
