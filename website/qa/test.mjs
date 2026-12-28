@@ -243,6 +243,21 @@ async function small(browser,engine){
   await p.setViewportSize({width:844,height:390})
   await seek(p,200)
   await active(p,'world')
+  // A browser history quota should never block a chapter selection or
+  // play back the intervening pages when the quota clears.
+  await p.evaluate(()=>{
+    const push=history.pushState
+    history.pushState=()=>{throw new DOMException('History quota','SecurityError')}
+    try{
+      for(const id of ['org','improve','action'])document.querySelector('.steps a[href="#'+id+'"]').click()
+    }finally{history.pushState=push}
+  })
+  await seek(p,75)
+  await active(p,'action')
+  assert.equal(new URL(p.url()).hash,'#world')
+  await p.clock.fastForward(11_000)
+  await active(p,'action')
+  assert.equal(new URL(p.url()).hash,'#action')
   await p.close()
   console.log(engine,'direct load, phone, touch, reduced motion and resize passed')
 }

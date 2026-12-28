@@ -12,9 +12,16 @@ export function read(pressFactory){
   const sections=[...document.querySelectorAll('.chapter')]
   const copies=sections.map(el=>el.querySelector('.copy'))
   const steps=[...document.querySelectorAll('.steps a')]
-  const setHash=(i,explicit=false)=>{
+  let pendingHash
+  const setHash=(i,explicit=false,retry=true)=>{
+    clearTimeout(pendingHash)
     const id='#'+sections[i].id
-    if(location.hash!==id)history[explicit?'pushState':'replaceState'](null,'',id)
+    if(location.hash===id)return
+    // WebKit can reject history changes during a burst of chapter choices.
+    // Keep turning the page. Retry only the last URL once the limit clears.
+    try {history[explicit?'pushState':'replaceState'](null,'',id)}
+    catch(error){if(error.name!=='SecurityError')throw error}
+    if(retry&&location.hash!==id)pendingHash=setTimeout(()=>setHash(i,explicit,false),10_100)
   }
   function index(key){
     const alias=({team:'org',work:'review',vision:'improve'})[key]||key
@@ -363,6 +370,7 @@ export function read(pressFactory){
     document.addEventListener('visibilitychange',()=>{last=null;redraw()})
     addEventListener('pageshow',()=>{last=null;resize()})
     addEventListener('hashchange',()=>{
+      clearTimeout(pendingHash)
       if(!reading)go(index(location.hash.slice(1)),false,true)
     })
     new ResizeObserver(resize).observe(main)

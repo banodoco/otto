@@ -375,6 +375,7 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 }
 @media (max-width:269px) {
   .reading .button.start {white-space:normal;line-height:1.2}
+  .reading .secondary {white-space:normal}
   .reading header {height:auto;flex-wrap:wrap}
   .reading .entry>svg {display:none}
 }
