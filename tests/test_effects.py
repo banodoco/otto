@@ -1829,6 +1829,29 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(self.effects.SendError, "confirmation"):
             transport._readback("5000", spec, "attempt-1", None)
 
+    def test_bare_poster_refusal_names_the_missing_bot_suffix(self):
+        from types import SimpleNamespace
+        from otto.send import Credentials, Destination
+
+        self.board_issue()
+        # A GitHub App's installation token posts as its canonical ``<slug>[bot]``
+        # login, so a bare configured poster can never match the posted author.
+        # The refusal must name that gap (and the required ``[bot]``) instead of
+        # the opaque confirmation code — while still never confirming the send.
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, {"body": "message"}, MARK, issues=False)
+        spec = SimpleNamespace(
+            operation_id="op", binding_digest="digest",
+            destination=Destination("github", COMMENTS, "astrid-worker-c954b8f9",
+                                    "astrid-worker-c954b8f9"))
+        with self.assertRaisesRegex(ValueError, r"\[bot\]") as refusal:
+            transport.send(spec, "attempt", b"{}", Credentials(spec.destination),
+                           follow_redirects=False)
+        self.assertNotIsInstance(refusal.exception, self.effects.SendError)
+        self.assertIn("poster mismatch", str(refusal.exception))
+        self.assertEqual(len(self.load()["comments"]), 1)
+
     def test_lost_reply_reconciles_exactly_once_without_a_duplicate(self):
         self.board_issue()
         self.gh.refuse_after_write = True

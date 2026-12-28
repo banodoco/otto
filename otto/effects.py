@@ -797,6 +797,24 @@ def board_credentials(destination):
     raise SendError("credentials")
 
 
+class _PosterSuffixError(ValueError):
+    """``OTTO_BOARD_POSTER`` is a bare slug missing the GitHub App ``[bot]`` login.
+
+    A GitHub App's installation token posts as its canonical ``<slug>[bot]``
+    login, so a bare configured poster can never match the posted author. This
+    names the exact configuration gap and the required ``[bot]`` suffix instead
+    of the opaque confirmation refusal; the send is still never confirmed for
+    another identity and its row stays ``attempted``.
+    """
+
+    def __init__(self, poster, login):
+        self.poster, self.login = poster, login
+        super().__init__(
+            f"poster mismatch: GitHub posted as {login!r} but OTTO_BOARD_POSTER is "
+            f"the bare {poster!r}; a GitHub App posts as its canonical "
+            f"'{poster}[bot]' login — set OTTO_BOARD_POSTER={poster}[bot]")
+
+
 class _BoardTransport:
     """Discover by exact marker, verify by native ID and exact provider content."""
 
@@ -849,12 +867,18 @@ class _BoardTransport:
             target = item.get("issue_url")
             expected_target = self.repository_url + "/issues/" + issue
         user = item.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
         if (not isinstance(item.get("html_url"), str)
                 or item["html_url"].lower() != url.lower()
                 or not isinstance(target, str) or target.lower() != expected_target.lower()
-                or not isinstance(user, dict) or not isinstance(user.get("login"), str)
-                or user["login"].lower() != spec.destination.poster
                 or item.get("body") != self.payload["body"]):
+            raise SendError("confirmation")
+        if not isinstance(login, str) or login.lower() != spec.destination.poster:
+            poster = spec.destination.poster
+            if (isinstance(poster, str) and isinstance(login, str)
+                    and not poster.endswith("[bot]")
+                    and login.lower() == poster.lower() + "[bot]"):
+                raise _PosterSuffixError(poster, login)
             raise SendError("confirmation")
         if self.issues:
             labels = item.get("labels")
