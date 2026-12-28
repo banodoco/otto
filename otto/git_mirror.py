@@ -135,6 +135,12 @@ class GitMirror:
                 (line.split("\0") for line in listed.splitlines())
                 if datetime.fromisoformat(at) >= since]
 
+    def pull_head_dates(self, deadline: float | None = None) -> dict[str, str]:
+        """``{head sha: commit date}`` of every ``refs/pull/<N>/head``."""
+        listed = self._git(deadline or read_deadline(), "for-each-ref", "refs/pull",
+                           "--format=%(objectname)%00%(committerdate:iso-strict)")
+        return dict(line.split("\0") for line in listed.splitlines())
+
     def compare(self, base: str, head: str, files: bool, deadline: float | None = None) -> dict:
         """``{'ahead_by', 'files', 'truncated'}`` of commit ``head`` against branch
         ``base``, as REST compares them; files are listed only when asked and ``head``
