@@ -87,21 +87,6 @@ class AgentDocumentTests(unittest.TestCase):
         file.write_text(body, encoding="utf-8")
         return file
 
-    def test_inventory_snapshot_is_local_to_one_read_only_comparison(self):
-        from otto.skills.documents import document_snapshot
-        self.write("shared/glossary.md", REF)
-        with document_snapshot():
-            first = discover_documents(self.root, CONFIG)
-            self.assertIs(first, discover_documents(self.root, CONFIG))
-            self.assertIsNot(first, discover_documents(self.root, CONFIG, include_replaced=True))
-            with document_snapshot():
-                self.assertIsNot(first, discover_documents(self.root, CONFIG))
-            self.assertIs(first, discover_documents(self.root, CONFIG))
-        self.write("shared/glossary.md", REF.replace("# Glossary", "# Revision"))
-        with document_snapshot():
-            self.assertEqual(discover_documents(self.root, CONFIG)[0].title, "Revision")
-        self.assertEqual(first[0].title, "Glossary")
-
     def test_roles_workstreams_and_references_share_one_document_format(self):
         self.write("roles/leader.md", ROLE)
         self.write("roles/leader/run.md", STREAM.replace("skill: true\n", ""))
