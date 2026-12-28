@@ -61,6 +61,17 @@ Interrupt only when their unfinished work is wrong, unsafe or blocked by another
 - **Done:** every check passes once if the same input always gives the same result, or in two rounds running if live data changes.
 - **Ask the owner:** the limit is reached, two rounds running improve nothing, or the bar or design must change.
 
+### Run more than one loop
+
+Open another round while the users, bar and method stay the same. Start another loop when one of them changes but the project's outcome does not. For example, first get a tool right against known answers, then watch people use it on live work. If the next stage would be worth doing alone, [plan it as its own project](plan.md).
+
+1. **Add a card.** Each loop has its own standing task in `tasks.md`. Under **Depends on**, name the earlier loop's task or the task that ships its result. Use — only if the loops can run side by side. Adding a loop to an accepted plan is a [plan change](amend-plan.md).
+2. **Add its rounds file.** Save a blank copy of the [rounds form](../../templates/loop/rounds.md) beside `rounds.md` as `rounds-<name>.md`, such as `rounds-live.md`. Enter the new task ID, then set its bar, method and limit before its Round 1.
+3. **Close the earlier loop.** Ticking its standing task lets the next one start.
+4. **Start from what shipped.** The new Baseline is the first run of that version in its new setting. Under **Extra checks**, link the earlier bar and say how you will rerun it.
+
+Fix what you find in the current loop; do not reopen the earlier one. If a fix would lower the earlier bar, ask the owner.
+
 ## Completion
 
-The final run meets the bar, or the owner has the reason for stopping and the open question. Every Later item has moved to a plan or issue, or been dropped.
+The final run meets the bar, or the owner has the reason for stopping and the open question. Once the bar is met, or the owner accepts the result as it is, tick the standing task with a link to that round or decision. Every Later item has moved to the next loop, a plan or an issue, or been dropped.

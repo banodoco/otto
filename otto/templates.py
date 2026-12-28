@@ -937,23 +937,39 @@ def _record_errors(workspace: Workspace, source: SourceLocation,
             errors.extend(_task_contract_errors(rows, (authored / "tasks.md").as_posix(), ids))
     seen = set()
     for requirement in manifest.documents:
-        name = PurePosixPath(source.path).name if requirement.path == "." else requirement.path
-        if name in seen:
-            errors.append(LocatedError(source, f"template {manifest.name}: duplicate document path {name!r}"))
-            continue
-        seen.add(name)
-        text = document(name, False)
-        if text is None:
-            continue
-        prefix = f"template {manifest.name}"
-        heading_errors(name, text, requirement.headings, prefix)
+        first = PurePosixPath(source.path).name if requirement.path == "." else requirement.path
         field = requirement.task_reference_field
+        names = [first]
         if field is not None:
+            # One document per standing task: siblings meet the same requirement.
+            form = PurePosixPath(first)
+            names += sorted(path.relative_to(pack).as_posix() for path in
+                            (pack / first).parent.glob(f"{form.stem}-*{form.suffix}"))
+        prefix = f"template {manifest.name}"
+        owners = {}
+        for name in names:
+            if name in seen:
+                errors.append(LocatedError(source, f"{prefix}: duplicate document path {name!r}"))
+                continue
+            seen.add(name)
+            text = document(name, False)
+            if text is None:
+                continue
+            heading_errors(name, text, requirement.headings, prefix)
+            if field is None:
+                continue
             header, _, _ = _field_rows(text, field)
             if len(header) != 1 or ids[header[0][1]] != 1:
                 where = (SourceLocation((authored / name).as_posix(), header[min(1, len(header) - 1)][0])
                          if header else source)
                 errors.append(LocatedError(where, f"{prefix}: {name} needs **{field}:** naming one existing task"))
+                continue
+            line, task = header[0]
+            owner = owners.setdefault(task, name)
+            if owner != name:
+                errors.append(LocatedError(
+                    SourceLocation((authored / name).as_posix(), line),
+                    f"{prefix}: {name} and {owner} both name {task} as **{field}:**; give each its own task"))
     return errors
 
 

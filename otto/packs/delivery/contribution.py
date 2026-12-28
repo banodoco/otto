@@ -519,9 +519,13 @@ def _authority_path(target, path):
             continue
         for source in target.workspace.sources.get(kind.name, ()):
             parent = source.rsplit("/", 1)[0] if "/" in source else ""
-            for name in ("tasks.md", "inputs.md", "rounds.md", "assessment.md", "decisions.md", "progress.md"):
-                if path == (parent + "/" if parent else "") + name:
-                    return True
+            prefix = parent + "/" if parent else ""
+            name = path.removeprefix(prefix)
+            if path.startswith(prefix) and (
+                    name in ("tasks.md", "inputs.md", "rounds.md", "assessment.md",
+                             "decisions.md", "progress.md")
+                    or re.fullmatch(r"rounds-[^/]+\.md", name)):
+                return True
     return False
 
 

@@ -189,6 +189,16 @@ class CombinedPolicyTests(unittest.TestCase):
         self.assertEqual(str(target.records.records[0].ref), "project:contribution-automation")
         self.assertEqual(target.base_ref, "main")
 
+    def test_every_rounds_file_is_held_despite_an_editorial_rule(self):
+        rounds = "projects/contribution-automation/rounds.md"
+        live = "projects/contribution-automation/rounds-live.md"
+        target = fixture(rules={rounds: ("Editorial",), live: ("Editorial",)})
+        for path in (rounds, live):
+            with self.subTest(path=path):
+                reason, refs = evaluate(target, old_path=path)
+                self.assertEqual(reason, "source or pack authority document held")
+                self.assertEqual(refs, ())
+
     def test_marketing_piece_id_and_local_fields_held(self):
         target = fixture(marketing=True, rules={
             "projects/astrid-extension-showcase/README.md": ("Posts",),

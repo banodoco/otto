@@ -157,6 +157,36 @@ class BuiltinTemplateTests(unittest.TestCase):
             f"{ROUND_PATH}:1: template loop: rounds.md is missing heading '## Stop rule'",
         ])
 
+    def test_loop_project_can_hold_a_second_loop(self):
+        self.pack("loop")
+        rounds = self.asset("loop/rounds.md")
+        second = rounds.replace("LOOP-1", "LOOP-2")
+        self.write(ROUND_PATH, rounds)
+        live = "items/sample/rounds-live.md"
+        self.write(TASK_PATH, self.asset("project/tasks.md").replace(
+            "| | | | | |",
+            "| **LOOP-1** Observe | N | — | Example | Record observation |\n"
+            "| **LOOP-2** Watch live | N | LOOP-1 | Example | Record observation |",
+        ))
+        self.write(live, second)
+        self.assertEqual(self.check(), [])
+        message = "template loop: rounds-live.md needs **Standing task:** naming one existing task"
+        self.write(live, rounds.replace("LOOP-1", "LOOP-9"))
+        self.assertEqual(self.check(), [f"{live}:3: {message}"])
+        self.write(live, rounds)
+        self.assertEqual(self.check(), [
+            f"{live}:3: template loop: rounds-live.md and rounds.md both name LOOP-1 as "
+            "**Standing task:**; give each its own task"])
+        self.write(live, second.replace("## Stop rule", "Stop rule"))
+        self.assertEqual(self.check(), [
+            f"{live}:1: template loop: rounds-live.md is missing heading '## Stop rule'"])
+        self.write(live, second)
+        self.assertEqual(self.check(), [])
+        (self.root / ROUND_PATH).unlink()
+        self.assertEqual(self.check(), [
+            f"{PLAN_PATH}:1: template loop: missing required document rounds.md",
+        ])
+
     def test_research_extends_the_real_inventory_with_no_code_change(self):
         self.pack("research")
         self.assertEqual(self.check(), [
