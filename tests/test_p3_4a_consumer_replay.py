@@ -702,6 +702,9 @@ class LiveConsumerTests(unittest.TestCase):
                                      {"commit": entry["otto_pin"], "tag": entry["tag"]})
 
     def test_the_full_consumer_checkout_replays_the_recorded_facts(self):
+        # The whole consumer tree, at every commit that declares the pin, read
+        # through the same projection the vendored replay uses: the live
+        # checkout reproduces the recorded facts, not an excerpt of them.
         checkout = self.checkout()
         reader = converted_reader()
         for entry in BASELINES:
@@ -711,9 +714,14 @@ class LiveConsumerTests(unittest.TestCase):
                                    cwd=checkout, check=True, capture_output=True)
                     recorded = self.recorded(entry)
                     facts = reader_facts(reader, checkout, consumer_layers(checkout))
-                    for field in ("names", "layers", "starters", "settings", "replaceable",
-                                  "legacy"):
+                    for field in ("names", "layers", "selections", "starters", "vision_off",
+                                  "settings", "replaceable", "legacy"):
                         self.assertEqual(facts[field], recorded[field], field)
+                    for name, declared in recorded["entries"].items():
+                        for field, value in declared.items():
+                            self.assertEqual(facts["entries"][name][field], value, (name, field))
+                    for name, fields in recorded["entry_fields"].items():
+                        self.assertLessEqual(set(fields), set(facts["entry_fields"][name]), name)
 
     def recorded(self, entry: dict) -> dict:
         return RECORDED["baselines"][entry["otto_pin"]]["facts"]
