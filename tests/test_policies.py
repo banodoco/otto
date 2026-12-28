@@ -20,7 +20,7 @@ from pathlib import Path
 from otto.policies import (DIRECT_TO_MAIN, PROJECT_BRANCH, RELEASE_TRAIN,
                            BranchPolicy, PolicyError, check_pr_base, claimants,
                            load_policy, main, parse_policy, policy_path,
-                           read_source_policy, trusted_policies)
+                           read_source_policy, resolve_project_lane, trusted_policies)
 
 ROOT = Path(__file__).resolve().parents[1]
 POLICY_PATH = ".otto/branch-policy.toml"
@@ -402,6 +402,57 @@ class CliTests(PolicyCase):
                                    "--policy-ref", "origin/main", "--repo", str(repo)]), 0)
             self.assertEqual(main(["check-pr", "--project", "trunkly", "--base", "release/1/plan-01",
                                    "--policy-ref", "origin/main", "--repo", str(repo)]), 2)
+
+
+class ProjectLaneTests(unittest.TestCase):
+    """Plans 67, 116, 90 and 121 sat in the Release 16/17 lanes h3, dependable and core."""
+
+    RETIRED = {"lane:core": ["project:121"], "lane:dependable": ["project:90"],
+               "lane:h3": ["project:67", "project:116"]}
+    ACTIVE = {"lane:steerable-motion": [], "lane:fixes": []}
+    RELEASES = {"release:17": list(RETIRED), "release:19": list(ACTIVE)}
+
+    def lane(self, project, lanes, **options):
+        return resolve_project_lane(project, lane_projects=lanes, release_lanes=self.RELEASES,
+                                    active_lanes=self.ACTIVE, **options)
+
+    def test_a_retired_lane_never_claims_current_work(self):
+        for project in ("project:67", "project:116", "project:90", "project:121"):
+            with self.subTest(project=project):
+                lanes = {**self.RETIRED, **self.ACTIVE}
+                self.assertIsNone(self.lane(project, lanes))
+                self.assertIsNone(self.lane(project, lanes, release_scope="release:19"))
+
+    def test_the_active_lane_carrying_the_project_beats_a_retired_one_sorting_first(self):
+        lanes = {**self.RETIRED, "lane:steerable-motion": ["project:67", "project:116"],
+                 "lane:fixes": ["project:90", "project:121"]}
+        found = {project: self.lane(project, lanes, release_scope="release:19")
+                 for project in ("project:67", "project:116", "project:90", "project:121")}
+        self.assertEqual(found, {"project:67": "lane:steerable-motion",
+                                 "project:116": "lane:steerable-motion",
+                                 "project:90": "lane:fixes", "project:121": "lane:fixes"})
+
+    def test_work_of_a_release_keeps_that_releases_lane_even_once_retired(self):
+        lanes = {**self.RETIRED, "lane:steerable-motion": ["project:67"]}
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:17"), "lane:h3")
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:19"),
+                         "lane:steerable-motion")
+        # A release none of whose lanes carries the project says nothing about it.
+        self.assertEqual(self.lane("project:67", lanes, release_scope="release:20"),
+                         "lane:steerable-motion")
+        self.assertEqual(self.lane("project:67", lanes), "lane:steerable-motion")
+
+    def test_two_lanes_that_both_qualify_name_none(self):
+        both = {"lane:fixes": ["project:67"], "lane:steerable-motion": ["project:67"]}
+        self.assertIsNone(self.lane("project:67", both))
+        self.assertIsNone(self.lane("project:67", both, release_scope="release:19"))
+        # Two lanes of one release: the only active one of them, and never an outsider.
+        releases = {"release:19": ["lane:h3", "lane:fixes"]}
+        lanes = {"lane:h3": ["project:67"], "lane:fixes": ["project:67"],
+                 "lane:steerable-motion": ["project:67"]}
+        self.assertEqual(resolve_project_lane(
+            "project:67", release_scope="release:19", lane_projects=lanes,
+            release_lanes=releases, active_lanes=self.ACTIVE), "lane:fixes")
 
 
 if __name__ == "__main__":

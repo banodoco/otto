@@ -92,7 +92,34 @@ A **Deep Dive** is a fresh, independent look at the level below, run only when i
 
 Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.
 
-The read is honest by construction, and a check-in keeps it that way. A scope whose sources are incomplete reads `UNKNOWN` rather than a verdict it cannot support, `coverage.reasons` names the axis, the source, its owner and the repair action, and a change no branch places is disclosed as `unattributed` instead of being counted into the scope you asked about. An `UNKNOWN` or `partial coverage` line is itself a finding to post — never a gap to fill with an estimate, and never a reason to fall back to re-pasting the board. Full command reference: [Read the pulse](../../docs/pulse.md).
+A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../docs/pulse.md).
+
+### Act on what the pulse shows
+
+This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.
+
+Keep the default windows: a narrower `--window` also hides older asks and interventions. For each line, use the first row that fits.
+
+| The pulse shows | Do this |
+| --- | --- |
+| `NEEDS YOU` with an ask | Do it or answer it first. |
+| `UNKNOWN`, `unread` or `acting: unknown`, or the command fails | Treat it as neither stalled nor healthy. Repair the read, or report it once as a `TOOL-FAULT`, and continue from your board. |
+| An action that is still `due` | Someone is on it. Leave it alone. |
+| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
+| `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
+| The same after a replacement | Escalate one level. |
+| `STALE WAIT` | Correct the record it names. |
+| `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+
+**Whose stall it is.** A jammed or blocked scope belongs to its own holder. A silent or dark one belongs to the level above, because its holder is not there to act. The level above also takes a stall its holder has left unrecorded or late for a full check-in cycle. Anyone further up leaves it alone.
+
+**Post** only after the action is launched. Name what you did in `do:`, the pull request or card that will prove it in `expect:`, and a `deadline:` within 12 hours. If another role must act, send the `REQUEST` first and put its id in `request:`. Address the record `to: all`, on the stalled scope's own board. If no pull request or card can prove it, post no `INTERVENTION`; carry a `LOOP:` line instead. [Format and command](../../docs/pulse.md#stalls-and-what-is-being-done-about-them).
+
+**Replace** a record on the same board with the same `run:`, the first attempt's URL in `origin:`, and a different `do:` or `owner:`. Never edit one: an edited record reads as unknown.
+
+**Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
+
+Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
 
 ### Deep Dive — the fresh-eyes pattern
 
@@ -105,14 +132,14 @@ The read is honest by construction, and a check-in keeps it that way. A scope wh
 
 Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).
 
-Each depth reads its own scope with its own viewer, so the one command answers the role that ran it: `otto pulse <your scope> --for <your role>`. The scope is the one you own; `--for` is the chair you read from.
+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.
 
-**Orchestrator** — the lane's cross-project flow (`--for` the lane id or its role name):
+**Orchestrator** — the lane's cross-project flow:
 
 - Fast Pulse: reconcile lane flow, dispatch and lane friction on a real wake, act on a stalled card in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the project managers below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any recurring lane friction.
 
-**Release Lead** — one release's lanes (`--for <release-slug>-lead`):
+**Release Lead** — one release's lanes:
 
 - Fast Pulse: reconcile lane handoffs, base drift and failing CI on a real wake, act in the same pass, and post nothing if nothing moved.
 - Deep Dive: dive the lanes below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-lane bottleneck.
@@ -179,11 +206,14 @@ LAST: <previous check-in comment ID> | moved / flat / worse | <evidence>
 
 ### Closed-loop carry-over
 
-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:
+Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one `LOOP:` line per open loop, in exactly this form. If the loop has an `INTERVENTION`, add the second line:
 
 ```text
-<repo#N> | VERIFIED_MOVING|PENDING|RE_STALLED | owner=<role> | receipt=<url> | expect=<artifact>@<UTC>
+LOOP: <repo#N> | VERIFIED_MOVING|PENDING|RE_STALLED | owner=<role> | receipt=<url> | expect=<artifact>@<UTC>
+intervention: <full comment URL of the newest attempt>
 ```
+
+Start each on its own line, with no bullet or label before it, or the pulse cannot read it. The `intervention:` line keeps a record older than 24 hours in view, so never repost one to keep it visible.
 
 - **`<repo#N>`** — the card, pull request or blocker the loop was opened against.
 - **state** — `VERIFIED_MOVING` (a raw artifact shows real movement), `PENDING` (launched, `expect` not yet due) or `RE_STALLED` (an `expect` was missed).

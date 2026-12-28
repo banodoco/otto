@@ -2,9 +2,11 @@
 #
 # The typed board message vocabulary, the checked sender, the inbox read and the
 # correspondence lines are the ``boards/`` family co-located here by P3-4. The
-# pack is inert until a workspace names it in its own ``[[packs]]`` selection:
-# ``otto.packs.boards.*`` is reached only through the one PK-S loader, and
-# nothing in the pack runs on import. No network, no host and no spend.
+# pack is inert until a workspace names it in its own ``[[packs]]`` selection and
+# nothing in the pack runs on import. No network, no host and no spend. The
+# modules are NOT reached only through the PK-S loader: ``otto/runtime/brief.py``
+# imports ``otto.packs.boards.comms_inbox`` directly, as do other Core modules
+# (the import boundary is a later card's work).
 version = 1
 id = "boards"
 name = "Boards"
@@ -14,7 +16,9 @@ applies_to = "*"
 [requires]
 capabilities = ["boards"]
 
-# The declared role the board reads and writes name. A workspace renames it by
-# declaring its own role; the pack never hardcodes one.
+# The declared role the board reads and writes name (listed by ``otto packs``).
+# A workspace can declare its own role, but the pack's code still hardcodes some
+# role names: ``health.py`` uses "manager"/"lead" and ``correspondence.py``
+# defaults to "chairman".
 [contributes.roles.board-reader]
 description = "Reads and posts the typed board messages a checked send needs."

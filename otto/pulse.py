@@ -53,6 +53,8 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            WindowCounts, acting_known, change_owner, change_row, collect_pulse_events,
                            intervention_phrase, intervention_state, intervention_urgency, login,
                            project_of, resolve_viewer)
+# Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
+from .pulse_events import PORTFOLIO_SCHEMA, PortfolioDocument, PortfolioWorkspaceRow
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse
 from .surfaces import STEPS, Change, instant, repository_changes
@@ -848,15 +850,15 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         asked = any(ask.ref in holding and ask.ref in open_ids for ask in mine) or (
             spec.scope in blocked and any(ask.scope == spec.scope for ask in mine))
         product = [c for c in matched if c.role == 'deliverable']
-        overdue = any(key in active and opened[key].role == 'deliverable'
-                      and (end - opened[key].at).total_seconds() > 2 * cadence for key in open_ids)
+        jammed_by = next((key for key in open_ids if key in active and opened[key].role == 'deliverable'
+                          and (end - opened[key].at).total_seconds() > 2 * cadence), None)
         open_tasks = None
         if tasks is not None and spec.projects and spec.projects <= observed:
             open_tasks = [state for key, state in tasks.items() if state.lifecycle == 'open'
                           and graph.project_of(key) in spec.projects]
         state = _verdict_state(
             spec.kind, needs=asked, lately=any(c.at >= recent for c in product), moved=bool(product),
-            complete=output_ok and not (lane_like and unread_boards), jammed=overdue,
+            complete=output_ok and not (lane_like and unread_boards), jammed=bool(jammed_by),
             listening=listening and lane_like or bool(listening and woke),
             heard=last_heard is not None and last_heard >= recent,
             dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
@@ -870,7 +872,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             last_heard_s=None if last_heard is None else max(0, int((end - last_heard).total_seconds())),
             landed_for_others=landed, active=busy, card_ids=card_ids if busy else (),
             in_progress_cards=len(running) if busy and spec.projects else None,
-            in_progress_card_ids=running if busy else ())
+            in_progress_card_ids=running if busy else (), jammed_by=jammed_by)
 
     summary = row(rows_summary)
     children = tuple(map(row, rows_children))
@@ -923,12 +925,16 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                   key=lambda ask: (login(viewer) not in map(login, ask.owners), ask.deadline or '~',
                                    ask.since or '~', ask.ref, ask.action))
     kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
+    # The summary's own coverage: a null ``cards_started`` under it is a lower bound.
+    started_known = bool(rows_summary.projects) and not (
+        rows_summary.projects & events.starts_unread)
     document = PulseV2(
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,
         changes=tuple(change_row(c, owner=change_owner(graph, c.scope)) for c in shown),
+        # A review's ``review_state`` is the review reader's to record; empty is unrecorded.
         open_prs=tuple({**change_row(c, owner=change_owner(graph, c.scope)),
-                        'note': notes.get(c.id, '')} for c in reviews),
+                        'note': notes.get(c.id, ''), 'review_state': ''} for c in reviews),
         asks=tuple(asks), blockers=tuple(b for b in events.blockers if within(b.scope)),
         stale_waits=tuple(w for w in events.stale_waits if within(w.scope)),
         cards=tuple(cards[key] for key in shown_cards),
@@ -936,7 +942,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                           for key, _, point in checkpoints if key in kept),
         gaps=tuple(dict.fromkeys((*errors, *events.gaps, *gaps))), elapsed_s=elapsed_s,
         viewer=viewer, workspace=graph.workspace, interventions=tuple(judged),
-        boards_unread=events.boards_unread)
+        boards_unread=events.boards_unread, started_known=started_known)
     return document
 
 

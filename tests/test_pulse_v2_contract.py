@@ -8,9 +8,10 @@ from pathlib import Path
 import unittest
 
 from otto.pulse import duration
-from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, SCOPE_KINDS, STATES,
-                               VERDICTS, AskItem, BlockerItem, CardCheckpoint, CardRow, ChildRow,
-                               PulseV2, StaleWait, WindowCounts, change_row)
+from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, PORTFOLIO_SCHEMA,
+                               REVIEW_STATES, SCOPE_KINDS, STATES, VERDICTS, AskItem, BlockerItem,
+                               CardCheckpoint, CardRow, ChildRow, PortfolioDocument,
+                               PortfolioWorkspaceRow, PulseV2, StaleWait, WindowCounts, change_row)
 from otto.surfaces import Change, instant
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text(encoding='utf-8'))
@@ -33,8 +34,8 @@ def parse(document):
         windows=tuple(values['windows']), gaps=tuple(values['gaps']),
         summary=child(values['summary']), children=tuple(map(child, values['children'])),
         changes=tuple(change_row(change(row), owner=row['owner']) for row in values['changes']),
-        open_prs=tuple({**change_row(change(row), owner=row['owner']), 'note': row['note']}
-                       for row in values['open_prs']),
+        open_prs=tuple({**change_row(change(row), owner=row['owner']), 'note': row['note'],
+                        'review_state': row['review_state']} for row in values['open_prs']),
         asks=tuple(AskItem(**{**row, 'owners': tuple(row['owners'])}) for row in values['asks']))
     for table, kind in (('blockers', BlockerItem), ('stale_waits', StaleWait), ('cards', CardRow),
                         ('checkpoints', CardCheckpoint)):
@@ -157,6 +158,86 @@ class PulseV2Contract(unittest.TestCase):
                         for verdict in VERDICTS:
                             self.assertEqual(counts[f'verdicts_{verdict.lower()}'],
                                              sum(p['verdict'] == verdict for p in seen), verdict)
+
+    def test_the_document_and_rows_carry_the_frozen_new_fields(self):
+        self.assertLessEqual({'started_known', 'omitted'}, {field.name for field in fields(PulseV2)})
+        self.assertIn('jammed_by', {field.name for field in fields(ChildRow)})
+        self.assertIsNone(CardCheckpoint(card='UP-6', project='project:x', state='started').at)
+        for zoom, document in SAMPLE.items():
+            with self.subTest(zoom=zoom):
+                self.assertIn(document['started_known'], (True, False))
+                self.assertEqual(document['omitted'], {})
+                for row in (document['summary'], *document['children']):
+                    self.assertIsNone(row['jammed_by'])
+                for row in document['open_prs']:
+                    self.assertIn(row['review_state'], REVIEW_STATES)
+
+    def test_started_known_reads_the_summarys_own_coverage(self):
+        for zoom, document in SAMPLE.items():
+            with self.subTest(zoom=zoom):
+                unknown = [counts for counts in document['summary']['windows']
+                           if counts['cards_started'] is None]
+                self.assertEqual(document['started_known'], not unknown)
+
+    def test_an_ask_names_its_lead_and_the_watchers_beyond_it(self):
+        for zoom, document in SAMPLE.items():
+            for row in document['asks']:
+                with self.subTest(zoom=zoom, subject=row['subject']):
+                    self.assertEqual(row['lead'], row['owners'][0])
+                    self.assertEqual(row['watchers'], row['owners'][1:])
+        ask = AskItem(owners=('owner', 'otto-lead', 'chairman'), scope=None, subject='s', action='merge')
+        self.assertEqual((ask.lead, ask.watchers), ('owner', ('otto-lead', 'chairman')))
+        named = AskItem(owners=('owner', 'otto-lead'), scope=None, subject='s', action='merge',
+                        lead='chairman', watchers=('otto-lead',))
+        self.assertEqual((named.lead, named.watchers), ('chairman', ('otto-lead',)))
+        unowned = AskItem(owners=(), scope=None, subject='s', action='merge')
+        self.assertEqual((unowned.lead, unowned.watchers), ('', ()))
+
+    def test_a_row_may_be_a_release_or_an_unplaced_piece(self):
+        self.assertLessEqual({'release', 'unplaced'}, set(SCOPE_KINDS))
+        self.assertIn('unplaced', [row['kind'] for row in SAMPLE['workspace']['children']])
+        release = child({**SAMPLE['workspace']['summary'], 'scope': 'release:extensions',
+                         'kind': 'release', 'parent': None})
+        document = PulseV2(scope='workspace:otto-dev',
+                           generated_at=SAMPLE['workspace']['generated_at'],
+                           windows=tuple(SAMPLE['workspace']['windows']), summary=release)
+        self.assertEqual(json.loads(document.to_json())['summary']['kind'], 'release')
+
+    def test_a_trimmed_copy_counts_every_row_it_dropped(self):
+        rows = tuple({**dict.fromkeys(CHANGE_ROW_KEYS, ''), 'id': f'banodoco/otto#{2000 + index}',
+                      'pr_number': 2000 + index, 'title': 'a merge this read listed'} for index in
+                     range(600))
+        document = PulseV2(scope='workspace:otto-dev',
+                           generated_at=SAMPLE['workspace']['generated_at'],
+                           windows=tuple(SAMPLE['workspace']['windows']),
+                           summary=child(SAMPLE['workspace']['summary']), changes=rows)
+        emitted = json.loads(document.to_json())
+        self.assertLess(len(document.to_json().encode()), 100_000)
+        self.assertEqual(emitted['omitted'], {'changes': len(rows) - len(emitted['changes'])})
+
+    def test_a_portfolio_keeps_its_workspaces_and_counts_the_rows_it_drops(self):
+        self.assertEqual(PORTFOLIO_SCHEMA, 'otto.pulse.portfolio/1')
+        self.assertEqual([field.name for field in fields(PortfolioWorkspaceRow)],
+                         ['workspace', 'repo', 'status', 'verdict', 'merged_product', 'merged_records',
+                          'open_prs', 'asks_for_viewer', 'stalls', 'pieces_active', 'error', 'board'])
+        self.assertEqual([field.name for field in fields(PortfolioDocument)],
+                         ['as_of', 'read_s', 'windows', 'viewer', 'complete', 'workspaces', 'asks',
+                          'stalls', 'gaps', 'omitted'])
+        workspaces = tuple(PortfolioWorkspaceRow(workspace=f'workspace:w{index}', repo='banodoco/otto',
+                                                 status='ok', verdict='MOVING', merged_product=index)
+                           for index in range(20))
+        asks = tuple({'workspace': f'workspace:w{index % 20}', 'id': f'loop:{index}',
+                      'subject': 'a named obligation', 'action': 'merge it'} for index in range(400))
+        document = PortfolioDocument(as_of=SAMPLE['workspace']['generated_at'], read_s=4.2,
+                                     windows=tuple(SAMPLE['workspace']['windows']), viewer='owner',
+                                     complete=True, workspaces=workspaces, asks=asks)
+        self.assertEqual(document.to_dict()['schema'], PORTFOLIO_SCHEMA)
+        text = document.to_json(max_bytes=8_000)
+        emitted = json.loads(text)
+        self.assertLess(len(text.encode()), 8_000)
+        self.assertEqual([row['workspace'] for row in emitted['workspaces']],
+                         [row.workspace for row in workspaces])
+        self.assertEqual(emitted['omitted'], {'asks': len(asks) - len(emitted['asks'])})
 
     def test_a_change_refuses_an_unknown_attribution_basis(self):
         with self.assertRaises(ValueError):
