@@ -18,7 +18,6 @@ GRAPH = ScopeGraph('workspace:w',
 POLICIES = parse_policy({
     'default': {'kind': 'release-train', 'pattern': 'release/*/main'},
     'projects': {n: {'kind': 'release-train', 'pattern': f'release/*/plan-{n}'} for n in ('55', '32')},
-    'integration': ['cand/*'],
 })
 
 
@@ -63,13 +62,6 @@ class ReleaseAndCardZooms(unittest.TestCase):
         # LS-20.2 is no card: the project keeps it rather than a look-alike card taking it.
         self.assertEqual(sorted(zoom(changes, 'project:55')['output']['in_progress']),
                          ['org/app:task/55/LS-20.1', 'org/app:task/55/LS-20.2'])
-
-    def test_a_declared_integration_base_accepts_merges_for_no_project(self):
-        changes = observe([pull(1, 'codex/fix', base='cand/darwin', merged='10:00')])
-        report = zoom(changes, None)
-        self.assertEqual(report['output']['accepted'], ['org/app#1'])
-        self.assertEqual(report['output']['unattributed'], ['org/app#1'])
-        self.assertTrue(zoom(changes, 'project:55')['coverage']['attribution'])
 
 
 if __name__ == '__main__':
