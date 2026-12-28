@@ -312,7 +312,7 @@
    "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
    "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
    "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-   "guidance/workstreams/check-in.md": "32c8dfec7b7631acdc91a8b444bced24498a6b6c6bce110c77c28aa32952cb0f",
+   "guidance/workstreams/check-in.md": "f08c84cbfdc45905f0226bc82538f413aac75bd4987090e82bf6fca7d536d47f",
    "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
    "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
    "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -472,7 +472,7 @@
    "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
    "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
    "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-   "guidance/workstreams/check-in.md": "32c8dfec7b7631acdc91a8b444bced24498a6b6c6bce110c77c28aa32952cb0f",
+   "guidance/workstreams/check-in.md": "f08c84cbfdc45905f0226bc82538f413aac75bd4987090e82bf6fca7d536d47f",
    "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
    "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
    "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -590,7 +590,7 @@
    "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
    "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
    "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-   "guidance/workstreams/check-in.md": "32c8dfec7b7631acdc91a8b444bced24498a6b6c6bce110c77c28aa32952cb0f",
+   "guidance/workstreams/check-in.md": "f08c84cbfdc45905f0226bc82538f413aac75bd4987090e82bf6fca7d536d47f",
    "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
    "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
    "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -692,7 +692,7 @@
  "selections": {
   "hub": {
    "name": "hub",
-   "sha256": "20f7f6baa62833a5b01d0f75b7edf8042ba5b33ee8b97a97eb3d24029cd78eae",
+   "sha256": "4ff3d26e80f61745f3fb28ad04b8d0633c716bc62b8ee00cd006e787517961c2",
    "version": "1"
   },
   "marketing": {
@@ -707,7 +707,7 @@
   },
   "software": {
    "name": "software",
-   "sha256": "3c4ed2847e4cca06f557980feb2288349dc6ef37fd796805757ecda14346d008",
+   "sha256": "951347dce43f7e3e43a6133a07159a79aa9ea9679476e5a1087414d1c5c07d12",
    "version": "1"
   }
  },
@@ -822,7 +822,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "6604418d50654c42e4b7399a23ae0555634c1f99a1ed2f8a0bf34fa32f6b9452",
+   "otto.toml": "1ab55b1afc9cb1a8a6a5b9642ac3b352fae1f1237db58aa38a699f16bc3ed3db",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
    "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -891,7 +891,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "2f35626eacd95b141fea58aa850094b0e62cd985c9b140de560ef241c5b5d3fe",
+   "otto.toml": "c14f7e73b8c11971e833c211c97d1f84bb4e95f70c0d14af588c588f9cb4d792",
    "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
    "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
    "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
