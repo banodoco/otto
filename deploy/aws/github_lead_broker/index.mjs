@@ -141,10 +141,16 @@
  * The installation token is minted per call, scoped to the single repository,
  * used server-side and discarded. The scope is the smallest one the operation
  * needs: `pull_requests: write` alone for `close_pr` and `comment_pr`,
- * `contents: write, pull_requests: write` for `ready_pr` and
- * `approve_and_automerge`, and `issues: write` alone for
- * `post_board_comment`. Responses are a whitelist of fields and every string is
- * scrubbed for token-shaped content, so a leak would require defeating both.
+ * `contents: write, pull_requests: write` for `ready_pr`, `issues: write` alone
+ * for `post_board_comment`, and `contents: write, pull_requests: write, checks:
+ * read, statuses: read` for `approve_and_automerge` -- whose green-checks guard
+ * reads the commit's checks and, on a private repository, is refused 403
+ * without those read scopes. An installation GitHub never granted them answers
+ * the mint with 422, and the merge then falls back to `contents: write,
+ * pull_requests: write`, which still reads a **public** repository's checks; a
+ * private repository's checks then fail closed. Responses are a whitelist of
+ * fields and every string is scrubbed for token-shaped content, so a leak would
+ * require defeating both.
  *
  * ## Offline proof
  *
@@ -713,6 +719,23 @@ export function appJwt({ appId, privateKey, now }) {
 }
 
 /**
+ * True when GitHub refused a token mint because the App installation was never
+ * granted one of the scopes that were asked for: HTTP **422** "The permissions
+ * requested are not granted to this installation". It is the operator's scope
+ * choice, not a transient failure, so the caller retries with a smaller set
+ * rather than failing an operation that the smaller set can still complete.
+ *
+ * @param {unknown} error
+ */
+function isUnpermittedScopes(error) {
+  return (
+    error instanceof Refusal &&
+    error.upstreamStatus === 422 &&
+    /permissions requested are not granted to this installation/i.test(error.message)
+  );
+}
+
+/**
  * A minimal GitHub client. One installation token is minted per call, scoped
  * to the one repository named in the request, and never leaves this object.
  */
@@ -792,21 +815,40 @@ class GitHub {
    * GitHub's endpoint is `/app/installations/<id>/access_tokens` (plural); the
    * singular spelling is a 404, and the Node suite fails closed on it.
    *
-   * @param {{jwt: string, repository: string, permissions: Record<string, string>}} params
+   * An installation holds a fixed, operator-chosen scope set, so asking for a
+   * scope it was never granted is a 422 ({@link isUnpermittedScopes}), not a
+   * failure of the operation. When the caller supplies `fallbackPermissions`,
+   * that refusal is retried once with the reduced set: `approve_and_automerge`
+   * asks for `checks: read`/`statuses: read` so a private repository's checks
+   * are readable, but a public repository's checks are readable with
+   * `contents`/`pull_requests` alone, so an installation holding only the write
+   * scopes still merges. Any other refusal, and a 422 with no fallback, is
+   * re-thrown so it still fails closed.
+   *
+   * @param {{jwt: string, repository: string, permissions: Record<string, string>, fallbackPermissions?: Record<string, string>|null}} params
    */
-  async installationToken({ jwt, repository, permissions }) {
+  async installationToken({ jwt, repository, permissions, fallbackPermissions = null }) {
     const installation = await this.rest("GET", `/repos/${repository}/installation`, { token: jwt });
     if (!installation || installation.id === undefined) {
       throw new Refusal(502, "github_error", "GitHub did not return an installation for this repository");
     }
     const name = repository.split("/")[1];
-    const granted = await this.rest("POST", `/app/installations/${installation.id}/access_tokens`, {
-      token: jwt,
-      body: {
-        repositories: [name],
-        permissions,
-      },
-    });
+    const mint = (scopes) =>
+      this.rest("POST", `/app/installations/${installation.id}/access_tokens`, {
+        token: jwt,
+        body: {
+          repositories: [name],
+          permissions: scopes,
+        },
+      });
+    let granted;
+    try {
+      granted = await mint(permissions);
+    } catch (error) {
+      if (!fallbackPermissions || !isUnpermittedScopes(error)) throw error;
+      log({ event: "installation_token_reduced_scopes", repository });
+      granted = await mint(fallbackPermissions);
+    }
     if (!granted || typeof granted.token !== "string" || granted.token === "") {
       throw new Refusal(502, "github_error", "GitHub did not return an installation token");
     }
@@ -1408,7 +1450,11 @@ export function createHandler(deps) {
       //    statuses: read` for the merge-capable verb (its green-checks guard
       //    reads the commit's checks, and on a private repository a token
       //    without those read scopes is refused 403), and `issues: write` alone
-      //    for a board comment. `ready_pr` needs
+      //    for a board comment. An installation that was never granted the read
+      //    scopes answers the mint with 422; the merge then retries with
+      //    `contents: write, pull_requests: write`, which still reads a public
+      //    repository's checks, and a private repository's checks fail closed.
+      //    `ready_pr` needs
       //    `contents: write` too: GitHub gates the GraphQL
       //    `markPullRequestReadyForReview` mutation behind Contents write, so a
       //    `pull_requests: write`-only token is refused with "Resource not
@@ -1426,7 +1472,19 @@ export function createHandler(deps) {
             : request.operation === "post_board_comment"
               ? { issues: "write" }
               : { pull_requests: "write" };
-      await github.installationToken({ jwt, repository: request.repo, permissions });
+      // The merge verb prefers the checks read scopes, but the installation may
+      // not hold them: ask, and let `installationToken` fall back to the write
+      // set rather than failing a merge the write set can still complete.
+      const fallbackPermissions =
+        request.operation === "approve_and_automerge"
+          ? { contents: "write", pull_requests: "write" }
+          : null;
+      await github.installationToken({
+        jwt,
+        repository: request.repo,
+        permissions,
+        fallbackPermissions,
+      });
 
       const quota = { key: quotaKey, used: quotaUsed, cap: config.maxApprovalsPerHour };
 

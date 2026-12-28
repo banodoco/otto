@@ -43,6 +43,11 @@
  *     another repository or role;
  * 17. on a base GitHub does not gate, a merge needs at least one check and
  *     none failing or pending.
+ * 18. an installation that was never granted `checks: read` still merges a
+ *     public repository whose checks are green -- the mint is refused 422 and
+ *     retried with the write scopes -- while a private repository whose checks
+ *     cannot be read with those scopes fails closed, and a 422 that is not the
+ *     unpermitted-scopes refusal is never retried.
  */
 
 import test from "node:test";
@@ -238,6 +243,11 @@ function world(opts = {}) {
     },
   };
 
+  // The scopes of the last token GitHub actually minted, so a test can model
+  // GitHub's own rule: a read of a private repository's checks needs
+  // `checks: read` on the token, while a public repository's checks are
+  // readable with the write scopes alone.
+  let mintedPermissions = null;
   let pullReads = 0;
   function pullBody() {
     pullReads += 1;
@@ -352,13 +362,40 @@ function world(opts = {}) {
       // a 404. Fail closed, so a regression to the old path cannot pass.
       throw new Error(`singular /access_token path invoked: ${url}`);
     } else if (url.endsWith("/access_tokens")) {
-      route = routes.token;
-    } else if (/\/commits\/[0-9a-f]{40}\/check-runs\?/.test(url)) {
-      route = listing(url, "check_runs", opt(opts, "checkRuns", [GREEN_RUN]));
-    } else if (/\/commits\/[0-9a-f]{40}\/check-suites\?/.test(url)) {
-      route = listing(url, "check_suites", opt(opts, "checkSuites", []));
-    } else if (/\/commits\/[0-9a-f]{40}\/status\?/.test(url)) {
-      route = listing(url, "statuses", opt(opts, "statuses", []));
+      if (opts.tokenFails) {
+        route = {
+          status: opts.tokenFails.status ?? 422,
+          body: { message: opts.tokenFails.message ?? "Unprocessable Entity" },
+        };
+      } else {
+        const asked = body ? JSON.parse(body).permissions ?? {} : {};
+        const wantsChecks = asked.checks === "read" || asked.statuses === "read";
+        if (opts.tokenRejectsChecksScopes && wantsChecks) {
+          // What an installation holding only the write scopes answers when a
+          // mint asks for `checks: read`/`statuses: read` (live: 422).
+          route = {
+            status: 422,
+            body: { message: "The permissions requested are not granted to this installation." },
+          };
+        } else {
+          mintedPermissions = asked;
+          route = routes.token;
+        }
+      }
+    } else if (/\/commits\/[0-9a-f]{40}\/check-(runs|suites)\?/.test(url) || /\/commits\/[0-9a-f]{40}\/status\?/.test(url)) {
+      // A private repository refuses a checks read to a token without
+      // `checks: read`; a public repository does not (proven live against
+      // banodoco/astrid-dev and banodoco/otto on installation 195918172).
+      const lacksChecks = opts.checkReadsRequireChecksScope && mintedPermissions?.checks !== "read";
+      if (lacksChecks) {
+        route = { status: 403, body: { message: "Resource not accessible by integration" } };
+      } else if (url.includes("/check-runs?")) {
+        route = listing(url, "check_runs", opt(opts, "checkRuns", [GREEN_RUN]));
+      } else if (url.includes("/check-suites?")) {
+        route = listing(url, "check_suites", opt(opts, "checkSuites", []));
+      } else {
+        route = listing(url, "statuses", opt(opts, "statuses", []));
+      }
     } else if (url.endsWith("/reviews")) {
       // A transport failure after the review POST left the host: GitHub may
       // still have recorded it, which is the unacknowledged-write case.
@@ -747,6 +784,66 @@ test("readying requests contents:write and pull_requests:write", async () => {
     contents: "write",
     pull_requests: "write",
   });
+});
+
+test("an installation without checks:read falls back to the write scopes and still merges", async () => {
+  // Live #1114: the App installation (banodoco-otto-lead, 195918172) holds only
+  // `contents`, `pull_requests` and `issues` write, so asking for `checks:
+  // read`/`statuses: read` is a 422 ("The permissions requested are not granted
+  // to this installation") and *every* merge failed terminally. The mint must
+  // retry once with the reduced write set, which still reads a public
+  // repository's checks, and the merge must complete.
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenRejectsChecksScopes: true, checkRuns: [GREEN_RUN] },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.green_checks_merge, true);
+  const mints = stores.githubCalls.filter((call) => call.url.endsWith("/access_tokens"));
+  assert.equal(mints.length, 2, "the mint is refused once and retried once");
+  assert.deepEqual(JSON.parse(mints[0].body).permissions, {
+    contents: "write",
+    pull_requests: "write",
+    checks: "read",
+    statuses: "read",
+  });
+  assert.deepEqual(JSON.parse(mints[1].body).permissions, {
+    contents: "write",
+    pull_requests: "write",
+  });
+  // The checks are read with the token that was actually minted, and the merge
+  // is pinned to the reviewed commit.
+  const reads = stores.githubCalls.filter((call) => call.url.includes("/check-runs?"));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].headers.authorization, `Bearer ${TOKEN}`);
+  const merge = stores.githubCalls.find((call) => call.method === "PUT");
+  assert.equal(JSON.parse(merge.body).sha, SHA);
+});
+
+test("a private repository's unreadable checks fail closed when the scopes are absent", async () => {
+  // The reduced write set only reads a *public* repository's checks. On a
+  // private one GitHub answers 403, and nothing may be written: the merge is
+  // refused rather than approved unseen.
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenRejectsChecksScopes: true, checkReadsRequireChecksScope: true },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "github_error");
+  assert.equal(mutated(stores), false);
+});
+
+test("a 422 that is not the unpermitted-scopes refusal is never retried", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenFails: { status: 422, message: "Validation Failed" } },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "github_error");
+  assert.equal(
+    stores.githubCalls.filter((call) => call.url.endsWith("/access_tokens")).length,
+    1,
+    "only the unpermitted-scopes 422 is retried",
+  );
+  assert.equal(mutated(stores), false);
 });
 
 /* ------------------------------------------------------------------ *
