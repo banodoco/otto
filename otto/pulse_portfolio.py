@@ -588,10 +588,10 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
         tail = [f'{low}{v}' if counts else _DASH
                 for v in (row.open_prs, row.asks_for_viewer, row.stalls)]
         # A workspace whose board was not read says so, and is never counted as no asks.
-        asks = _INBOX if row.workspace in portfolio.inbox else tail[1]
+        asks_cell = _INBOX if row.workspace in portfolio.inbox else tail[1]
         table.append(f'  {row.verdict:<9}  {row.workspace:<22} {cells[0]:>10}'
                      + ''.join(f' {c:>5}' for c in cells[1:])
-                     + f'  {tail[0]:>5} {asks:>6} {tail[2]:>6}'
+                     + f'  {tail[0]:>5} {asks_cell:>6} {tail[2]:>6}'
                      + (f'  pieces {row.pieces_active}' if row.pieces_active else ''))
         if row.error:
             table.append(f'      unread: {row.error}')

@@ -19,7 +19,7 @@ from otto import cli, gh
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
 from otto.pulse_events import (NO_ACTION, AskItem, ChildRow, InterventionRow, PulseV2,
-                               UnknownViewer, WindowCounts)
+                               UnknownViewer, WindowCounts, age_text)
 from otto import pulse_portfolio as portfolio
 
 END = datetime(2026, 12, 28, 12, 0, tzinfo=timezone.utc)
@@ -456,6 +456,22 @@ class ChairmanTests(Fixture):
         title, = [line for line in portfolio.render_portfolio(result).splitlines()
                   if line.startswith('NEEDS YOU')]
         self.assertEqual(title, 'NEEDS YOU  1 ask \u00b7 watching 8')
+
+    def test_the_ask_section_shows_the_ask_line_and_never_the_row_cell(self):
+        self.members('alpha', 'beta')
+        mine = AskItem(owners=('chairman', 'owner'), scope='lane:one', subject='the pin',
+                       action='decide', age_s=600)
+        inner = reader(asks=lambda name: (mine,) if name == 'alpha' else ())
+        result = self.read(read_member=inner, viewer='chairman')
+
+        self.assertEqual([row['subject'] for row in result.document.asks], ['the pin'])
+        lines = portfolio.render_portfolio(result).splitlines()
+        self.assertIn('NEEDS YOU  1 ask', lines)
+        # The per-row loop used to rebind ``asks`` to the last row's ASKS cell, so the
+        # section iterated the string "0" and printed that instead of the ask line.
+        self.assertIn('  alpha \u00b7 lane:one \u00b7 decide \u00b7 the pin \u00b7 '
+                      + age_text(600), lines)
+        self.assertFalse([line for line in lines if len(line.strip()) == 1], lines)
 
     def test_a_moving_workspace_still_shows_the_lane_whose_fix_missed(self):
         self.members('alpha')
