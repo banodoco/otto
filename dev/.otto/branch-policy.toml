@@ -15,3 +15,15 @@ trunk = "main"
 
 [default]
 kind = "direct-to-main"
+
+# Branch names that mean one project without naming its slug or a card. `otto
+# pulse` reads these after card ids, and only for attribution: they hold no base.
+# Add one only when every branch it matches belongs to that project.
+[aliases]
+"feat/unified-otto-pulse" = "unified-pulse-and-task-events"
+"feat/pulse-*" = "unified-pulse-and-task-events"
+"fix/pulse-*" = "unified-pulse-and-task-events"
+"docs/pulse-*" = "unified-pulse-and-task-events"
+"feat/up[0-9]-*" = "unified-pulse-and-task-events"
+"feat/task-event*" = "unified-pulse-and-task-events"
+"docs/unified-pulse-*" = "unified-pulse-and-task-events"

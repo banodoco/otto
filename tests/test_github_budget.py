@@ -130,7 +130,7 @@ class BoundedRetryTests(unittest.TestCase):
 
     def test_a_transient_server_error_retries_then_gives_up(self):
         clock, sleep, slept = clocked()
-        budget = GitHubBudget(sleep=sleep, clock=clock, max_attempts=2, secondary_backoff=5.0)
+        budget = GitHubBudget(sleep=sleep, clock=clock, max_attempts=2, transient_backoff=5.0)
         result = budget.read(CORE, Scripted(Reply(503)))
         self.assertEqual((result.status, result.reason), (gb.UNKNOWN, gb.TRANSIENT))
         self.assertEqual(slept, [5.0])

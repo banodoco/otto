@@ -40,6 +40,9 @@ Declare the policy in ``.otto/branch-policy.toml``::
     kind = "release-train"
     pattern = "release/9/plan-*"      # base: any matching branch
 
+    [aliases]                         # branch patterns that name a project
+    "feat/search-*" = "alpha"         # (report attribution only, never a base)
+
 A ``task/<project>/…`` head names that project unless another project's own
 declared base already claims the pull request.
 
@@ -51,7 +54,7 @@ Invoke it without the ``otto`` command surface::
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 import argparse
@@ -145,10 +148,18 @@ class BranchPolicy:
 
 @dataclass(frozen=True)
 class BranchPolicySet:
-    """A whole declaration: the trunk, an optional default and named projects."""
+    """A whole declaration: the trunk, an optional default, named projects and
+    ``aliases``, branch patterns that name a project by another word."""
     trunk: str
     default: BranchPolicy | None
     projects: Mapping[str, BranchPolicy]
+    aliases: Mapping[str, str] = field(default_factory=lambda: MappingProxyType({}))
+
+    def alias_for(self, branch: str) -> str | None:
+        """The one project the aliases give ``branch``; ``None`` if none or several."""
+        named = {slug for pattern, slug in self.aliases.items()
+                 if _matches(PurePosixPath(branch), pattern)}
+        return named.pop() if len(named) == 1 else None
 
     def resolve(self, project_slug):
         """The concrete policy for ``project_slug``, or a refusal when none exists."""
@@ -278,7 +289,7 @@ def parse_policy(data) -> BranchPolicySet:
     """Read a declaration table, refusing anything unknown or malformed."""
     if not isinstance(data, dict):
         raise PolicyError("branch policy must be a TOML table")
-    unknown = set(data) - {"schema", "trunk", "default", "projects"}
+    unknown = set(data) - {"schema", "trunk", "default", "projects", "aliases"}
     if unknown:
         raise PolicyError(f"unknown branch policy field: {sorted(unknown)[0]!r}")
     if data.get("schema", SCHEMA) != SCHEMA:
@@ -292,7 +303,12 @@ def parse_policy(data) -> BranchPolicySet:
     for key, entry in raw_projects.items():
         slug = _slug(key, "project slug")
         projects[slug] = _policy(entry, f"projects.{key}", slug, trunk)
-    return BranchPolicySet(trunk, default, MappingProxyType(projects))
+    raw_aliases = data.get("aliases", {})
+    if not isinstance(raw_aliases, dict):
+        raise PolicyError("aliases must be a table of branch pattern to project slug")
+    aliases = {_pattern(pattern, "alias"): _slug(slug, f"aliases.{pattern}")
+               for pattern, slug in raw_aliases.items()}
+    return BranchPolicySet(trunk, default, MappingProxyType(projects), MappingProxyType(aliases))
 
 
 def policy_path(value=DEFAULT_POLICY_PATH) -> str:

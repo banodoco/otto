@@ -130,6 +130,19 @@ class ParseTests(PolicyCase):
         with self.assertRaisesRegex(PolicyError, "disagrees"):
             parse_policy({"projects": {"alpha": {"kind": PROJECT_BRANCH, "slug": "beta"}}})
 
+    def test_aliases_name_one_project_or_none(self):
+        policies = parse_policy({"aliases": {"feat/pulse-*": "pulse", "feat/*-ui": "ui",
+                                             "feat/up[0-9]-*": "pulse"}})
+        self.assertEqual(policies.alias_for("feat/pulse-render"), "pulse")
+        self.assertEqual(policies.alias_for("feat/up5-live"), "pulse")
+        # Two projects claim it, a deeper path is another branch, and an alias is no base.
+        self.assertIsNone(policies.alias_for("feat/pulse-ui"))
+        self.assertIsNone(policies.alias_for("feat/pulse-render/part"))
+        self.assertFalse(policies.integrates("feat/pulse-render"))
+        for aliases in ({"feat/x": "Not A Slug"}, {"/feat/x": "pulse"}, ["pulse"]):
+            with self.subTest(aliases=aliases), self.assertRaises(PolicyError):
+                parse_policy({"aliases": aliases})
+
     def test_unsafe_policy_path_refuses(self):
         for path in ("/etc/passwd", "../outside.toml", ".git/config", "a/../b.toml", "./x.toml"):
             with self.subTest(path=path):

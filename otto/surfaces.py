@@ -1,14 +1,18 @@
 """Output evidence, independent of dispatch. One change may advance several steps.
 
-Repository reads use GitHub REST rows, not PR titles, commit counts or update
-clocks (commenting on a PR is not progress). A registered surface reader returns
+Repository reads use GitHub REST-shaped rows, not PR titles, commit counts or
+update clocks (commenting on a PR is not progress). A registered surface reader returns
 ``StateRead({'changes': [{'id', 'status', 'at', optional 'scope'}, ...]})``.
 """
 from __future__ import annotations
 
-from collections.abc import Mapping
+import re
+from collections import defaultdict
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import partial
+from inspect import getattr_static
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -98,21 +102,142 @@ PAGE_SIZE = 100
 PAGE_CAP = 20
 #: Agent-run repositories keep thousands of branches; listing them is cheap, comparing is not.
 BRANCH_PAGE_CAP = 100
-#: Branches compared per repository: each costs a REST call from a shared hourly quota.
+#: Branches compared per repository: each costs reads from a shared hourly quota.
 COMPARE_CAP = 200
+#: Why one pull request's or branch's read can fail without failing the repository.
+_READ_ERRORS = (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError)
+
+#: A release's plan branch, ``release/<N>/plan-<NN>[-<suffix>]``.
+_RELEASE_PLAN = re.compile(r'release/\d+/plan-(\d+)(?:-[^/]*)?')
+#: A file inside one project's folder, in this workspace layout or a nested one.
+_PROJECT_FILE = re.compile(r'(?:dev/)?(?:projects|plans)/([^/]+)/')
+#: Where a card id's optional hyphen sits: ``UP-5`` is also written ``up5``. A
+#: single letter keeps its spelling, so ``p4-f6`` never names card ``F-6``.
+_LETTER_DIGIT = re.compile(r'(?<=[a-z]{2})-?(?=\d)')
 
 
-def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None):
+class RestSource:
+    """One repository read path by path through an injected REST reader.
+
+    A reader that offers ``batched`` (the live ``otto.gh.read``) replaces this
+    with a source of the same five reads that fetches them in bulk.
+    """
+
+    def __init__(self, repository: str, read):
+        self.repository = repository
+        self._read = read
+
+    def prefetch(self, since, page_cap, branch_page_cap):
+        """Path-by-path reads are made as they are asked for."""
+
+    def _get(self, path):
+        return self._read(f'/repos/{self.repository}/{path}')
+
+    def _page(self, path, number):
+        rows = self._get(path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}&page={number}')
+        if not isinstance(rows, list):
+            raise ValueError(f'{self.repository}: invalid {path} response')
+        return rows
+
+    def _every_row(self, path, cap):
+        """``(rows, complete)``; incomplete only when pages remain beyond the cap."""
+        rows = []
+        for number in range(1, cap + 1):
+            page_rows = self._page(path, number)
+            rows.extend(page_rows)
+            if len(page_rows) < PAGE_SIZE:
+                return rows, True
+        return rows, not self._page(path, cap + 1)
+
+    def pulls(self, since, page_cap):
+        """Every pull request the window reaches, newest activity first.
+
+        The list is ordered by ``updated``, so one page whose rows all predate the
+        window closes it. ``page_cap`` is a safety net, never the expected path:
+        only reaching it while still inside the window is truncation.
+        """
+        rows = []
+        for number in range(1, page_cap + 1):
+            page_rows = self._page('pulls?state=all&sort=updated&direction=desc', number)
+            rows.extend(page_rows)
+            if len(page_rows) < PAGE_SIZE:
+                return rows, 'exhausted'
+            if all(row.get('updated_at') and instant(row['updated_at']) < since
+                   for row in page_rows):
+                return rows, 'windowed'
+        return rows, 'capped'
+
+    def open_pulls(self, page_cap):
+        return self._every_row('pulls?state=open&sort=updated&direction=desc', page_cap)
+
+    def files(self, numbers, page_cap):
+        """``{number: (rows, complete) | Exception}``."""
+        found = {}
+        for number in numbers:
+            try:
+                found[number] = self._every_row(f'pulls/{number}/files', page_cap)
+            except _READ_ERRORS as exc:
+                found[number] = exc
+        return found
+
+    def branches(self, since, page_cap):
+        """Every branch: a plain listing cannot say which were pushed since ``since``."""
+        return self._every_row('branches', page_cap)
+
+    def compare(self, comparisons):
+        """``[answer | Exception]`` for each ``(base, head sha, wants files)``."""
+        answers = []
+        for base, head, _ in comparisons:
+            try:
+                answers.append(self._get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}'))
+            except _READ_ERRORS as exc:
+                answers.append(exc)
+        return answers
+
+
+def _card_index(project_tasks):
+    """``(pattern, {key: {(project, task)}})`` over every card id a branch could name."""
+    cards, patterns = defaultdict(set), set()
+    for project, tasks in project_tasks.items():
+        for task in tasks:
+            card = task.partition('/')[2].lower()
+            # A bare word or number would match ordinary branch text.
+            if len(card) < 3 or not re.search('[a-z]', card) or not re.search(r'[\d-]', card):
+                continue
+            cards[_LETTER_DIGIT.sub('', card)].add((project, task))
+            patterns.add('-?'.join(map(re.escape, _LETTER_DIGIT.split(card))))
+    if not patterns:
+        return None, cards
+    alternation = '|'.join(sorted(patterns, key=len, reverse=True))
+    # The id ends at a boundary, or is followed by the one letter of a card split
+    # off it (``p3-3a`` of ``P3-3``), which is captured as ``split``.
+    return re.compile(rf'(?<![a-z0-9])({alternation})(?:(?![a-z0-9])|(?<=\d)([a-z])(?![a-z0-9]))',
+                      re.IGNORECASE), cards
+
+
+def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None,
+                       source=None, on_progress: Callable[[str], None] | None = None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
     ``dates(repository, shas)`` returns ``{sha: commit time}`` in bulk; only
     branches whose tip was committed since the window opened are compared.
     ``proofs`` binds ``(repository, head sha)`` or ``(repository, branch)`` to a
-    task. Return positive evidence even if some pages or file lists are
-    unavailable. Never infer a push from the tip's author date: use commit time,
-    explicitly.
+    task. ``source`` supplies the repository's reads (see :class:`RestSource`);
+    by default ``read`` provides it, and one source may serve several workspaces
+    that share a repository. Return positive evidence even if some pages or file
+    lists are unavailable. Never infer a push from the tip's author date: use
+    commit time, explicitly.
+
+    A change is placed by the strongest evidence that names exactly one owner, in
+    the order of :data:`ATTRIBUTION_BASES`; titles are never read, and a lane is
+    never taken to mean one of its projects.
     """
     repo = repository.ref
+    if source is None:
+        reader = read.func if isinstance(read, partial) else read
+        batched = getattr_static(reader, 'batched', None)
+        source = batched(repo, read) if batched else RestSource(repo, read)
+    report = on_progress or (lambda message: None)
     errors, changes = [], []
     trunk = policies.trunk if policies else 'main'
     scopes = (*graph.project_tasks, *graph.lane_projects)
@@ -124,6 +249,11 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     # A dedicated base keeps a project's pull requests off the trunk.
     dedicated = {scope for scope, policy in assigned.items() if policy.base != trunk}
     on_trunk = frozenset(graph.project_tasks) - dedicated if dedicated else None
+    numbered = defaultdict(list)  # plan number -> the projects that carry it
+    for scope in graph.project_tasks:
+        if found := re.match(r'project:(\d+)(?:-|$)', scope):
+            numbered[int(found[1])].append(scope)
+    card_pattern, cards = _card_index(graph.project_tasks)
 
     def integrates(branch):
         return bool(policies and policies.integrates(branch))
@@ -147,65 +277,99 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                  if (card := task.partition('/')[2]) == rest or rest.startswith((card + '-', card + '/'))]
         return max(named, key=len, default=scope)
 
+    def project_scope(scope):
+        return 'project:' + scope[5:].partition('/')[0] if scope.startswith('task:') else scope
+
+    def numbered_project(number):
+        projects = numbered.get(int(number), ())
+        return projects[0] if len(projects) == 1 else None
+
+    def plan_branch(ref):
+        found = _RELEASE_PLAN.fullmatch(ref)
+        return numbered_project(found[1]) if found else None
+
+    def named_card(branch):
+        """The task, or the one project, that the card ids in ``branch`` belong to."""
+        if not card_pattern:
+            return None
+        named, split_off = set(), False
+        for card, split in card_pattern.findall(branch):
+            named |= cards[_LETTER_DIGIT.sub('', card.lower())]
+            split_off = split_off or bool(split)
+        projects = {project for project, _ in named}
+        if len(projects) != 1:
+            return None
+        # A split is its own card: only its parent's project is certain.
+        return next(iter(named))[1] if len(named) == 1 and not split_off else projects.pop()
+
+    def declared_alias(branch):
+        slug = policies.alias_for(branch) if policies else None
+        scope = f'project:{slug}'
+        return scope if slug and scope in graph.project_tasks else None
+
     def attribution(branch, base, head, local=True):
-        """``(scope, candidates)``; a branch binding holds only for a task branch of this repository."""
+        """``(scope, basis, candidates)`` from the change's refs alone.
+
+        A branch binding holds only for a task branch of this repository.
+        """
         task = proofs.get((repo, head))
         if not task and local and branch != trunk and not integrates(branch):
             task = proofs.get((repo, branch))
         if task:
-            return task, None
+            return task, 'proof', None
         claims = claimants(policies, scopes, base, branch)
+        lane, shared = None, frozenset()
         if len(claims) == 1:
-            return card_of(claims[0], branch) if local else claims[0], None
-        if claims:
-            return None, frozenset(claims)
+            claim = claims[0]
+            kind, _, slug = claim.partition(':')
+            policy = policies.policy_for(slug) if policies and kind == 'project' else None
+            basis = ('declared-base' if policy and policy.base != trunk
+                     and (policy.matches(branch) or policy.matches(base)) else 'scope-branch')
+            if kind != 'lane':
+                return card_of(claim, branch) if local else claim, basis, None
+            lane = claim  # a lane is not a project: stronger evidence below may name one
+        else:
+            shared = frozenset(claims)
+
+        def tiers():
+            yield 'release-plan-branch', (local and plan_branch(branch)) or plan_branch(base)
+            if local and branch != trunk and not integrates(branch):
+                yield 'card-id', named_card(branch)
+                yield 'alias', declared_alias(branch)
+
+        for basis, scope in tiers():
+            if scope and (not shared or project_scope(scope) in shared):
+                return scope, basis, None
+        if lane:
+            return lane, 'scope-branch', None
+        if shared:
+            return None, 'unplaced', shared
         if base == trunk:
-            return None, on_trunk
-        return None, frozenset() if integrates(base) else None
+            return None, 'unplaced', on_trunk
+        return None, 'unplaced', frozenset() if integrates(base) else None
 
-    def get(path):
-        return read(f'/repos/{repo}/{path}')
+    def open_to_files(placed):
+        """Whether the files may still name a project: nothing, or only a lane, has."""
+        scope = placed[0]
+        return ((repository.role == 'control' or bool(repository.control))
+                and (scope is None or scope.startswith('lane:')))
 
-    def list_rows(path):
-        rows = get(path)
-        if not isinstance(rows, list):
-            raise ValueError(f'{repo}: invalid {path} response')
-        return rows
-
-    def pull_path(state):
-        return f'pulls?state={state}&sort=updated&direction=desc'
-
-    def numbered(path, number):
-        return path + ('&' if '?' in path else '?') + f'per_page={PAGE_SIZE}&page={number}'
-
-    def every_row(path, cap=None):
-        """``(rows, complete)``; incomplete only when pages remain beyond the cap."""
-        cap = cap or PAGE_CAP
-        rows = []
-        for number in range(1, cap + 1):
-            page_rows = list_rows(numbered(path, number))
-            rows.extend(page_rows)
-            if len(page_rows) < PAGE_SIZE:
-                return rows, True
-        return rows, not list_rows(numbered(path, cap + 1))
-
-    def window_pulls():
-        """Every pull request the window reaches, newest activity first.
-
-        The list is ordered by ``updated``, so one page whose rows all predate the
-        window closes it. ``PAGE_CAP`` is a safety net, never the expected path:
-        only reaching it while still inside the window is truncation.
-        """
-        rows = []
-        for number in range(1, PAGE_CAP + 1):
-            page_rows = list_rows(numbered(pull_path('all'), number))
-            rows.extend(page_rows)
-            if len(page_rows) < PAGE_SIZE:
-                return rows, 'exhausted'
-            if all(row.get('updated_at') and instant(row['updated_at']) < since
-                   for row in page_rows):
-                return rows, 'windowed'
-        return rows, 'capped'
+    def by_files(placed, files):
+        """``placed``, or the one project whose folder ``files`` touch."""
+        folders = {found[1] for path in files if (found := _PROJECT_FILE.match(path))
+                   # Only a control path is a workspace record; product may have a projects/ too.
+                   and (repository.role == 'control'
+                        or any(matches(PurePosixPath(path), pattern) for pattern in repository.control))}
+        if len(folders) != 1:
+            return placed
+        folder, = folders
+        scope = f'project:{folder}'
+        if scope not in graph.project_tasks:
+            number = re.match(r'(\d+)-', folder)
+            scope = numbered_project(number[1]) if number else None
+        if not scope or (placed[2] and scope not in placed[2]):
+            return placed
+        return scope, 'single-project-files', None
 
     def paths(files):
         return [row[key] for row in files for key in ('filename', 'previous_filename') if key in row]
@@ -215,8 +379,10 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     promotions = []
     seen_heads = set()
     needs_paths = repository.role != 'control' and repository.control
+    report(f'{repo}: reading pull requests and branches')
+    source.prefetch(since, PAGE_CAP, BRANCH_PAGE_CAP)
     try:
-        pulls, status = window_pulls()
+        pulls, status = source.pulls(since, PAGE_CAP)
     except (OSError, RuntimeError, ValueError) as exc:
         errors.append(str(exc))
         pulls, status = [], 'exhausted'
@@ -225,7 +391,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     if status != 'exhausted':
         # The window closed before the list did, so reviews that have waited longest are unread.
         try:
-            standing, all_open = every_row(pull_path('open'))
+            standing, all_open = source.open_pulls(PAGE_CAP)
             known = {row['number'] for row in pulls}
             pulls = pulls + [row for row in standing if row['number'] not in known]
         except (KeyError, OSError, RuntimeError, ValueError) as exc:
@@ -233,6 +399,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         else:
             if not all_open:
                 errors.append(f'{repo}: pulls?state=open truncated at {PAGE_CAP} pages')
+    kept = []
     for pr in pulls:
         try:
             branch, head = pr['head']['ref'], pr['head']['sha']
@@ -252,16 +419,39 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 continue
             if accepted and base == trunk and accepted < since:
                 continue
-            scope, candidates = attribution(branch, base, head, local)
-            files, complete = every_row(f'pulls/{number}/files') if needs_paths else ((), True)
-            role = classify(repository, paths(files))
-            key = f'{repo}#{number}'
-            if not complete and role == 'control':
+            shown = dict(title=pr.get('title') or '', url=pr.get('html_url') or '',
+                         draft=bool(pr.get('draft')), pr_number=number,
+                         author=(pr.get('user') or {}).get('login') or '',
+                         merger=(pr.get('merged_by') or {}).get('login') or '')
+            kept.append((number, branch, base, created, closed, accepted, shown,
+                         attribution(branch, base, head, local)))
+        except (KeyError, TypeError, ValueError) as exc:
+            errors.append(f'{repo}: {exc}')
+    wanted = [row[0] for row in kept if needs_paths or open_to_files(row[-1])]
+    if wanted:
+        report(f'{repo}: reading the changed files of {len(wanted)} of {len(kept)} pull requests')
+    listed = source.files(wanted, PAGE_CAP) if wanted else {}
+    for number, branch, base, created, closed, accepted, shown, placed in kept:
+        key = f'{repo}#{number}'
+        try:
+            found = listed.get(number, ((), True))
+            if isinstance(found, Exception):
+                if needs_paths:
+                    raise found
+                errors.append(f'{repo}: {found}')  # still output; only its owner is unread
+                found = (), False
+            files, complete = found
+            names = paths(files)
+            role = classify(repository, names)
+            if needs_paths and not complete and role == 'control':
                 errors.append(f'{key}: files truncated at {PAGE_CAP} pages; counted as deliverable')
                 role = 'deliverable'
+            if complete and open_to_files(placed):
+                placed = by_files(placed, names)
+            scope, basis, candidates = placed
             change = Change(key, 'in-review', created, scope, role, branch, base,
                             closed or accepted, candidates=candidates,
-                            release=release_of(base, branch))
+                            release=release_of(base, branch), attribution_basis=basis, **shown)
             changes.append(change)
             if accepted and accepted < end:
                 if base != trunk and not integrates(base):
@@ -272,7 +462,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 change = replace(change, step=step, at=accepted, closed_at=None)
                 changes.append(change)
                 merged.setdefault(base, []).append(change)
-        except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+        except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
     shipped = set()  # branches already promoted inside the window
     for at, number, branch, base in sorted(promotions):
@@ -292,7 +482,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             else:
                 merged.setdefault(base, []).append(change)
     try:
-        branches, complete = every_row('branches', BRANCH_PAGE_CAP)
+        branches, complete = source.branches(since, BRANCH_PAGE_CAP)
     except (OSError, RuntimeError, ValueError) as exc:
         errors.append(str(exc))
         branches = ()
@@ -328,21 +518,40 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     if len(pushed) > COMPARE_CAP:
         errors.append(f'{repo}: {len(pushed) - COMPARE_CAP} of {len(pushed)} branches pushed '
                       'since the window opened were not compared')
+    compared, comparisons = [], []
     for at, branch, head in pushed[:COMPARE_CAP]:
         try:
-            scope, candidates = attribution(branch, '', head)
+            placed = attribution(branch, '', head)
+            scope = placed[0]
             home = graph.project_of(scope) if scope and scope.startswith('task:') else scope
             policy = assigned.get(home)
             base = policy.base if policy and not policy.pattern else trunk
-            comparison = get(f'compare/{quote(base, safe="")}...{quote(head, safe="")}')
+        except _READ_ERRORS as exc:
+            errors.append(f'{repo}: {exc}')
+            continue
+        compared.append((at, branch, placed))
+        comparisons.append((base, head, at < end and bool(needs_paths or open_to_files(placed))))
+    if comparisons:
+        report(f'{repo}: comparing {len(comparisons)} pushed branches')
+    for (at, branch, placed), (base, _, wants), comparison in zip(
+            compared, comparisons, source.compare(comparisons) if comparisons else ()):
+        try:
+            if isinstance(comparison, Exception):
+                raise comparison
             if comparison['ahead_by'] and at < end:
-                files = comparison['files'] if needs_paths else ()
-                if len(files) >= 300:
+                files = comparison['files'] if wants else ()
+                complete = len(files) < 300  # GitHub lists no more for a comparison
+                if needs_paths and not complete:
                     errors.append(f'{repo}:{branch}: truncated file list')
                     continue
-                changes.append(Change(f'{repo}:{branch}', 'in-progress', at, scope,
-                                      classify(repository, paths(files)), branch, base,
-                                      candidates=candidates, release=release_of(base, branch)))
-        except (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+                names = paths(files)
+                role = classify(repository, names)
+                if complete and open_to_files(placed):
+                    placed = by_files(placed, names)
+                scope, basis, candidates = placed
+                changes.append(Change(f'{repo}:{branch}', 'in-progress', at, scope, role, branch, base,
+                                      candidates=candidates, release=release_of(base, branch),
+                                      attribution_basis=basis))
+        except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
     return changes, errors
