@@ -24,6 +24,7 @@ up to the whole suite.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import unittest
 from pathlib import Path
@@ -114,6 +115,9 @@ def run_shard(shard, shards, tests_dir=TESTS_DIR):
     print(f"shard {shard}/{shards}: running {len(mine)} of {len(ids)} tests",
           flush=True)
     result = unittest.TextTestRunner(verbosity=2).run(suite)
+    if not result.wasSuccessful() and (path := os.environ.get("OTTO_CI_FAILURES")):
+        from otto.project_ci import record_failures
+        record_failures(result, path)
     return 0 if result.wasSuccessful() else 1
 
 
@@ -122,6 +126,9 @@ def run_census(shards, tests_dir=TESTS_DIR):
     if not ids:
         print("error: no tests discovered under tests/", file=sys.stderr)
         return 1
+    if tests_dir == TESTS_DIR:
+        from otto.project_ci import check_inventory
+        check_inventory(ids)
     buckets = partition(ids, shards)
     covered = [test_id for bucket in buckets for test_id in bucket]
     sizes = [len(bucket) for bucket in buckets]

@@ -194,6 +194,16 @@ class RealPackageTests(unittest.TestCase):
             status = main(["--root", str(self.root), *args])
         return status, output.getvalue(), error.getvalue()
 
+    def test_build_uses_one_fresh_reverse_index_for_all_workstreams(self):
+        from unittest.mock import patch
+        from otto import workstreams
+        with patch.object(workstreams, "guidance_uses", wraps=workstreams.guidance_uses) as build:
+            packages = expected_packages(self.root, self.config)
+            self.assertGreater(len(packages), 1)
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual(expected_packages(self.root, self.config), packages)
+            self.assertEqual(build.call_count, 2)
+
     def test_amendment_has_one_parent_and_a_shared_route_definition(self):
         inventory = discover_documents(self.root, self.config)
         documents = {doc.canonical_id: doc for doc in inventory}
