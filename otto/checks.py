@@ -2689,6 +2689,17 @@ def _packet_relative(root: Path, shard) -> str:
         root, shard.pack, shard.semantic).relative_to(root).as_posix()
 
 
+def _view_targets(workspace) -> set[str]:
+    """The workspace's declared generated-view targets, as workspace paths."""
+    from . import views
+
+    try:
+        declared, _preflight = views.load_views(workspace)
+    except (OSError, ValueError):
+        return set()
+    return {view.target for view in declared}
+
+
 def _pin_paths(workspace, changed) -> "set[str] | None":
     """The paths a pin PR may touch, or ``None`` when this is not a pin PR.
 
@@ -2700,10 +2711,9 @@ def _pin_paths(workspace, changed) -> "set[str] | None":
     if not any(path == PACK_VENDOR_ROOT or path.startswith(PACK_VENDOR_ROOT + "/")
                for path in changed):
         return None
-    return {"otto.toml", RATCHET_PATH, ".otto/trust.toml"} | {
-        path for path in changed
-        if path.startswith(PACK_VENDOR_ROOT + "/")
-        or path.startswith(".otto/checks/")}
+    return ({"otto.toml", RATCHET_PATH, ".otto/trust.toml"} | _view_targets(workspace)
+            | {path for path in changed
+               if path.startswith(PACK_VENDOR_ROOT + "/")})
 
 
 def _packs_isolation_findings(workspace, base: str | None = None) -> list[str]:
