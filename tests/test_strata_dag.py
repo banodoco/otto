@@ -175,7 +175,7 @@ FLAT_MODULES = {
         "time_snapshot "
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
-        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
+        "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views work_supply"),
     "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
@@ -693,6 +693,7 @@ shared_reads -> boards
 tables -> templates
 templates -> git
 wake -> boards hosts.worker_checkpoint hosts.worker_health shared_reads
+work_supply -> checkin
 """)
 BASELINE_LAZY_EDGES = _pairs("""
 boards -> hosts
