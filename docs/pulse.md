@@ -55,7 +55,7 @@ roll-up upward:
 | Reader | Reads | Sees first |
 | --- | --- | --- |
 | **Owner** | the workspace, or one release | every ask addressed to the owner, `NEEDS YOU`, over all hands |
-| **Chairman** | the portfolio, above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
+| **Chairman** | each workspace in turn, above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
 | **Initiative Lead** | `workspace:<name>`, above one or more Release Leads | cross-release conflicts and the releases that are not moving |
 | **Release Lead** | `release:<id>` | lane handoffs, base drift and failing CI inside one release |
 | **Lane Orchestrator** | `lane:<id>` | the lane's cross-project flow and any stalled card |
@@ -84,7 +84,9 @@ it asks nobody for anything, and it never counts as hearing from a stalled scope
 run: <run>
 message_id: <id>
 from: <role>
+from_session: <session>
 to: all
+to_session: all
 type: INTERVENTION
 reply_to: none
 
@@ -94,6 +96,15 @@ do: restart the lane orchestrator
 expect: pr:my-org/my-app#41
 deadline: 2027-01-05T18:00Z
 ```
+
+Post it with the checked command, which refuses a malformed record and prints the comment URL:
+
+```sh
+otto board post --repo <owner/repo> --issue <N> --run <run> --actor <role> \
+    --actor-session <session> --message-file intervention.md
+```
+
+`--actor` and `--actor-session` must match `from:` and `from_session:`. A plain GitHub comment is not checked, and a malformed one appears only under `GAPS`. For when to post, see [Act on what the pulse shows](../guidance/workstreams/check-in.md#act-on-what-the-pulse-shows).
 
 - `on` names the stalled scopes. `stall` starts with `silent`, `dark`, `jammed`
   or `blocked` when it is one of those; any other stall holds until the scope

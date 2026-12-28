@@ -70,6 +70,8 @@ Take the path that matches the request:
 
 **Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. A card's execution state lives on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), and `tasks.md` stays the plan; the dispatch queue records handoffs, not a second task history.
 
+**Start each check-in with your lane's pulse:** `otto pulse lane:<id> --for <name>`, where `<name>` is exactly what you post in `from:`. Add `--full` to open a folded stall. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
+
 At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the lane's orchestrator:
 
 - **RIGHT** — which cards actually moved since the last check-in, each with the receipt (commit, PR or board id) that proves it; a card id alone is not movement.
@@ -255,8 +257,6 @@ Answer the one bounded question you were given: a genuine blocker, conflicting e
 Record the agreed cadence and end condition on the plan's `Run start` line, and as `checkin` in the workspace-owned run binding record (for example, `run.yaml`) once a run exists. First verify a scheduler and a supported way to resume this session; only then configure and test recurring check-ins. Without a verified path, poll in the foreground while active and tell the owner when a manual nudge is needed (see [Check-ins and liveness](../workstreams/boards.md#check-ins-and-liveness)). A [hosted Codex manager's keep-alive check-in](#use-codex-from-claude-cloud) is a different timer. These documents never start a check-in themselves.
 
 Each check-in compares the run with the previous check-in. To gather the facts (logs, CI runs, the manager's recent events), send N helpers; keep the judgment yourself.
-
-- **Take the lane's facts from one read.** `otto pulse lane:<id> [--window <duration>] [--json]` reports the lane's output, flow, causes and effort, with each project already reduced in `children`, so one command covers the level you supervise instead of one read per project. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref (`otto task-events show --plan <plan>`), so recording progress never opens a pull request. A scope whose sources are incomplete reads `UNKNOWN` and names them in `coverage.reasons`: treat that as a finding about the run and report it, never as a gap to fill with an estimate ([Read the pulse](../../docs/pulse.md)).
 
 - **Liveness (every check-in):** if the manager is idle while work is in flight, wake it with one next action.
 
