@@ -176,7 +176,7 @@ FLAT_MODULES = {
         "dispatch_admission dispatch_capacity dispatch_commands dispatch_config "
         "dispatch_decisions dispatch_events dispatch_holders dispatch_known_red dispatch_ports "
         "dispatch_queues dispatch_review dispatch_state dispatch_types dispatch_views"),
-    "packs:runtime": ("wake idle_detection lanes dedication host_profile managed_models "
+    "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
     # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
@@ -703,7 +703,8 @@ checks -> cli delivery_guards dispatch_review runtime.allocation runtime.routing
 cli -> adherence boards broker comms comms_inbox consumer_contract contribution correspondence
     declarations delivery_navigation dispatch_admission dispatch_config dispatch_ports
     dispatch_queues dispatch_types dispatch_views gh health host_profile hosts hosts.base
-    hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact lanes
+    hosts.linux_scheduler hosts.omp_controller hosts.omp_relay hosts.session_index impact
+    runtime.lanes
     markdown permissions provisioning release_graph runs runtime.allocation runtime.directory
     runtime.github_authority runtime.launch runtime.lead_digest runtime.quick_chat
     runtime.routing runtime.schedules skills.documents usage wake
@@ -742,9 +743,9 @@ conformance contribution contribution_auto_merge contribution_setup corresponden
 delivery delivery_guards delivery_navigation dispatch_admission dispatch_capacity
 dispatch_commands dispatch_config dispatch_decisions dispatch_events dispatch_holders
 dispatch_known_red dispatch_ports dispatch_queues dispatch_review dispatch_state dispatch_types
-dispatch_views effects gh health host_profile impact lanes managed_models pipelines provisioning
+dispatch_views effects gh health host_profile impact runtime.lanes managed_models pipelines provisioning
 records relationships runs runtime runtime.allocation runtime.brief runtime.github_authority
-runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor send
+runtime.launch runtime.lead_digest runtime.quick_chat runtime.schedules runtime.supervisor
 shared_reads skills.builder skills.documents skills.installer software_lifecycle tables
 templates transitions views wake workspace workstreams
 """)

@@ -22,7 +22,7 @@ import unittest
 from pathlib import Path
 
 from otto.cli import _parser
-from otto.lanes import (
+from otto.runtime.lanes import (
     DEFAULT_LAUNCH,
     CommandNotifier,
     _as_argv,
