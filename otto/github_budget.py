@@ -18,8 +18,9 @@ tokens. Each one:
 * reserves control capacity, so routine dashboard reads stop at the reserve
   and leave the last slice for an explicit control read;
 * bounds retries, honouring ``Retry-After`` for secondary throttling and
-  ``X-RateLimit-Reset`` for a primary exhaustion, and never sleeping longer
-  than one bounded wait;
+  ``X-RateLimit-Reset`` for a primary exhaustion; the waits of one read add up
+  to less than one bound, and a throttle that asks for longer is reported at
+  once rather than slept through;
 * reports a read it could not complete as ``unknown``, never as an empty
   result, so a caller never mistakes a throttled read for "nothing found".
 
@@ -262,7 +263,7 @@ class GitHubBudget:
         if reason is not None:
             return Outcome(UNKNOWN, reason=reason)
         try:
-            attempts = 0
+            attempts, waited = 0, 0.0
             while True:
                 attempts += 1
                 reply = request()
@@ -277,9 +278,10 @@ class GitHubBudget:
                 if attempts >= self.max_attempts:
                     return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
                 wait = self._wait(kind, disposition, reply)
-                if wait is None or wait > self.max_wait:
+                if wait is None or waited + wait >= self.max_wait:
                     return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
                 self._sleep(wait)
+                waited += wait
         finally:
             self._release(kind)
 

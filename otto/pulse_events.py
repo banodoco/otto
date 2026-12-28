@@ -2131,29 +2131,28 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor):
 
 def _stale_waits(graph, waiting, merged, read, end, repository, prefix) -> list[StaleWait]:
     """Authored waits on a pull request that has already merged."""
-    found, asked = {}, dict(merged)
-    reads = 0
+    named = {}
     for scope, text, source in waiting:
         for match in _PR_REF.finditer(text):
             repo, number = match[1] or match[3] or repository, match[2] or match[4]
-            key = f'{repo}#{number}'
             waits = (_WAITS_BEFORE.search(text[:match.start()].rstrip('[`( '))
                      or _WAITS_AFTER.match(text[match.end():].lstrip('])` ')))
-            if not repo or (scope, key) in found or not waits:
-                continue
-            if key not in asked:
-                if reads == STALE_WAIT_READS:
-                    continue
-                reads += 1
-                try:
-                    stamp = read(f'/repos/{repo}/pulls/{number}').get('merged_at')
-                    asked[key] = stamp and instant(stamp)
-                except _READ_ERRORS:
-                    asked[key] = None  # an issue number, or a repository this token cannot read
-            if asked[key] and asked[key] < end:
-                found[scope, key] = StaleWait(scope, key, asked[key].isoformat(),
-                                              (prefix / source).as_posix())
-    return list(found.values())
+            if repo and waits:
+                named.setdefault((scope, f'{repo}#{number}'), source)
+
+    def merged_at(key):
+        repo, _, number = key.partition('#')
+        try:
+            stamp = read(f'/repos/{repo}/pulls/{number}').get('merged_at')
+            return stamp and instant(stamp)
+        except _READ_ERRORS:
+            return None  # an issue number, or a repository this token cannot read
+
+    unknown = list(dict.fromkeys(key for _, key in named if key not in merged))[:STALE_WAIT_READS]
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        asked = {**merged, **dict(zip(unknown, pool.map(merged_at, unknown)))}
+    return [StaleWait(scope, key, at.isoformat(), (prefix / source).as_posix())
+            for (scope, key), source in named.items() if (at := asked.get(key)) and at < end]
 
 
 #: Role names a post can address that no record has to declare.
