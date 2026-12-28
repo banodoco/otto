@@ -11,6 +11,7 @@ output emitter (``otto.cli.emitter``). ``python -m otto.cli`` runs
 
 import argparse
 from dataclasses import asdict
+import inspect
 from pathlib import Path
 import sys
 import subprocess
@@ -1025,10 +1026,20 @@ def _parser() -> argparse.ArgumentParser:
         "show", help="show one declared transition source")
     transitions_show.add_argument("name", help="declared transition name")
 
-    pulse = commands.add_parser("pulse", help="read output, flow, causes and effort for one scope")
-    pulse.add_argument("scope", nargs="?", help="workspace:, release:, lane:, project: or task:project/id")
-    pulse.add_argument("--window", default="24h", help="duration, e.g. 30m, 24h or 7d")
+    pulse = commands.add_parser(
+        "pulse", help="read output, flow, causes and effort for one scope, for one viewer")
+    pulse.add_argument("scope", nargs="?",
+                       help="workspace:, release:, lane:, project: or task:project/id")
+    pulse.add_argument("--window", default=DEFAULT_PULSE_WINDOWS, type=_pulse_windows,
+                       help="one duration or a comma-separated list, e.g. 30m, 24h, 7d "
+                            f"or 1h,3h,24h (default {DEFAULT_PULSE_WINDOWS})")
     pulse.add_argument("--at", help="ISO window end; compare with the preceding window")
+    pulse.add_argument("--for", dest="for_role", default=DEFAULT_PULSE_VIEWER, metavar="ROLE",
+                       help="the role reading this pulse — owner, chairman, an initiative, release "
+                            "or lane lead, a project manager or @login; asks of this role read "
+                            f"NEEDS YOU and the rest read WAITING ON (default {DEFAULT_PULSE_VIEWER})")
+    pulse.add_argument("--full", action="store_true",
+                       help="drill into every row the compact layout folds away")
     pulse.add_argument("--json", action="store_true")
 
     from ..task_events_cli import add_command as add_task_events
@@ -2564,8 +2575,58 @@ def _transitions_inspect(args) -> int:
                                    declarations=declarations)
 
 
-def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None):
-    """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers."""
+#: The windows a bare ``otto pulse`` reads, coarsest last. One read serves every
+#: zoom, so a single default shows the last hour's motion beside the day's.
+DEFAULT_PULSE_WINDOWS = "1h,3h,24h"
+
+#: The role a bare ``otto pulse`` is rendered for; ``--for`` names another.
+DEFAULT_PULSE_VIEWER = "owner"
+
+
+def _pulse_windows(text: str) -> tuple[str, ...]:
+    """Parse and validate one duration or a comma-separated list of them.
+
+    Every token is checked here, at parse time, so an invalid window is refused
+    before the workspace is loaded and before a single network read is spent.
+    """
+    from ..pulse import duration
+
+    tokens = tuple(token.strip() for token in text.split(","))
+    if not tokens or any(not token for token in tokens):
+        raise argparse.ArgumentTypeError(
+            "expected a comma-separated list of durations such as 1h,3h,24h")
+    for token in tokens:
+        try:
+            duration(token)
+        except ValueError as exc:
+            raise argparse.ArgumentTypeError(f"invalid window {token!r}: {exc}") from exc
+    return tokens
+
+
+def _supported(func, **candidates):
+    """The subset of ``candidates`` that ``func`` actually declares.
+
+    The CLI is the last piece of the pulse-v2 change to land, so it is built to
+    run against both contract versions: a keyword the bound callable does not take
+    is dropped rather than raising ``TypeError``. Against ``otto.pulse/1`` the
+    v2-only names (``windows``, ``viewer``, ``progress``) are filtered out; the
+    moment the v2 modules merge, the same call carries them.
+    """
+    parameters = inspect.signature(func).parameters
+    if any(parameter.kind is inspect.Parameter.VAR_KEYWORD for parameter in parameters.values()):
+        return dict(candidates)
+    return {name: value for name, value in candidates.items() if name in parameters}
+
+
+def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
+                windows=None, viewer=None, progress=None):
+    """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers.
+
+    One function serves both contract versions. Against ``otto.pulse/1`` it reads
+    the single ``window``; when the v2 reader answers to ``windows`` and ``viewer``
+    the same call reads every window for the named viewer. The version is read from
+    the reader's own signature, so the CLI needs no flag to switch.
+    """
     import os
     from datetime import datetime, timezone
     from functools import partial
@@ -2577,8 +2638,8 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     from ..pulse import duration, read_pulse
     from ..runtime.lanes import CONTROL_ENV
 
+    spans = tuple(windows) if windows else ((window,) if isinstance(window, str) else tuple(window))
     end = datetime.fromisoformat(at) if isinstance(at, str) else at or datetime.now(timezone.utc)
-    current = Window.ending_at(end, duration(window))
     readers = load_rule_registry(workspace).readers
 
     def invoke(name, when, since):
@@ -2586,12 +2647,18 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         invocation = Invocation("pulse", workspace.root, arguments, workspace=workspace)
         return readers[name].func(invocation).values
 
-    return read_pulse(workspace, scope=scope, current=current, historical=at is not None,
-                      sources=workspace_scope_graph(workspace), invoke=invoke,
-                      read=read or partial(gh.read, operation="pulse"),
-                      dates=dates or partial(gh.commit_dates, operation="branch-tips"),
-                      adherence=adherence, contracts=dispatch_types,
-                      control_dir=os.environ.get(CONTROL_ENV))
+    ports = _supported(
+        read_pulse,
+        historical=at is not None, sources=workspace_scope_graph(workspace), invoke=invoke,
+        read=read or partial(gh.read, operation="pulse"),
+        dates=dates or partial(gh.commit_dates, operation="branch-tips"),
+        adherence=adherence, contracts=dispatch_types,
+        control_dir=os.environ.get(CONTROL_ENV), progress=progress)
+    if "windows" in inspect.signature(read_pulse).parameters:
+        return read_pulse(workspace, scope=scope, windows=spans,
+                          viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)
+    current = Window.ending_at(end, duration(spans[0]))
+    return read_pulse(workspace, scope=scope, current=current, **ports)
 
 
 #: The version of the ``otto pulse`` diagnostic document. ``LOAD FAILED`` shares
@@ -2671,18 +2738,31 @@ def _pulse_load_failure(args, exc: BaseException) -> int:
 
 
 def _pulse_command(args) -> int:
-    """``otto pulse``: load the workspace, then render one report.
+    """``otto pulse``: load the workspace, then render one report for one viewer.
 
     A workspace or adapter that will not load is a structured ``LOAD FAILED``
     diagnostic on the one channel, never a bare traceback or a silent success.
+    Progress is one clean line on stderr, so a slow read stays observable without
+    polluting the stdout document a ``--json`` consumer parses.
     """
     from ..pulse import render_pulse
+    windows = tuple(args.window)
+    viewer = args.for_role
+    progress = (lambda line: emitter.err(f"pulse: {line}")) if not args.json else (lambda line: None)
+    progress(f"loading {args.root}")
     try:
         workspace = load_workspace(args.root, validate_registrations=False)
     except (OSError, ValueError, RuntimeError) as exc:
         return _pulse_load_failure(args, exc)
-    report = _read_pulse(workspace, scope=args.scope, window=args.window, at=args.at)
-    emitter.out(json.dumps(report, indent=2, sort_keys=True) if args.json else render_pulse(report))
+    progress(f"reading {args.scope or 'the workspace'} for {viewer} over {','.join(windows)}")
+    report = _read_pulse(workspace, scope=args.scope, windows=windows, at=args.at,
+                         viewer=viewer, progress=progress)
+    if args.json:
+        document = report.to_json() if hasattr(report, "to_json") \
+            else json.dumps(report, indent=2, sort_keys=True)
+        emitter.out(document)
+        return 0
+    emitter.out(render_pulse(report, **_supported(render_pulse, full=args.full, viewer=viewer)))
     return 0
 
 
