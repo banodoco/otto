@@ -77,7 +77,7 @@ __all__ = [
     "PROVENANCE_ROOT", "SNAPSHOT_ROOT", "OVERRIDE_ROOT", "BINDINGS_ROOT",
     "TRACKED_ROOTS", "GITIGNORED_ROOTS", "is_tracked", "is_gitignored",
     "AdaptationRefused",
-    "STATES", "EVENTS", "TRANSITIONS", "advance",
+    "STATES", "EVENTS", "TRANSITIONS", "advance", "HELD", "QUEUE_STATES",
     "TRIGGERS", "DUE_MATRIX", "due_matrix",
     "Input", "BindingInputs", "Workspace", "Pass", "Due",
     "changed_inputs", "evaluate",
@@ -182,6 +182,18 @@ def digest_text(text: str) -> str:
 STATES = ("selected", "applied", "declined", "superseded", "retiring")
 #: The closed event vocabulary that drives the machine.
 EVENTS = ("apply", "decline", "reopen", "supersede", "retire", "release")
+
+#: The one **queue** state that is not a pass state (contract §14, "absent role
+#: binding"; plan: an unbound route enters ``held`` rather than being silently
+#: downgraded). A *declared* obligation (contract §15) is not a pass — it owns no
+#: provenance shard and never enters the machine above — so an obligation whose
+#: named owner role no contribution provides is parked ``held``: visible, and
+#: routed to nobody, until a contribution provides the role.
+HELD = "held"
+#: The closed queue-state vocabulary: the pass states plus the one parked state.
+#: :func:`advance_queue` accepts exactly this, so an unknown state is still
+#: refused by name.
+QUEUE_STATES = STATES + (HELD,)
 
 #: ``(state, event) -> next state``. ``applied --apply--> applied`` keeps a
 #: zero-edit result representable; ``superseded`` is terminal but for
@@ -528,12 +540,14 @@ def parse_shard(text: str) -> Shard:
 def verify_shard(shard: Shard) -> Shard:
     """Prove a shard's bytes match its digest and that it binds trusted state.
 
-    A shard whose bytes do not match its recorded digest is ``shard-digest``. A
-    shard whose digest matches its bytes but which binds no independent approval,
-    no trusted prior state or no target revision is ``forged-shard``: hashing
-    proves bytes, never authorship (contract §6).
+    A shard whose bytes do not match its recorded digest — and a shard that
+    carries **no** digest at all — is ``shard-digest``: the check is never
+    skipped, so deleting the ``digest`` line cannot bypass it. A shard whose
+    digest matches its bytes but which binds no independent approval, no trusted
+    prior state or no target revision is ``forged-shard``: hashing proves bytes,
+    never authorship (contract §6).
     """
-    if shard.digest and shard.digest != shard_digest(shard):
+    if not shard.digest or shard.digest != shard_digest(shard):
         raise AdaptationRefused(
             "shard-digest",
             f"{shard.pack}/{shard.semantic}: bytes do not match the recorded digest")
@@ -1318,12 +1332,28 @@ class Queue:
         return None
 
     def open(self) -> tuple[QueueItem, ...]:
-        """The records that still owe work: a pending pass, or one being retired."""
+        """The records that still owe work: a pending pass, or one being retired.
+
+        A ``held`` record is deliberately **not** here: it owes work to no one
+        the selection provides a role for, so routing is never asked to invent an
+        owner for it. It stays visible through :meth:`held`.
+        """
         return tuple(item for item in self.items if item.state in ("selected", "retiring"))
 
     def declined(self) -> tuple[QueueItem, ...]:
         """The records whose pass was skipped: visible, never silently dropped."""
         return tuple(item for item in self.items if item.state == "declined")
+
+    def held(self) -> tuple[QueueItem, ...]:
+        """The records parked because no contribution provides their owner role.
+
+        Contract §14 ("absent role binding") with the plan's own remedy: an
+        unbound route enters ``held`` rather than being routed with empty
+        ownership, so the item is neither silently downgraded nor worked by
+        nobody. Binding the role moves it back to the open queue; deselecting
+        its pack clears it like any other ended cause.
+        """
+        return tuple(item for item in self.items if item.state == HELD)
 
 
 def queue_path(root: str | Path) -> Path:
@@ -1450,15 +1480,20 @@ def advance_queue(previous: Queue, raised: Iterable[QueueItem], *, now: Any) -> 
     has stood for its whole declared period — the 24-hour boundary for ``daily``
     — so the same cause never escalates twice and a later advance cannot escalate
     it again.
+
+    ``state`` is validated against the closed queue vocabulary
+    (:data:`QUEUE_STATES`): the pass states, plus ``held`` for an obligation no
+    contribution provides a role for. A held item is kept and clocked like any
+    other — binding its role later moves it, and deselecting its pack clears it.
     """
     moment = _iso(now)
     prior = {item.identity: item for item in previous.items}
     items = []
     for item in raised:
-        if item.state not in STATES:
+        if item.state not in QUEUE_STATES:
             raise AdaptationRefused(
                 "pass-state",
-                f"{item.pack}/{item.semantic}: unknown pass state {item.state!r}")
+                f"{item.pack}/{item.semantic}: unknown queue state {item.state!r}")
         old = prior.get(item.identity)
         opened = old.opened_at if old is not None and old.opened_at else (
             item.opened_at or moment)

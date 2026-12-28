@@ -443,6 +443,82 @@ class VerifySelectionTests(SelectionCase):
         self.assertEqual(verify_selection(self.workspace(), PackSelection("delivery", "wheel")), ())
 
 
+# --- §3/§11: one canonical resolver for a ``wheel`` pack's bytes -------------
+
+from otto import checks, pack_cli
+from otto.inventory import compose_workspace, resolve_pack
+from otto.templates import PACKAGE_ROOT
+
+
+class WheelResolutionTests(SelectionCase):
+    """A ``wheel`` selection resolves to the bytes the release ships — everywhere.
+
+    ``<otto package dir>/otto/packs/<id>`` names nothing in any tree. The pack
+    verb and the ratchet check must read ``<PACKAGE_ROOT>/packs/<id>`` — the same
+    directory :func:`otto.inventory.resolve_pack` hands every reader — so ``otto
+    packs status`` raises the pack's own obligations and ``_pack_revision``
+    reports an unchanged pack as unchanged rather than ``""``.
+    """
+
+    WHEEL = BASE + '[[packs]]\nid = "cost-accounting"\norigin = "wheel"\n'
+
+    def wheel(self):
+        root = self.workspace(self.WHEEL)
+        workspace = load_workspace(root, validate_registrations=False)
+        return root, workspace, workspace.config.packs[0]
+
+    def test_the_wheel_pack_resolves_to_the_release_directory(self):
+        root, workspace, entry = self.wheel()
+        expected = PACKAGE_ROOT / "packs" / "cost-accounting"
+        self.assertTrue(expected.is_dir(), f"the release ships no pack at {expected}")
+        # The one canonical resolver, and the readers that compose through it...
+        self.assertEqual(resolve_pack(root, entry, package_root=PACKAGE_ROOT).root, expected)
+        composed = compose_workspace(root, workspace, package_root=PACKAGE_ROOT)
+        self.assertEqual([pack.root for pack in composed.packs], [expected])
+        # ...then the pack verb and the ratchet check, which used to look in a
+        # directory that exists nowhere.
+        self.assertEqual(pack_cli._pack_bytes_root(root, entry, workspace.config), expected)
+        self.assertEqual(checks._pack_bytes_root(root, entry), expected)
+
+    def test_the_status_queue_and_the_revision_read_those_same_bytes(self):
+        root, workspace, entry = self.wheel()
+        expected = PACKAGE_ROOT / "packs" / "cost-accounting"
+        manifest = load_pack(expected)
+        raised = pack_cli._raised_obligations(root, workspace.config.packs, workspace.config)
+        self.assertEqual(sorted(item.semantic for item in raised),
+                         sorted(row["id"] for row in manifest.contributes["obligations"]))
+        self.assertNotEqual(raised, [])
+        self.assertEqual(pack_cli._pack_revision(root, entry, workspace.config),
+                         pack_digest(expected))
+        status, out, err = self.invoke(root, "status", "--json")
+        self.assertEqual(status, 0, err)
+        entries = json.loads(out)["entries"]
+        self.assertEqual(len(entries), len(raised))
+        self.assertEqual({row["owner_role"] for row in entries}, {"accountant"})
+
+    def test_an_unresolvable_wheel_pack_fails_the_ratchet_loudly(self):
+        """The ratchet gate names the pack it cannot read; it never skips it."""
+        root = self.workspace(BASE + '[[packs]]\nid = "ghost-pack"\norigin = "wheel"\n')
+        workspace = load_workspace(root, validate_registrations=False)
+        findings = checks._packs_ratchet_findings(workspace)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("ghost-pack", findings[0])
+        self.assertIn("manifest", findings[0])
+
+    def test_a_git_pack_still_reads_its_vendored_bytes(self):
+        """The local/git side of the one resolver is unchanged by the wheel fix."""
+        root = self.workspace(_entry(id='"mine"', origin='"local"',
+                                     path='".otto/packs/mine"'))
+        vendored = self.pack(root, "mine")
+        workspace = load_workspace(root, validate_registrations=False)
+        (entry,) = workspace.config.packs
+        self.assertEqual(entry.origin, "local")
+        self.assertEqual(pack_cli._pack_bytes_root(root, entry, workspace.config), vendored)
+        self.assertEqual(checks._pack_bytes_root(root, entry), vendored)
+        self.assertEqual(pack_cli._pack_revision(root, entry, workspace.config),
+                         pack_digest(vendored))
+
+
 class GitFixture(SelectionCase):
     def remote(self, pack_id="vend", files=None) -> tuple[Path, str]:
         temporary = tempfile.TemporaryDirectory()

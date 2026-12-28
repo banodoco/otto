@@ -49,12 +49,14 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
-from .inventory import compose_workspace as _compose_workspace
+from .core.resources import PACKAGE_ROOT
+from .inventory import compose_workspace as _compose_workspace, resolve_pack
 from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
                             RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
-                            declared_items, diff_pack_trees, file_digest, load_pack,
-                            pack_digest, plan_remove, ratchet_scope, ratchet_state,
-                            refused_review_operation, verify_selection)
+                            contribution_entries, declared_items, diff_pack_trees,
+                            file_digest, load_pack, pack_digest, plan_remove,
+                            ratchet_scope, ratchet_state, refused_review_operation,
+                            verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
@@ -296,14 +298,14 @@ def _declared_tool(root: Path, workspace, tool_id: str, config):
     """
     found = []
     for selection in workspace.config.packs:
-        pack_root = _pack_bytes_root(root, selection, config)
         try:
-            manifest = load_pack(pack_root)
+            resolved = resolve_pack(root, selection, package_root=PACKAGE_ROOT)
         except PackRefused:
             continue  # a bad or unvendored pack is reported by `otto packs check`
-        for declaration in tool_runner.declared_tools(manifest.contributes, pack=manifest.id):
+        for declaration in tool_runner.declared_tools(resolved.manifest.contributes,
+                                                      pack=resolved.manifest.id):
             if declaration.id == tool_id:
-                found.append((declaration, pack_root))
+                found.append((declaration, resolved.root))
     if not found:
         raise tool_runner.ToolRefused(
             tool_runner.UNKNOWN_TOOL,
@@ -315,18 +317,34 @@ def _declared_tool(root: Path, workspace, tool_id: str, config):
     return found[0]
 
 
-def _pack_bytes_root(root: Path, selection, config) -> Path:
-    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
-    if selection.origin == "wheel":
-        return Path(__file__).resolve().parent / "packs" / selection.id
-    vendor = selection.vendor or config.pack_vendor_path(selection.id)
+def _pack_bytes_root(root: Path, selection, config=None) -> Path:
+    """Where one selected pack's bytes live — the one canonical resolver's answer.
 
-    return root / vendor
+    :func:`otto.inventory.resolve_pack` is the resolver every reader uses
+    (PK-5b): a ``wheel`` pack's bytes are ``<package_root>/packs/<id>`` and a
+    ``git``/``local`` pack's are vendored under its recorded workspace-relative
+    path. ``<otto package dir>/otto/packs/<id>`` names nothing and is never
+    consulted, so ``otto packs status``, ``otto tool`` and the ratchet check
+    read exactly the bytes a reader composes.
+    """
+    return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
 
 def _bytes_roots(root: Path, selections, config) -> dict[str, Path]:
-    """Every selection's bytes root, by the one resolver ``otto tool`` uses."""
-    return {entry.id: _pack_bytes_root(root, entry, config) for entry in selections}
+    """Every selection's bytes root, by the one resolver ``otto tool`` uses.
+
+    A selection whose bytes cannot be resolved is *absent* from the map rather
+    than raising mid-preview: ``plan_update`` already names "no bytes root" as a
+    blocker and ``otto packs list`` refuses the pack by name, so nothing is
+    silently downgraded here and a partially installed workspace still previews.
+    """
+    roots: dict[str, Path] = {}
+    for entry in selections:
+        try:
+            roots[entry.id] = _pack_bytes_root(root, entry, config)
+        except PackRefused:
+            continue
+    return roots
 
 
 def _check(root: Path, args) -> int:
@@ -657,23 +675,55 @@ def _declared_rows(manifest) -> tuple:
     return tuple(contributes.get("obligations") or ())
 
 
-def _declared_obligations(entry, manifest) -> list["adaptations.QueueItem"]:
+def _activated(select, names) -> set[str]:
+    """The declared ids one ``[[packs]].select`` activates (contract §3).
+
+    The composer's own rule (:func:`otto.inventory._activate`), restated here so
+    ``otto packs status`` narrows exactly as the readers do: an empty ``select``
+    activates the whole pack, and a named list activates only the ids it names.
+    """
+    chosen = set(select or ())
+    return set(names) if not chosen else {name for name in names if name in chosen}
+
+
+def _contributed_roles(manifest, select) -> set[str]:
+    """Every role id this pack contributes and ``select`` activates (§3/§14)."""
+    entry = (getattr(manifest, "contributes", None) or {}).get("roles")
+    names = [name for name, _body, _where in contribution_entries("roles", entry)
+             if isinstance(name, str) and name]
+    return _activated(select, names)
+
+
+def _declared_obligations(entry, manifest, roles) -> list["adaptations.QueueItem"]:
     """The obligations one selected pack declares (contract §15), as queue records.
 
     A declared obligation is the pack's own schedule — a role, a period and the
     condition that clears it — so it is raised by the selection itself and its
-    owner is the role the pack names, not the generic adaptation owner.
+    owner is the role the pack names, not the generic adaptation owner. Two
+    rules narrow the declaration. ``[[packs]].select`` activates only the ids it
+    names (contract §3), so a workspace selecting just ``capture-receipts``
+    schedules no portfolio Accountant (contract §15). An obligation whose
+    ``role`` no selected pack contributes has no owner to route to — contract
+    §14's "absent role binding" — so it is raised ``held`` rather than routed
+    with empty ownership (plan: an unbound route enters ``held``, never a silent
+    downgrade).
     """
-    items = []
-    for row in _declared_rows(manifest):
+    rows = _declared_rows(manifest)
+    for row in rows:
         missing = [key for key in ("id", "role", "due", "clear") if not row.get(key)]
         if missing:
             raise PackRefused(
                 "obligation", f"{entry.id}: a declared obligation is missing "
                 f"{', '.join(missing)}")
+    activated = _activated(entry.select, [str(row["id"]) for row in rows])
+    items = []
+    for row in rows:
+        if str(row["id"]) not in activated:
+            continue  # unselected data contributes nothing (contract §3)
         items.append(adaptations.QueueItem(
             pack=entry.id, semantic=str(row["id"]), role=str(row["role"]),
-            due=str(row["due"]), clear=str(row["clear"]), causes=("select",)))
+            due=str(row["due"]), clear=str(row["clear"]), causes=("select",),
+            state="selected" if str(row["role"]) in roles else "held"))
     adaptations.check_schedules(
         [{"id": item.semantic, "role": item.role, "due": item.due} for item in items])
     return items
@@ -708,15 +758,22 @@ def _reopened_item(shard) -> "adaptations.QueueItem":
 def _pack_revision(root: Path, entry, config) -> str:
     """One selected pack's current revision: its pin, else the digest of its bytes.
 
-    A pinned (``git``/``wheel``) pack is identified by the revision it is pinned
-    to; a ``local`` pack has no pin, so its revision is the digest of the bytes
-    on disk. Either way a shard's ``pack:<id>`` input compares equal while the
-    pack is unchanged, and a pin move is exactly what re-opens a pass.
+    A pinned ``git`` pack is identified by the commit it is pinned to; a
+    ``local`` or ``wheel`` pack has no commit pin, so its revision is the digest
+    of the bytes :func:`otto.inventory.resolve_pack` names — read through that
+    one resolver, so a ``wheel`` pack's digest comes from
+    ``<package_root>/packs/<id>`` rather than from a path that exists nowhere,
+    which would report an unchanged pack as permanently moved. Either way a
+    shard's ``pack:<id>`` input compares equal while the pack is unchanged, and
+    a pin move is exactly what re-opens a pass. A pack whose bytes cannot be
+    resolved has no revision to compare and reads ``""``.
     """
-    directory = _pack_bytes_root(root, entry, config)
     if entry.commit:
         return entry.commit
-    return pack_digest(directory) if directory.is_dir() else ""
+    try:
+        return resolve_pack(root, entry, package_root=PACKAGE_ROOT).digest
+    except PackRefused:
+        return ""
 
 
 def _raised_obligations(root: Path, selections, config) -> list["adaptations.QueueItem"]:
@@ -740,11 +797,21 @@ def _raised_obligations(root: Path, selections, config) -> list["adaptations.Que
     does not invent them. A pack whose bytes the workspace cannot read
     contributes nothing here; ``packs list`` already refuses it by name.
     """
+    manifests: dict[str, object] = {}
+    roles: set[str] = set()
+    for entry in selections:
+        try:
+            manifest = load_pack(_pack_bytes_root(root, entry, config))
+        except PackRefused:
+            manifest = None  # ``packs list`` already refuses it by name
+        manifests[entry.id] = manifest
+        if manifest is not None:
+            roles |= _contributed_roles(manifest, entry.select)
     raised: list[adaptations.QueueItem] = []
     for entry in selections:
-        manifest = _safe_manifest(_pack_bytes_root(root, entry, config))
+        manifest = manifests[entry.id]
         if manifest is not None:
-            raised.extend(_declared_obligations(entry, manifest))
+            raised.extend(_declared_obligations(entry, manifest, roles))
         revision = _pack_revision(root, entry, config)
         for shard in _recorded_shards(root, entry):
             if shard.state in ("declined", "superseded"):
@@ -804,7 +871,9 @@ def _queue_status(root: Path, args, config) -> int:
     (:func:`otto.adaptations.route_adaptation_queue`): exactly one owner per
     obligation, the 24-hour ``daily`` boundary marked, and the next role up the
     declared chain seeing the same identity once it escalates. Declines are read
-    from their tracked shards, so a skip stays visible until it is reopened.
+    from their tracked shards, so a skip stays visible until it is reopened, and
+    an obligation whose role no contribution provides is shown ``held`` rather
+    than routed to nobody (contract §14, "absent role binding").
     """
     workspace = _workspace(root, config)
     moment = _clock(args)
@@ -823,6 +892,8 @@ def _queue_status(root: Path, args, config) -> int:
         "clock": view.now.isoformat(),
         "entries": [entry.to_dict() for entry in view.entries],
         "escalated": [copy.to_dict() for copy in view.escalations()],
+        "held": [{"pack": item.pack, "obligation": item.semantic, "role": item.role}
+                 for item in queue.held()],
         "declined": [{"pack": shard.pack, "pass": shard.semantic,
                       "authority": shard.approval, "triggers": list(shard.triggers)}
                      for shard in declined],
@@ -847,6 +918,11 @@ def _print_status(payload: dict) -> None:
     for entry in payload["escalated"]:
         print(f"  escalated to {entry['escalated_from']}'s next role: "
               f"{entry['obligation_id']} (owner {entry['owner_role']})")
+    if payload["held"]:
+        print("held (no contribution provides the named role):")
+    for row in payload["held"]:
+        print(f"  {row['pack']}/{row['obligation']} names role {row['role']!r}: "
+              "not routed")
     if payload["declined"]:
         print("declined (visible until reopened):")
     for row in payload["declined"]:
