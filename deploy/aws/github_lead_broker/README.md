@@ -181,7 +181,12 @@ on `needs` has no check run yet) or ended red (a workflow that failed to start)
 refuses too. It then reads the pull request again — same head, same base — and
 merges directly, reporting `green_checks_merge: true`. A listing it cannot read
 refuses the merge. The check reads need no extra App permission on a public
-repository; a private one needs **Checks** and **Commit statuses: Read**.
+repository; a private one needs **Checks** and **Commit statuses: Read**. The
+broker asks for those two read scopes on the merge verb's token and falls back
+to `contents: write, pull_requests: write` when the installation was never
+granted them (GitHub answers the mint `422: The permissions requested are not
+granted to this installation`), which still reads a public repository's checks;
+a private repository's unreadable checks then fail the merge closed.
 
 ### An unacknowledged approval is "unknown", never "nothing happened"
 
@@ -203,6 +208,8 @@ actor GitHub sees on every review):
 
 - Permissions: **Contents: Read and write**, **Pull requests: Read and write**,
   and **Issues: Read and write** (the last is what `post_board_comment` needs).
+  Add **Checks: Read** and **Commit statuses: Read** only when a role gates a
+  **private** repository's base with `require_green_checks`.
 - Install it on **only** the repositories the Leads may merge.
 - Generate a private key; the `.pem` is downloaded once.
 
@@ -282,6 +289,13 @@ by role name or full role ARN:
   }
 }
 ```
+
+`require_green_checks` reads the commit's checks with the merge verb's token.
+The write scopes suffice on a public repository; a private one needs the App
+installation to hold **Checks: Read** and **Commit statuses: Read**, since a
+mint for those scopes otherwise answers `422` and the broker falls back to the
+write scopes, leaving a private repository's checks unreadable and the merge
+refused.
 
 | Key | Meaning |
 | --- | --- |
