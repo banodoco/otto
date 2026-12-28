@@ -1,6 +1,8 @@
 """Otto dev's dispatch rules, on the ordinary transition registry.
 
-Card status is the plan's task event ref over ``tasks.md``.
+Card status is the plan's task event ref over ``tasks.md``. That projection is
+a claim: closures and review verdicts are verified against the committed
+planning source or an independently authenticated attestation, never the ref.
 
 The dispatch-only workspace adapter: the rules factory named by
 [transitions].rules and the TD-5a real-record readers behind it. Workspace
@@ -56,6 +58,21 @@ DISPATCH_BOARDS = (
     ("board:lead", 174, "release:dispatch-mechanism"),
 )
 
+@dataclass(frozen=True)
+class ClosureAttestation:
+    """A closure an independent venue authenticated, for one attempt and head.
+
+    Supplied only by the ``closure_attestations`` external port; it is never
+    derived from a card, a board projection or a task event.
+    """
+
+    receipt: str
+    task: str
+    attempt: str
+    repository: str
+    head: str
+
+
 # One closure receipt per canonical badge. The badges are not interchangeable:
 # each records its own fact, and only a resolved blocking verdict (ACCEPT)
 # authorizes dependent work. A consumed review stop (HOLD) finishes the
@@ -74,6 +91,10 @@ _RECEIPT_FACTS = {
     "AMENDED": "amended",
 }
 _REVIEW_FACT = "review-finished"
+# A consumed HOLD recorded with its box open: the round is spent, the row is not closed.
+_OPEN_HOLD_RE = re.compile(
+    r"^\[ \]\s+\[(HOLD(?: \d+/\d+)?)\]\((https://github\.com/banodoco/[^\s)]+)\)"
+)
 # A fix row is named for its review stop, with an optional round: RS1.1, R1.2.
 _FIX_ROW_RE = re.compile(r"\.?\d+(?:\.\d+)*\Z")
 
@@ -102,6 +123,14 @@ def _closed_receipt(progress):
     return ClosureReceipt(badge, fact, url)
 
 
+def _review_receipt(progress):
+    """The receipt of a closed row, or of a consumed HOLD whose box stays open."""
+    match = _OPEN_HOLD_RE.match(progress.strip())
+    if match is not None:
+        return ClosureReceipt(match.group(1), _REVIEW_FACT, match.group(2))
+    return _closed_receipt(progress)
+
+
 def _closed_receipt_url(progress):
     """Extract the exact recorded closure receipt URL from a closed task row."""
     receipt = _closed_receipt(progress)
@@ -127,7 +156,7 @@ def _review_stops(rows):
     """
     stops = {}
     for row in rows:
-        receipt = _closed_receipt(row.progress)
+        receipt = _review_receipt(row.progress)
         if "." not in row.task_id and receipt is not None and receipt.review_verdict is not None:
             stops[row.task_id] = (receipt.review_verdict, False)
     for stop, (verdict, _) in list(stops.items()):
@@ -191,18 +220,20 @@ def _dispatch_graph(workspace):
     return graph
 
 
-def _planning_records(workspace):
-    """Closure receipts recorded in the advertised planning source.
+def _planning_rows(workspace, graph=None):
+    """Each project's task rows as committed in the advertised planning source.
 
     Read through git at the workspace's declared planning ref, never from the
-    working tree the card reader parsed, so a receipt that exists only in a
-    card's own claim is refused. Fail-closed: a missing declaration, ref, blob
-    or git failure raises and the caller grants nothing.
+    working tree the card reader parsed and never overlaid with task events, so
+    a receipt or verdict that exists only in a card's own claim is refused.
+    Fail-closed: a missing declaration, ref, blob or git failure raises and the
+    caller grants nothing.
     """
     _, ref, _, prefix = _planning_source(workspace)
     commit = _planning_revision(workspace, ref)
-    receipts = {}
-    slugs = [p.removeprefix("project:") for p in _dispatch_graph(workspace).project_tasks]
+    planned = {}
+    graph = graph or _dispatch_graph(workspace)
+    slugs = [p.removeprefix("project:") for p in graph.project_tasks]
     request = "".join(f"{commit}:{prefix}projects/{slug}/tasks.md\n" for slug in slugs)
     blobs = _git(workspace.root, "cat-file", "--batch", stdin=request.encode())
     offset = 0
@@ -214,9 +245,16 @@ def _planning_records(workspace):
         start = newline + 1
         offset = start + int(header[2]) + 1
         text = blobs[start:offset - 1].decode("utf-8")
-        for row in _live_rows(workspace, slug, text):
-            if not row.well_formed or not row.task_id:
-                continue
+        planned[slug] = tuple(row for row in read_task_rows(text)
+                              if row.well_formed and row.task_id)
+    return planned
+
+
+def _planning_records(workspace):
+    """Closure receipts recorded in the advertised planning source."""
+    receipts = {}
+    for slug, rows in _planning_rows(workspace).items():
+        for row in rows:
             receipt = _closed_receipt(row.progress)
             if receipt is not None:
                 receipts[f"task:{slug}/{row.task_id}"] = receipt
@@ -272,6 +310,10 @@ def _dispatch_cards(workspace):
     identity = DispatchIdentity("workspace:otto-dev", DISPATCH_REPOSITORY, source_sha,
                                 DISPATCH_RUN, datetime.now(_timezone.utc), "workspace-clock")
     graph = _dispatch_graph(workspace)
+    try:
+        committed = _planning_rows(workspace, graph)
+    except ValueError:
+        committed = {}  # no baseline: every claimed verdict stays pending
     cards, project_tasks = [], {}
     for project in graph.project_tasks:
         slug = project.removeprefix("project:")
@@ -280,7 +322,14 @@ def _dispatch_cards(workspace):
         digest = _sha256(text.encode()).hexdigest()
         rows = tuple(row for row in _live_rows(workspace, slug, text)
                      if row.well_formed and row.task_id)
-        stops = _review_stops(rows)
+        # The claimed rows say which cards are review stops; only the committed
+        # rows say what a stop's verdict was.
+        baseline = committed.get(slug, ())
+        verified = _review_stops(baseline)
+        reports = {row.task_id: _review_receipt(row.progress).url
+                   for row in baseline if row.task_id in verified}
+        stops = {stop: claim if verified.get(stop) == claim else ("pending", False)
+                 for stop, claim in _review_stops(rows).items()}
         project_tasks[f"project:{slug}"] = []
         for row in rows:
             task = f"task:{slug}/{row.task_id}"
@@ -291,26 +340,28 @@ def _dispatch_cards(workspace):
             fields = {"scope": row.scope, "proof": row.proof}
             if receipt is not None:
                 fields["closure_fact"] = receipt.fact
-                verdict = stops.get(row.task_id)
-                if verdict is not None:
-                    fields["review_stop"] = True
-                    fields["review_required"] = True
-                    fields["review_verdict"], fields["review_remediated"] = verdict
-            stop = _review_of(rows, stops, row.task_id)
+            verdict = stops.get(row.task_id)
+            if verdict is not None:
+                fields["review_stop"] = True
+                fields["review_required"] = True
+                fields["review_verdict"], fields["review_remediated"] = verdict
+            errors = (("review round consumed by HOLD",)
+                      if receipt is None and verdict is not None else ())
+            stop = _review_of(baseline, verified, row.task_id)
             if stop is not None:
                 # A fix row is authorized by its review having finished, never
                 # by the stop's verdict: a consumed HOLD must not deadlock the
                 # rows that discharge its findings.
                 fields["remediation_of"] = f"task:{slug}/{stop.task_id}"
-                fields["review_report"] = _closed_receipt(stop.progress).url
+                fields["review_report"] = reports[stop.task_id]
                 deps = tuple(d for d in deps if d != f"task:{slug}/{stop.task_id}")
             terminal_evidence = (
                 {"verified_closure_receipt": receipt.url} if receipt is not None else None
             )
             cards.append(Card(task, path, _sha256(row.scope.encode()).hexdigest(), digest,
                               keys["manager"], keys["manager"], deps, (),
-                              (), row.progress.startswith("[x]"), terminal_evidence, None, "connector",
-                              fields))
+                              errors, row.progress.startswith("[x]"), terminal_evidence, None,
+                              "connector", fields))
     graph = ScopeGraph(graph.workspace, graph.release_lanes, graph.lane_projects,
                        project_tasks, graph.operational_owners)
     return CardObservation(identity, graph, tuple(cards))
@@ -367,21 +418,21 @@ class _DispatchAuthority:
 
 
 class _DispatchProofs:
-    """Closure receipts recorded in the workspace's advertised planning source.
+    """Closure receipts verified independently of the card table and task events.
 
-    Verification never trusts the card table's own parse: both paths compare
-    the claimed receipt against the record read from the committed planning
-    revision through git, so a receipt that exists only in the working tree the
-    card was parsed from is refused. Grants terminal closure for the exact
-    recorded receipt, both for live TASK-MERGED board events and for historical
-    closed rows (E06) with no run-scoped board event. Fail-closed: when the
-    advertised planning source cannot be resolved nothing is granted.
+    A historical closed row (E06) is granted only when the committed planning
+    revision records the same receipt and closure fact. A live TASK-MERGED
+    board event is granted when that revision records its receipt, or when the
+    ``closure_attestations`` port authenticated it for the exact task, attempt
+    and every merged repository head. Fail-closed: when the advertised planning
+    source cannot be resolved nothing is granted.
     """
 
     def __init__(self, workspace):
         self.workspace = workspace
         self.records = {}
         self.receipts = {}
+        self.facts = {}
         self.unverified = None
         try:
             receipts = _planning_records(workspace)
@@ -391,6 +442,7 @@ class _DispatchProofs:
         for task, receipt in receipts.items():
             self.records[task] = receipt.badge
             self.receipts[task] = receipt.url
+            self.facts[task] = receipt.fact
 
     def evidence(self, invocation, ref, purpose, event, scope):
         external = _external("proofs_evidence")
@@ -403,24 +455,38 @@ class _DispatchProofs:
         if external is not None:
             return external(invocation, card, event)
         from otto.dispatch_ports import EvidenceGrant
-        if self.unverified is not None or card.task not in self.receipts:
+        if self.unverified is not None:
             return None
-        ref = self.receipts[card.task]
+        recorded = self.receipts.get(card.task)
         scope = "project:" + card.task.split("/", 1)[0][5:]
         if event is None:
-            if not card.progress_closed or card.terminal_evidence is None:
+            if recorded is None or not card.progress_closed or card.terminal_evidence is None:
                 return None
             claimed = (card.terminal_evidence.get("verified_closure_receipt")
                        if isinstance(card.terminal_evidence, Mapping)
                        else card.terminal_evidence)
-            if claimed != ref:
+            if claimed != recorded or card.fields.get("closure_fact") != self.facts[card.task]:
                 return None
-            return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
+            return EvidenceGrant(recorded, "terminal-closure", scope, card.task, task=card.task,
                                  event_ref=None, payload_digest=None)
-        if event.data.get("verified_closure_receipt") != ref:
+        claimed = event.data.get("verified_closure_receipt")
+        if claimed is None or (claimed != recorded
+                               and not self._attested(invocation, card.task, event)):
             return None
-        return EvidenceGrant(ref, "terminal-closure", scope, card.task, task=card.task,
+        return EvidenceGrant(claimed, "terminal-closure", scope, card.task, task=card.task,
                              event_ref=event.ref, payload_digest=event.evidence.digest)
+
+    def _attested(self, invocation, task, event):
+        """Whether every merged head of ``event``'s attempt is independently attested."""
+        reader = _external("closure_attestations")
+        if reader is None:
+            return False
+        members = event.data.get("repositories") or (
+            {"repository": DISPATCH_REPOSITORY, "head": event.data["head"]},)
+        attested = set(reader(invocation))
+        return all(ClosureAttestation(event.data["verified_closure_receipt"], task, event.attempt,
+                                      member["repository"].lower(), member["head"]) in attested
+                   for member in members)
 
 
 class _UnavailableCapacity:

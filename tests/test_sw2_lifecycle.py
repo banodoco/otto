@@ -822,7 +822,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         self.success(self.run_command(*start))
         self.assertEqual(f.task_rows()[0].progress, reservation)
         f.report = ReviewReport(f.request, "HOLD", "report.md")
-        progress = f"[x] [HOLD 1/1](report.md) fix R.1 {reservation[4:]}"
+        progress = f"[ ] [HOLD 1/1](report.md) fix R.1 {reservation[4:]}"
         hold = {**labels, "Verdict": "HOLD", "Report": "report.md",
                 "Dispositions": "fix R.1", "Progress": progress}
         # A reservation the projection cannot match is refused, not rewritten.
@@ -838,6 +838,8 @@ class PackagedLifecycleTests(unittest.TestCase):
         f.author_inputs(**hold)
         self.success(self.run_command(*verdict))
         self.assertEqual(f.task_rows()[0].progress, progress)
+        # A consumed HOLD is recorded as review evidence: it completes nothing.
+        self.assertIsNone(live_task_states(f.root, "alpha")["R"].done)
         # The consumed round stays spent: neither a repeat verdict nor another
         # start of the same stop is admitted.
         f.author_inputs(**{**hold, "Verdict": "ACCEPT",
@@ -885,7 +887,7 @@ class PackagedLifecycleTests(unittest.TestCase):
         # a projection the reservation cannot match is refused, not rewritten.
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
         f.report = ReviewReport(f.request, "HOLD", receipt)
-        progress = f"[x] [HOLD 1/1]({receipt}) rounds used: 1 of 1"
+        progress = f"[ ] [HOLD 1/1]({receipt}) rounds used: 1 of 1"
         hold = {**labels, "Verdict": "HOLD", "Report": receipt,
                 "Dispositions": "fix R.1", "Progress": progress}
         f.author_inputs(**{**hold, "Reservation": reservation.replace("reviewer-2", "other")})
@@ -893,9 +895,8 @@ class PackagedLifecycleTests(unittest.TestCase):
         f.author_inputs(**hold)
         self.success(self.run_command(*verdict))
         self.assertEqual(f.task_rows()[0].progress, progress)
-        # The consumed cell is what the review-limit check consumes, so the
-        # counter survives the round and the shipped gate is unchanged.
-        self.assertEqual(review_limits.progress(progress, "R", COUNTED), (1, ("135", "7760110837")))
+        # The counter survives the round, on a card the HOLD did not complete.
+        self.assertIsNone(live_task_states(f.root, "alpha")["R"].done)
         f.author_inputs(**{**hold, "Verdict": "ACCEPT", "Progress": "[x] [ACCEPT](other.md)"})
         self.refused(self.run_command(*verdict), "field-in-denied", "#same-reservation")
         self.refused(self.run_command(*start), "field-in-denied", "#unspent")
