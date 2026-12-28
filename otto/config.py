@@ -1143,14 +1143,20 @@ class WorkspaceReader:
         return Pin(commit, tag)
 
     def organisation(self, raw, bundle):
-        from .templates import organisation_bundle
+        from .templates import compose_selections, organisation_bundle
 
         key = ("organisation",)
         fields = ("name", "version", "sha256")
         self.table(raw, key, (*fields, "overrides"), fields)
         name = self.string(raw["name"], key + ("name",))
         try:
-            bundle = bundle or organisation_bundle(name)
+            # The template is resolved from the workspace's effective ``[[packs]]``
+            # selection — the same composition every other reader consumes — so a
+            # selected ``git`` or ``local`` pack's template loads exactly like a
+            # wheel one, and a deselected or removed pack's template is refused.
+            bundle = bundle or organisation_bundle(
+                name, packs=compose_selections(
+                    self.root, self.packs_declaration(self.data.get("packs"))))
             selected = bundle.selection
         except (OSError, ValueError) as exc:
             self.fail(key + ("name",), str(exc))

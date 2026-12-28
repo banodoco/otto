@@ -22,13 +22,13 @@ import stat
 import subprocess
 import tempfile
 import tomllib
-from types import MappingProxyType
+from types import MappingProxyType, SimpleNamespace
 from typing import Iterable, Mapping
 from urllib.parse import quote
 
 from . import __version__, markdown
 from .checks import Context
-from .config import Workspace, _path_reason, load_workspace, read_declaration
+from .config import Workspace, _path_reason, _read_validator, load_workspace, read_declaration
 from .core.documents import matches as _matches
 from .core.records import Record
 from .core.resources import PACKAGE_ROOT, PACKS_ROOT, resource_root
@@ -39,7 +39,9 @@ from .core.task_text import (
 )
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .pack_manifest import contribution_entries, load_pack
+from .inventory import (ComposedInventory, PackSelection, ResolvedPack, compose,
+                        compose_workspace)
+from .pack_manifest import contribution_entries, load_pack, pack_digest
 from .records import RecordBatch, _read_source, load_records
 from .task_events import STATUS_COLUMN, refuse_committed_execution_projections
 
@@ -1395,50 +1397,111 @@ def _template_entry(name: str, body, pack: Path) -> OrganisationTemplate:
         appends=_template_pairs(body, "appends", where))
 
 
-def _declared_templates(*packs) -> Mapping[str, tuple[OrganisationTemplate, Path]]:
-    """Every workspace template the named packs declare, with the pack it came from.
+def _selected_templates(composed: ComposedInventory) -> dict[str, tuple[OrganisationTemplate, Path, str]]:
+    """The workspace templates one composition *activates*: name -> entry, pack root, pack id.
 
-    The one walk: each pack directory is read through the loader
-    (:func:`otto.pack_manifest.load_pack`), and every
-    ``contributes.organisation_templates.<name>`` entry becomes that name's
-    selection. The wheel's own packs (:data:`PACKS_ROOT`) are the base layer; a
-    caller that has already composed pack layers passes their directories, and
-    each later layer shadows the ones below it — the compose order every reader
-    uses. A genuine public-name collision between two *selected* packs is
-    refused by the composer, never resolved here.
+    The only reader of ``contributes.organisation_templates``. It consumes the
+    composed inventory — the one effective PK-S selection — so a template a pack
+    declares but ``select`` left out is never offered, and two selected packs that
+    declare one name are refused by the composer, not resolved by overlay order.
+    Nothing here walks a pack directory to find templates.
     """
-    entries: dict[str, tuple[OrganisationTemplate, Path]] = {}
-    roots = [*sorted(PACKS_ROOT.glob("*/")), *(Path(pack).resolve() for pack in packs)]
-    for root in roots:
-        manifest = load_pack(root)
-        declaration = manifest.contributes.get(TEMPLATE_CAPABILITY)
-        if declaration is None:
-            continue
-        for name, body, _ in contribution_entries(TEMPLATE_CAPABILITY, declaration):
-            if not isinstance(name, str) or not NAME.fullmatch(name):
-                raise ValueError(f"{manifest.root.name}/pack.toml contributes."
-                                 f"{TEMPLATE_CAPABILITY} entry {name!r} is not a "
-                                 "workspace template name")
-            entries[name] = (_template_entry(name, body, manifest.root), manifest.root)
-    return MappingProxyType(entries)
+    composed.require_composable()
+    packs = {pack.id: pack for pack in composed.packs}
+    entries: dict[str, tuple[OrganisationTemplate, Path, str]] = {}
+    for contribution in composed.inventory.contributions(TEMPLATE_CAPABILITY):
+        pack = packs[contribution.pack]
+        name = contribution.id
+        if not NAME.fullmatch(name):
+            raise ValueError(f"{pack.root.name}/pack.toml contributes.{TEMPLATE_CAPABILITY} "
+                             f"entry {name!r} is not a workspace template name")
+        declaration = pack.manifest.contributes[TEMPLATE_CAPABILITY]
+        body = next(body for declared, body, _ in contribution_entries(TEMPLATE_CAPABILITY, declaration)
+                    if declared == name)
+        entries[name] = (_template_entry(name, body, pack.root), pack.root, pack.id)
+    return entries
+
+
+def _wheel_base() -> ComposedInventory:
+    """Every pack the wheel ships, composed as the default selection.
+
+    The wheel's own packs are the base every workspace starts from; composing
+    them through the one composer (rather than walking their directories and
+    parsing each manifest here) keeps the shipped catalogue and a workspace's
+    own selection on the same loader. The wheel is identified by the release
+    version, so no tree digest is computed for the base.
+    """
+    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "")
+                  for root in sorted(PACKS_ROOT.glob("*/")))
+    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
+                       for pack in packs)
+    return ComposedInventory(compose(selections), packs)
+
+
+def _composed(packs) -> ComposedInventory | None:
+    """The caller's effective composition, or ``None`` for the wheel base alone.
+
+    ``packs`` is the composed inventory a workspace's ``[[packs]]`` produced
+    (see :func:`workspace_packs`). Pack directories are still accepted for a
+    caller that has none: each is composed as an unfiltered ``local`` selection,
+    so the same refusals apply, but only the composed inventory carries a
+    workspace's item filters.
+    """
+    if isinstance(packs, ComposedInventory):
+        return packs
+    roots = [Path(pack).resolve() for pack in packs]
+    if not roots:
+        return None
+    resolved = tuple(ResolvedPack("local", load_pack(root), "local", pack_digest(root))
+                     for root in roots)
+    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
+                       for pack in resolved)
+    return ComposedInventory(compose(selections), resolved)
+
+
+def _layered(base: Mapping[str, tuple], packs) -> dict[str, tuple]:
+    """``base`` templates with the effective selection layered over them.
+
+    A pack the workspace selects governs what it offers: its shipped default
+    entries give way to the activated ones, so a deselected item stays
+    deselected. A selected pack whose template reuses another pack's name is a
+    refusal, never a shadow.
+    """
+    composed = _composed(packs)
+    if composed is None:
+        return dict(base)
+    selected = _selected_templates(composed)
+    chosen = {pack.id for pack in composed.packs}
+    declared = {name: value for name, value in base.items() if value[2] not in chosen}
+    for name, value in selected.items():
+        if name in declared:
+            raise ValueError(f"organisation template {name!r} is declared by both pack "
+                             f"{declared[name][2]!r} and pack {value[2]!r}")
+    declared.update(selected)
+    return declared
 
 
 def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
-    """Every workspace template the shipped packs declare, by name.
+    """Every workspace template on offer, by name — discovery, never activation.
 
-    Callers with composed pack layers pass their directories, so a workspace's
-    own ``git`` or ``local`` pack contributes its template here too.
+    The wheel's default packs plus the effective selection a caller composed
+    (pass the :class:`~otto.inventory.ComposedInventory` of the workspace's
+    ``[[packs]]``). Nothing is written or pinned until a workspace declares
+    ``[organisation]`` naming one.
     """
-    return MappingProxyType({name: entry
-                             for name, (entry, _) in _declared_templates(*packs).items()})
+    base = {name: value for name, value in _selected_templates(_wheel_base()).items()}
+    if len(packs) == 1 and isinstance(packs[0], ComposedInventory):
+        packs = packs[0]
+    return MappingProxyType({name: entry for name, (entry, _, _) in _layered(base, packs).items()})
 
 
-_TEMPLATE_ENTRIES = _declared_templates()
+_TEMPLATE_ENTRIES = _selected_templates(_wheel_base())
 #: The pack that declares each shipped template, so a declared path resolves
 #: against its own bytes before the wheel's resource root.
-_TEMPLATE_PACKS = MappingProxyType({name: root for name, (_, root) in _TEMPLATE_ENTRIES.items()})
+_TEMPLATE_PACKS = MappingProxyType({name: root for name, (_, root, _) in _TEMPLATE_ENTRIES.items()})
+_TEMPLATE_PACK_IDS = MappingProxyType({name: pack for name, (_, _, pack) in _TEMPLATE_ENTRIES.items()})
 ORGANISATION_CATALOGUE = MappingProxyType(
-    {name: entry for name, (entry, _) in _TEMPLATE_ENTRIES.items()})
+    {name: entry for name, (entry, _, _) in _TEMPLATE_ENTRIES.items()})
 #: Only known, shipped descriptions can interpret an earlier pin. Old package
 #: bytes may be supplied for comparison, never as executable catalogue code.
 _HISTORICAL_ENTRIES = MappingProxyType({(name, entry.version): entry
@@ -1467,6 +1530,35 @@ def _template_layers(root: Path, pack: Path | None) -> tuple[Path, ...]:
     return (root,) if pack is None or pack == root else (pack, root)
 
 
+def _starter_layers(starter: Path, pack: Path | None) -> tuple[Path, ...]:
+    """Where a selection's ``starter_paths`` resolve: its pack's own ``starter/``, then the framework's."""
+    return (starter,) if pack is None else (pack / "starter", starter)
+
+
+def _starter_destinations(entry: OrganisationTemplate) -> set[str]:
+    """Every path a fresh creation writes before the selection's appends run."""
+    return {*_BASE_PATHS, *entry.starter_paths, *(target for _, target in entry.copies),
+            *(target for _, target in entry.seeds)}
+
+
+def _check_starter(name: str, entry: OrganisationTemplate) -> None:
+    """Refuse a starter that would write an unsafe, ambiguous or absent path."""
+    written = [target for _, target in (*entry.copies, *entry.seeds)]
+    for target in (*written, *(target for target, _ in entry.appends)):
+        parts = PurePosixPath(target).parts
+        if not parts or PurePosixPath(target).is_absolute() or ".." in parts or "\\" in target:
+            raise ValueError(f"organisation {name!r} starter path {target!r} must be a "
+                             "relative path inside the workspace")
+    for target, count in Counter(written).items():
+        if count > 1:
+            raise ValueError(f"organisation {name!r} writes {target!r} more than once")
+    destinations = _starter_destinations(entry)
+    for target, _ in entry.appends:
+        if target not in destinations:
+            raise ValueError(f"organisation {name!r} appends to {target!r}, "
+                             "which its starter does not write")
+
+
 def _resource(layers: tuple[Path, ...], relative: str) -> Path:
     """The first layer holding ``relative``; the resource root reports a miss."""
     for layer in layers:
@@ -1484,10 +1576,68 @@ def _document_matches(layers: tuple[Path, ...], pattern: str) -> list[tuple[Path
     return []
 
 
-def _digest_document(entry: OrganisationTemplate) -> dict:
-    """The entry as a recorded pin covers it (:data:`DIGESTED_FIELDS`)."""
+#: The starter values a pin recorded *before* seeds and appends were bound into
+#: the digest: ``(name, version)`` -> the :func:`_starter_identity` of exactly
+#: those values. A pin recorded then still verifies while the starter is
+#: byte-for-byte what it covered; any other starter value — an edited append,
+#: a moved seed, a seed on a template that never had one — is bound into the
+#: digest and so changes it. This is verification of the legacy form, not a
+#: re-recording: nothing here is derived from the current pack.
+_COMPATIBLE_STARTERS = MappingProxyType({
+    ("software", "1"): "d3437cdd63198b53d2afbb9ab77bd31554e3c1634cedeccd5bf607b38f46d12f",
+})
+
+
+def _starter_identity(entry: OrganisationTemplate) -> str:
+    """The digest of an entry's starter-affecting declarations (seeds and appends)."""
     document = asdict(entry)
-    return {field: document[field] for field in DIGESTED_FIELDS}
+    text = json.dumps({"seeds": document["seeds"], "appends": document["appends"]}, sort_keys=True)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def compatible_starter(name: str, entry: OrganisationTemplate) -> bool:
+    """Whether a starter is exactly the one an earlier, starter-blind pin covered."""
+    return _COMPATIBLE_STARTERS.get((name, entry.version)) == _starter_identity(entry)
+
+
+def _digest_document(name: str, entry: OrganisationTemplate) -> dict:
+    """The entry as a pin covers it (:data:`DIGESTED_FIELDS` plus the starter).
+
+    Seeds and appends decide which bytes a fresh workspace receives, so they are
+    part of the verified identity. A template without either digests exactly as
+    before; one with them is covered unless its starter is the recorded
+    :func:`compatible_starter` that predates this binding.
+    """
+    document = asdict(entry)
+    result = {field: document[field] for field in DIGESTED_FIELDS}
+    if (entry.seeds or entry.appends) and not compatible_starter(name, entry):
+        result["seeds"], result["appends"] = document["seeds"], document["appends"]
+    return result
+
+
+def compose_selections(root: Path | str, selections) -> ComposedInventory | tuple:
+    """The effective composition of a workspace's parsed ``[[packs]]`` selections.
+
+    One composer for every reader: the configuration loader, creation, reload
+    and upgrade all hand the result to :func:`organisation_bundle` as ``packs``.
+    ``()`` — no pack selected — leaves only the wheel's default packs.
+    """
+    if not selections:
+        return ()
+    # ``compose_workspace`` reads the selection by attribute, never the layer.
+    workspace = SimpleNamespace(config=SimpleNamespace(packs=tuple(selections)))
+    return compose_workspace(root, workspace, package_root=PACKAGE_ROOT)
+
+
+def workspace_packs(root: Path | str) -> ComposedInventory | tuple:
+    """The effective PK-S selection a workspace's own ``otto.toml`` declares.
+
+    The single input a caller needs to resolve a selected template — wheel,
+    ``git`` or ``local`` — from configuration through creation, reload and
+    upgrade.
+    """
+    reader = _read_validator(root)
+    return compose_selections(reader.root, reader.packs_declaration(reader.data.get("packs")))
 
 
 def organisation_selection(name: str, *, package_root: Path | None = None,
@@ -1518,19 +1668,18 @@ def _resolve_declared(name: str, packs: Iterable = ()):
 
     The shipped catalogue is the base — it is data, not code: each name is the
     pack selection its pack's ``contributes.organisation_templates`` entry
-    declares (see :func:`organisation_templates`). ``packs`` are composed pack
-    directories layered over it, so a workspace-selected ``git`` or ``local``
-    pack ships a workspace template with no Core change.
+    declares (see :func:`organisation_templates`). ``packs`` is the workspace's
+    effective composition (:func:`workspace_packs`) layered over it, so a
+    workspace-selected ``git`` or ``local`` pack ships a workspace template with
+    no Core change, and an item the selection leaves out is never resolved.
     """
-    declared = {key: (entry, _TEMPLATE_PACKS.get(key))
-                for key, entry in ORGANISATION_CATALOGUE.items()}
-    if packs:
-        declared.update(_declared_templates(*packs))
+    declared = _layered({key: (entry, _TEMPLATE_PACKS.get(key), _TEMPLATE_PACK_IDS.get(key))
+                         for key, entry in ORGANISATION_CATALOGUE.items()}, packs)
     resolved = declared.get(name)
     if resolved is None:
         raise ValueError(f"unknown organisation template {name!r}; "
                          f"choose from {', '.join(declared)}")
-    return resolved
+    return resolved[:2]
 
 
 def organisation_bundle(name: str, *, package_root: Path | None = None,
@@ -1552,7 +1701,11 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
     root = (package_root or PACKAGE_ROOT).resolve()
     layers = _template_layers(root, pack)
     starter = (starter_root or _STARTER_ROOT).resolve()
-    resources = {f"starter/{path}": starter / path for path in (*_BASE_PATHS, *entry.starter_paths)}
+    _check_starter(name, entry)
+    starter_layers = _starter_layers(starter, pack)
+    resources = {f"starter/{path}": starter / path for path in _BASE_PATHS}
+    resources.update({f"starter/{path}": _resource(starter_layers, path)
+                      for path in entry.starter_paths})
     for path in ("guidance/stand-up.md", "guidance/operating-contract.md", "guidance/settings.md"):
         resources[path] = root / path
     for source, _ in _VISION_PATHS:
@@ -1579,7 +1732,10 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
             if relative not in resources:
                 inherited_documents.add(relative)
             resources[relative] = path
-    for relative in (*entry.declarations, *(source for source, _ in entry.copies)):
+    # Every source a fresh creation reads is bound, whether or not a document
+    # glob already covers it: a seed's bytes can never change unseen.
+    for relative in (*entry.declarations, *(source for source, _ in entry.copies),
+                     *(source for source, _ in entry.seeds)):
         resources[relative] = _resource(layers, relative)
     consumers = set()
     for setting in entry.settings:
@@ -1595,19 +1751,21 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
     # TM-2's projects@1 pin covered exactly the original resource list.
     # Bind the additional consumers and the complete manifest on new versions.
     legacy = legacy_selection(name, entry)
+    seeded = {source for source, _ in entry.seeds}
     digest = hashlib.sha256()
     identities, contents = {}, {}
     for relative, path in sorted(resources.items()):
         if path.resolve() != path or not path.is_file():
             raise ValueError(f"missing or unsafe organisation resource: {relative}")
         raw = path.read_bytes()
-        contents[relative] = raw.decode("utf-8")
+        # A seed may be any bytes; every other resource is guidance text.
+        contents[relative] = raw.decode("utf-8", errors="surrogateescape" if relative in seeded else "strict")
         identity = hashlib.sha256(raw)
         identities[relative] = identity.hexdigest()
         if not legacy or (relative not in consumers and relative not in inherited_documents):
             digest.update(relative.encode("utf-8") + b"\0" + identity.digest())
     if not legacy:
-        digest.update(json.dumps(_digest_document(entry), sort_keys=True).encode("utf-8"))
+        digest.update(json.dumps(_digest_document(name, entry), sort_keys=True).encode("utf-8"))
     defaults = markdown.markdown_heading_anchors(contents["guidance/settings.md"])
     for setting in entry.settings:
         procedure, anchor = setting.consumer.removeprefix("otto:").split("#")
@@ -1721,18 +1879,22 @@ def workspace_files(selection: OrganisationSelection | None, *, vision: bool = T
                     packs: Iterable = ()) -> dict[str, bytes]:
     """Project the Foundation resources for fresh creation only.
 
-    ``packs`` are the caller's composed pack directories, so a workspace
-    template a third-party pack ships is created from that pack's own starter
-    values (see :func:`_resolve_declared`).
+    ``packs`` is the caller's effective composition (:func:`workspace_packs`),
+    so a workspace template a third-party pack ships is created from that pack's
+    own starter values, including starter bytes under its ``starter/`` (see
+    :func:`_resolve_declared`).
     """
     paths = _BASE_PATHS
     entry, pack = (None, None)
     if selection:
         entry, pack = _resolve_declared(selection.name, packs)
         paths += entry.starter_paths
-    files = {path: (_STARTER_ROOT / path).read_bytes() for path in paths}
+    starter_layers = _starter_layers(_STARTER_ROOT, pack)
+    files = {path: (_STARTER_ROOT / path if path in _BASE_PATHS
+                    else _resource(starter_layers, path)).read_bytes() for path in paths}
     _select_vision(files, vision, PACKAGE_ROOT, projects=selection is not None)
     if selection:
+        _check_starter(selection.name, entry)
         layers = _template_layers(PACKAGE_ROOT, pack)
         # The declared operating model is written before the selection record,
         # so a created workspace carries its release/lane declarations and
