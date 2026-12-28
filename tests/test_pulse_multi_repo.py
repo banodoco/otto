@@ -8,6 +8,7 @@ and the same read renders at initiative, release, lane, project and card zoom.
 import io
 import json
 from contextlib import redirect_stdout
+from dataclasses import fields
 from datetime import timedelta
 import os
 from pathlib import Path
@@ -18,12 +19,12 @@ import unittest
 from otto import cli
 from otto.config import load_workspace
 from otto.pulse import render_pulse
+from otto.pulse_events import PulseV2
 from otto.repos import Repository
 from otto.surfaces import Change, classify
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW
-from test_pulse import pulse, state, world
-from otto.cli import _read_pulse as read_pulse
+from test_pulse import pulse, read_report as read_pulse, state, world
 
 
 class MultiRepoDeclarationTests(unittest.TestCase):
@@ -176,18 +177,10 @@ steps = { approved = "accepted" }
                                  '--at', WINDOW.end.isoformat(), '--json'])
             self.assertEqual(code, 0)
             report = json.loads(out.getvalue())
-        self.assertEqual(report['schema'], 'otto.pulse/1')
-        self.assertEqual(set(report), {
-            'schema', 'window', 'scope', 'verdict', 'roots', 'alerts', 'checks', 'coverage', 'output',
-            'reviews', 'review_counts', 'flow', 'unexplained_waits', 'authored_waits', 'effort',
-            'children'})
-        self.assertEqual(set(report['window']), {'start', 'end'})
-        self.assertEqual(set(report['effort']),
-                         {'wakes', 'cost_usd', 'control_accepted', 'served', 'missed',
-                          'unscheduled', 'dark'})
-        self.assertEqual(set(report['coverage']),
-                         {'complete', 'output', 'attribution', 'flow', 'cause', 'effort',
-                          'effort_counts', 'effort_cost', 'errors', 'reasons'})
+        self.assertEqual(report['schema'], 'otto.pulse/2')
+        self.assertEqual(set(report), {'schema', *(field.name for field in fields(PulseV2))})
+        self.assertEqual((report['scope'], report['windows']), ('project:first', ['3h']))
+        self.assertEqual(report['summary']['windows'][0]['merged_product'], 1)
 
 
 if __name__ == '__main__':

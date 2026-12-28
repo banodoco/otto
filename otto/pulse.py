@@ -1,5 +1,10 @@
 """One read-only pulse. Reduce evidence at each zoom, never sum child totals.
 
+:func:`read_pulse` reads once and :func:`build_pulse` projects that read. With
+``windows`` they give ``otto.pulse/2`` (:class:`~otto.pulse_events.PulseV2`):
+the widest window is fetched once and cut into every narrower one. The
+``current=`` window form still gives the ``otto.pulse/1`` report described below.
+
 The command composes the workspace graph, dispatch or task-record inventory,
 surface readers, the declared lane schedule and the adherence grid here. The
 reduction itself has no clock, storage or network.
@@ -29,17 +34,23 @@ changes that entered review during the window and still await it, while
 from __future__ import annotations
 
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 import re
+from time import monotonic
+from types import SimpleNamespace
 
 from .cadence import cadence_seconds, derive_slots
 from .core.documents import matches
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, trusted_policies
+from .pulse_events import (BACKLOG_NOTE, DEFAULT_VIEWER, WINDOWS, ChildRow, PulseEventsBundle,
+                           PulseV2, WindowCounts, change_owner, change_row, collect_pulse_events,
+                           login, project_of, short)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse
 from .surfaces import STEPS, Change, instant, repository_changes
@@ -295,10 +306,25 @@ def resolve_scope(graph, scope):
     return scope
 
 
-def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(), tasks=None,
-                observed=frozenset(), findings=(), causes=None, prose=(), slots=None, faults=(),
-                cadence=10800, errors=(), gaps=(), effort_known=True, previous=None):
-    """Project one immutable observation. ``previous`` is another projection, never saved.
+def build_pulse(graph, window=None, *, end=None, windows=WINDOWS, **inputs):
+    """Project one immutable observation; no clock, storage, network or global state.
+
+    ``end`` is the instant the read describes and ``windows`` the columns ending
+    there; ``window`` names a single one. Returns a
+    :class:`~otto.pulse_events.PulseV2`. A ``window`` object with ``start`` and
+    ``end`` instead gives the ``otto.pulse/1`` report for that window.
+    """
+    if window is not None and not isinstance(window, str):
+        return _report(graph, window, **inputs)
+    if end is None:
+        raise ValueError('build_pulse needs the instant its windows end at')
+    return _document(graph, end=instant(end), windows=(window,) if window else windows, **inputs)
+
+
+def _report(graph, window, *, snapshot=None, scope=None, changes=(), waits=(), tasks=None,
+            observed=frozenset(), findings=(), causes=None, prose=(), slots=None, faults=(),
+            cadence=10800, errors=(), gaps=(), effort_known=True, previous=None):
+    """The ``otto.pulse/1`` report. ``previous`` is another projection, never saved.
 
     Task state comes from a dispatch ``snapshot``, or else from the record
     inventory ``tasks`` (with its ``findings``) covering the ``observed``
@@ -530,6 +556,308 @@ def build_pulse(graph, window, *, snapshot=None, scope=None, changes=(), waits=(
     return result
 
 
+#: An emitted ``otto.pulse/2`` document stays under this many bytes.
+SIZE_LIMIT = 100_000
+_PR_ERROR = re.compile(r'^([\w.-]+/[\w.-]+#\d+):')
+
+
+@dataclass(frozen=True)
+class _Row:
+    """One row to compute: which changes and cards it counts."""
+
+    scope: str
+    kind: str
+    parent: str | None
+    counts: object  # (change) -> bool
+    projects: frozenset = frozenset()
+    #: A lane's row for work it landed for another owner counts only these cards.
+    only: frozenset | None = None
+
+
+def _kind(graph, scope):
+    if scope == graph.workspace:
+        return 'workspace'
+    return 'release' if scope in graph.release_lanes else scope.partition(':')[0]
+
+
+def _rows(graph, selected, changes, landed_by):
+    """The summary row and child rows of the document for ``selected``."""
+    owner = lambda c: change_owner(graph, c.scope)
+
+    def lane_row(lane, parent):
+        return _Row(lane, 'lane', parent, lambda c: owner(c) == lane,
+                    frozenset(p for p in graph.lane_projects[lane] if change_owner(graph, p) == lane))
+
+    def project_row(project, parent, only=None):
+        ids = None if only is None else frozenset(c.id for c in only)
+        return _Row(project, 'project', parent,
+                    lambda c: project_of(graph, c.scope) == project and (ids is None or c.id in ids),
+                    frozenset((project,)), None if only is None else frozenset(c.scope for c in only))
+
+    kind = _kind(graph, selected)
+    release_of = {lane: release for release, lanes in graph.release_lanes.items() for lane in lanes}
+    if kind == 'workspace':
+        summary = _Row(selected, kind, None, lambda c: True, frozenset(graph.project_tasks))
+        lanes = [lane for lanes in graph.release_lanes.values() for lane in lanes]
+        lanes += sorted(set(graph.lane_projects) - set(lanes))
+        children = [lane_row(lane, release_of.get(lane)) for lane in dict.fromkeys(lanes)]
+        children += [project_row(project, None) for project in graph.unassigned]
+        if any(owner(c) is None for c in changes):
+            children.append(_Row('unplaced', 'unplaced', None, lambda c: owner(c) is None))
+        return summary, children
+    if kind == 'release':
+        members = graph.descendants(selected)
+        summary = _Row(selected, kind, None,
+                       lambda c: c.release == selected if c.release else
+                       c.scope in members or project_of(graph, c.scope) in members,
+                       frozenset(members) & graph.project_tasks.keys())
+        laned = {p for lane in graph.release_lanes[selected] for p in graph.lane_projects[lane]}
+        children = [lane_row(lane, selected) for lane in graph.release_lanes[selected]]
+        children += [project_row(p, selected) for p in sorted(summary.projects - laned)]
+        return summary, children
+    if kind == 'lane':
+        summary = replace(lane_row(selected, release_of.get(selected)), kind=kind)
+        children = [project_row(p, selected) for p in sorted(summary.projects)]
+        foreign = defaultdict(list)
+        for change in changes:
+            if (selected, change.id) in landed_by:
+                foreign[project_of(graph, change.scope)].append(change)
+        children += [project_row(p, change_owner(graph, p), only=rows)
+                     for p, rows in sorted(foreign.items(), key=lambda item: str(item[0]))
+                     if p in graph.project_tasks and p not in summary.projects]
+        return summary, children
+    project = project_of(graph, selected)
+    parent = change_owner(graph, project)
+    if kind == 'task':
+        return _Row(selected, kind, project, lambda c: c.scope == selected, frozenset((project,)),
+                    frozenset((selected,))), []
+    return project_row(project, parent if parent != project else None), []
+
+
+def _verdict_state(kind, *, needs, lately, moved, complete, jammed, listening, heard, dark, open_tasks):
+    """Movement first: a seen merge proves movement, only a full read proves its absence.
+
+    A lane or release moves when it merged ``lately``; a scope nothing can be
+    heard from moves on any merge in the document's widest window (``moved``).
+    """
+    if needs and (kind != 'workspace' or not moved):
+        return 'NEEDS YOU'
+    if lately or moved and (not complete or kind not in ('lane', 'release')):
+        return 'MOVING'
+    if not complete:
+        return 'UNKNOWN'
+    if jammed:
+        return 'JAMMED'
+    if listening:
+        if not heard:
+            return 'DARK' if dark else 'SILENT'
+        return 'IDLE'
+    if open_tasks is None:
+        return 'QUIET'
+    if not open_tasks:
+        return 'DRY'
+    return 'GATED' if all(state.readiness == 'WAITING' for state in open_tasks) else 'QUIET'
+
+
+def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
+              viewer=DEFAULT_VIEWER, errors=(), gaps=(), cadence=10800, tasks=None,
+              observed=frozenset(), slots=None, elapsed_s=None):
+    """Cut one observation into every window and reduce it once per row."""
+    events = events or PulseEventsBundle()
+    slots = slots or {}
+    selected = resolve_scope(graph, scope)
+    windows = tuple(sorted(dict.fromkeys(windows), key=duration))
+    spans = [(name, end - timedelta(seconds=duration(name))) for name in windows]
+    since = spans[-1][1]
+    #: The second column, when there is one: what "moving" means for a lane.
+    recent = spans[min(1, len(spans) - 1)][1]
+
+    latest, originals, live, promoted = {}, {}, set(), set()
+    for change in changes:
+        if change.at >= end:
+            continue
+        if change.step in ('accepted', 'live'):
+            if change.promoted:
+                promoted.add(change.id)
+            else:
+                originals[change.id] = change
+            if change.step == 'live':
+                live.add(change.id)
+        held = latest.get(change.id)
+        if not held or (change.at, STEPS.index(change.step)) > (held.at, STEPS.index(held.step)):
+            latest[change.id] = change
+    merged = {key: replace(c, step='live' if key in live else 'accepted', promoted=key in promoted,
+                           closed_at=None)
+              for key, c in originals.items() if c.at >= since}
+    notes = dict(events.notes)
+    opened = {key: replace(c, draft=c.draft or notes.get(key) == 'draft')
+              for key, c in latest.items()
+              if '#' in key and c.step == 'in-review' and (not c.closed_at or c.closed_at >= end)}
+    active = {key for key, c in opened.items() if not c.draft and notes.get(key) != BACKLOG_NOTE}
+    by_id = {**opened, **merged}
+    landed_by = {(lane, key) for lane, key in events.landed_by if key in merged}
+
+    cards = {card.id: card for card in events.cards}
+    checkpoints = [(f"task:{point.project.partition(':')[2]}/{point.card}", instant(point.at), point)
+                   for point in events.checkpoints]
+    checkpoints = [row for row in checkpoints if since <= row[1] < end]
+    carded = {card for card, _, _ in checkpoints}
+    carded.update(key for key, card in cards.items() if card.state == 'in_progress')
+    zoomed = selected.startswith(('project:', 'task:'))
+    wakes = None if events.wakes is None else [(s, instant(at)) for s, at in events.wakes]
+    wakes = None if wakes is None else [(s, at) for s, at in wakes if since <= at < end]
+    heard = {s: instant(at) for s, at in events.last_heard}
+    blocked = {item.scope for item in events.blockers if not item.resolved and item.scope}
+    mine = [ask for ask in events.asks if login(viewer) in map(login, ask.owners)]
+    # An owner holds what only they can move; another role holds any open review it is asked about.
+    holding = events.awaiting if login(viewer) == DEFAULT_VIEWER else active
+    unread_boards = any(gap.startswith('board ') for gap in events.gaps)
+    unread_changes = {m[1] for error in errors if (m := _PR_ERROR.match(error))}
+    unread_repos = any(not _PR_ERROR.match(error) for error in errors)
+    rows_summary, rows_children = _rows(graph, selected, (*merged.values(), *opened.values()),
+                                        landed_by)
+
+    def row(spec):
+        matched = [c for c in merged.values() if spec.counts(c)]
+        open_ids = [key for key, c in opened.items() if spec.counts(c)] if spec.only is None or \
+            spec.kind == 'task' else []
+        lane_like = spec.kind in ('workspace', 'release', 'lane')
+        card_ids = tuple(sorted(
+            key for key, card in cards.items()
+            if card.project in spec.projects and (zoomed or key in carded)
+            and (spec.only is None or key in spec.only)))
+        running = tuple(key for key in card_ids if cards[key].state == 'in_progress')
+        card_set = set(card_ids)
+        seen = [(at, point) for key, at, point in checkpoints if key in card_set]
+
+        if spec.kind == 'workspace':
+            scopes = None
+        elif spec.kind == 'release':
+            scopes = {spec.scope, *graph.release_lanes[spec.scope], *spec.projects}
+        else:
+            scopes = {spec.scope} if spec.only is None else set()
+        listening = bool(scopes is None and events.listening or scopes and scopes & events.listening)
+        woke = None
+        if wakes is not None and (listening or lane_like):
+            woke = [at for s, at in wakes if scopes is None or s in scopes]
+            woke = woke if woke or listening else None
+        times = [at for s, at in heard.items() if (scopes is None and s == spec.scope) or scopes and s in scopes]
+        last_heard = max(times, default=None)
+
+        attribution = spec.kind not in ('workspace', 'unplaced') and any(
+            not c.scope and c.role == 'deliverable' and c.candidates
+            and not c.candidates.isdisjoint(spec.projects) for c in (*merged.values(), *opened.values()))
+        output_ok = not (unread_repos or attribution
+                         or (unread_changes if spec.kind == 'workspace' else
+                             any(spec.counts(c) for k, c in latest.items() if k in unread_changes)))
+        unknown_starts = not spec.projects or bool(spec.projects & events.starts_unread)
+        unknown_ticks = not spec.projects or bool(spec.projects & events.ticks_unread)
+
+        counts = []
+        for name, start in spans:
+            inside = [c for c in matched if c.at >= start]
+            product = [c for c in inside if c.role == 'deliverable']
+            points = [point for at, point in seen if at >= start]
+            moved_cards = {state: len({(p.project, p.card) for p in points if p.state == state})
+                           for state in ('started', 'landed', 'ticked')}
+            counts.append(WindowCounts(
+                window=name, merged_product=len(product), merged_records=len(inside) - len(product),
+                merged_main=sum(c.step == 'live' for c in product),
+                merged_release=sum(c.step != 'live' for c in product),
+                cards_started=None if unknown_starts else moved_cards['started'],
+                cards_landed=moved_cards['landed'],
+                cards_ticked=None if unknown_ticks else moved_cards['ticked'],
+                verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
+                verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
+                wakes=None if woke is None else sum(at >= start for at in woke),
+                partial=not output_ok or lane_like and unread_boards))
+
+        landed = tuple(sorted(key for lane, key in landed_by if lane == spec.scope))
+        asked = any(ask.ref in holding and ask.ref in open_ids for ask in mine) or (
+            spec.scope in blocked and any(ask.scope == spec.scope for ask in mine))
+        product = [c for c in matched if c.role == 'deliverable']
+        overdue = any(key in active and opened[key].role == 'deliverable'
+                      and (end - opened[key].at).total_seconds() > 2 * cadence for key in open_ids)
+        open_tasks = None
+        if tasks is not None and spec.projects and spec.projects <= observed:
+            open_tasks = [state for key, state in tasks.items() if state.lifecycle == 'open'
+                          and graph.project_of(key) in spec.projects]
+        state = _verdict_state(
+            spec.kind, needs=asked, lately=any(c.at >= recent for c in product), moved=bool(product),
+            complete=output_ok and not (lane_like and unread_boards), jammed=overdue,
+            listening=listening and lane_like or bool(listening and woke),
+            heard=last_heard is not None and last_heard >= recent,
+            dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
+            open_tasks=open_tasks)
+        busy = bool(matched or seen or open_ids or running or woke or last_heard or landed or asked
+                    or state in ('SILENT', 'DARK') or spec.scope == selected)
+        return ChildRow(
+            scope=spec.scope, kind=spec.kind, parent=spec.parent, state=state,
+            windows=tuple(counts) if busy else (), open_prs=len(open_ids),
+            wakes=None if woke is None or not busy else len(woke),
+            last_heard_s=None if last_heard is None else max(0, int((end - last_heard).total_seconds())),
+            landed_for_others=landed, active=busy, card_ids=card_ids if busy else (),
+            in_progress_cards=len(running) if busy and spec.projects else None,
+            in_progress_card_ids=running if busy else ())
+
+    summary = row(rows_summary)
+    children = tuple(map(row, rows_children))
+
+    listed = {key for r in (summary, *children) for key in r.landed_for_others}
+    shown = sorted((c for c in merged.values() if rows_summary.counts(c) or c.id in listed),
+                   key=lambda c: (c.at, c.id), reverse=True)
+    reviews = sorted((c for c in opened.values() if rows_summary.counts(c)), key=lambda c: (c.at, c.id))
+    shown_cards = sorted({key for r in (summary, *children) for key in r.card_ids})
+    members = None if selected == graph.workspace else graph.descendants(selected) \
+        if selected in graph.scopes else frozenset((selected,))
+
+    def within(value):
+        return members is None or value in members or bool(value) and project_of(graph, value) in members
+
+    open_refs = {c.id for c in reviews}
+    asks = sorted((ask for ask in events.asks if within(ask.scope) or ask.ref in open_refs),
+                  key=lambda ask: (login(viewer) not in map(login, ask.owners), ask.deadline or '~',
+                                   ask.since or '~', ask.ref, ask.action))
+    kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
+    document = PulseV2(
+        scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
+        children=children,
+        changes=tuple(change_row(c, owner=change_owner(graph, c.scope)) for c in shown),
+        open_prs=tuple({**change_row(c, owner=change_owner(graph, c.scope)),
+                        'note': notes.get(c.id, '')} for c in reviews),
+        asks=tuple(asks), blockers=tuple(b for b in events.blockers if within(b.scope)),
+        stale_waits=tuple(w for w in events.stale_waits if within(w.scope)),
+        cards=tuple(cards[key] for key in shown_cards),
+        checkpoints=tuple(point if point.pr in (None, *shown_ids) else replace(point, pr=None)
+                          for key, _, point in checkpoints if key in kept),
+        gaps=tuple(dict.fromkeys((*errors, *events.gaps, *gaps))), elapsed_s=elapsed_s,
+        viewer=viewer, workspace=graph.workspace)
+    return _bounded(document)
+
+
+def _bounded(document):
+    """Shorten reader text, never a count or a row, until the document fits."""
+    def trim(rows, keys, limit, keep=0):
+        return tuple(row if index < keep else {**row, **{key: short(row[key], limit) if limit else ''
+                                                          for key in keys}}
+                     for index, row in enumerate(rows))
+
+    steps = (lambda d: replace(d, changes=trim(d.changes, ('title',), 48),
+                               open_prs=trim(d.open_prs, ('title',), 48),
+                               cards=tuple(replace(c, title=short(c.title, 32)) for c in d.cards),
+                               asks=tuple(replace(a, subject=short(a.subject, 40),
+                                                  action=short(a.action, 60)) for a in d.asks)),
+             lambda d: replace(d, changes=trim(d.changes, ('url', 'branch', 'base', 'author', 'merger'),
+                                               0, keep=40),
+                               cards=tuple(replace(c, title='') for c in d.cards)),
+             lambda d: replace(d, changes=trim(d.changes, ('title',), 0, keep=40)))
+    for step in steps:
+        if len(document.to_json().encode()) < SIZE_LIMIT:
+            return document
+        document = step(document)
+    return document
+
+
 def _changed(result, previous):
     """A diff is claimed only between two instants every source could reconstruct."""
     if any(reason['code'] == 'historical_unavailable'
@@ -742,17 +1070,38 @@ def _proof_changes(snapshot, registry, end):
     return tasks, proofs
 
 
-def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,
-               contracts, control_dir=None):
-    """Read both windows without a checkpoint. Only registered readers execute.
+def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts, scope=None,
+               current=None, windows=None, viewer=DEFAULT_VIEWER, end=None, historical=False,
+               control_dir=None, progress=None, board_codec=None):
+    """Read the sources once, without a checkpoint. Only registered readers execute.
 
-    ``adherence`` and ``contracts`` (the dispatch task types) are bound by the
-    caller. The adherence record is read from the supervisor's ``control_dir``,
-    else ``<workspace>/control``.
+    Give ``end`` (and optionally ``windows``) for an ``otto.pulse/2``
+    :class:`~otto.pulse_events.PulseV2`, or ``current``, one window, for the
+    ``otto.pulse/1`` report. ``adherence``, ``contracts`` (the dispatch task
+    types) and ``board_codec`` (a :class:`~otto.pulse_events.BoardCodec`, read by
+    ``otto.pulse/2`` only) are bound by the caller. The adherence record is read from the
+    supervisor's ``control_dir``, else ``<workspace>/control``. ``progress``, when
+    given, is told what is being read; repositories report from worker threads.
     """
-    end = current.end
-    previous = current.ending_at(current.start, current.seconds)
-    check_in = workspace.config.orchestration.check_in
+    ports = dict(scope=scope, historical=historical, sources=sources, invoke=invoke, read=read,
+                 dates=dates, adherence=adherence, contracts=contracts, control_dir=control_dir,
+                 progress=progress)
+    if current is not None and windows is None:
+        return _read_report(workspace, current=current, **ports)
+    end = end or (current.end if current else None)
+    if end is None:
+        raise ValueError('read_pulse needs the instant its windows end at')
+    return _read_document(workspace, end=instant(end), windows=tuple(windows or WINDOWS),
+                          viewer=viewer, board_codec=board_codec, **ports)
+
+
+def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
+                     contracts, progress, dispatched):
+    """The graph, task inventory, surface rows and repository changes from ``since``.
+
+    Without ``dispatched`` the dispatch reader is not run: task state comes from
+    the records and no proof binds a change.
+    """
     graph, records, waits = sources
     errors, repo_changes, surface_rows, tips = [], [], [], []
     registry = workspace.repositories
@@ -762,10 +1111,10 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
 
     def dispatch(when):
         """``(snapshot, error)``; no reader is run for a workspace without dispatch."""
-        if not workspace.config.dispatch:
+        if not (dispatched and workspace.config.dispatch):
             return None, None
         try:
-            return invoke('dispatch.snapshot', when, previous.start)['snapshot'], None
+            return invoke('dispatch.snapshot', when, since)['snapshot'], None
         except (KeyError, OSError, RuntimeError, ValueError) as exc:
             return None, f'dispatch snapshot unavailable: {exc}'
 
@@ -784,7 +1133,7 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
     resolve_scope(graph, scope)
     for surface in surfaces:
         try:
-            rows = (invoke(surface.reader, end, previous.start)['changes'] if surface.reader
+            rows = (invoke(surface.reader, end, since)['changes'] if surface.reader
                     else _record_rows(workspace, records, surface.kind))
             for row in rows:
                 surface_rows.append((surface, row.get('path'), surface.change(row)))
@@ -810,12 +1159,17 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
         return reader
 
     proofs, reviews = _proof_changes(snapshot, registry, end)
-    for repo in registry.entries:
-        evidence, problems = repository_changes(
-            repo, recorded(repo.ref) if historical else read, dates=dates, since=previous.start,
-            end=end, graph=graph, proofs=proofs, policies=policies)
-        repo_changes.extend(evidence)
-        errors.extend(problems)
+
+    def changes_in(repo):
+        return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
+                                  since=since, end=end, graph=graph, proofs=proofs, policies=policies,
+                                  on_progress=progress)
+
+    # Repositories are independent reads; results keep the declared order.
+    with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
+        for evidence, problems in pool.map(changes_in, registry.entries):
+            repo_changes.extend(evidence)
+            errors.extend(problems)
     for task, row, stamp in reviews:
         repo, branch = row['repository'], row['branch']
         matched = next((c for c in repo_changes if c.branch == branch and c.scope == task
@@ -829,9 +1183,15 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
         repo_changes.append(Change(matched.id if matched else f'{repo}:{branch}', 'in-review',
                                    stamp, task, matched.role if matched else entry.role, branch,
                                    release=matched.release if matched else None))
+    return SimpleNamespace(
+        graph=graph, records=records, waits=waits, live=live, snapshot=snapshot, stale=stale,
+        inventory=inventory, dispatch=dispatch, dispatch_error=dispatch_error, errors=errors,
+        repo_changes=repo_changes, surface_rows=surface_rows, tips=tips)
 
-    control = Path(control_dir or workspace.root / 'control')
-    record = adherence.record_path(control.expanduser())
+
+def _adherence_ticks(workspace, adherence, control_dir):
+    """``(ticks, record present, error)`` from the supervisor's adherence record."""
+    record = adherence.record_path(Path(control_dir or workspace.root / 'control').expanduser())
     ticks, error = adherence.read_ticks(record)
     if not error:
         try:
@@ -840,6 +1200,72 @@ def read_pulse(workspace, *, scope, current, historical, sources, invoke, read, 
         except ValueError as exc:
             error = f'unreadable adherence timestamp: {exc}'
             ticks = ()
+    return ticks, record, error
+
+
+def _read_document(workspace, *, scope, end, windows, viewer, historical, sources, invoke, read,
+                   dates, adherence, contracts, control_dir, progress, board_codec):
+    """One ``otto.pulse/2`` read: the widest window only, cut into the others.
+
+    It skips the dispatch reader, which reads every dispatch board's whole
+    history and alone costs more than this read's time bound. The document takes
+    card states and waits from records, event refs and recent board posts.
+    """
+    started = monotonic()
+    since = end - timedelta(seconds=max(map(duration, windows)))
+    seen = _observe_sources(workspace, scope=scope, end=end, since=since, historical=historical,
+                            sources=sources, invoke=invoke, read=read, dates=dates, contracts=contracts,
+                            progress=progress, dispatched=False)
+    graph, records = seen.graph, seen.records
+    check_in = workspace.config.orchestration.check_in
+    errors, gaps = seen.errors, []
+    moved = set()
+    if historical:
+        moved = _moved_since(workspace, _kind_patterns(workspace), end)
+        if moved is None or moved:
+            gaps.append('records changed since this instant: scopes and task tables are read as they are now')
+    changes = [change for _, path, change in seen.surface_rows if not (moved and path in moved)]
+    changes += seen.repo_changes
+    if progress:
+        progress('reading boards, task records and open reviews')
+    events = collect_pulse_events(workspace, graph=graph, changes=changes, since=since, end=end,
+                                  read=read, records=records, board_codec=board_codec,
+                                  historical=historical)
+
+    _, tasks, observed, *_ = seen.inventory
+    ticks, record, error = _adherence_ticks(workspace, adherence, control_dir)
+    slots = {}
+    if error or not record.is_file():
+        gaps.append(error or 'no adherence record')
+    else:
+        try:
+            schedule = _expected_schedule(workspace, graph, records, check_in)
+        except (OSError, ValueError) as exc:
+            gaps.append(f'lane schedule unreadable: {exc}')
+        else:
+            slots, _ = pulse_slots(ticks, SimpleNamespace(start=since, end=end), schedule, adherence)
+    return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                       viewer=viewer, errors=errors, gaps=gaps, cadence=duration(check_in),
+                       tasks=tasks, observed=observed, slots=slots,
+                       elapsed_s=round(monotonic() - started, 1))
+
+
+def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,
+                 contracts, control_dir, progress):
+    """Both windows of one ``otto.pulse/1`` read."""
+    end = current.end
+    previous = current.ending_at(current.start, current.seconds)
+    check_in = workspace.config.orchestration.check_in
+    seen = _observe_sources(workspace, scope=scope, end=end, since=previous.start,
+                            historical=historical, sources=sources, invoke=invoke, read=read,
+                            dates=dates, contracts=contracts, progress=progress, dispatched=True)
+    graph, records, waits = seen.graph, seen.records, seen.waits
+    live, snapshot, stale, inventory = seen.live, seen.snapshot, seen.stale, seen.inventory
+    dispatch, dispatch_error, errors = seen.dispatch, seen.dispatch_error, seen.errors
+    repo_changes, surface_rows, tips = seen.repo_changes, seen.surface_rows, seen.tips
+    surfaces = workspace.config.surfaces
+
+    ticks, record, error = _adherence_ticks(workspace, adherence, control_dir)
     effort_gaps = []
     if error:
         effort_gaps.append(_gap('effort', 'unavailable', error))
