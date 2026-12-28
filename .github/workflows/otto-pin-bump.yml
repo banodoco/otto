@@ -36,9 +36,11 @@ on:
         description: Login the automation commits as; with an App, "<app-slug>[bot]"
         type: string
         default: 'github-actions[bot]'
-    secrets:
       app_id:
-        required: false
+        description: GitHub App to commit and merge as; pass with app_private_key
+        type: string
+        default: ''
+    secrets:
       app_private_key:
         required: false
     outputs:
@@ -117,13 +119,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      HAS_APP: ${{ secrets.app_id != '' && secrets.app_private_key != '' }}
-      HALF_APP: ${{ (secrets.app_id != '') != (secrets.app_private_key != '') }}
+      HAS_APP: ${{ inputs.app_id != '' && secrets.app_private_key != '' }}
+      HALF_APP: ${{ (inputs.app_id != '') != (secrets.app_private_key != '') }}
       BRANCH: chore/otto-pin-bump
       BOT_LOGIN: ${{ inputs.bot_login }}
       PLAN: ${{ github.workspace }}/plan
     steps:
-      - name: Require both App secrets or neither
+      - name: Require both App credentials or neither
         if: env.HALF_APP == 'true'
         run: |
           echo "::error::pass both app_id and app_private_key, or neither"
@@ -137,7 +139,7 @@ jobs:
         if: env.HAS_APP == 'true'
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ secrets.app_id }}
+          app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.app_private_key }}
       - name: Require bot_login to name the App
         if: env.HAS_APP == 'true'
@@ -276,7 +278,7 @@ jobs:
         if: env.HAS_APP == 'true' && steps.wait.outputs.state == 'success'
         uses: actions/create-github-app-token@v2
         with:
-          app-id: ${{ secrets.app_id }}
+          app-id: ${{ inputs.app_id }}
           private-key: ${{ secrets.app_private_key }}
       - name: Squash-merge the exact head
         if: steps.wait.outputs.state == 'success'
