@@ -90,8 +90,8 @@ def _cells(line):
     return [cell.strip() for cell in _CELL_BREAK.split(line.strip().strip("|"))]
 
 
-def _stop_row(text, stop):
-    """``(header cells, row cells)`` of the first table row for ``stop``, or ``None``."""
+def _stop_rows(text, stop):
+    """``(header cells, row cells)`` of every table row for ``stop``."""
     header = None
     for line in text.splitlines():
         if not line.strip().startswith("|"):
@@ -101,8 +101,7 @@ def _stop_row(text, stop):
         if header is None:
             header = cells
         elif cells[0].split(maxsplit=1)[:1] == [stop]:
-            return header, cells
-    return None
+            yield header, cells
 
 
 def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
@@ -110,7 +109,7 @@ def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
 
     The declared allowance is immutable: one non-empty, unique name per counted
     stop, positionally matched to its route. Each declared stop must appear as
-    a ``tasks.md`` row as wide as its table. In a table with a ``Progress``
+    exactly one ``tasks.md`` row, as wide as its table. In a table with a ``Progress``
     column the stop must carry the exact counted form; without that column it
     carries no counter, so a half-written, missing or invented allowance is
     refused.
@@ -141,11 +140,12 @@ def check_review_stops(patch: Path, projects_dir: Path, fail) -> None:
             continue
         ttext = tp.read_text()
         for st in stops:
-            found = _stop_row(ttext, st)
-            if found is None:
-                fail("3", f"{slug}: declared stop {st} is not a tasks.md row")
+            found = list(_stop_rows(ttext, st))
+            if len(found) != 1:
+                fail("3", f"{slug}: stop {st} has more than one row" if found
+                     else f"{slug}: declared stop {st} is not a tasks.md row")
                 continue
-            header, cells = found
+            header, cells = found[0]
             if len(cells) != len(header):
                 fail("3", f"{slug}: stop {st} row has {len(cells)} cells, its header {len(header)}")
             elif "Progress" in header:

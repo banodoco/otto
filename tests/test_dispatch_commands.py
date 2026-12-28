@@ -1302,6 +1302,32 @@ class ImportedBehaviorTests(CommandAssertions, unittest.TestCase):
         self.assertEqual(project_task_states(log)[card_id].claimer, HOLDER_KEY.ref)
         self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
 
+    def test_an_event_id_alone_never_counts_as_the_recorded_reservation(self):
+        card_id = TASK.rsplit("/", 1)[1]
+        for kind, actor in (("release", "someone-else"), ("claim", "someone-else"),
+                            ("claim", DISPATCHER.ref)):
+            with self.subTest(kind=kind, actor=actor):
+                f = self.fixture(events="checkout")
+                hook = f.origin / "hooks" / "pre-receive"
+                hook.write_text("#!/bin/sh\nexit 1\n")
+                hook.chmod(0o755)
+                self.refused(f.claim(), "rerun this command with a new --request")
+                attempt = self.assert_custody(f, HOLDER).attempt
+                hook.unlink()
+                ledger = TaskEventStore(f.rig.root, "alpha", remote="origin")
+                ledger.append_with_retry([new_event(
+                    "alpha", card_id, kind, actor, event_id=f"dispatch:reserved:{attempt}",
+                    meta={"attempt": attempt, "holder": "someone-else"})])
+                published = ledger.remote_head()
+
+                f.rig.restart()
+                f.workspace = load_workspace(f.rig.root)
+                f.request = "recover"
+                self.refused(f.claim(), "the board does not account for")
+
+                self.assertEqual(ledger.remote_head(), published)
+                self.assertEqual((len(f.rig.sent), len(f.messages("RESERVE"))), (1, 1))
+
     def test_a_release_recorded_late_never_clears_the_newer_holder(self):
         f = self.fixture()
         self.accepted(f.claim())

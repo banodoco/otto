@@ -19,7 +19,7 @@ The verifier reads the lane's own artifacts — the release master, the lane bri
 | --- | --- |
 | Dependency reachability | every task id another task depends on exists in the same pack, so the dependency graph is a real DAG and not a dangling reference |
 | Stop gating | a counted stop strictly precedes the card it gates, so a load-bearing card cannot run before its review has passed |
-| Counted stops present | every stop named in the manifest's `stops` appears as a `tasks.md` row as wide as its table; a historical table with a `Progress` column carries the exact counted form in that cell, and a five-column row carries no counter (the event-backed contract records the round on the plan's task event ref) |
+| Counted stops present | every stop named in the manifest's `stops` appears as exactly one `tasks.md` row, as wide as its table; a historical table with a `Progress` column carries the exact counted form in that cell, and a five-column row carries no counter (the event-backed contract records the round on the plan's task event ref) |
 | Manifest validity | the review-stops patch parses as TOML with exactly one `[projects]` table, so the guard never has to resolve an ambiguous manifest |
 | Link resolution | every relative link in the lane's files resolves, so a dropped-in record is never a broken reference |
 | No stale counts | the philosophy carries no hardcoded live count (comma-grouped integers, `N LOC`, `N modules`, `N files`), so a figure is always read from its source rather than typed once and drifting |

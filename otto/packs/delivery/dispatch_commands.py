@@ -965,8 +965,38 @@ def task_event_effects(session, kind, eid, note="", holder=None):
         tip = store.tip()
         return store.read(tip) if tip else []
     observed = frozenset(e.event_id for e in recorded())
+    def move_record(event):
+        """The one task event that mirrors the authenticated board ``event``."""
+        meta = {"attempt": event.attempt}
+        commit = reason = None
+        if kind == "reserved":
+            meta["holder"] = holder.ref
+        elif kind == "released":
+            reason = event.data["reason"]
+        else:
+            commit = event.data["head"]
+            meta["status"] = f"[x] [MERGED]({event.data['verified_closure_receipt']})"
+        if text:
+            meta["note"] = text
+        return new_event(store.plan, task_id, _TASK_EVENTS[kind], event.actor.ref, commit=commit,
+                         reason=reason, meta=meta, event_id=event_id,
+                         ts=event.evidence.created_at.isoformat())
+    def custody(record):
+        # The note points at a card field that may change after the move.
+        meta = {key: value for key, value in (record.meta or {}).items() if key != "note"}
+        return replace(record, ts="", meta=meta)
     def needed():
-        return all(event.event_id != event_id for event in recorded())
+        existing = next((e for e in recorded() if e.event_id == event_id), None)
+        if existing is None:
+            return True
+        # An id proves nothing: only the record this board move writes counts.
+        event = event_by_id(session.fresh(), eid, kind)
+        if event is None or custody(existing) != custody(move_record(event)):
+            raise TaskEventRefusedError(
+                f"{store.ref}: {event_id} already records a {existing.kind} of "
+                f"{existing.task_id} by {existing.actor} that the board does not account for; "
+                "inspect before recording")
+        return False
     def current_move(events):
         """Whether the board, re-read for this attempt, still holds this move."""
         current, event = visible_event(session, eid, kind)
@@ -1000,21 +1030,7 @@ def task_event_effects(session, kind, eid, note="", holder=None):
     def apply():
         with session.store.guard(session.task):
             _, event = visible_event(session, eid, kind)
-            meta = {"attempt": event.attempt}
-            commit = reason = None
-            if kind == "reserved":
-                meta["holder"] = holder.ref
-            elif kind == "released":
-                reason = event.data["reason"]
-            else:
-                commit = event.data["head"]
-                meta["status"] = f"[x] [MERGED]({event.data['verified_closure_receipt']})"
-            if text:
-                meta["note"] = text
-            record = new_event(
-                store.plan, task_id, _TASK_EVENTS[kind], event.actor.ref, commit=commit,
-                reason=reason, meta=meta, event_id=event_id,
-                ts=event.evidence.created_at.isoformat())
+            record = move_record(event)
             try:
                 written = store.append_with_retry([record], check=current_move)
             except TaskEventError as exc:

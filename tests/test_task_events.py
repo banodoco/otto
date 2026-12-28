@@ -170,6 +170,18 @@ class CompareAndSwapTests(TwoClones):
             self.b.append_with_retry([tick("A-2", event_id="same")])
         self.assertEqual(self.remote_tip(), first)
 
+    def test_a_checked_retry_is_a_duplicate_only_when_its_content_matches(self):
+        def write(store, kind, actor):
+            return store.append_with_retry(
+                [new_event("plan-a", "A-1", kind, actor, event_id="one")],
+                check=lambda _: True)
+
+        write(self.a, "claim", "x")
+        self.assertIsNone(write(self.b, "claim", "x"))  # the same write, made later
+        with self.assertRaisesRegex(TaskEventRefusedError, "different content"):
+            write(self.b, "release", "x")
+        self.assertEqual(self.remote_ids(), ["one"])
+
     def test_unpublished_events_block_a_shared_write_until_sync_publishes_them(self):
         base = self.a.append([tick("A-1", event_id="base")], expected=None)
         self.b.sync()

@@ -177,6 +177,11 @@ class CheckReviewStopsCase(unittest.TestCase):
                 self.assertEqual(len(fails), 1, fails)
                 self.assertIn("stop R ", fails[0])
 
+    def test_a_duplicate_stop_row_is_rejected(self):
+        # The dependency graph keeps the last row, so a second one must not hide.
+        fails = failures_for(ONE, {"p1": SIX + "| R final | S | RS1 | read-only | verdict | [ ] |\n"})
+        self.assertEqual(fails, ["[3] p1: stop R has more than one row"])
+
     def test_a_counter_on_a_five_column_row_is_rejected(self):
         tasks = FIVE.replace("| verdict |\n", "| [ ] rounds used: 0 of 1 |\n")
         fails = failures_for(ONE, {"p1": tasks})

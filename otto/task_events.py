@@ -614,15 +614,23 @@ class TaskEventStore:
         events of exactly the tip each attempt swaps against, returns ``False``
         when nothing is left to record and raises when the write is no longer
         allowed. With a ``check``, events already recorded are a duplicate retry
-        that writes nothing; both cases return ``None``.
+        that writes nothing; both cases return ``None``. A duplicate matches in
+        everything but its time; an id recorded with other content refuses.
         """
         events = tuple(events)
         for attempt in range(1, attempts + 1):
             tip = self.tip()
             if check is not None:
                 current = self.read(tip) if tip else []
-                recorded = {e.event_id for e in current}
-                if recorded.issuperset(e.event_id for e in events) or not check(current):
+                # The first record of an id is the one every reader counts.
+                recorded = {e.event_id: e for e in reversed(current)}
+                for event in events:
+                    prior = recorded.get(event.event_id)
+                    if prior is not None and replace(prior, ts=event.ts) != event:
+                        raise TaskEventRefusedError(
+                            f"{self.ref}: event {event.event_id} is already recorded with "
+                            "different content")
+                if all(e.event_id in recorded for e in events) or not check(current):
                     return None
             try:
                 return self.append(events, expected=tip)
