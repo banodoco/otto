@@ -10,6 +10,7 @@ arguments to the nouns' use cases.
 from __future__ import annotations
 
 import argparse
+import sys
 from pathlib import Path
 
 from ..config import load_workspace
@@ -31,56 +32,169 @@ def _add_mutation_flags(parser) -> None:
     parser.add_argument("--json", action="store_true")
 
 
+#: The first-party pack each top-level verb comes from. A verb absent here is
+#: Core and every workspace sees it; a verb listed here appears in ``otto
+#: --help`` only when its pack is in the workspace's own PK-S selection. The
+#: ``boards`` pack brings the board verbs, the ``delivery`` pack (whose
+#: ``dispatch_*`` family the runtime verbs serve) brings the runtime ones — so a
+#: marketing workspace, which selects neither, lists neither.
+_PACK_VERBS: dict[str, tuple[str, ...]] = {
+    "boards": ("board", "comms"),
+    "delivery": ("run", "host", "schedule", "wake-role", "lanes", "schedules",
+                 "adherence", "host-profile", "launch", "claim", "routing", "session",
+                 "chat", "transition", "transitions", "pulse", "task", "task-events",
+                 "accounting", "usage"),
+}
+
+#: The curated ``Commands:`` line ``otto --help`` closes with (P3-2). It is a
+#: subset of the top-level verbs, kept in declaration order and filtered to the
+#: workspace's selection so the epilog moves with the body rather than naming
+#: verbs the workspace did not select.
+_COMMAND_LIST: tuple[str, ...] = (
+    "plan", "today", "work", "new", "settings", "upgrade", "list", "check",
+    "views generate", "skills build", "skills check", "skills install",
+    "pipeline list", "pipeline show", "guidance list", "guidance show",
+    "workstreams", "broker schema", "broker verify", "wake-role", "lanes",
+    "schedules", "adherence", "host-profile", "agent-test", "calibrate",
+    "transition", "launch", "claim", "routing", "gh read", "gh checks",
+    "graph resolve", "graph capture", "packs check",
+)
+
+
+def _owner(verb: str) -> str | None:
+    """The first-party pack that brings ``verb``; ``None`` for a Core verb."""
+    for pack, verbs in _PACK_VERBS.items():
+        if verb in verbs:
+            return pack
+    return None
+
+
+def _selected_command_list(available: frozenset[str] | None) -> str:
+    """The ``Commands:`` epilog for ``available`` packs (``None`` = unfiltered)."""
+    kept = [entry for entry in _COMMAND_LIST
+            if available is None or (owner := _owner(entry.split()[0])) is None
+            or owner in available]
+    return "Commands: " + ", ".join(kept) + "."
+
+
+def _subparsers_action(parser: argparse.ArgumentParser):
+    """The top-level subcommand action of ``parser``, or ``None``."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+    return None
+
+
+def _pre_scanned_root(args) -> Path | None:
+    """The ``--root`` value in ``args`` before argparse processes ``--help``.
+
+    ``--help`` fires the moment argparse reaches it, so the root the help
+    renders for must be read ahead of parsing — from the *typed* argument, not
+    the parser default. Returns ``None`` when the caller named no root.
+    """
+    tokens = list(sys.argv[1:] if args is None else args)
+    for index, token in enumerate(tokens):
+        if token == "--root" and index + 1 < len(tokens):
+            return Path(tokens[index + 1]).expanduser()
+        if token.startswith("--root="):
+            return Path(token[len("--root="):]).expanduser()
+    return None
+
+
+def _pack_selection(root) -> tuple[frozenset[str] | None, str]:
+    """``(available pack ids, pack section)`` for the workspace at ``root``.
+
+    ``None`` means "no restriction": the caller is outside a workspace, so the
+    full tree is shown and no pack section is appended. A workspace that selects
+    packs — or refuses to compose — returns the ids it actually activated (or
+    the empty set, failing closed) and the section to append. A refused or
+    unreadable composition never falls back to the raw ``[[packs]]``
+    declarations; it simply omits the section.
+    """
+    try:
+        workspace = load_workspace(root, validate_registrations=False)
+    except (OSError, ValueError, RuntimeError):
+        return None, ""
+    try:
+        composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
+    except (OSError, ValueError, RuntimeError):
+        return frozenset(), ""
+    if composed.inventory.refusals():
+        return frozenset(), ""
+    selected = composed.inventory.packs()
+    if not selected:
+        return frozenset(), ""
+    rows = [f"  {ref.id} ({ref.origin}, {ref.version})" for ref in selected]
+    return (frozenset(ref.id for ref in selected),
+            "selected packs (via the one PK-S inventory):\n" + "\n".join(rows))
+
+
 class _PackScopedParser(argparse.ArgumentParser):
     """The root parser whose ``--help`` reflects the workspace's selected packs.
 
     P3-2 reads the *effective selection inventory* PK-S already composes
     (``otto.inventory``, reached through ``otto.pack_cli.compose_workspace``) —
-    never a second selector — and appends the selected packs to ``--help``. So a
-    marketing workspace shows its own packs and nothing it did not select, and
-    the section is read by file only: no host, no network. A missing or
-    unreadable workspace, or a pack that refuses to compose, simply omits the
-    section, so ``--help`` keeps working outside a workspace.
+    never a second selector — for the ``--root`` the caller actually typed, not
+    the parser default, and renders the command set it selects: the top-level
+    verbs its packs bring are shown, the rest are hidden, and the ``Commands:``
+    epilog moves with them. A workspace that refuses to compose fails closed
+    (its raw ``[[packs]]`` declarations are never shown), and a caller outside
+    a workspace gets the full tree and no pack section, with no host and no
+    network.
     """
 
+    def parse_known_args(self, args=None, namespace=None):
+        # The class propagates to every subparser; only the root — the parser
+        # ``_parser`` marks — reads a ``--root`` it must render help for.
+        if getattr(self, "_otto_root", False):
+            self._otto_requested_root = _pre_scanned_root(args)
+        return super().parse_known_args(args, namespace)
+
     def format_help(self) -> str:
-        text = super().format_help()
-        # ``add_subparsers`` propagates this parser class, so only the root
-        # parser — which declares ``--root`` — carries the pack section; a
-        # subparser's ``root`` default is ``None``.
-        root = self.get_default("root")
-        section = _selected_packs_section(root) if root is not None else ""
+        if not getattr(self, "_otto_root", False):
+            return super().format_help()
+        root = getattr(self, "_otto_requested_root", None)
+        if root is None:
+            root = self.get_default("root")
+        available, section = _pack_selection(root)
+        action = _subparsers_action(self)
+        hidden = (set() if available is None or action is None
+                  else {name for name in action.choices if not _visible(name, available)})
+        saved_choices = dict(action.choices) if action is not None else None
+        saved_actions = list(action._choices_actions) if action is not None else None
+        saved_epilog = self.epilog
+        self.epilog = _selected_command_list(available)
+        if hidden:
+            for name in hidden:
+                action.choices.pop(name, None)
+            action._choices_actions = [entry for entry in action._choices_actions
+                                       if getattr(entry, "dest", None) not in hidden]
+        try:
+            text = super().format_help()
+        finally:
+            self.epilog = saved_epilog
+            if saved_choices is not None:
+                action.choices.clear()
+                action.choices.update(saved_choices)
+                action._choices_actions[:] = saved_actions
         return f"{text}\n{section}" if section else text
 
 
-def _selected_packs_section(root) -> str:
-    """The selected-packs block for ``otto --help``, or ``""`` when there is none."""
-    try:
-        workspace = load_workspace(root, validate_registrations=False)
-    except (OSError, ValueError, RuntimeError):
-        return ""
-    declarations = getattr(workspace.config, "packs", ())
-    if not declarations:
-        return ""
-    try:
-        selected = compose_workspace(workspace, package_root=PACKAGE_ROOT).inventory.packs()
-        rows = [f"  {ref.id} ({ref.origin}, {ref.version})" for ref in selected]
-    except (OSError, ValueError, RuntimeError):
-        rows = [f"  {pack.id} ({pack.origin})" for pack in declarations]
-    return "selected packs (via the one PK-S inventory):\n" + "\n".join(rows)
+def _visible(verb: str, available: frozenset[str]) -> bool:
+    """Whether ``verb`` is shown for a workspace selecting ``available``."""
+    owner = _owner(verb)
+    return owner is None or owner in available
 
 
 def _parser() -> argparse.ArgumentParser:
     parser = _PackScopedParser(
         prog="otto",
         description="An importable framework for Markdown-first organisations.",
-        epilog=(
-            "Commands: plan, today, work, new, settings, upgrade, list, check, views generate, skills build, "
-            "skills check, skills install, pipeline list, pipeline show, guidance list, guidance show, "
-            "workstreams, broker schema, broker verify, wake-role, lanes, schedules, adherence, host-profile, agent-test, calibrate, transition, launch, claim, routing, gh read, gh checks, "
-            "graph resolve, graph capture, packs check."
-        ),
+        epilog=_selected_command_list(None),
     )
+    # Mark the one parser ``format_help`` filters; ``add_subparsers`` copies the
+    # class (never this attribute) to every subcommand parser.
+    parser._otto_root = True
     parser.add_argument("--version", action="store_true", help="show Otto's version")
     parser.add_argument("--root", type=Path, default=Path.cwd(), help="workspace root")
     commands = parser.add_subparsers(dest="command")
