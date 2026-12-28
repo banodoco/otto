@@ -414,7 +414,7 @@ class CanonicalToolsTests(unittest.TestCase):
             self.assertTrue(result["ok"], (role, result.get("reasons")))
             contract = result["layers"]["contract"]
             self.assertIn("**Canonical tools & fail-fast:**", contract, role)
-            for tool in brief_mod.CANONICAL_TOOLS:
+            for tool in brief_mod.render_tool_rules():
                 self.assertIn(tool, contract, role)
             # The tools come before the absolute boundaries that close the layer.
             self.assertLess(contract.index("**Canonical tools & fail-fast:**"),

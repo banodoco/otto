@@ -66,6 +66,7 @@ __all__ = [
     "authors_card",
     "read_only_role",
     "fallback_role_prose",
+    "escalation_role",
     "DEFAULT_BRIEF_ROLE",
     "RELEASE_RUBRIC_CADENCE",
     "WhenPredicate",
@@ -88,19 +89,29 @@ CONTEXT_SCHEMA_VERSION = "execution-context/1"
 # --------------------------------------------------------------------------- #
 # the declared role ladder — pack data, read through the one loader (P3-5)
 # --------------------------------------------------------------------------- #
-#: The one contribution capability a pack declares its role ladder under. The
+#: The one contribution capability a pack declares its role briefs under. The
 #: vocabulary a brief is rendered for is *org data*: it ships as the
 #: ``guidance`` pack's ``[[contributes.role_ladder]]`` declaration and is read
 #: through the one PK-S loader (:mod:`otto.pack_manifest`), exactly as a
-#: workspace template is. Core holds no role id, alias, cadence, route letter,
-#: lane set or role prose of its own; a workspace renaming or dropping a role
-#: edits the declaration (or selects its own pack that makes one) with no Core
-#: change. Nothing here activates on load and nothing here grants authority.
+#: workspace template is. The order carries **no rank**: authorization rank
+#: lives only in :mod:`otto.permissions`; this table is an unranked list of
+#: role briefs (the name ``ladder`` is historical).
+#:
+#: What is true today: Core holds no role id, alias, cadence, route letter,
+#: lane set or role prose of its own, but the base table is read once, from the
+#: wheel's own packs, and cached. A selected pack passed to
+#: :func:`declared_role_ladder` can shadow or add a role; it cannot drop one.
+#: ``otto launch`` still hardcodes its five ``--role`` names and
+#: ``otto/runtime/launch.py`` still branches on ``leader``/``orchestrator``/
+#: ``manager``; closing that gap (so a workspace can rename or drop a role with
+#: no Core change) has no scheduled card yet (recorded as finding
+#: B2 of the P3 strata review, ``evidence/rt1-round-1.md``). Nothing here activates on load and
+#: nothing here grants authority.
 ROLE_LADDER_CAPABILITY = "role_ladder"
 #: The closed key set of one declared ladder entry.
 ROLE_LADDER_KEYS = frozenset({"id", "canonical", "cadence", "scope", "lane", "lane_always",
                               "coordinates", "route", "release_rubric", "default_role",
-                              "authors", "read_only", "lane_orientation", "prose"})
+                              "authors", "read_only", "escalation", "lane_orientation", "prose"})
 # ``PACKS_ROOT`` (``otto/packs``) is imported above from ``otto.core.resources``
 # so the shipped pack directory has one home: this module, the template walk and
 # the inventory resolver all read the same path.
@@ -121,6 +132,7 @@ class RoleLadderEntry:
     default_role: bool = False
     authors: bool = False
     read_only: bool = False
+    escalation: bool = False
     lane_orientation: tuple[str, ...] = ()
     prose: str = ""
 
@@ -160,6 +172,7 @@ def _ladder_entry(body: Any, where: str) -> RoleLadderEntry:
         lane=flag("lane"), lane_always=flag("lane_always"), coordinates=flag("coordinates"),
         route=text("route"), release_rubric=flag("release_rubric"),
         default_role=flag("default_role"), authors=flag("authors"), read_only=flag("read_only"),
+        escalation=flag("escalation"),
         lane_orientation=tuple(orientation), prose=text("prose"))
 
 
@@ -315,11 +328,24 @@ def read_only_role(role: str) -> bool:
 
 
 def fallback_role_prose(role: str) -> str:
-    """The declared launch prose for ``role``, falling back to the first declared."""
+    """The declared launch prose for ``role``, else the declared default role's.
+
+    An undeclared role takes the entry marked ``default_role`` (never the first
+    declared entry, which carries no meaning).
+    """
     entry = role_ladder_entry(role)
     if entry is not None and entry.prose:
         return entry.prose
-    return next((item.prose for item in _cached("ROLE_LADDER").values() if item.prose), "")
+    default = role_ladder_entry(_cached("DEFAULT_BRIEF_ROLE"))
+    return default.prose if default is not None else ""
+
+
+def escalation_role() -> str:
+    """The role id the declaration marks as the recipient of typed escalations.
+
+    ``""`` when no role is marked; the first marked role wins when several are.
+    """
+    return next((item.id for item in _cached("ROLE_LADDER").values() if item.escalation), "")
 
 
 #: The only two dispatch modes. ``programmatic`` demands a trusted dispatcher.
