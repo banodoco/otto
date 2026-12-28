@@ -14,8 +14,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from otto import checks, templates
-from otto.packs.delivery import consumer_contract, landing_scope, release_graph, release_train, snapshot
+from otto import checks, consumer_contract, landing_scope, release_graph, release_train, snapshot, templates
 from otto.config import load_workspace
 
 IDENTITY = {

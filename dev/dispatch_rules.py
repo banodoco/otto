@@ -145,7 +145,7 @@ def _planning_source(workspace):
     the ordinary delivery guard. The workspace's configured ``origin`` must be
     one of the declared origins. Nothing here fetches, writes or checks out.
     """
-    from otto.packs.delivery.delivery_guards import validate_planning_trust
+    from otto.delivery_guards import validate_planning_trust
     declaration = tomllib.loads((workspace.root / "otto.toml").read_text(encoding="utf-8"))
     origins, ref = validate_planning_trust(declaration.get("delivery"))
     origin = _git(workspace.root, "remote", "get-url", "origin").decode().strip()
@@ -174,8 +174,8 @@ def _planning_revision(workspace, ref):
 
 
 def _dispatch_graph(workspace):
-    from otto.packs.delivery.dispatch_config import load_manifest
-    from otto.packs.delivery.dispatch_types import workspace_scope_graph
+    from otto.dispatch_config import load_manifest
+    from otto.dispatch_types import workspace_scope_graph
 
     scope = load_manifest(workspace.root / workspace.config.dispatch.manifest).scope
     graph, _, _ = workspace_scope_graph(workspace, declaration=scope)
@@ -227,7 +227,7 @@ def _slot_rows(workspace):
 
 
 def _dispatch_actor_keys(workspace):
-    from otto.packs.delivery.dispatch_types import ActorKey
+    from otto.dispatch_types import ActorKey
     slots = _slot_rows(workspace)
     keys = {}
     for role, slot_role in (("orchestrator", "transitions-dispatch-orchestrator"),
@@ -239,7 +239,7 @@ def _dispatch_actor_keys(workspace):
 
 
 def _dispatch_actors(workspace):
-    from otto.packs.delivery.dispatch_types import ActorBinding
+    from otto.dispatch_types import ActorBinding
     keys = _dispatch_actor_keys(workspace)
     scopes = tuple(scope for _, _, scope in DISPATCH_BOARDS)
     result = []
@@ -253,8 +253,8 @@ def _dispatch_actors(workspace):
 
 
 def _dispatch_cards(workspace):
-    from otto.packs.delivery.dispatch_ports import CardObservation
-    from otto.packs.delivery.dispatch_types import Card, DispatchIdentity, ScopeGraph
+    from otto.dispatch_ports import CardObservation
+    from otto.dispatch_types import Card, DispatchIdentity, ScopeGraph
     keys = _dispatch_actor_keys(workspace)
     try:
         source_sha = _git(workspace.root, "rev-parse", "HEAD").decode().strip()
@@ -336,7 +336,7 @@ class _DispatchAuthority:
         external = _external("authority_authorize")
         if external is not None:
             return external(invocation, event, scope)
-        from otto.packs.delivery.dispatch_ports import AuthorityGrant
+        from otto.dispatch_ports import AuthorityGrant
         binding = self.actors.get(event.actor)
         if binding is None or scope not in binding.scopes:
             return None
@@ -392,7 +392,7 @@ class _DispatchProofs:
         external = _external("proofs_closure")
         if external is not None:
             return external(invocation, card, event)
-        from otto.packs.delivery.dispatch_ports import EvidenceGrant
+        from otto.dispatch_ports import EvidenceGrant
         if self.unverified is not None or card.task not in self.receipts:
             return None
         ref = self.receipts[card.task]
@@ -415,13 +415,13 @@ class _DispatchProofs:
 
 class _UnavailableCapacity:
     def observe_capacity(self, invocation, pool_ref, board_frontiers):
-        from otto.packs.delivery.dispatch_types import CapacityObservation
+        from otto.dispatch_types import CapacityObservation
         return CapacityObservation(pool_ref, None, None, None, None, "unavailable",
                                    errors=("otto-dev capacity store is not provisioned",))
 
 
 def _dispatch_boards(workspace):
-    from otto.packs.delivery.dispatch_types import BoardBinding
+    from otto.dispatch_types import BoardBinding
     keys = _dispatch_actor_keys(workspace)
     result = []
     for logical, root_issue, scope in DISPATCH_BOARDS:
@@ -445,8 +445,8 @@ def register_rules(workspace):
     bind_dispatch_rules, then the guarded claim/accept/release command rules.
     """
     from otto.declarations import RuleRegistry
-    from otto.packs.delivery.dispatch_commands import bind_command_rules, register_command_decisions
-    from otto.packs.delivery.dispatch_ports import bind_dispatch_rules
+    from otto.dispatch_commands import bind_command_rules, register_command_decisions
+    from otto.dispatch_ports import bind_dispatch_rules
     if getattr(workspace.config, "dispatch", None) is None:
         return RuleRegistry()
 

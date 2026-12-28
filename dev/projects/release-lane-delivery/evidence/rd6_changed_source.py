@@ -1,7 +1,7 @@
 """usage: rd6_changed_source.py <clone> <preview_id_from_original_package>"""
 import sys, json
 from pathlib import Path
-from otto.packs.delivery.delivery import delivery_setup
+from otto.delivery import delivery_setup
 repo = Path(sys.argv[1]).resolve(); root = repo / "dev"
 opts = dict(release="workspace-delivery", lane="workspace-delivery",
             projects=("complete-workspace-foundation", "release-lane-delivery", "contribution-automation",

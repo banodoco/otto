@@ -1,0 +1,46 @@
+"""Backward-compatible alias for :mod:`otto.packs.delivery.dispatch_capacity` (P3-4b).
+
+P3-4 co-located the first-party packs under ``otto/packs/**``; this module
+keeps the pre-move flat path ``otto.dispatch_capacity`` importable for the ``dev/`` workspace,
+which must also run under the pinned released Otto (where the flat module is
+native). It re-exports and defines nothing of its own.
+"""
+from otto.packs.delivery.dispatch_capacity import (  # noqa: F401
+    AcceptanceIntent,
+    CapacityObservation,
+    CapacityReceipt,
+    CapacityRefusal,
+    CapacityStore,
+    CoordinatorBinding,
+    ExitStack,
+    IndexedIntent,
+    Mapping,
+    Path,
+    PromotionTarget,
+    RecoveredAcceptanceRequest,
+    SQLiteStore,
+    SendRecord,
+    SendSpec,
+    TaskGuard,
+    acceptance_event_id,
+    canonical_scope,
+    canonical_task,
+    chatless_event_id,
+    closing,
+    content_digest,
+    contextmanager,
+    dataclass,
+    fcntl,
+    fields,
+    frozen,
+    is_dataclass,
+    json,
+    os,
+    re,
+    release_event_id,
+    replace,
+    sha256,
+    sqlite3,
+    stat,
+    tempfile,
+)

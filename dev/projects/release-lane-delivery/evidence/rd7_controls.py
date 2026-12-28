@@ -12,7 +12,7 @@ from pathlib import Path
 
 import otto
 from otto import cli as ocli
-from otto.packs.delivery.delivery import delivery_setup
+from otto.delivery import delivery_setup
 
 adopted, base, scratch = (Path(a).resolve() for a in sys.argv[1:4])
 assert Path(otto.__file__).resolve().is_relative_to(Path(sys.prefix).resolve())

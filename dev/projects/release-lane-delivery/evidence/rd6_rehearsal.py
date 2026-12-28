@@ -5,7 +5,7 @@ import hashlib, json, subprocess, sys
 from pathlib import Path
 
 import otto
-from otto.packs.delivery.delivery import delivery_setup
+from otto.delivery import delivery_setup
 from otto.config import load_workspace
 from otto.records import load_records
 from otto.templates import read_task_rows

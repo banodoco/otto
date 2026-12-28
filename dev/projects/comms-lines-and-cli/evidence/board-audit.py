@@ -26,8 +26,8 @@ report carries a sha256 digest of the canonical sample, and nothing reads the
 wall clock.  Two runs on one revision therefore print identical counts.
 
 Reuse.  The ask vocabulary and the check-in grammar are not re-declared here:
-``INTERRUPT_TYPES``/``parse_message`` come from :mod:`otto.packs.boards.boards` and
-``parse_checkin`` from :mod:`otto.packs.boards.checkin` — the same readers ``otto board
+``INTERRUPT_TYPES``/``parse_message`` come from :mod:`otto.boards` and
+``parse_checkin`` from :mod:`otto.checkin` — the same readers ``otto board
 read`` and ``otto comms`` use.
 
 Usage
@@ -74,8 +74,8 @@ _REPO_ROOT = _repo_root()
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from otto.packs.boards.boards import INTERRUPT_TYPES, BoardFormatError, parse_message
-from otto.packs.boards.checkin import parse_checkin
+from otto.boards import INTERRUPT_TYPES, BoardFormatError, parse_message  # noqa: E402
+from otto.checkin import parse_checkin  # noqa: E402
 
 __all__ = ["analyse", "classify", "main", "S1_RECORDED"]
 
@@ -107,7 +107,7 @@ DEFAULT_REVISION = "7899f33f"
 PAGE_SIZE = 100
 
 # --- mechanical readers (only what can be verified) -------------------------
-# The strict draft grammar (otto.packs.boards.checkin.CHECK_IN) rejects a prose ``next=``;
+# The strict draft grammar (otto.checkin.CHECK_IN) rejects a prose ``next=``;
 # the sample has to *see* those to count them, so the loose form is read here
 # and every capture is still validated before it is used.
 _CHECKIN_LOOSE = re.compile(
@@ -184,7 +184,7 @@ def _beacon_bytes(body: str) -> int | None:
 
 
 def _typed_message(body: str):
-    """A parsed :class:`otto.packs.boards.boards.BoardMessage`, or ``None`` when unparseable."""
+    """A parsed :class:`otto.boards.BoardMessage`, or ``None`` when unparseable."""
     try:
         return parse_message(body)
     except (BoardFormatError, ValueError, TypeError):
@@ -425,7 +425,7 @@ def analyse(comments: list[dict], *, since: datetime, until: datetime,
                 raw["checkin_next_prose"] += 1
             slots[pulse["slot"]] = slots.get(pulse["slot"], 0) + 1
             ack_ids.update(pulse["ack"])
-            # A slot is *settled* only under the delivered grammar (otto.packs.boards.checkin):
+            # A slot is *settled* only under the delivered grammar (otto.checkin):
             # a line the relay's own parser would refuse settles nothing.
             if parse_checkin(body) is not None:
                 raw["checkin_canonical"] += 1

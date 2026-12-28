@@ -1,4 +1,4 @@
-"""RD-7 adoption through the reviewed mechanism (installed otto.packs.delivery.delivery.delivery_setup).
+"""RD-7 adoption through the reviewed mechanism (installed otto.delivery.delivery_setup).
 
 usage: rd7_adoption.py <repo> <out-dir> <label> preview A|B
        rd7_adoption.py <repo> <out-dir> <label> apply   A|B <preview-id>
@@ -14,7 +14,7 @@ from pathlib import Path
 
 import otto
 from otto import cli as ocli
-from otto.packs.delivery.delivery import delivery_setup
+from otto.delivery import delivery_setup
 
 repo, out = Path(sys.argv[1]).resolve(), Path(sys.argv[2]).resolve()
 label, mode, route = sys.argv[3], sys.argv[4], sys.argv[5]

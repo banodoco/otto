@@ -166,10 +166,24 @@ FLAT_MODULES = {
                "plan plan_dates plan_changes "
                "task_events cadence"),
     "adapters": "gh git github_budget shared_reads",
-    # ``guidance``, ``boards`` and ``delivery`` (with ``dispatch_*``) are no
-    # longer flat: P3-4 co-located them under ``otto/packs/<id>/``, so ``classify``
-    # places them by PATH (``otto.packs.<id>``) and they are not listed here.
-    # ``marketing`` ships as a pack directory with no module of its own yet.
+    # P3-4 co-located ``guidance``, ``boards`` and ``delivery`` (with
+    # ``dispatch_*``) under ``otto/packs/<id>/``.  ``classify`` places the real
+    # implementations by PATH (``otto.packs.<id>``); the OLD flat paths stay as
+    # thin re-export aliases (``otto/<mod>.py`` -> ``otto.packs.<id>.<mod>``) so
+    # the ``dev/`` workspace keeps importing them under the pinned released Otto
+    # too, where the flat module is native.  Each alias carries a single
+    # same-pack edge, so it is allowlisted; ``marketing`` ships as a pack
+    # directory with no module of its own yet.
+    "packs:boards": "boards checkin comms comms_inbox correspondence health provisioning",
+    "packs:delivery": ("broker chunks consumer_contract contribution contribution_auto_merge "
+                       "contribution_intake contribution_setup delivery delivery_guards "
+                       "delivery_navigation dispatch_admission dispatch_capacity dispatch_commands "
+                       "dispatch_config dispatch_decisions dispatch_events dispatch_holders "
+                       "dispatch_known_red dispatch_ports dispatch_queues dispatch_review "
+                       "dispatch_state dispatch_types dispatch_views landing_scope lifecycle "
+                       "milestones release_graph release_train snapshot software_lifecycle "
+                       "time_snapshot work_supply"),
+    "packs:guidance": "agent_tests workstreams",
     "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
