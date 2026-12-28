@@ -53,7 +53,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery", "workstreams/chairman-meta-checkin",
-    "workstreams/release-qualification",
+    "workstreams/release-qualification", "workstreams/supply-the-lead",
     "workstreams/declare-a-command",
     "workstreams/farm-worker-tasks",
     "workstreams/calibration-capture",

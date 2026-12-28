@@ -5,8 +5,8 @@
   "floor": {
     "measured": "Surface B(b) + PK-13a",
     "tested": 13,
-    "total": 38,
-    "ratio": 0.3421
+    "total": 39,
+    "ratio": 0.3333
   },
   "tested_workstreams": [
     "author-pack.md",
@@ -46,6 +46,7 @@
     "release-qualification.md",
     "sense-check.md",
     "switching-models.md",
+    "supply-the-lead.md",
     "sync-guidance.md",
     "technical-philosophy.md"
   ]

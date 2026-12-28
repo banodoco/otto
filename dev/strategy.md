@@ -46,6 +46,16 @@ This map follows the recorded relationships. Read the [project directory](projec
 
 The four proposed releases have independent entry conditions. The owner chooses which to open. No draft starts a worker, moves a task, grants spend or selects a package. A project may supply evidence to several releases while one lane retains the work. If the boundary changes, record the receiving holder and remaining work before moving it.
 
+## Approved project references
+
+**Accountable writer:** the owner ([`@peteromallet`](https://github.com/banodoco/otto/issues/174)). The owner writes this order and its ceilings; the **Lead** consumes them and never rewrites the order or a ceiling. This is the minimal **ordered** approved-project reference list the bounded delegation (`LS-D1`, [owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749)) draws from: the Lead may pull and place the projects below, in this order, within the owner's stored spend and standing WIP ceiling (WIP ≤ 8), for 30 days through 26 January 2027 or until the delegation is revoked. Scope add/drop, permissions, credentials and security, irreversible deletion and public publication stay **`owner_only`**.
+
+Listing a reference authorizes no run by itself. The Lead reads placement only through the workspace's **trusted effective authority** — never [`dev/.otto/permissions.toml`](.otto/permissions.toml), which is inert while [`dev/otto.toml`](otto.toml) is unenrolled — and the existing **`FEED`** check-in word is a non-authorizing signal and ask that joins to it.
+
+1. [Organisation templates](projects/organisation-templates/plan.md) — the template contract both real consumers read.
+2. [Software development template](projects/software-development-template/plan.md) — the reusable software procedure a second team installs.
+3. [Structured sense-checks](projects/structured-sense-checks/plan.md) — the two-workspace sense-check procedure; queued, and not launched.
+
 ## Where to invest
 
 | Priority | Outcome | Evidence that unlocks the next step |
