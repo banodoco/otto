@@ -1047,7 +1047,7 @@ def _permissions_command(args) -> int:
         emitter.out(json.dumps(permissions_module._decision_json(decision), sort_keys=True))
     else:
         emitter.out(decision.render())
-        return exits.OK if decision.outcome != "NO-GO" else exits.FAILURE
+    return exits.OK if decision.outcome != "NO-GO" else exits.FAILURE
 
 
 def _permissions_write(workspace, args) -> int:
@@ -1173,7 +1173,7 @@ def _permissions_verify_fences(workspace, ledger, args) -> int:
             emitter.out(finding.render())
     else:
         emitter.out("fences ok: the declared ledger claims nothing the live sources block")
-        return exits.FAILURE if blocked else exits.OK
+    return exits.FAILURE if blocked else exits.OK
 
 
 def _permissions_flag(workspace, ledger, args) -> int:
