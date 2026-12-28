@@ -396,6 +396,56 @@ class CombineTests(Fixture):
         with self.assertRaises(UnknownViewer):
             self.read(read_member=nobody, viewer='zzz')
 
+    def test_every_topic_one_pull_request_carries_stays_its_own_obligation(self):
+        """Nine ``#125:R1.x`` obligations for one orchestrator are nine asks, not one."""
+        self.members('alpha')
+        topics = ('R1.1', 'R1.10', 'R1.11', 'R1.14', 'R1.2', 'R1.3', 'R1.4', 'R1.5', 'R1.6')
+
+        def asks(name):
+            return tuple(AskItem(owners=('owner', 'astrid-orchestrator'), scope='lane:astrid-dev',
+                                 subject='#125 R1 acceptance', action='land the R1 slice',
+                                 id=f'astrid-dev#125:{topic}', age_s=600) for topic in topics)
+
+        result = self.read(read_member=reader(asks=asks))
+        self.assertEqual(len(result.document.asks), 9)
+        self.assertEqual({row['id'] for row in result.document.asks},
+                         {f'astrid-dev#125:{topic}' for topic in topics})
+        self.assertEqual(rows(result)['alpha'].asks_for_viewer, 9)
+
+    def test_one_obligation_on_two_boards_keeps_the_earliest_deadline_and_every_watcher(self):
+        self.members('alpha', 'beta')
+
+        def asks(name):
+            first = AskItem(owners=('owner', 'alpha-orchestrator'), scope='lane:x',
+                            subject='the #125 pin', action='land it', age_s=600,
+                            id='astrid-dev#125:R1.4', deadline='2026-12-29T00:00:00+00:00')
+            second = AskItem(owners=('owner', 'beta-orchestrator'), scope='lane:x',
+                             subject='the #125 pin', action='land it', age_s=600,
+                             id='astrid-dev#125:R1.4', deadline='2026-12-28T13:00:00+00:00')
+            return (first,) if name == 'alpha' else (second,)
+
+        result = self.read(read_member=reader(asks=asks))
+        shown, = result.document.asks
+        self.assertEqual(shown['workspace'], 'alpha')
+        self.assertEqual(shown['owners'],
+                         ('owner', 'alpha-orchestrator', 'beta-orchestrator'))
+        self.assertEqual(shown['watchers'], ('alpha-orchestrator', 'beta-orchestrator'))
+        self.assertEqual(shown['deadline'], '2026-12-28T13:00:00+00:00')
+
+    def test_two_obligations_on_one_pull_request_are_never_read_as_one_post(self):
+        """A receipt alone is only where a post sits: two topics on it stay two asks."""
+        self.members('alpha')
+
+        def asks(name):
+            posted = 'https://github.com/acme/alpha/issues/1#issuecomment-7'
+            return tuple(AskItem(owners=('owner',), scope='lane:one', subject='R1 acceptance',
+                                 action='land it', receipt=posted, id=ident, age_s=600)
+                         for ident in ('astrid-dev#125:R1.4', 'astrid-dev#125:R1.10'))
+
+        result = self.read(read_member=reader(asks=asks))
+        self.assertEqual(sorted(row['id'] for row in result.document.asks),
+                         ['astrid-dev#125:R1.10', 'astrid-dev#125:R1.4'])
+
     def test_the_render_and_the_json_stay_inside_their_bounds_and_count_what_they_fold(self):
         names = [f'member-{index:02}' for index in range(12)]
         self.members(*names)
