@@ -236,6 +236,22 @@ class ExecutableResolutionTests(ToolCase):
         self.assertEqual(argv, [str(in_pack), "compare-windows", "--root", "."])
         self.assertEqual(kwargs["cwd"], str(self.root))
 
+    def test_a_dot_slash_executable_resolves_under_the_pack_root(self):
+        # ``PurePosixPath("./reconcile").parent`` normalizes to ``PurePosixPath()``,
+        # so ``./reconcile`` must not be mistaken for a bare ``PATH`` name: it
+        # names a pack-relative file and has to run the bytes the check approved.
+        in_pack = self.pack_tool("reconcile")
+        # The workspace cwd carries a same-named decoy: it must never be run.
+        decoy = self.root / "reconcile"
+        decoy.write_text("#!/bin/sh\nexit 1\n", encoding="utf-8")
+        with self.spawning() as spy:
+            status = self.execute(trust=self.grant(executable="./reconcile",
+                                                   digest=pack_digest(self.pack)))
+        self.assertEqual(status, 0)
+        (argv, _), = spy.calls
+        self.assertEqual(argv, [str(in_pack), "compare-windows", "--root", "."])
+        self.assertNotEqual(argv[0], str(decoy))
+
     def test_an_absolute_or_bare_executable_is_used_verbatim(self):
         for executable in ("/usr/bin/python3", "python3"):
             with self.subTest(executable=executable):

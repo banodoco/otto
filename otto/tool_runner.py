@@ -290,15 +290,20 @@ def pack_executable(grant: ToolGrant, pack_root) -> str:
     names a *path* must resolve inside those same bytes — never against the
     workspace input root, whose same-named file the byte check never approved.
     Three cases, and only three: an **absolute** path is used exactly as given
-    (a system interpreter is not pack content); a **bare** name (no separator) is
-    left for ``PATH`` lookup, because it names no pack-relative file; and a
-    relative *path* (``tools/reconcile``) resolves under ``pack_root``. A path
-    that climbs out of ``pack_root`` is refused, since it would execute bytes the
+    (a system interpreter is not pack content); a **bare** name — one with no
+    path separator at all — is left for ``PATH`` lookup, because it names no
+    pack-relative file; and a relative *path* (``tools/reconcile``, ``./x``)
+    resolves under ``pack_root``. ``./x`` is a path, not a bare name:
+    ``PurePosixPath("./x").parent`` normalizes away the ``./`` and would
+    otherwise be mistaken for ``PATH`` lookup, running the workspace's
+    same-named decoy instead of the bytes the check approved. A path that
+    climbs out of ``pack_root`` is refused, since it would execute bytes the
     check approved only by trying to escape them.
     """
     executable = str(grant.executable)
     path = PurePosixPath(executable)
-    if path.is_absolute() or path.parent == PurePosixPath():
+    bare = "/" not in executable and "\\" not in executable
+    if path.is_absolute() or bare:
         return executable
     if ".." in path.parts:
         raise ToolRefused(

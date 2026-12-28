@@ -31,6 +31,7 @@ from .checks import Context
 from .config import (EffectiveSetting, OrganisationSelection, RecordKind, Workspace,
                      _path_reason, load_workspace, read_declaration)
 from .core.documents import matches as _matches
+from .core.resources import PACKAGE_ROOT, resource_root
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
     _table_break, _tables, _task_cell, _task_table, live_lines, read_task_rows,
@@ -42,28 +43,16 @@ from .task_events import projection_violations
 
 
 def _resource_root(module_file: Path) -> Path:
-    """Use installed assets, or the authored tree of an Otto checkout."""
-    package = module_file.resolve().parent
-    installed = package / "_assets"
-    if installed.exists() or installed.is_symlink():
-        return installed
+    """Use installed assets, or the authored tree of an Otto checkout.
 
-    # Never fall back to the working directory or to unrelated templates
-    # and guidance alongside a package in site-packages.
-    checkout = package.parent
-    try:
-        with (checkout / "pyproject.toml").open("rb") as stream:
-            project = tomllib.load(stream).get("project")
-    except (OSError, ValueError):
-        return installed
-    if isinstance(project, dict) and project.get("name") == "banodoco-otto":
-        return checkout
-    # Missing installed resources stay missing; the existing readers
-    # diagnose them rather than consulting another distribution's data.
-    return installed
+    Thin wrapper over :func:`otto.core.resources.resource_root`, kept because
+    callers (and the packaging test) name a module file rather than the package
+    directory. ``PACKAGE_ROOT`` itself lives in that core/ leaf so the pack CLI
+    can read it without importing this engine module (Strata §2).
+    """
+    return resource_root(module_file.resolve().parent)
 
 
-PACKAGE_ROOT = _resource_root(Path(__file__))
 COMMON = ("plan.md", "inputs.md", "tasks.md")
 #: The neutral, inert allocation example every fresh workspace receives beside
 #: its routing file. Otto's readers only ever load ``model-allocation.yaml``, so

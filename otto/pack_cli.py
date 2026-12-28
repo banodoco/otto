@@ -49,6 +49,7 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
+from .core.resources import PACKAGE_ROOT
 from .inventory import compose_workspace as _compose_workspace, resolve_pack
 from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
                             RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
@@ -56,7 +57,6 @@ from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransa
                             file_digest, load_pack, pack_digest, plan_remove,
                             ratchet_scope, ratchet_state, refused_review_operation,
                             verify_selection)
-from .templates import PACKAGE_ROOT
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
