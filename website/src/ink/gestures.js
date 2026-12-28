@@ -92,7 +92,7 @@ export function listen(page, commands) {
     if(!e.deltaY||Math.abs(e.deltaX)>Math.abs(e.deltaY))return
     e.preventDefault()
     const direction=wheel.read(e.deltaY*unit,e.timeStamp)
-    if(direction)commands.step(direction,'wheel')
+    if(direction)commands.step(direction)
   },{passive:false})
 
   let touch, suppress=-Infinity
@@ -100,7 +100,7 @@ export function listen(page, commands) {
   const chapter=target=>target.closest('a[href^="#"]:not([data-open])')
   function choose(anchor,time){
     wheel.claim(time)
-    commands.open(anchor.hash.slice(1),anchor.classList.contains('back')||anchor.classList.contains('next'))
+    commands.open(anchor.hash.slice(1))
   }
   page.addEventListener('touchstart',e=>{
     end()
@@ -121,7 +121,7 @@ export function listen(page, commands) {
     // A reversal or a new touch after landing should work immediately.
     const direction=Math.sign(dy),turn=touch.turn
     end()
-    if(direction!==turn)commands.step(direction,'touch')
+    if(direction!==turn)commands.step(direction)
   },{passive:true})
   page.addEventListener('touchend',e=>{
     const start=touch
@@ -152,6 +152,9 @@ export function listen(page, commands) {
     if(e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||free())return
     const {target,key}=e
     if(target.isContentEditable||target.closest?.('input,textarea,select'))return
+    // Let Escape dismiss an open dialog or leave browser zoom by itself.
+    // On the story it freezes the drawing without moving to another page.
+    if(key==='Escape'&&!e.repeat&&!e.isComposing)return commands.toggleMotion()
     const space=key===' '&&!target.closest?.('button,[role=button]')
     const up=key==='PageUp'||key==='ArrowUp'||(space&&e.shiftKey)
     const down=key==='PageDown'||key==='ArrowDown'||(space&&!e.shiftKey)
@@ -159,7 +162,7 @@ export function listen(page, commands) {
     e.preventDefault()
     if(e.repeat)return
     wheel.claim(e.timeStamp)
-    if(up||down)commands.step(up?-1:1,'key')
+    if(up||down)commands.step(up?-1:1)
     else commands.open(key==='Home'?'org':'world')
   })
 }

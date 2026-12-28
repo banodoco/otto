@@ -2,7 +2,7 @@ import {setupDirectory} from '../directory.js'
 import {listen} from './gestures.js'
 import {drawingSpace} from './layout.js'
 import {composition,crossing,turn,arriving,departing} from './turn.js'
-import {ease,clamp,ramp} from './paths.js'
+import {clamp} from './paths.js'
 import {chapters} from './catalog.js'
 
 export function read(pressFactory){
@@ -24,7 +24,6 @@ export function read(pressFactory){
   // At high page zoom there isn't room for text, controls and a drawing
   // on one screen. Keep the same chapters in a normal scrolling document.
   const compact=matchMedia('(max-height:309px), (max-width:269px), (max-width:567px) and (min-aspect-ratio:11/10), (max-height:499px) and (max-aspect-ratio:11/10)')
-  const next=$('.next'),back=$('.back'),pause=$('#pause')
   const workspaces=$('#workspaces')
   const userReading=new URLSearchParams(location.search).has('read')
   const modal=typeof workspaces.showModal==='function'
@@ -38,7 +37,6 @@ export function read(pressFactory){
   function boot(){
     const space=drawingSpace(canvas,main,sections)
     const buttons=$('.hotspots'),status=$('#status'),counter=$('.number')
-    const checks=[...document.querySelectorAll('.checks path')]
     const city={}
 
     let position=index(location.hash.slice(1)), stopped=media.matches, time=0
@@ -155,13 +153,6 @@ export function read(pressFactory){
         l.classList.toggle('past',j<i)
         sections[j].inert=j!==i
       }
-      const last=i===sections.length-1
-      next.href='#'+sections[last?0:i+1].id
-      next.classList.toggle('up',last)
-      next.setAttribute('aria-label',last?'Back to the beginning':'Next chapter')
-      if(!i&&document.activeElement===back)next.focus({preventScroll:true})
-      back.hidden=i===0
-      back.href='#'+sections[Math.max(i-1,0)].id
       $('.read').href='?read#'+sections[i].id
       if(announce){
         const quote=copies[i].querySelector('blockquote')
@@ -182,7 +173,7 @@ export function read(pressFactory){
     function turnDirection(){
       return travel?Math.sign(arriving(travel)-departing(travel)):0
     }
-    function step(direction,source) {
+    function step(direction) {
       if(travel){
         if(turnDirection()===direction||!travel.near)return
         travel.sign*=-1
@@ -203,7 +194,7 @@ export function read(pressFactory){
       if(position===target&&!travel)return
       if(!historyCall)setHash(target,explicit)
       // An explicit choice replaces a pending turn. It never chains through
-      // intermediate chapters. Arrow / trackpad reversals use step() instead.
+      // intermediate chapters. Keyboard and trackpad reversals use step().
       if(travel){
         if(target===arriving(travel))return
         if(target===departing(travel)){
@@ -232,26 +223,7 @@ export function read(pressFactory){
       }
       redraw()
     }
-    function open(key,arrow){
-      const i=index(key)
-      if(arrow&&travel){
-        if(Math.abs(i-position)===1)step(i-position,'key')
-        return
-      }
-      go(i,true)
-    }
-
-    function lettering(i,s){
-      if(i===3){
-        // The second tick waits for the bridge to lift. On a reversal
-        // the pencil takes the same route back to the missed goal.
-        const passed=[Math.max(s.crossed||0,ramp(s.t,1.63,.24)),s.check||0]
-        for(let j=0;j<2;j++){
-          const offset=String(1-passed[j])
-          if(checks[j].style.strokeDashoffset!==offset)checks[j].style.strokeDashoffset=offset
-        }
-      }
-    }
+    function open(key){go(index(key),true)}
     function transitioning(dt){
       const trip=travel
       trip.q=clamp(trip.q+dt/trip.duration*trip.sign)
@@ -274,8 +246,6 @@ export function read(pressFactory){
       }
       const start=state(current,current.t,false),end=state(trip.dest,advance,false)
       crossing(space,trip,start,end)
-      lettering(trip.from,start)
-      lettering(trip.to,end)
       return true
     }
     function warm(){
@@ -331,7 +301,6 @@ export function read(pressFactory){
         const s=state(current)
         space.at(current.i,p=>chapters[current.i].draw(p,s))
         if(focus&&document.activeElement?.parentNode===buttons)locate(document.activeElement,s)
-        lettering(current.i,s)
       }
       if(travel)travel.cost=performance.now()-start
       painted=true
@@ -346,16 +315,26 @@ export function read(pressFactory){
       canvas.dataset.size=space.phone?'phone':'wide'
     }
     function syncMotion(){
-      pause.setAttribute('aria-pressed',String(stopped))
-      pause.setAttribute('aria-label',stopped?'Play animation':'Pause animation')
+      page.toggleAttribute('data-playing',!stopped)
+    }
+    function toggleMotion(){
+      pauseAt(!stopped)
+      status.textContent=stopped?'Animation paused.':'Animation resumed.'
     }
     function pauseAt(rest,snap=false){
+      // Motion changes rebuild the actors' hit targets. Keep the keyboard
+      // on the same actor, or its chapter if the gesture needs animation.
+      const selected=focus
       stopped=rest
       if(travel&&rest)settle(visit(arriving(travel)))
       if(snap&&rest){current.still=true;current.t=chapters[current.i].still}
       if(!rest)current.still=false
       syncMotion()
       buildButtons()
+      if(selected){
+        const target=buttons.querySelector('[data-action="'+selected+'"]')||steps[current.i]
+        target.focus({preventScroll:true})
+      }
       last=null
       redraw()
     }
@@ -376,7 +355,6 @@ export function read(pressFactory){
     })
     window.addEventListener('pointermove',track,{passive:true})
     document.documentElement.addEventListener('pointerleave',()=>pointer=null)
-    pause.addEventListener('click',()=>pauseAt(!stopped))
     media.addEventListener('change',()=>pauseAt(media.matches,true))
     workspaces.addEventListener('close',()=>{
       if(!travel)last=performance.now()
@@ -390,7 +368,7 @@ export function read(pressFactory){
     new ResizeObserver(resize).observe(main)
     addEventListener('resize',resize)
     document.fonts?.ready.then(resize)
-    listen(page,{step,open,turnDirection})
+    listen(page,{step,open,turnDirection,toggleMotion})
     syncMotion()
     controls(position)
     space.measure()
@@ -408,6 +386,8 @@ export function read(pressFactory){
         else heading.setAttribute('aria-level','1')
       }
       if(compact.matches){
+        main.removeAttribute('aria-keyshortcuts')
+        main.removeAttribute('aria-description')
         if(travel)settle(travel.sign>0?travel.dest:current,false)
         reading=true
         bookmark=current.i
@@ -423,6 +403,8 @@ export function read(pressFactory){
         return
       }
       doc.className='animated'
+      main.setAttribute('aria-keyshortcuts','Escape')
+      main.setAttribute('aria-description','Press Escape to pause or resume the drawings.')
       if(reading){
         removeEventListener('scroll',keepPlace)
         reading=false

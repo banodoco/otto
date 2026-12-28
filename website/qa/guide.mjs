@@ -264,6 +264,9 @@ try{
         await advance(phone,400)
         assert.equal(await phone.locator('#records select').inputValue(),'minnow-digest')
         await phone.locator('#records .close').tap()
+        // The native dialog close event runs outside the stepped clock.
+        // Wait for the reader to restore its caller before checking focus.
+        await phone.waitForURL(link+'#decision')
         await advance(phone,130)
         await phone.setViewportSize({width:320,height:568})
         await assertWidth(phone)
@@ -272,6 +275,7 @@ try{
         await phone.goto(link+'#minnow-readme')
         await advance(phone,450)
         await phone.locator('#records .close').tap()
+        await phone.waitForURL(link+'#checks')
         await advance(phone,220)
         assert.ok(await phone.locator('.explore').evaluate(e=>{
           const r=e.getBoundingClientRect()

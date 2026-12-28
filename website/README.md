@@ -13,20 +13,20 @@ npm ci
 npm run dev -- --port 4250
 ```
 
-Open [the introduction](http://localhost:4250/). Scroll, swipe up, follow the arrows or pick a chapter. The arrow keys, Page Up, Page Down, Space and Shift+Space move through the story. Home and End take you to the bookends. A reversal during a turn retraces the same motion. An explicit choice goes straight to the requested page.
+Open [the introduction](http://localhost:4250/). Scroll, swipe or pick one of the six chapter marks. The arrow keys, Page Up, Page Down, Space and Shift+Space move through the story. Home and End take you to the bookends. Select the Otto logo to go back to the start. A reversal during a turn retraces the same motion. An explicit choice goes straight to the requested page.
 
 | Chapter | Try this |
 | --- | --- |
 | [Build orgs of AI agents](http://localhost:4250/#org) | Let the newcomer land. Tap the dotted lines once the org forms, or follow the red envelope. |
 | [Capture your vision](http://localhost:4250/#intent) | Wait for the question from the floor. Toot the tug’s whistle. |
-| [Plan the first step](http://localhost:4250/#action) | Pluck the tape while the reviewer writes. |
-| [Review the work](http://localhost:4250/#review) | Compare the checklist with the crossing. Test it again. |
+| [Organize your agents](http://localhost:4250/#action) | Pluck the tape while the reviewer writes. |
+| [Review the work](http://localhost:4250/#review) | Watch the walker and the tug. Tap the bridge to try the crossing again. |
 | [Improve the system](http://localhost:4250/#improve) | Follow the owner to the guide. Try a different boat at the drawing board. |
 | [A world of orgs](http://localhost:4250/#world) | Visit the port, the workshop and the railway. Each tries the measurement in a different way. |
 
-Hover or tap the characters. Tab reaches each chapter’s main actions. The pause control holds a frame. Subsequent chapters use their key drawings. The site honors reduced motion and includes an [illustrated article](http://localhost:4250/?read) that also works with JavaScript disabled.
+Hover or tap the characters. Tab reaches each chapter’s main actions. Escape pauses or resumes the drawings on the homepage. While paused, subsequent chapters use their key drawings. The site honors reduced motion and includes an [illustrated article](http://localhost:4250/?read) that also works with JavaScript disabled.
 
-“Runs entirely on GitHub” opens the same desk at either end. Files hold the plan and the working agreements. Issues carry handoffs. Checks run on pull requests. The reader chooses where agents run. The Astrid Marketing source workspace is private. The public plan and template give readers a usable route without access.
+“Runs entirely on GitHub” opens the same desk at either end. “Free + open source” links to Otto’s MIT license. Files hold the plan and the working agreements. Issues carry handoffs. Checks run on pull requests. The reader chooses where agents run and arranges check-ins on that host. Agents can propose changes for review. The Astrid Marketing source workspace is private. The public plan and template give readers a usable route without access.
 
 ## How it works
 

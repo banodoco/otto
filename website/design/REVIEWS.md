@@ -2,6 +2,8 @@
 
 Each numbered entry represents a fresh review of this edition. The first four reviewers examined the six illustrated boards and a recorded bridge timing study before the build. Subsequent reviews use the working edition. The review numbers follow the [production plan](DIRECTION.md).
 
+The [homepage revision](DIRECTION.md#homepage-revision) reflects later owner feedback. In particular, the second goal now plays out in the illustration without a separate checklist beside it.
+
 | No. | What the reviewer saw | Direction |
 | --- | --- | --- |
 | 01 | A first-time reader understood a workflow but a corrected bridge could explain a one-off repair. | Give a different crew the next crossing. Show changed behavior before any construction. |

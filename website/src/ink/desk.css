@@ -127,6 +127,9 @@ span.evidence {color:#685945}
   .entry>div {column-gap:9px}
   #desk-title {font-size:21px}
 }
+@media (max-width:310px) {
+  .page ~ #workspaces .copy-text {min-width:0;padding-inline:.57em;white-space:normal;line-height:1.16}
+}
 @media (max-width:570px) and (max-height:687px) {
   .welcome {padding-block:17px}
   .close {top:5px}
@@ -153,7 +156,7 @@ span.evidence {color:#685945}
 /* The messenger offers the letter, then reads along over your shoulder.
    The wrist and the paper share a pivot until the instant of release. */
 @media (prefers-reduced-motion:no-preference) {
-  body:has(#pause[aria-pressed=false]) .ready[open] {
+  body:has(.page[data-playing],#pause[aria-pressed=false]) .ready[open] {
     & .post-eyes {animation:post-blink 13s infinite}
     & .post-gaze {animation:post-read 15s infinite;transition:transform .11s}
     & .post-brows {transition:transform .19s .07s}
@@ -227,7 +230,7 @@ span.evidence {color:#685945}
 
 /* Each pair of eyes notices the next gesture before the hands move. */
 @media (prefers-reduced-motion:no-preference) {
-  body:has(#pause[aria-pressed=false]) .ready[open] .entry {
+  body:has(.page[data-playing],#pause[aria-pressed=false]) .ready[open] .entry {
     --cue:0s;
     & .speaker {--cue:2.7s}
     & .director {--cue:5.1s}

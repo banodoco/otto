@@ -9,6 +9,13 @@ import {draw as port} from './turns/port.js'
 
 const drawings=[hall,map,raise,proof,port]
 
+// Each pair gives the start and duration of a fade, in fractions of a turn.
+// On the way back in, keep the short harbor title until the waterfront
+// clears the last word of the wider heading. The camera never waits.
+const standard=[.08,.28,.34,.37]
+const forward={map:[.205,.235,.41,.37],proof:[.60,.19,.735,.22]}
+const backward={port:[.29,.32,.60,.29]}
+
 export function turn(from,to) {
   const edge=Math.min(from,to),near=Math.abs(to-from)===1
   const duration=near?timings[edge].duration:0
@@ -21,10 +28,11 @@ export const departing = trip=>trip.sign===1 ? trip.from : trip.to
 // visit the very same poses, including the first few beats of the next scene.
 export function composition(trip){
   const {q,from,to,edge}=trip
-  const back=to<from,proof=edge===3&&!back,vision=edge===1&&!back
+  const back=to<from
+  const [outAt,outFor,inAt,inFor]=(back?backward:forward)[timings[edge].name]||standard
   return {
-    outgoing:1-ease(q,proof?.60:vision?.205:.08,proof?.19:vision?.235:.28),
-    incoming:ease(q,proof?.735:vision?.41:.34,proof?.22:.37),
+    outgoing:1-ease(q,outAt,outFor),
+    incoming:ease(q,inAt,inFor),
     advance:back?chapters[to].still:elapsed(edge,q),
   }
 }
@@ -38,10 +46,6 @@ export function crossing(space,trip,start,end){
   // character takes off. Running this backwards restores the exact gesture.
   low.leave=ease(u,0,.18)
   high.leave=ease(1-u,0,.18)
-  if(edge===3){
-    low.crossed=ease(u,.094,.116)
-    low.check=ease(u,.397,.191)
-  }
   const page=edge+ease(u)
   function show(offset,compose,alpha=1,flags){
     if(alpha<=0)return

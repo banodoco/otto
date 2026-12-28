@@ -10,12 +10,16 @@ Build orgs of AI agents on GitHub. Give people and agents a way to capture a vis
 | --- | --- | --- |
 | Build orgs of AI agents | A shape fits, turns the wrong way, gets a look. The same six faces rearrange and hand off an envelope. | Faces and envelope |
 | Capture your vision | On three books, the owner sketches a way across. The reviewer raises a hand. A boat appears. | The original two goals, in a file |
-| Plan the first step | A plan unfolds. The crew measures a literal gap. | The yellow tape and little striped tug |
+| Organize your agents | A plan unfolds. One agent measures with the owner while another takes notes. | The yellow tape and little striped tug |
 | Review the work | A person can cross. A tall chimney cannot. The builder's pride lasts one beat. | An unfulfilled requirement |
 | Improve the system | The bridge rises. A new line in a guide changes what a fresh crew measures first. | A better process for the next job |
 | A world of orgs | Follow the tug out to a harbor, two workshops and a transit loop. Each district chooses how to work. | The owner walking across and the little tug passing beneath |
 
 See the [vision](../../dev/vision.md), [workspace interview](../../guidance/stand-up.md), [board guidance](../../guidance/workstreams/boards.md) and [strategy](../../dev/strategy.md). GitHub issues coordinate work. Files and reviewed changes preserve decisions. A structural check can detect a broken reference. Deciding whether a boat will clear a bridge takes judgment. Keep the distinction on screen. Show opt-in reuse. Avoid unearned claims of autonomous decisions or automatic rollouts.
+
+## Homepage revision
+
+The six chapter marks are the only visible controls in the footer. The license sits under the opening invitation. After the owner sets a goal, each heading names the next decision. The short lines introduce roles, templates, workstreams, automatic checks and regular check-ins. Let the tug and the two reviewers show what went wrong. The checkboxes live on the clipboard in the drawing. The owner still approves the new rule before the next crew uses it.
 
 ## Craft
 

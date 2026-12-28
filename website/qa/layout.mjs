@@ -6,7 +6,7 @@ const engine=process.env.ENGINE||'chromium'
 const browser=await localBrowser(engine)
 const {url,stop}=await server()
 const views=(process.env.VIEWS||
-  '320x568,360x640,375x667,390x844,393x852,412x915,430x932,480x790,550x723,575x830,600x690,640x690,660x780,667x375,740x360,812x375,844x390,915x412,932x430,1024x600,768x1024,810x1080,820x1180,912x1368,1024x768,1180x820,1280x720,1366x768,1440x900,1536x864,1920x1080,2560x1440,2560x1080').split(',')
+  '270x500,290x553,320x568,360x640,375x667,390x844,393x852,412x915,430x932,456x673,480x790,550x723,575x830,600x690,640x690,646x666,660x780,694x674,568x310,667x375,740x360,812x375,844x390,915x412,932x430,1024x600,768x1024,810x1080,820x1180,912x1368,1024x768,1180x820,1280x720,1366x768,1440x900,1536x864,1920x1080,2560x1440,2560x1080').split(',')
 const errors=[]
 const page=await browser.newPage({viewport:{width:1366,height:768},reducedMotion:'reduce'})
 page.on('pageerror',err=>errors.push(err.message))
@@ -61,6 +61,7 @@ try {
           if(r.width<23.99||r.height<23.99)results.push([title(btn),'small',r.width,r.height])
         }
         for(const btn of buttons)checkTarget(btn)
+        for(const link of $$('.chapter.active .actions a'))checkTarget(link)
         // The link to the reading edition appears on keyboard focus.
         const read=$('header .read')
         read.focus({preventScroll:true})
@@ -81,6 +82,29 @@ try {
     await page.keyboard.press('Escape')
     await page.clock.runFor(40)
   }
+  // At 4:3 the waterfront used to cross the longer title on the way back.
+  // Sample the drawing itself so changes to either type or timing are covered.
+  await page.setViewportSize({width:1024,height:768})
+  await page.emulateMedia({reducedMotion:'no-preference'})
+  await page.waitForSelector('.page[data-playing][data-chapter=world]')
+  await seek(page,3850)
+  await page.keyboard.press('PageUp')
+  let visible=false
+  for(let ms=50;ms<=1300;ms+=50){
+    await seek(page,50)
+    const coverage=await page.evaluate(()=>{
+      const heading=document.querySelector('#title-improve')
+      if(!heading.offsetWidth||Number(getComputedStyle(heading.parentElement).opacity)<.05)return null
+      const point=heading.querySelector('.stop').getBoundingClientRect()
+      const paper=document.querySelector('.paper'),r=paper.getBoundingClientRect()
+      const k=paper.width/r.width
+      const area=paper.getContext('2d').getImageData((point.x-r.x-32)*k,(point.y-r.y)*k,(point.width+36)*k,point.height*k)
+      return area.data.some((value,j)=>j%4===3&&value>84)
+    })
+    if(coverage!==null)visible=true
+    if(coverage)errors.push(['harbor return',ms,'art covers heading'])
+  }
+  if(!visible)errors.push('Missing heading on return from the harbor')
   for(const problem of errors)console.log(problem)
   console.log(engine,views.length,'viewports,',views.length*scenes.length,'illustrations,',views.length*2,'panel states,',errors.length,'issues')
   if(errors.length)process.exitCode=1

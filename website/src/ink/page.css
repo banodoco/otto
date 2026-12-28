@@ -76,7 +76,7 @@ html[data-zoomed],html[data-zoomed] body {overscroll-behavior:auto}
 .page::before {top:var(--head)}
 .page::after {bottom:var(--foot);transform:scaleY(-1)}
 
-header,footer,.progress,.transport,header nav,header nav :is(a,button),.actions,.button,.secondary,.entry,.head {
+header,footer,.progress,header nav,header nav :is(a,button),.actions,.button,.secondary,.entry,.head {
   display:flex;
   align-items:center;
 }
@@ -130,6 +130,7 @@ h1,h2 {
   overflow:hidden;
 }
 .copy p {font-weight:455;letter-spacing:-.023em;text-wrap:balance;max-width:18.9em;margin-top:var(--space)}
+#org p span {display:inline-block}
 .copy p a,.secondary,a.evidence {
   text-decoration:underline;
   text-decoration-color:#29211991;
@@ -137,6 +138,13 @@ h1,h2 {
   text-underline-offset:.14em;
 }
 .actions {gap:1.43em;margin-top:calc(1.12*var(--space));font-size:calc(.87 * var(--body))}
+#org .actions {flex-direction:column;gap:.63em;width:fit-content;max-width:100%}
+.license {
+  font-size:max(14px,.85em);font-weight:530;
+  color:#524a3e;letter-spacing:-.02em;
+  display:flex;gap:.3em;align-items:center;min-height:24px;
+}
+.license span {color:#b72b12;font-weight:625;font-size:1.2em;line-height:1;transform:rotate(-8deg)}
 .button {
   --shadow:2px;
   min-height:44px;
@@ -158,34 +166,15 @@ h1,h2 {
 .button.start:hover .enter {translate:1px 0}
 .secondary {font-weight:590;font-size:.95em;gap:.26em;min-height:44px;white-space:nowrap}
 .secondary svg {width:.88em;height:.88em}
-blockquote,.checks {
+blockquote {
   font-weight:640;font-size:1.18em;line-height:1.24;letter-spacing:-.033em;
   font-variation-settings:'opsz' 19;
   margin-top:var(--space);
 }
 blockquote span {display:block;width:fit-content}
 blockquote span:first-child {text-indent:-.45em}
-.checks {list-style:none}
-.checks li {position:relative;width:fit-content;padding-left:1.34em}
-.checks li::before {
-  content:"";
-  position:absolute;
-  width:.77em;height:.77em;
-  top:.255em;left:.04em;
-  border:.078em solid;
-  border-radius:.04em;
-  transform:rotate(-2deg);
-}
-.checks svg {position:absolute;width:1.24em;height:1.24em;left:0;top:0;overflow:visible}
-.checks path {
-  stroke-dasharray:1 1;stroke-dashoffset:1;stroke-width:5.1;
-  stroke:currentColor;fill:none;stroke-linecap:round;stroke-linejoin:round;
-}
-.checks li+li svg {color:var(--coral)}
-.checks li+li {margin-top:.16em}
-.checks li+li::before {transform:rotate(.8deg)}
 #intent {--scene-size:.971;--fit:57.6%;--centre:69.45%}
-#action {--scene-size:.966;--fit:57.6%;--centre:69.3%}
+#action {--scene-size:.916;--fit:57.6%;--centre:69.3%}
 #review {--scene-size:1;--fit:57.6%;--centre:69.4%}
 #improve {--scene-size:.926;--fit:58.1%;--centre:69.2%}
 #world {--scene-size:.928;--fit:65%;--centre:66%}
@@ -215,10 +204,11 @@ html:not(.reading):not([data-zoomed]) :is(.page,.stage) {touch-action:pan-x pinc
   letter-spacing:-.02em;
 }
 @media (hover:hover) {
-  .button,.out,.brand,.transport svg {transition:transform .17s ease, box-shadow .17s ease}
+  .button,.out,.brand,.license span {transition:transform .17s ease, box-shadow .17s ease}
+  .license:hover span {transform:rotate(82deg)}
   .button:hover {transform:translateY(-2px);box-shadow:0 calc(var(--shadow) + 2px) 0 var(--ink)}
   .secondary:hover,.workspace:hover,.copy p a:hover,a.evidence:hover {text-decoration-color:var(--coral)}
-  header nav :is(a,button):hover,.transport :is(a,button):hover {color:#b72b12}
+  header nav :is(a,button):hover,.license:hover {color:#b72b12}
   a:hover .out {transform:translate(1px,-1px)}
   .brand:hover {transform:rotate(-2deg)}
 }
@@ -232,21 +222,8 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 .steps a::after {content:"";width:68%;height:.22em;background:currentColor}
 .steps a.past,.steps a[aria-current] {color:var(--coral)}
 .steps a:hover::after,.steps a:focus-visible::after {height:.45em}
-.back,.next,#pause {display:grid;place-items:center;min-width:44px;min-height:44px}
-.next {
-  position:absolute;left:50%;top:50%;
-  transform:translate(-50%,-50%);
-  width:2.7em;height:2.7em;
-}
-.next svg {width:1.62em;height:2.2em;transform:rotate(1deg)}
-.next.up svg {transform:rotate(181deg)}
-@media(hover:hover) {
-  .next:hover svg {translate:0 3px}
-  .next.up:hover svg {translate:0 -3px}
-}
-.transport {gap:.64em;margin-right:-.45em}
-.back svg {width:1.1em;height:1.59em;transform:rotate(90deg)}
-.back[hidden] {display:none}
+/* The companion guide keeps its motion control. */
+#pause {display:grid;place-items:center;min-width:44px;min-height:44px}
 #pause svg {width:1.35em;height:1.35em}
 #pause[aria-pressed=false] svg path+path,#pause[aria-pressed=true] svg path:first-child {display:none}
 
@@ -254,7 +231,6 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   :root {--head:46px;--foot:46px;--body:max(13px,calc(var(--u)*2.15));--nav:15px;--space:calc(1.85*var(--u))}
   .brand {min-width:60px}
   .button {min-height:40px;padding:.62em .85em}
-  .next svg {height:1.8em}
 }
 
 @media (min-aspect-ratio:11/10) and (max-width:830px) {
@@ -279,7 +255,10 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   .page::before,.page::after {background-size:18px 18px;opacity:.34}
   header nav {gap:calc(4.5*var(--u))}
   .brand {width:calc(17.6*var(--u));min-width:60px}
-  main {display:grid;grid-template-rows:41% minmax(0,1fr)}
+  /* A constant paper origin keeps the cast in place during each turn.
+     The license line needs extra room on shorter portrait screens. */
+  main {display:grid;--caption:clamp(41%,calc(54 * var(--u) + 52px),46%)}
+  main,.chapter {grid-template-rows:var(--caption) minmax(0,1fr)}
   .stage {inset:0;position:relative;grid-row:2}
   .hotspots:has(:focus-visible)::after {
     left:50%;max-width:96%;bottom:0;top:auto;
@@ -289,30 +268,22 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
     top:0;bottom:auto;
   }
   .chapters {height:100%}
-  .chapter {display:grid;grid-template-rows:41% minmax(0,1fr);padding:0}
+  .chapter {display:grid;padding:0}
   .copy {grid-row:1;width:auto;margin-inline:var(--pad)}
   .copy p,#improve p,#world p {max-width:24em}
-  blockquote,.checks {font-size:1.11em}
+  blockquote {font-size:1.11em}
   .still {position:relative;grid-row:2;inset:0;transform:none;width:100%;height:100%}
   .actions {font-size:max(15px,.91em);gap:1.38em}
   .button {--shadow:1px}
   .progress {gap:.5em}
   .number {letter-spacing:-.036em;font-size:.88em}
-  .steps a {width:clamp(24px,4.4vw,31px)}
-  .transport {gap:0;margin-right:-10px}
-  .back svg {width:1.3em;height:1.9em}
+  .steps a {width:clamp(28px,7.6vw,36px)}
   #pause svg {width:1.6em;height:1.6em}
 }
 @media (max-width:575px) {
   .steps {margin-inline:-3px}
-  .steps a {width:24px}
   .number {font-size:13px}
   .progress {gap:.56em}
-  .next {left:max(50%,calc(var(--pad) + 227px))}
-}
-@media (max-width:384px) {
-  .number {display:none}
-  .next {left:max(50%,calc(var(--pad) + 173px))}
 }
 @media (max-width:359px) {
   header .repo span {display:none}
@@ -322,9 +293,6 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   .actions {gap:.9em;font-size:14px}
 }
 @media (max-width:315px) {
-  .steps {display:none}
-  .number {display:block}
-  .next {left:45%}
   header nav {gap:3.2vw}
 }
 @media (forced-colors:active) {
@@ -332,9 +300,14 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
   .steps a[aria-current]::after {border-top-width:7px}
 }
 @media (max-height:665px) and (max-aspect-ratio:11/10) {
-  main,.chapter {grid-template-rows:46% 54%}
+  main {--caption:max(46%,200px)}
   :root {--title:calc(13.45*var(--u));--space:calc(2.9*var(--u))}
   .button {min-height:41px;padding:.63em .86em}
+  #org .actions {gap:.32em}
+}
+@media (max-height:590px) and (max-aspect-ratio:11/10) {
+  :root {--head:50px;--foot:46px;--body:clamp(14px,5vw,15px);--space:calc(2.4*var(--u))}
+  #org {--scene-size:.96}
 }
 @media (prefers-reduced-motion:reduce) {
   * {transition:none!important}
@@ -364,7 +337,7 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 .starting[data-start="2"] #action,.starting[data-start="3"] #review,
 .starting[data-start="4"] #improve,.starting[data-start="5"] #world,
 .reading .chapter:not(.active) {visibility:visible}
-.starting :is(.back,#pause,.steps,.number) {visibility:hidden}
+.starting .progress {visibility:hidden}
 .reading :is(footer,.stage,.read) {display:none}
 .reading {--u:min(1vw,22px)}
 .reading .page {height:auto;display:block}
@@ -374,8 +347,6 @@ footer {font-size:var(--nav);padding-bottom:env(safe-area-inset-bottom)}
 .reading header {height:var(--head)}
 .reading .chapter .still {top:8%;bottom:8%}
 .reading .chapter + .chapter {border-top:1px solid #251f1723}
-.reading .checks li:first-child path {stroke-dashoffset:0!important}
-.reading .checks li:last-child path {stroke-dashoffset:1!important}
 .reading .secondary {text-decoration-thickness:1.75px}
 @media (max-aspect-ratio:11/10), (max-width:740px) {
   :root.reading {
