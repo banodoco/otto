@@ -2078,7 +2078,8 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
             self.command = [entry]
         else:
             self.command = [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())"]
-            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parent.parent)
+            # otto/packs/boards/boards.py: parents[3] is the repository root.
+            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parents[3])
 
     def text(self, logical_id, **kwargs):
         return board_text(logical_id, **({"run": self.b.run, "to_role": self.b.actor,
@@ -2379,7 +2380,7 @@ sys.stdout.write('HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(payload))
         self.env = {**os.environ,
                     "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
                     "BROKER_BOARD_FIXTURE": str(self.board_file),
-                    "PYTHONPATH": str(Path(boards.__file__).resolve().parent.parent)}
+                    "PYTHONPATH": str(Path(boards.__file__).resolve().parents[3])}
         for name in ("GH_TOKEN", "GITHUB_TOKEN"):
             self.env.pop(name, None)
 
