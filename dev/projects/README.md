@@ -24,6 +24,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Astrid Dev implementation and fleet qualification](fleet-qualification/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [GitHub identity consolidation](github-identity-consolidation/plan.md) (queued) | No lane declared |
 | [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
 | [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (active) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (active) |

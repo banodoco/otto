@@ -151,8 +151,17 @@ class MigrationTests(unittest.TestCase):
             with self.subTest(pack=path.relative_to(REPO).as_posix()):
                 text = path.read_text(encoding="utf-8")
                 for row in _open_decisions(text):
-                    self.assertFalse(row.typed)
-                    self.assertIn(f"[ ] {row.text}", text)
+                    # A row with no directive is the migration baseline: it
+                    # keeps reading exactly as it always has -- untyped, with
+                    # its authored ``- [ ] `` text. A row that has adopted the
+                    # typed grammar (``LS-1``) is the migration's destination,
+                    # so the reader strips its directive and preserves the
+                    # decision text; a pack migrates one row at a time and
+                    # adopting the grammar is not a regression in a legacy row.
+                    if row.typed:
+                        self.assertIn(row.text, text)
+                    else:
+                        self.assertIn(f"[ ] {row.text}", text)
 
 
 class StarterTests(unittest.TestCase):
