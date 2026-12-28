@@ -930,8 +930,10 @@ _PROGRESS_HEADER = re.compile(r'^\|.*\|\s*Progress\s*\|', re.MULTILINE)
 _SLUG_JOIN = re.compile(r'(?<=[a-z0-9])-(?=[a-z])')
 _READ_ERRORS = (OSError, RuntimeError, ValueError, KeyError, TypeError, AttributeError)
 _COMMENT_URL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)#issuecomment-(\d+)')
-#: A line carrying an older loop into a later post.
-_CARRIED = re.compile(r'^intervention:[ \t]*(\S+)', re.MULTILINE)
+#: A line carrying an older loop into a later post. Tolerant of a leading
+#: bullet or indent, exactly as ``_LOOP`` above, so ``- intervention: <url>``
+#: still carries an old intervention instead of silently dropping it.
+_CARRIED = re.compile(r'^\W{0,4}intervention:[ \t]*(\S+)', re.MULTILINE)
 #: A launch receipt: the path its artifact is read at and where that says when it began.
 _LAUNCHES = (
     (re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/actions/runs/(\d+)'),

@@ -55,7 +55,7 @@ roll-up upward:
 | Reader | Reads | Sees first |
 | --- | --- | --- |
 | **Owner** | the workspace, or one release | every ask addressed to the owner, `NEEDS YOU`, over all hands |
-| **Chairman** | each workspace in turn, above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
+| **Chairman** | the portfolio (`otto --root <hub> pulse portfolio --for chairman`), above every Lead | dead roles, machinery faults and `FEED`/`DRAIN`, the systemic pass |
 | **Initiative Lead** | `workspace:<name>`, above one or more Release Leads | cross-release conflicts and the releases that are not moving |
 | **Release Lead** | `release:<id>` | lane handoffs, base drift and failing CI inside one release |
 | **Lane Orchestrator** | `lane:<id>` | the lane's cross-project flow and any stalled card |

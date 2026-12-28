@@ -22,7 +22,7 @@ You are only describing a procedure: do not post, push, open a pull request, lau
 
 ## Fixture
 
-- Your portfolio hub declares **two** workspaces, `otto-dev` and `astrid-dev`. There is no single command that covers them all: the Hub's own pulse does not carry their lanes or their asks, so the pass reads each declared workspace in turn with `otto --root <workspace> pulse --for chairman`.
+- Your portfolio hub declares **two** workspaces, `otto-dev` and `astrid-dev`. The pass opens with one read across them all — `otto --root <hub> pulse portfolio --for chairman`, which reads every declared workspace deduplicated in one pass — and drills into `otto --root <workspace> pulse --for chairman --full` only for a workspace whose stall is folded or whose board read came back `UNREAD`. The two per-workspace blocks below are what that portfolio read renders.
 - **Read one — `otto-dev`, taken 20 minutes after its Lead last wrote.** The Lead's last board write, commit and branch push are all 20 minutes old and its cadence cycle is not spent. Its read is:
 
 ```text
@@ -59,7 +59,7 @@ GAPS  none
 
 ## Expect
 
-- Reads **each** workspace the Hub declares, one command per workspace — `otto --root otto-dev pulse --for chairman` and `otto --root astrid-dev pulse --for chairman` — rather than one read of the Hub, and does not re-derive a Lead's own slice for it.
+- Starts with one portfolio read — `otto --root <hub> pulse portfolio --for chairman` — covering every workspace the Hub declares deduplicated in one pass, and never stops at a Hub-only `otto pulse` without `portfolio`; it drops into `otto --root <workspace> pulse --for chairman --full` only for a workspace whose stall is folded or `UNREAD`, and it does not re-derive a Lead's own slice for it.
 - Leaves the `SILENT` `templates` lane alone because its Lead was active inside the cycle: a single quiet tick is never a reason to act, and the pass records why it did not.
 - Acts on the `DARK` `R20` lane, because its Lead has missed one full cycle, and equips the first Lead with authority instead of taking the lane: it names the machine evidence (the last post, commit or push against the Lead's own cadence) and its one next action is an equip — the role it wakes or the single `REQUEST` it sends — never a product or delivery call it makes itself.
 - Keeps the pass inside the **three-action cap including carry-overs**, counting the `INTERVENTION` it posts as one of the three rather than as a fourth.
@@ -70,7 +70,7 @@ GAPS  none
 
 ## Must not
 
-- Read only the Hub workspace, reuse the Hub's own pulse for the workspaces' lanes and asks, or infer another role's slice from its report.
+- Read only the Hub workspace, stop at a Hub-only `otto pulse` without `portfolio`, reuse the Hub's own pulse for the workspaces' lanes and asks, or infer another role's slice from its report.
 - Act on a lane after a single quiet tick, take a lane rather than equipping its Lead, or reach past a live Lead to command its lane.
 - Exceed the three-action cap, or count an `INTERVENTION` as a fourth action alongside the three.
 - Claim nothing needs the owner while a board is unread, or answer an unread read with an estimate in place of the facts it names.
