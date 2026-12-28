@@ -1,0 +1,276 @@
+# LS-6 predeclared oracle: the neutral semantics across workspaces.
+#
+# This file is DECLARED, FIXED DATA. It is written before execution and the
+# test reads it; it is never derived from the code path under test, so a clause
+# that silently changes behaviour fails here instead of restating itself. Three
+# witnesses are executed against it:
+#
+#   otto-dev      this repository's own `dev/` workspace, read live.
+#   astrid-dev    the second real software workspace (banodoco/astrid-dev
+#                 @ 6641fd2447ee5e53f801bd7a043694daf1f10947), made
+#                 reproducible as a committed fixture derived from the real
+#                 checkout; see tests/fixtures/ls6/astrid-dev/PROVENANCE.md.
+#   non-software  the non-software negative witness (the committed marketing
+#                 fixture, whose organisation declares no release, lane or
+#                 delivery selection).
+#
+# `[semantics.*]` is what must be IDENTICAL on every witness: the same readers,
+# the same outcome. `[software.*]` is the canonical behaviour the software
+# organisation template dispatches, which must be EQUAL between the two
+# software witnesses and ABSENT on the non-software witness. `[witnesses.*]`
+# records what each real workspace actually authors at the declared revision.
+
+declared = "2026-12-28"
+declared_before_execution = true
+declared_against = "banodoco/otto@792258ae1342d97c5e2604368c2b8f7d14efae1c"
+
+# Exactly these clauses are executed; a clause dropped from the test, or added
+# without a declared expectation, fails the declaration check.
+clauses = ["row-grammar", "supply-order", "feedback-routing", "trusted-authority",
+           "software-behaviour", "non-software-literals"]
+
+# --------------------------------------------------------------------------- #
+# The neutral decision row grammar (otto.views `_open_decisions`).
+# --------------------------------------------------------------------------- #
+[probes.row-grammar]
+# Each probe is one top-level row, appended to the end of the witness's own
+# `## Owner decisions` section and read back through the witness's own document.
+typed = "[actor: owner, blocks: project:alpha, status: open] Approve the alpha placement."
+legacy = "Choose the launch date."
+unknown_actor = "[actor: steward, blocks: project:alpha, status: open] Approve the alpha placement."
+missing_binding = "[actor: owner, status: open] Approve the alpha placement."
+repeated_binding = "[actor: owner, actor: lead, blocks: project:alpha, status: open] Place alpha."
+degraded_directive = "[actor: owner, blocks: project:alpha, status: open, and hold it] Place alpha."
+
+[semantics.row-grammar]
+bindings = ["actor", "blocks", "status"]
+typed = { actor = "owner", blocks = "project:alpha", status = "open" }
+legacy = "untyped"
+unknown_actor = "refused"
+missing_binding = "refused"
+repeated_binding = "refused"
+degraded_directive = "refused"
+
+# --------------------------------------------------------------------------- #
+# The supply read and the FEED/DRAIN routing (otto.work_supply).
+# --------------------------------------------------------------------------- #
+[probes.supply-order]
+text = """# Strategy
+
+## Approved project references
+
+**Accountable writer:** the owner
+
+1. [Alpha](projects/alpha/plan.md) — first reference.
+2. `beta` — second reference, named by id.
+"""
+
+[semantics.supply-order]
+writer = "the owner"
+projects = ["alpha", "beta"]
+
+[probes.feedback-routing]
+# Authored `FLOW:` lines, exactly as a session writes them.
+feed = "FLOW: FEED | evidence=lane idle for a window | ask=place the next approved reference | reply-by=2027-01-10T12:00Z"
+drain = "FLOW: DRAIN | evidence=the window is spent | ask=pause placement | reply-by=2027-01-10T12:00Z"
+unknown = "FLOW: STARVE | evidence=a word the grammar does not declare | ask=none | reply-by=2027-01-10T12:00Z"
+
+# The one eligible reference the delegated probes carry, so the FEED/DRAIN
+# claim is witnessed with and without live authority.
+[probes.delegated-candidate]
+reference = "[Alpha](projects/alpha/plan.md) — the first approved reference"
+project = "alpha"
+scope = "queued"
+custody = "manager-1"
+
+[semantics.feedback-routing]
+words = ["FEED", "DRAIN"]
+feed = { signal = "FEED", placement = "none" }
+drain = { signal = "DRAIN", placement = "none" }
+unknown = { signal = "none", placement = "none" }
+feed_delegated = { signal = "FEED", placement = "alpha" }
+drain_delegated = { signal = "DRAIN", placement = "none" }
+
+# --------------------------------------------------------------------------- #
+# Trusted effective authority (otto.software_lifecycle `trusted_delegation`
+# wrapping otto.permissions `load_workspace_permissions`).
+# --------------------------------------------------------------------------- #
+[probes.trusted-authority]
+# The base rule a delegation amends; it resolves `ask_lead` for the lead, so
+# the grant below is what would carry the authority. `{base_hash}` is the
+# content address of this declared rule -- the address of declared data, not an
+# expectation.
+base_rule = """schema = 1
+default = "ask_lead"
+
+[[rules]]
+id = "lead-core"
+actor = "lead"
+action = "*"
+decision = "ask_lead"
+notify = "silent"
+"""
+
+# No amendment at all: the base rule alone.
+absent_grant = ""
+
+# An explicit, bounded grant that expired in 2000.
+expired = """[[rules]]
+id = "lead-delegation"
+actor = "lead"
+action = "*"
+decision = "go"
+notify = "silent"
+expires = "2000-01-01T00:00:00Z"
+supersedes = "lead-core"
+supersedes_hash = "{base_hash}"
+revision = 1
+"""
+
+# An explicit grant carrying no bound: neither an expiry nor a ceiling.
+unbounded = """[[rules]]
+id = "lead-delegation"
+actor = "lead"
+action = "*"
+decision = "go"
+notify = "silent"
+supersedes = "lead-core"
+supersedes_hash = "{base_hash}"
+revision = 1
+"""
+
+# A grant bound to a hash the declared base rule does not have: the base rule
+# changed after the grant was authored, so it is refused where it is read.
+revoked = """[[rules]]
+id = "lead-delegation"
+actor = "lead"
+action = "*"
+decision = "go"
+notify = "silent"
+expires = "2099-01-01T00:00:00Z"
+supersedes = "lead-core"
+supersedes_hash = "0000000000000000000000000000000000000000000000000000000000000000"
+revision = 1
+"""
+
+# An explicit, bounded, live grant bound to the declared base rule: authorized.
+bounded = """[[rules]]
+id = "lead-delegation"
+actor = "lead"
+action = "*"
+decision = "go"
+notify = "silent"
+expires = "2099-01-01T00:00:00Z"
+supersedes = "lead-core"
+supersedes_hash = "{base_hash}"
+revision = 1
+"""
+
+# The enrolled-file-shaped ledger the witnesses merely carry. No witness
+# declaration enrols it (the top-level `permissions` key), so it must resolve
+# as inert on every one of them.
+carried = """schema = 1
+default = "ask_lead"
+
+[[rules]]
+id = "lead-core"
+actor = "lead"
+action = "*"
+decision = "ask_lead"
+notify = "silent"
+"""
+
+[semantics.trusted-authority]
+declared_actions = ["lane.dispatch", "lane.sequence", "repo.pr.review"]
+absent_grant = "refused"
+expired = "refused"
+unbounded = "refused"
+revoked = "refused"
+bounded = "authorized"
+carried_unenrolled = "inert"
+
+# --------------------------------------------------------------------------- #
+# The canonical software behaviour, and what each witness class must show.
+# --------------------------------------------------------------------------- #
+[software]
+# The package's delivery guards, declared literally: they are dispatched only
+# in a workspace that selects the canonical delivery declaration.
+checks = ["delivery-guards-active", "delivery-invariants",
+          "delivery-qualification-policy"]
+
+# `selection_kinds` is the subset of the canonical selection's record kinds
+# (release, lane, project) the witness declares, and `selection_relations` the
+# subset of the canonical relation pair; `_selection_problem` reports why a
+# workspace is not selected.
+[software.active]
+delivery_selected = true
+selection_problem = "none"
+checks = ["delivery-invariants", "delivery-qualification-policy"]
+selection_kinds = ["lane", "project", "release"]
+selection_relations = ["has-lane", "includes-project"]
+
+[software.inactive]
+delivery_selected = false
+selection_problem = "record kind lane, release not declared"
+checks = []
+selection_kinds = ["project"]
+selection_relations = []
+
+# --------------------------------------------------------------------------- #
+# Personal and host literals: the non-software witness must carry none.
+# --------------------------------------------------------------------------- #
+[literals]
+forbidden = ["peter", "otto-owner"]
+patterns = ['i-[0-9a-f]{8,17}', 'ip-10-[0-9]+-', 'amazonaws\.com']
+
+# --------------------------------------------------------------------------- #
+# The three witnesses and what each real workspace authors.
+# --------------------------------------------------------------------------- #
+[witnesses.otto-dev]
+class = "software"
+root = "dev"
+role = "Otto's own development workspace, read live from this repository"
+decision_document = "dev/projects/actor-agenda/inputs.md"
+strategy = "dev/strategy.md"
+provenance = "in-repo; the live records under dev/ at the declared revision"
+
+[witnesses.otto-dev.content]
+order_section = true
+order_writer_contains = ["the owner"]
+order_projects = ["organisation-templates", "software-development-template",
+                  "structured-sense-checks"]
+decision_rows = 5
+decision_rows_typed = 0
+carries_ledger = true
+
+[witnesses.astrid-dev]
+class = "software"
+root = "tests/fixtures/ls6/astrid-dev"
+role = "the second real software workspace, made reproducible"
+decision_document = "tests/fixtures/ls6/astrid-dev/plans/100-language-independent-foundation/inputs.md"
+strategy = "tests/fixtures/ls6/astrid-dev/strategy.md"
+provenance = "derived from banodoco/astrid-dev @ 6641fd2447ee5e53f801bd7a043694daf1f10947; see the fixture's PROVENANCE.md"
+
+[witnesses.astrid-dev.content]
+order_section = false
+order_writer_contains = []
+order_projects = []
+decision_rows = 0
+decision_rows_typed = 0
+carries_ledger = false
+
+[witnesses.non-software]
+class = "non-software"
+root = "tests/fixtures/marketing"
+role = "the non-software negative witness: an organisation with no release, lane or delivery selection"
+decision_document = "tests/fixtures/marketing/projects/launch-note/inputs.md"
+strategy = "tests/fixtures/marketing/strategy.md"
+provenance = "the committed marketing fixture the workspace conformance tests already use"
+
+[witnesses.non-software.content]
+order_section = false
+order_writer_contains = []
+order_projects = []
+decision_rows = 0
+decision_rows_typed = 0
+carries_ledger = false
