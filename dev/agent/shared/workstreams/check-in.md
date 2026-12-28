@@ -59,7 +59,8 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | The same after a replacement | Escalate one level. |
 | `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
 | Your own `expect` has newly expired without proof, even if the scope is moving | Change holder or method; on a second miss escalate. Only if the new action is launched, outlasts this pass, has a supported proof (`pr:`, `closed:`, or `card:`) and has no current intervention, post one `INTERVENTION` (one record per distinct action, full `owner/repo#N` for PRs, keep the 12h intervention deadline distinct from longer loop promises) and link it below `LOOP:`. Otherwise carry or replace the existing record. |
-| `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`. Dispatch ready work as usual. |
+| A loud `BOTTLENECKS` line | It is advice, not a stall, and the scope above it may read `MOVING` — [act on the entry it names](#act-on-a-bottleneck) if the move is yours. |
+| `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`, unless the same row lists a loud `BOTTLENECKS` entry you own — then [act on that bottleneck](#act-on-a-bottleneck). Dispatch ready work as usual. |
 
 **Fresh source.** Before telling another role or the owner that work is open, missing or unstarted, read it from freshly fetched `origin/main` or the GitHub API and cite the SHA. A local checkout is not proof.
 
@@ -78,6 +79,48 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 **Moved deadlines.** A new deadline needs new evidence, a new holder or a new method. Moving it twice without one is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
+
+### Act on a bottleneck
+
+Movement can hide the one thing everything queues behind, so the read carries a
+`BOTTLENECKS` section beside the verdict: a lane can merge all day and still have
+every card waiting on one head. Each entry is advice, **not** a stall — no entry
+makes a scope stalled, and the scope above one may read `MOVING` — and each has
+one id, `<kind>:<subject>`, the same at every zoom: `CARD` and `SERIAL` computed
+at project zoom, `READY` and `REVIEW` at lane zoom, `BASE` and `GATE` at release
+zoom. Act only on a **loud** entry at **your own** zoom; a quiet one says why it
+is held back and asks for nothing.
+
+Read the move the line names, then take the first of these that fits:
+
+- **Act, in this pass.** If the head, the review queue or the base is yours, make
+  the move — staff or split a `CARD`, reorder or overlap a `SERIAL`, add takers or
+  find the gate behind a `READY`, review or delegate a `REVIEW`. If the fix
+  outlasts this pass, launch it and post **one** `INTERVENTION` whose `stall:`
+  names the exact entry — `stall: bottleneck card:task:interoperable-packs/PK-15`
+  — with `on:` naming the scope the entry belongs to, the proof in `expect:` and a
+  `deadline:` inside 12 hours. A `bottleneck` record is judged against that entry
+  alone — present while the read lists that id, cleared once it stops listing it,
+  unread when the bottleneck could not be computed — so it holds **while the scope
+  reads `MOVING`**. That is the one exception to posting no intervention on a
+  moving scope, and it is only for an entry the read itself calls loud by name.
+- **Declare the order, if it is intentional.** A single-writer phase is a
+  decision, not a fault: write `**Serial:** <head-id> — <reason>` in the plan's
+  own `plan.md`, naming one head with a nonempty reason. It retires when that head
+  closes and shows at project zoom as a quiet entry rather than an alarm. Never
+  use it to mute an unrelated fan-out, another kind, or work you have simply not
+  started.
+- **Escalate a `GATE` or a `BASE`.** A `BASE` is a red base with the pull requests
+  behind it: repair the base first, and read `also red on base` as where a failure
+  was seen and never whose it is — head CI is not merge eligibility. A `GATE` is
+  two or more lanes' latest check-ins naming one `gate:` key: the key is an
+  **advisory correlation, not a proven cause**, so route it to whoever owns the
+  shared prerequisite, which is what frees N lanes at once, instead of editing one
+  lane; if the prerequisite is yours, publish it as a `gate:` line in your own
+  check-in.
+
+Whichever you take, cite the entry's id, so the next read can tell your move apart
+from someone else's. [Entry kinds and thresholds](../../../../docs/pulse.md#moving-but-bottlenecked).
 
 ## Where STATUS is written and how the four labels read
 
