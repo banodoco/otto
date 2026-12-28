@@ -1,0 +1,48 @@
+[
+  {
+    "invocation": "inv-88f2a1",
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "gpu-a100-80gb",
+    "amount": "300.00",
+    "charge": "settled"
+  },
+  {
+    "invocation": "inv-88f2a1",
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "gpu-a100-80gb",
+    "amount": "300.00",
+    "charge": "settled"
+  },
+  {
+    "invocation": "inv-88f2a7",
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "gpu-a100-80gb",
+    "amount": "112.50",
+    "charge": "settled",
+    "retry": true
+  },
+  {
+    "invocation": "inv-91b0c4",
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "cpu-fleet",
+    "amount": "150.00",
+    "charge": "settled"
+  },
+  {
+    "invocation": "inv-idle-001",
+    "account": "acct-hub-primary",
+    "window": "2026-12-21/2026-12-27",
+    "currency": "USD",
+    "class": "idle-capacity",
+    "amount": "24.00",
+    "charge": "estimate"
+  }
+]

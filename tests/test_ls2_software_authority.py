@@ -8,8 +8,11 @@ applies to the invocation: the lead's own placement, sequencing and
 review-budget decisions are acted on under the workspace's **explicit, bounded**
 delegation, while spend, permissions, credentials and security, scope add/drop,
 irreversible deletion and publication stay with the owner. A hold is scoped
-strictly to the ``blocks`` target it names, so an unresolved later-phase
-credential decision cannot refuse authorized earlier work.
+strictly to the ``blocks`` target it names -- the project, one of its cards, or
+the phase the pack declares it is working in with ``**Phase:**`` -- so an
+unresolved later-phase credential decision cannot refuse authorized earlier
+work, while a target in no known namespace, or a phase no pack declares, is
+refused at its own file and line rather than silently holding nothing.
 
 Authority is read only as the workspace's trusted effective ledger
 (``otto.permissions``, ``SP``): while the declaration does not enrol one, the
@@ -19,6 +22,7 @@ a declaration, the packaged manifests and an authored pack -- and drives it
 through ``invoke``; none enrols the real ``dev/otto.toml``.
 """
 import re
+import shutil
 import tempfile
 import tomllib
 import unittest
@@ -35,14 +39,21 @@ from otto.software_lifecycle import (DECISION_AUTHORITY, LEAD_ROLE, OWNER_ROLE,
                                      owner_decision_findings, read_lifecycle,
                                      trusted_delegation)
 from otto.transitions import invoke
+from otto.views import _open_decisions, render_now_lifecycle
 
 REPO = Path(__file__).resolve().parents[1]
 DISPATCH = REPO / "templates/dispatch"
 STARTER = REPO / "templates/project"
 DEVELOPMENT = REPO / "dev"
+#: A real non-software organisation shape: the adapter-backed marketing
+#: vocabulary, whose kinds are piece/series/channel/campaign/project.
+MARKETING = REPO / "tests/fixtures/marketing"
 #: The two matched manifests this card scopes.
 MANIFESTS = ("project-ready", "project-claim")
 LEDGER_PATH = ".otto/permissions.toml"
+README = ("# Witness\n\n"
+          "<!-- block:now-lifecycle:start -->\nOld lifecycle now\n"
+          "<!-- block:now-lifecycle:end -->\n")
 
 INPUTS = {
     "Scope decision": "lib",
@@ -59,8 +70,18 @@ CREDENTIAL_ROW = ("[actor: owner, blocks: phase:credentials, status: open] Rotat
                   "the deployment credential")
 CARD_ROW = ("[actor: owner, blocks: task:alpha/A-2, status: open] Approve the "
             "credential rotation for A-2")
+TWO_CARD_ROW = ("[actor: owner, blocks: task:alpha/A-2, task:alpha/A-3, "
+                "status: open] Approve both credential rotations")
 PROJECT_OWNER_ROW = ("[actor: owner, blocks: project:alpha, status: open] Confirm "
                      "the published scope")
+PHASE_LEAD_ROW = ("[actor: lead, blocks: phase:credentials, status: open] Place the "
+                  "credential rotation in the run")
+#: The phase every witness pack declares it is working in unless a test says
+#: otherwise: the earlier phase, so the later credential hold is recorded but
+#: does not hold the invocation.
+EARLY_PHASE = "build"
+NONSENSE_ROW = ("[actor: owner, blocks: blocs:credentials, status: open] Rotate "
+                "the deployment credential")
 
 #: The base rule a delegation amends. It resolves ``go`` for nobody by itself:
 #: the grant below is what carries the lead's programme authority.
@@ -121,9 +142,17 @@ def authored(name: str, **values) -> str:
     return text
 
 
-def pack_documents(*rows: str) -> tuple[str, str, str]:
-    """An authored ``projects/alpha`` pack carrying exactly ``rows`` as decisions."""
-    inputs = authored("inputs.md", **INPUTS)
+def pack_documents(*rows: str, phase: str | None = EARLY_PHASE) -> tuple[str, str, str]:
+    """An authored ``projects/alpha`` pack carrying exactly ``rows`` as decisions.
+
+    ``phase`` is the ``**Phase:**`` the pack declares it is working in, read by
+    the reader as the invocation's phase identity; ``None`` leaves the starter's
+    ``Pending — ...`` placeholder in place, so the pack declares no phase.
+    """
+    values = dict(INPUTS)
+    if phase is not None:
+        values["Phase"] = phase
+    inputs = authored("inputs.md", **values)
     if rows:
         decisions = "".join(f"- [ ] {row}\n" for row in rows)
         inputs = inputs.replace("## Owner decisions",
@@ -139,7 +168,8 @@ def pack_documents(*rows: str) -> tuple[str, str, str]:
 class Witness:
     """One isolated witness: a declaration, the manifests and an authored pack."""
 
-    def __init__(self, test, *, rows=(), permissions=None, ledger=None):
+    def __init__(self, test, *, rows=(), permissions=None, ledger=None,
+                 phase: str | None = EARLY_PHASE):
         folder = tempfile.TemporaryDirectory()
         test.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
@@ -154,9 +184,14 @@ class Witness:
         (self.root / "otto.toml").write_text(declaration(permissions=permissions),
                                              encoding="utf-8")
         for name, text in zip(("plan.md", "inputs.md", "tasks.md"),
-                              pack_documents(*rows)):
+                              pack_documents(*rows, phase=phase)):
             (self.root / "projects/alpha" / name).write_text(text, encoding="utf-8")
         self.refresh()
+
+    def line_of(self, row: str) -> int:
+        """The authored line number of one decision row, as a refusal names it."""
+        text = (self.root / "projects/alpha/inputs.md").read_text(encoding="utf-8")
+        return text.splitlines().index(f"- [ ] {row}") + 1
 
     def refresh(self):
         self.workspace = load_workspace(self.root)
@@ -251,6 +286,136 @@ class HoldScopingTests(unittest.TestCase):
         self.assertEqual(witness.ready().status, "refused")
         state = witness.read("task-new", project="alpha", task="A-2", lane="alpha")
         self.assertIn("pending-scope", {f.code for f in state.findings})
+
+    def test_one_row_naming_two_cards_holds_only_those_cards(self):
+        witness = Witness(self, rows=(TWO_CARD_ROW,))
+        receipt = witness.ready()
+        self.assertTrue(receipt.ok, receipt.render())
+        for held in ("A-2", "A-3"):
+            with self.subTest(task=held):
+                state = witness.read("task-new", project="alpha", task=held,
+                                     lane="alpha")
+                self.assertEqual([f.code for f in state.findings], ["pending-scope"])
+        free = witness.read("task-new", project="alpha", task="A-4", lane="alpha")
+        self.assertEqual(free.findings, ())
+        self.assertEqual(free.values["evidence"].record.fields[DECISION_AUTHORITY], "")
+
+
+class PhaseScopedHoldTests(unittest.TestCase):
+    """A phase-scoped hold is enforced on the phase it names.
+
+    The pack declares the phase it is working in with ``**Phase:**`` in its own
+    ``inputs.md``; a row that ``blocks`` a phase holds the invocation exactly
+    while the pack is in that phase, so the later-phase credential hold the
+    template advertises leaves authorized earlier work able to proceed. A row
+    that names a phase no pack declares, or a target in no known namespace, is
+    refused at its own file and line rather than silently holding nothing.
+    """
+
+    def test_a_later_phase_hold_leaves_the_earlier_phase_alone(self):
+        witness = Witness(self, rows=(CREDENTIAL_ROW,), phase=EARLY_PHASE)
+        receipt = witness.ready()
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertEqual(witness.read("project-ready", project="alpha")
+                         .values["evidence"].record.fields[DECISION_AUTHORITY], "")
+        card = witness.read("task-new", project="alpha", task="A-2", lane="alpha")
+        self.assertEqual(card.findings, ())
+        self.assertEqual(card.values["evidence"].record.fields[DECISION_AUTHORITY], "")
+
+    def test_the_same_hold_refuses_the_phase_it_names(self):
+        witness = Witness(self, rows=(CREDENTIAL_ROW,), phase="credentials")
+        receipt = witness.ready()
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertIn("pending-scope", {g.code for g in receipt.findings},
+                      receipt.render())
+        self.assertIn(("field-in-denied",
+                       "templates/dispatch/project-ready.toml#decision-authority"),
+                      {(g.code, g.source) for g in receipt.findings}, receipt.render())
+        state = witness.read("task-new", project="alpha", task="A-2", lane="alpha")
+        self.assertEqual([f.code for f in state.findings], ["pending-scope"])
+        self.assertEqual(state.values["evidence"].record.fields[DECISION_AUTHORITY],
+                         OWNER_ROLE)
+
+    def test_a_lead_hold_on_a_phase_is_acted_on_only_under_a_delegation(self):
+        authorised = Witness(self, rows=(PHASE_LEAD_ROW,), phase="credentials",
+                             permissions=LEDGER_PATH, ledger=ledger_text())
+        receipt = authorised.ready()
+        self.assertTrue(receipt.ok, receipt.render())
+        self.assertEqual(authorised.read("project-ready", project="alpha")
+                         .values["evidence"].record.fields[DECISION_AUTHORITY],
+                         LEAD_ROLE)
+        refused = Witness(self, rows=(PHASE_LEAD_ROW,), phase="credentials")
+        receipt = refused.ready()
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        self.assertIn("delegation-refused", {g.code for g in receipt.findings},
+                      receipt.render())
+
+    def test_a_phase_hold_a_pack_does_not_declare_is_refused_at_its_line(self):
+        witness = Witness(self, rows=(CREDENTIAL_ROW,), phase=None)
+        receipt = witness.ready()
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        message = " ".join(g.message for g in receipt.findings)
+        self.assertIn(f"projects/alpha/inputs.md: line {witness.line_of(CREDENTIAL_ROW)}",
+                      message)
+        self.assertIn("names a phase this pack does not declare", message)
+
+    def test_a_nonsense_namespace_is_refused_at_its_file_and_line(self):
+        witness = Witness(self, rows=(NONSENSE_ROW,), phase=EARLY_PHASE)
+        receipt = witness.ready()
+        self.assertEqual(receipt.status, "refused", receipt.render())
+        message = " ".join(g.message for g in receipt.findings)
+        self.assertIn(f"projects/alpha/inputs.md: line {witness.line_of(NONSENSE_ROW)}",
+                      message)
+        self.assertIn("'blocs:credentials'", message)
+        self.assertIn("not in a known namespace", message)
+
+
+class NonSoftwareNeutralityTests(unittest.TestCase):
+    """No software behaviour is active outside the software template.
+
+    The same directives read through the shared grammar on a real non-software
+    organisation shape: a ``phase:`` target and a nonsense namespace read as the
+    typed rows they are and nothing refuses, because no software template is
+    selected and no ``decision-authority`` guard is installed there.
+    """
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve() / "marketing"
+        shutil.copytree(MARKETING, self.root)
+        (self.root / "README.md").write_text(README, encoding="utf-8")
+        pack = self.root / "projects" / "typed-note"
+        pack.mkdir()
+        (pack / "plan.md").write_text("# Typed note\n", encoding="utf-8")
+        (pack / "tasks.md").write_text("# Tasks — Typed note\n", encoding="utf-8")
+        self.text = (f"# Inputs — Typed note\n\n[Plan](plan.md)\n\n"
+                     f"## Owner decisions\n\n- [ ] {CREDENTIAL_ROW}\n")
+        (pack / "inputs.md").write_text(self.text, encoding="utf-8")
+        self.workspace = load_workspace(self.root)
+
+    def test_the_same_directives_read_as_the_same_neutral_rows(self):
+        neutral = [(row.actor, row.blocks, row.status)
+                   for row in _open_decisions(self.text)]
+        self.assertEqual(neutral, [("owner", "phase:credentials", "open")])
+        witness = Witness(self, rows=(CREDENTIAL_ROW,), phase=EARLY_PHASE)
+        software = _open_decisions(
+            (witness.root / "projects/alpha/inputs.md").read_text(encoding="utf-8"))
+        self.assertEqual([(row.actor, row.blocks, row.status) for row in software],
+                         neutral)
+        # The non-software renderer keeps the binding observable, unchanged.
+        rendered = render_now_lifecycle(self.workspace, self.root)
+        self.assertIn("actor owner, blocks phase:credentials, status open", rendered)
+
+    def test_no_software_reader_or_guard_is_active_there(self):
+        self.assertNotIn("software.lifecycle",
+                         load_rule_registry(self.workspace).readers)
+        for name in MANIFESTS:
+            self.assertFalse((self.root / "transitions" / f"{name}.toml").exists())
+        # A nonsense namespace is not a software refusal here: it is a target
+        # only the software template resolves, and that template is not bound.
+        self.assertEqual([row.blocks for row in _open_decisions(
+            f"## Owner decisions\n\n- [ ] {NONSENSE_ROW}\n")], ["blocs:credentials"])
 
 
 class TrustedEffectiveAuthorityTests(unittest.TestCase):

@@ -207,6 +207,23 @@ DECISION_AUTHORITY = "decision-authority"
 #: The commands whose invocation acts on one card rather than the whole project.
 _CARD_COMMANDS = frozenset({"task-new", "task-close", "review-start", "review-verdict"})
 
+#: The evidence key a pack declares the phase it is working in under
+#: (``**Phase:** <name>``). The shared bold-field reader drops an unedited
+#: starter's ``Pending — ...`` placeholder, so a draft declares no phase.
+PHASE_FIELD = "phase"
+
+#: The namespace a phase identity is written in.
+PHASE_NAMESPACE = "phase"
+
+#: Every ``blocks`` target namespace this reader resolves (LS-RS1 F1). A target
+#: written in any other namespace can never name a scope, so it is refused
+#: where it is authored rather than silently holding nothing.
+TARGET_NAMESPACES = ("project", "task", PHASE_NAMESPACE)
+
+#: The forms a row's ``blocks`` target may take, named by a located refusal.
+_TARGET_FORMS = ("write 'task:<project>/<card>', 'phase:<phase>' or "
+                 "'project:<project>'")
+
 
 @dataclass(frozen=True)
 class Delegation:
@@ -307,7 +324,13 @@ def _explicit_grant(ledger, *, actor: str, action: str, at):
 
 
 def invocation_scope(invocation) -> str | None:
-    """The card, phase or project identity one invocation acts on."""
+    """The card or project identity one invocation acts on.
+
+    The phase identity the same invocation acts on is declared by the pack
+    itself and read by ``declared_phase``; a hold is scoped to both, so a hold
+    on the phase the pack is working in applies while a hold on any other phase
+    does not.
+    """
     name = project_name(invocation.arguments)
     if name is None:
         return None
@@ -319,16 +342,66 @@ def invocation_scope(invocation) -> str | None:
     return f"project:{name}"
 
 
+def declared_phase(fields) -> str | None:
+    """The ``phase:<name>`` identity a pack declares for itself, or ``None``.
+
+    A pack declares the phase it is working in with ``**Phase:** <name>`` --
+    the shared bold-field reader already reads it, and drops an unedited
+    ``Pending — ...`` placeholder, so a draft declares none. A row whose
+    ``blocks`` names a phase resolves against this one identity: it holds the
+    invocation while the pack is in that phase, and is scoped out of every
+    other phase, so the later-phase credential hold the template advertises
+    leaves authorized earlier work able to proceed. A row that names a phase a
+    pack does not declare is refused at its own line instead of holding
+    nothing (``_require_targets``).
+    """
+    value = str(fields.get(PHASE_FIELD) or "").strip()
+    return f"{PHASE_NAMESPACE}:{value}" if value else None
+
+
 def _targets(blocks: str) -> tuple[str, ...]:
     return tuple(part.strip() for part in re.split(r"[,;]", blocks) if part.strip())
 
 
-def _names(target: str, scope: str) -> bool:
+def _require_targets(blocks: str | None, *, path: str, line: int, phase: str | None) -> None:
+    """Refuse a ``blocks`` target this reader can never resolve, at its own line.
+
+    A target holds an identity the reader can resolve: a project, one of its
+    cards, or the phase the pack declares it is working in. A target in any
+    other namespace -- a misspelled ``phse:``, a nonsense ``wibble:`` -- can
+    never name a scope, and a ``phase:`` target a pack does not declare cannot
+    be resolved at all, so both are refused where they are authored rather than
+    silently holding nothing.
+    """
+    for target in _targets(blocks or ""):
+        namespace, colon, identity = target.partition(":")
+        if not colon:
+            continue                     # a bare card id resolves in the project
+        if namespace not in TARGET_NAMESPACES:
+            raise ValueError(
+                f"{path}: line {line}: decision row blocks target {target!r} is "
+                f"not in a known namespace ({', '.join(TARGET_NAMESPACES)}); "
+                f"{_TARGET_FORMS}")
+        if not identity.strip():
+            raise ValueError(
+                f"{path}: line {line}: decision row blocks target {target!r} "
+                f"names no identity; {_TARGET_FORMS}")
+        if namespace == PHASE_NAMESPACE and phase is None:
+            raise ValueError(
+                f"{path}: line {line}: decision row blocks target {target!r} "
+                f"names a phase this pack does not declare; write '**Phase:** "
+                f"{identity.strip()}' in inputs.md, or name the card or scope "
+                "the hold holds")
+
+
+def _names(target: str, scope: str, phase: str | None = None) -> bool:
     """Whether one ``blocks`` target names exactly this invocation's scope.
 
     A target holds the identity it names; a project holds every card inside it,
-    and a card may be named by its bare id within the project. A target in
-    another project -- or a phase this identity is not in -- holds nothing: a
+    and a card may be named by its bare id within the project. A phase target
+    holds the invocation exactly while the pack declares it is working in that
+    phase -- so an unresolved later-phase hold cannot refuse earlier work. A
+    target in another project, or a phase this pack is not in, holds nothing: a
     hold is scoped strictly to what it names.
     """
     if target == scope:
@@ -337,23 +410,25 @@ def _names(target: str, scope: str) -> bool:
     name = project.split(":", 1)[1] if ":" in project else project
     if target == f"project:{name}":
         return True
+    if target.startswith(f"{PHASE_NAMESPACE}:"):
+        return target == phase
     return bool(task) and target in (f"task:{name}/{task}", task)
 
 
-def _holds(blocks: str | None, scope: str | None) -> bool:
+def _holds(blocks: str | None, scope: str | None, phase: str | None = None) -> bool:
     """Whether a row's ``blocks`` binding holds this invocation's scope."""
     if not blocks or scope is None:
         # An untyped (migrating) row holds the whole project; a read with no
         # invocation scope surfaces every hold rather than guessing one.
         return True
-    return any(_names(target, scope) for target in _targets(blocks))
+    return any(_names(target, scope, phase) for target in _targets(blocks))
 
 
-def _decision_row(row, *, path, delegation, at, scope):
+def _decision_row(row, *, path, delegation, at, scope, phase=None):
     """``(finding, deciding_role)`` for one row, or ``(None, "")`` when scoped out."""
     from .transitions import Decision, Gate
 
-    if not _holds(row.blocks, scope):
+    if not _holds(row.blocks, scope, phase):
         return None, ""
     source = f"{path}#owner-decisions"
     name = f"{row.text} (blocks {row.blocks})" if row.blocks else row.text
@@ -378,7 +453,7 @@ def _decision_row(row, *, path, delegation, at, scope):
 
 
 def owner_decision_findings(text: str, path: str, *, delegation=None, at=None,
-                            scope: str | None = None) -> DecisionRead:
+                            scope: str | None = None, phase: str | None = None) -> DecisionRead:
     """The unresolved ``- [ ]`` rows under ``## Owner decisions`` (LS-1, LS-2).
 
     One row is one decision: its actor binding (LS-1's neutral grammar), the
@@ -389,6 +464,12 @@ def owner_decision_findings(text: str, path: str, *, delegation=None, at=None,
     role it binds, so an owner decision still requires the owner. An untyped row
     migrates unchanged and reads as the owner's. A decision is never silent: an
     unresolved one is surfaced, never treated as evidence.
+
+    ``phase`` is the ``phase:<name>`` identity the pack declares it is working
+    in (``declared_phase``), so a later-phase hold is recorded but does not
+    hold this invocation. A row whose ``blocks`` target this reader can never
+    resolve -- an unknown namespace, or a phase the pack does not declare -- is
+    refused at its own file and line rather than silently dropped.
     """
     from .permissions import RANK
     from .views import _read_decision_row
@@ -402,8 +483,12 @@ def owner_decision_findings(text: str, path: str, *, delegation=None, at=None,
     for match in _UNCHECKED.finditer(body):
         line = text.count("\n", 0, start + match.start()) + 1
         row = _read_decision_row(match.group("text").strip(), line)
+        if scope is not None:
+            # A read with no invocation scope surfaces every hold, so only a
+            # scoped read has to resolve what a target names.
+            _require_targets(row.blocks, path=path, line=line, phase=phase)
         finding, role = _decision_row(row, path=path, delegation=delegation,
-                                      at=at, scope=scope)
+                                      at=at, scope=scope, phase=phase)
         if finding is not None:
             findings.append(finding)
         if role:
@@ -428,11 +513,13 @@ def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
     are joined by the caller. Missing documents yield no fields, so the guards
     refuse rather than fabricate.
 
-    ``scope`` is the card, phase or project identity the invocation acts on
-    (``invocation_scope``); a decision row whose ``blocks`` target does not name
-    it is recorded but does not hold it. ``delegation`` is the workspace's
-    trusted effective authority (``trusted_delegation``), resolved here when the
-    caller does not supply one.
+    ``scope`` is the card or project identity the invocation acts on
+    (``invocation_scope``) and ``phase`` is the identity the pack declares it is
+    working in (``declared_phase``, read here from the pack's own ``**Phase:**``
+    field); a decision row whose ``blocks`` target names neither is recorded but
+    does not hold the invocation. ``delegation`` is the workspace's trusted
+    effective authority (``trusted_delegation``), resolved here when the caller
+    does not supply one.
     """
     name = project_ref.split(":", 1)[1] if ":" in project_ref else project_ref
     pack_dir = Path(root) / "projects" / name
@@ -450,7 +537,7 @@ def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
                 text, f"projects/{name}/{document}",
                 delegation=(delegation if delegation is not None
                             else trusted_delegation(root, at=at)),
-                at=at, scope=scope)
+                at=at, scope=scope, phase=declared_phase(fields))
             findings.extend(read.findings)
             fields[DECISION_AUTHORITY] = read.authority
         if document == "plan.md" and "completion" not in fields:

@@ -1,0 +1,16 @@
+{
+  "drivers": [
+    {
+      "name": "api-calls",
+      "basis": "measured",
+      "holder": "repo-owner"
+    }
+  ],
+  "allocation": {
+    "shared-pool": "solo-single-account",
+    "idle-policy": "absorb",
+    "snapshot": "cost/provider.json"
+  },
+  "currency": "USD",
+  "period-cap-minutes": 10
+}
