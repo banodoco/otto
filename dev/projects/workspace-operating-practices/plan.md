@@ -23,6 +23,8 @@
 
 **One way to enforce a promise.** A workspace author [declares a requirement once](checks.md#declare-the-requirement-once). Creation, explanations, ordinary checks, CI, upgrades and removal all use the same selected rules. Ship a complete software example and let another author build a study or publishing workflow without changing core or adding workflow code. [Consolidate the checks already in use](migration.md#consolidate-existing-checks) as part of each adoption.
 
+**Direction and work.** A [vision section](design.md#vision-goals-and-gaps) can open a plain page or a generated view of goals, evidence and related projects. Reuse declared records for anything that needs an independent identity. Preserve [Astrid's existing public consumer](checks.md#direction-and-published-views) and support workspaces with no vision at all.
+
 **One way to navigate.** Start leads to a section or to an existing project directory. A project’s [plan anchors the record](project-templates.md#the-record-and-the-first-page). Someone returning to the work can open its chosen brief or current experiment first. Find the decisions, tasks, extra records and current method there. The same procedure is reachable from a role or activity. Share a blank project structure, guidance and optional tool [in one pack](project-templates.md#one-pack-in-two-workspaces). Leave the actual work, authorisation and evidence with its owner.
 
 **Catch regressions early.** Keep broken internal routes, invalid structures and stale enabled outputs in the ordinary check. Offer separate, non-blocking advice on discoverability locally and on PRs. Use the [trigger rules](checks.md#trigger-rules) and report a changed destination even when the broken caller was untouched.

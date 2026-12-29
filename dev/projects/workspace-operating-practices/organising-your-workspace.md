@@ -146,6 +146,12 @@ Give the pack a tool when a repeatable operation benefits from code. Declare its
 
 **Keep one source.** Put a pack's workstream where readers would expect it in the guide, by reference. Change the placement or add a local rule in your workspace. Edit the pack to change the method for every adopter. When a blank form becomes this project's draft, edit that draft. Supporting notes and sketches need no registration. Keep links to useful evidence near the decision that relies on it.
 
+## Give direction a home
+
+If one letter explains why your team exists, link it from Start. If you have outcomes worth assessing separately, give each a name and a stable reference. A simple first choice is one goal per file. A workspace that already reads goals under headings can keep that layout.
+
+For example, a studio wants viewers to finish a short film without help. A trial shows viewers lose the story halfway through. Record the observation and the repeat screening that would show improvement in a gap. Link a recut project to that gap. Finishing the edit prompts a new screening. Only its evidence can settle the gap. A review procedure can guide the screening, while the result stays with the work.
+
 ## Choose what to enforce
 
 Ask what would break if a page, value or step disappeared. Keep suggestions in prose. Put a rule shared by every record on its kind. Put a requirement that applies only to a particular method on its template. A study can require a named owner and link to a standing task even though a sketch beside it needs neither. Leave examples and extra notes free to change. Decide when a value matters. A draft can be incomplete while a task awaiting dispatch needs proof.

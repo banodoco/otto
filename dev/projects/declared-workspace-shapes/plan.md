@@ -118,6 +118,8 @@ A kind can already require Owner on a project plan. Let an author reuse that sam
 
 Use the current record identity and the companion's path within it. Project the selected declaration onto that source, reuse its validated rows and report a failure at the field or table cell. Avoid another parser, field-type list or record kind per companion. Preserve the existing task reader for task IDs, dependencies and history. Column presence and nonempty values are different obligations. Keep draft validity separate from dispatch readiness. Reject incompatible overrides before writes. An optional example makes no field mandatory. Apply the same rules to a non-project kind through its existing reader.
 
+[Vision, goals and gaps](../workspace-operating-practices/design.md#vision-goals-and-gaps) demonstrate the identity boundary. A reader may return multiple goals from one subject with separate source anchors. Keep the existing adapter and typed relations. WOP-2b proves [exact path and fragment resolution](../workspace-operating-practices/checks.md#direction-and-published-views) alongside direct record IDs and standalone files.
+
 The existing [template owner](../workspace-operating-practices/tasks.md#file-custody) implements the thin binding in WOP-PT1 and exercises it in WOP-2b. Use the released Shapes interface first. If a necessary operation is missing, bring the two failing host cases to [Boards and hosts](https://github.com/banodoco/otto/issues/176) for an explicit handoff before editing shared internals. Keep unaffected work moving. [Consumer tests](tasks.md#consumer-handoff) belong in the receiving adoption. This leaves the reviewed DS release and its reserved work intact.
 
 ## Interfaces and handoff
