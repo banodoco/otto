@@ -1,0 +1,142 @@
+# Pin this reusable workflow to its full commit SHA. The nested publication
+# uses the same revision. Only the independent merge job can request OIDC.
+name: Otto pin bump with independent merge
+on:
+  workflow_call:
+    inputs:
+      commit:
+        description: "Blank: next green Otto. latest: clear the hold and resume. 40-hex SHA: pin there and hold."
+        type: string
+        default: ''
+      prove:
+        description: Shell command that must pass with the new pin, run with no token
+        type: string
+        required: true
+      checks:
+        description: JSON array of check names required on the pull request head
+        type: string
+        required: true
+      dispatch:
+        description: Workflow file to dispatch on the bump branch, for the built-in token
+        type: string
+        default: ''
+      workspace_root:
+        description: Directory holding otto.toml
+        type: string
+        default: '.'
+      bot_login:
+        description: Login the automation commits as; with an App, "<app-slug>[bot]"
+        type: string
+        required: true
+      app_id:
+        description: Author App for publication and cleanup only. Pass with app_private_key.
+        type: string
+        required: true
+    secrets:
+      app_private_key:
+        required: true
+    outputs:
+      status:
+        description: What the run decided
+        value: ${{ jobs.publish.outputs.status }}
+jobs:
+  check-author:
+    runs-on: ubuntu-latest
+    permissions: {}
+    steps:
+      - name: Reject empty credentials before publication
+        env:
+          HAS_AUTHOR: ${{ inputs.app_id != '' && secrets.app_private_key != '' }}
+        run: test "$HAS_AUTHOR" = true
+  publish:
+    needs: check-author
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+      checks: read
+    uses: ./.github/workflows/otto-pin-bump.yml
+    with:
+      commit: ${{ inputs.commit }}
+      prove: ${{ inputs.prove }}
+      checks: ${{ inputs.checks }}
+      dispatch: ${{ inputs.dispatch }}
+      workspace_root: ${{ inputs.workspace_root }}
+      bot_login: ${{ inputs.bot_login }}
+      app_id: ${{ inputs.app_id }}
+    secrets:
+      app_private_key: ${{ secrets.app_private_key }}
+
+  # No checkout, artifacts, caller scripts, GitHub write token or private key.
+  independent-merge:
+    needs: publish
+    if: >-
+      inputs.app_id != '' && needs.publish.outputs.passed == 'success'
+      && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+      && github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    runs-on: ubuntu-latest
+    environment: otto-pin-merge
+    timeout-minutes: 5
+    permissions:
+      id-token: write
+    steps:
+      - name: Use only the protected pin-merge role
+        uses: aws-actions/configure-aws-credentials@7474bc4690e29a8392af63c5b98e7449536d5c3a
+        with:
+          role-to-assume: ${{ vars.OTTO_PIN_MERGE_ROLE }}
+          role-session-name: otto-pin-${{ github.run_id }}-${{ github.run_attempt }}
+          aws-region: ${{ vars.OTTO_PIN_REGION }}
+          role-duration-seconds: 900
+      - name: Require a broker-confirmed merge for the exact publication
+        env:
+          URL: ${{ vars.OTTO_PIN_MERGE_URL }}
+          BASE: ${{ github.event.repository.default_branch }}
+          HEAD_SHA: ${{ needs.publish.outputs.head }}
+          NUMBER: ${{ needs.publish.outputs.number }}
+        run: |
+          set -euo pipefail
+          [[ "$URL" =~ ^https://[a-z0-9]+\.lambda-url\.([a-z0-9-]+)\.on\.aws/?$ ]]
+          [[ "${BASH_REMATCH[1]}" == "$AWS_REGION" ]]
+          [[ "$NUMBER" =~ ^[1-9][0-9]*$ && "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          payload="$(jq -cn --arg repo "$GITHUB_REPOSITORY" --arg base "$BASE" --arg sha "$HEAD_SHA" \
+            --arg job "$GITHUB_RUN_ID" --argjson attempt "$GITHUB_RUN_ATTEMPT" --argjson pr "$NUMBER" \
+            '{schema:1,action:"merge",repository:$repo,base:$base,head:"chore/otto-pin-bump",
+              commit:$sha,lane:"pin-bump",job:$job,generation:$attempt,pull_number:$pr}')"
+          digest="$(printf %s "$payload" | sha256sum | cut -d' ' -f1)"
+          http="$(curl --silent --show-error --max-time 100 --output "$RUNNER_TEMP/decision" --write-out '%{http_code}' --aws-sigv4 "aws:amz:$AWS_REGION:lambda" \
+            --user "$AWS_ACCESS_KEY_ID:$AWS_SECRET_ACCESS_KEY" -H "x-amz-security-token: $AWS_SESSION_TOKEN" \
+            -H "x-amz-content-sha256: $digest" -H 'content-type: application/json' --data-binary "$payload" "$URL")"
+          if [[ "$http" != 200 ]] || ! jq -e '.schema == 1 and .ok == true and .state == "merged"' "$RUNNER_TEMP/decision" >/dev/null; then
+            echo "::error::Merge unconfirmed. Reconcile this request before retrying."
+            jq -c 'select(.ok == false) | {error, message}' "$RUNNER_TEMP/decision"
+            exit 1
+          fi
+
+  cleanup:
+    needs: [publish, independent-merge]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
+        id: author
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+          permission-contents: write
+      - name: Remove only the published Author tip
+        env:
+          GH_TOKEN: ${{ steps.author.outputs.token }}
+          HEAD_SHA: ${{ needs.publish.outputs.head }}
+        run: |
+          set -euo pipefail
+          [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          git init --quiet
+          gh auth setup-git
+          ref=refs/heads/chore/otto-pin-bump
+          url="https://github.com/$GITHUB_REPOSITORY.git"
+          current="$(git ls-remote "$url" "$ref")"
+          if [[ "${current%%[[:space:]]*}" == "$HEAD_SHA" ]]; then
+            git push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
+          fi
