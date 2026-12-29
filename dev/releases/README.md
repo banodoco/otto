@@ -28,7 +28,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | [Extend an organisation with packs](extensions.md) (active) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
-| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) |
+| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (active) · [Workspace practices](organisations/briefs/workspace-practices.md) (queued) |
 | [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |
 
@@ -44,6 +44,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | [Dispatch](dispatch-mechanism.md#timeline) | [Transitions and dispatch](dispatch-mechanism/briefs/transitions-and-dispatch.md) · [#175](https://github.com/banodoco/otto/issues/175) | Otto build rows landed. Track the remaining Astrid rows with its Lead. Separate live migration from independent cards. |
 | Dispatch | [Boards and hosts](dispatch-mechanism/briefs/boards-and-hosts.md) · [#176](https://github.com/banodoco/otto/issues/176) | Keep the communication review with this lane. Separate its readiness from package decisions and the SW-9 handoff for HB-9. |
 | [Organisations](organisations.md#timeline) | [Templates](organisations/briefs/templates.md) · [#133](https://github.com/banodoco/otto/issues/133) | Finish R1 repairs and candidate rehearsals for T1. Structured sense-checks stays third. |
+| Organisations | [Workspace practices](organisations/briefs/workspace-practices.md) · [#1237](https://github.com/banodoco/otto/issues/1237) | Queued on owner hold. Verify the [start conditions](organisations/briefs/workspace-practices.md#run-start-and-limits) before any dispatch. |
 | Organisations | [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [#590](https://github.com/banodoco/otto/issues/590) | Match executor outcomes to the worker lifecycle and consume the shared repository and schedule readers. Check the actual integration base. |
 | [Managed workers](managed-workers.md#timeline) | [Fleet operations](managed-workers/briefs/fleet-operations.md) · [#422](https://github.com/banodoco/otto/issues/422) | Check Cloud controller readiness and review capacity before claiming a slot. Keep cloud qualification separate from offline work. |
 

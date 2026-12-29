@@ -4,6 +4,7 @@
 
 ## Planning evidence
 
+**Setup decision, 29 December 2026.** The owner requested a dedicated [Workspace practices lane](../../releases/organisations/briefs/workspace-practices.md) and explicitly withheld launch. Use [#1237](https://github.com/banodoco/otto/issues/1237) for lane and project coordination. The [reviewed plan](https://github.com/banodoco/otto/pull/1231) and all 21 task identities carry forward. The earlier Templates launch grants no authority here.
 **Scope decision:** On 29 December 2026 the owner requested an end-to-end revision of the existing project. Generalise how workspaces organise activities, roles and nested workstreams. Give the development template real `digest.md`, `ingest.md`, `action.md`, `review.md` and `improve.md` anchors with same-named folders. Digest files material in the right place. Ingest processes it into decisions and work. A user can ask for either independently. Permit any finite depth, summarise immediate children, keep hand-written principles and provide role and assignment access to the same definitions. Include both Otto Dev and Astrid Dev as receiving workspaces. This instruction sets design direction and requests planning. It does not start implementation.
 
 **Project templates and navigation amendment after [#1221](https://github.com/banodoco/otto/pull/1221).** The owner requested the project structure, shareable mixed packs, checks and change triggers be planned end to end. Keep the [project work](project-templates.md) independently testable in this queue. A second adoption project would repeat the six receiving changes and split responsibility for a broken link between a method and a project. Use one acceptance receipt and retain the existing launch and review decisions. The new [checks](checks.md) consume existing CI machinery. The shadow routing backlog stays separate.
@@ -93,7 +94,7 @@ Astra Max accepted the revised plan after checking that passive collections need
 
 **Review rounds:** Proposed — one independent WOP-RS1 design round after WOP-1 and one WOP-R closing round on the actual results, route `review`, `counters = false`. Include an advisory, uncounted T read on the entry page, anchors and role views. [#1016](https://github.com/banodoco/otto/pull/1016) landed the planning exemption only. Land the records, then register the owner-approved allowance on the trusted base before launch. The records change leaves [review policy](../../../scripts/review-stops.toml) untouched.
 
-**Run start:** Pending — queued for [Templates](../../releases/organisations/briefs/templates.md#projects-and-order), with no accepted holder or dispatch. Confirm accountable holder, accepted scope, budget, approvals, paths and source revisions before starting. Neither a records merge nor a review grants publication or external write authority.
+**Run start:** Held by the owner. Setup only. No host, schedule, reservation, grant or dispatch. A separate owner start and [lane preflight](../../releases/organisations/briefs/workspace-practices.md#run-start-and-limits) are required before WOP-1. Record the actual holder, session, scope, authority, budget, board and accepted source when that happens.
 
 **Phase:** planning
 
@@ -104,10 +105,10 @@ Astra Max accepted the revised plan after checking that passive collections need
 
 ## Owner decisions
 
-The five development activities, deep nesting, workspace sections, opt-in lists enabled in software, reusable project structures, local and CI checks and adoption across the roster are planning direction. Confirm the Templates holder, review policy and explicit start before execution. Each owner controls their adoption window and local content. D2 and D6 follow the existing contract.
+The five development activities, deep nesting, workspace sections, opt-in lists enabled in software, reusable project structures, local and CI checks and adoption across the roster are planning direction. The lane is queued. Confirm the designated holders, trusted policy and explicit owner start before execution. Each owner controls their adoption window and local content. D2 and D6 follow the existing contract.
 
-- [ ] WOP-D1 — Confirm a named Templates holder and the run start with Otto Lead. Begin WOP-1 alongside Packs as soon as authorised. Check open assignments and the [interface handoffs](tasks.md#file-custody) before each dependent task. The earlier lane authorisation does not start this project.
-- [ ] WOP-D3 — Register the proposed design and closing allowances after the records land, or select a different stop budget. Recommend one round each and the advisory T read.
+- [ ] WOP-D1 — Owner hold. Wait for a separate, explicit start. Otto Lead then confirms `workspace-practices-orchestrator` and `workspace-practices-dispatcher` on the accepted revision, with current custody, execution limits and proof venue. Recheck [file handoffs](tasks.md#file-custody) before each dependent task.
+- [ ] WOP-D3 — Confirm [#1238](https://github.com/banodoco/otto/pull/1238) or its accepted successor on trusted main. Verify one WOP-RS1 and one WOP-R round, both unused before the first start. The advisory T read consumes neither. Even a verified policy leaves WOP-D1 on hold.
 - [ ] WOP-D4 — Astrid's owner chooses its receiving lead, compatible revision and cutover window. Recommend one rehearsed, coherent adoption on its own schedule. Split into compatible steps if the receiver requires it. This is separate from optional Packs adoption PK-16.
 - [ ] WOP-D5 — Otto's owner chooses the matching consumer pin window once support is reachable on main. Recommend adoption in the next reviewed compatible update, or stay pinned until a coordinated window. A source-only rehearsal cannot substitute for adoption.
 

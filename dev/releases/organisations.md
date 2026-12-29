@@ -2,14 +2,14 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-release-organisations; sources: release, lane and project records. Do not edit. -->
-[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md)
+[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md) · [Workspace practices](organisations/briefs/workspace-practices.md)
 <!-- block:delivery-links:end -->
 
 **Release:** organisations
 
 **Status:** active
 
-**State:** Templates and [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) are active. Multi-repo delivery is closed. Under the [Templates launch](organisations/briefs/templates.md#launch) and the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections under the [split order and coupled-invariant pipelining](organisations/briefs/templates.md#r1-corrections). [SW-7](../projects/software-development-template/tasks.md) and [TM-2](../projects/organisation-templates/tasks.md) have merged. Retain the [Dispatch joins](#joins-with-the-dispatch-mechanism) for qualification.
+**State:** Templates and [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) are active. Multi-repo delivery is closed. [Workspace practices](organisations/briefs/workspace-practices.md) is queued on explicit owner hold. Under the [Templates launch](organisations/briefs/templates.md#launch) and the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240), Milestone `T1` is split into **`T1-SW`** (unlocking `SW-9` `astrid-dev` adoption) and **`T1-TM`** (independent Marketing track). `templates-orchestrator` closes the open `R1` corrections under the [split order and coupled-invariant pipelining](organisations/briefs/templates.md#r1-corrections). [SW-7](../projects/software-development-template/tasks.md) and [TM-2](../projects/organisation-templates/tasks.md) have merged. Retain the [Dispatch joins](#joins-with-the-dispatch-mechanism) for qualification.
 
 **Owner:** POM
 
@@ -41,7 +41,7 @@ Each lane brief records membership in its Relationships table.
 - The [organisation templates project](../projects/organisation-templates/plan.md) supplies the empty base, `otto new --template`, inheritance by pin, declared overrides, upgrade previews and the marketing template.
 - The [structured sense-checks project](../projects/structured-sense-checks/plan.md) gives a sense-check a declared durable record, a typed target and one reusable question set, and turns "share an idea with an agent" into the whole planning loop. It is **queued**, not started: third on the templates lane behind every open `TM R1.*` and `SW R1.*` correction, waiting on `T1` and the [joins](#joins-with-the-dispatch-mechanism), and it changes no `T1` gate.
 - The [lead work supply project](../projects/lead-work-supply/plan.md) types the decision row so a Lead — not only the owner — can hold a decision, scopes which decisions the software template gives the Lead, and supplies a Lead continuously from approved work the owner has already ordered, proved by one cross-workspace witness. Its `LS-1`…`LS-R` chain has landed on `main` with both review stops consumed, allocated and authorized on the Templates lane by the [27 December 2026 owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749).
-- [Workspace operating practices](../projects/workspace-operating-practices/plan.md) is queued in [Templates](organisations/briefs/templates.md#projects-and-order). It publishes a shared author rubric and migration procedure, evolves the software template and plans [independent adoption across all existing workspaces](../projects/workspace-operating-practices/migration.md#workspace-adoption-roster). It includes [shareable project structures](../projects/workspace-operating-practices/project-templates.md) and [navigation checks](../projects/workspace-operating-practices/checks.md) with one adoption receipt per receiver. Contract work can overlap Packs once launched. It adds no prerequisite to the current release cut or live switches.
+- [Workspace operating practices](../projects/workspace-operating-practices/plan.md) has its own [Workspace practices lane](organisations/briefs/workspace-practices.md#projects-and-order). The owner requested setup only. No work has started. It publishes a shared author rubric and migration procedure, evolves the software template and plans [independent adoption across all existing workspaces](../projects/workspace-operating-practices/migration.md#workspace-adoption-roster). It includes [shareable project structures](../projects/workspace-operating-practices/project-templates.md) and [navigation checks](../projects/workspace-operating-practices/checks.md) with one adoption receipt per receiver. Contract work can overlap Packs once launched. It adds no prerequisite to the current release cut or live switches.
 - [Multi-repo delivery](../projects/multi-repo-delivery/plan.md) supplied the shared delivery workflow. The six rows landed and its lane closed.
 - [Model allocation and transfer](../projects/model-allocation-and-transfer/plan.md) and [Workspace runtime and coordination](../projects/workspace-runtime-and-coordination/plan.md) share the running Runtime and allocation lane. The former chooses an execution route. The latter carries claims and coordination across repositories.
 
@@ -53,7 +53,8 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 
 | Lane | Projects, in order | Brief | Board | Orchestrator |
 | --- | --- | --- | --- | --- |
-| templates | organisation templates, software development template, lead work supply, structured sense-checks (queued after `T1`) and workspace operating practices (queued) | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| templates | organisation templates, software development template, lead work supply and structured sense-checks (queued after `T1`) | [briefs/templates.md](organisations/briefs/templates.md) | [#133](https://github.com/banodoco/otto/issues/133) | `templates-orchestrator` with `templates-dispatcher` |
+| workspace-practices | workspace operating practices (queued, owner hold) | [briefs/workspace-practices.md](organisations/briefs/workspace-practices.md) | [#1237](https://github.com/banodoco/otto/issues/1237) | `workspace-practices-orchestrator` with `workspace-practices-dispatcher`, no sessions started |
 | multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
 | runtime-and-allocation | model allocation and cross-workspace transfer and workspace runtime and coordination | [briefs/runtime-and-allocation.md](organisations/briefs/runtime-and-allocation.md) | [#590](https://github.com/banodoco/otto/issues/590) | `runtime-and-allocation-orchestrator` with `runtime-and-allocation-dispatcher` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
@@ -127,10 +128,11 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 
 ## Rulings
 
+- **Workspace practices.** On 29 December 2026 the owner requested a dedicated lane and explicitly withheld launch. The [start conditions](organisations/briefs/workspace-practices.md#run-start-and-limits) apply independently of Templates. Keep the existing release cut, pin decisions and SW-11 deferral unchanged. After authorisation use the [direct-to-main policy](../.otto/branch-policy.toml) for Otto card PRs.
 - **Hierarchy:** release → lane brief → project pack → task card; one home per fact, linked upward, and a lower rung may narrow a ruling but never widen it (owner, 5 December 2026).
 - **Slice landing:** a project lands an accepted slice on Otto main (its contract, or merged cards with their focused proof and green CI) so the other lane builds from main. The Lead approves and merges each slice and project PR (owner's go on each brief delegates this; package tags stay with the owner).
 - **Planning on main:** planning is merged to main before it is handed over (owner, 5 December 2026).
-- **Sessions and launches:** one local orchestrator and one local dispatcher serve both projects. The [lane brief](organisations/briefs/templates.md) supersedes the earlier manager launches. The orchestrator issues each GO. The dispatcher alone launches workers. The Lead verifies custody and merges accepted slices.
+- **Templates sessions and launches:** one local orchestrator and one local dispatcher serve both projects. The [lane brief](organisations/briefs/templates.md) supersedes the earlier manager launches. The orchestrator issues each GO. The dispatcher alone launches workers. The Lead verifies custody and merges accepted slices.
 - **astrid-dev:** this release changes nothing in astrid-dev. SW-9 is astrid-dev's change, landed by its owner in one of its releases.
 - **Procedure source:** the [bootstrap](organisations/references/astrid-execution.md) until Otto's release and lane delivery and the Lead and lane procedures (software development template SW-7) are released. This release is their second witness.
 - **Milestone `T1` split (`T1-SW` vs `T1-TM`):** `T1` is split into `T1-SW` (`SW R1.2`–`R1.8` + shared core safety gates `TM R1.4` upgrade tail and `TM R1.8` wrong-kind rejection + shared-core regression evidence, unlocking `SW-9` `astrid-dev` adoption) and `T1-TM` (`TM R1.1`, `TM R1.2`, `TM R1.9` deferred off critical path, and `TM-8` Marketing rehearsal — independent Marketing track that no longer gates `astrid-dev`) (owner, 22 December 2026, [#174/7932769240](https://github.com/banodoco/otto/issues/174#issuecomment-7932769240)).
@@ -140,5 +142,6 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 | Relation | Target | Role |
 | --- | --- | --- |
 | has-lane | lane:templates | delivery |
+| has-lane | lane:workspace-practices | delivery |
 | has-lane | lane:multi-repo-delivery | delivery |
 | has-lane | lane:runtime-and-allocation | delivery |

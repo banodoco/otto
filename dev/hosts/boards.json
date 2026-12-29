@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "boards": {
+    "lane:workspace-practices": {
+      "repository": "banodoco/otto",
+      "issue": 1237,
+      "url": "https://github.com/banodoco/otto/issues/1237"
+    },
+    "project:workspace-operating-practices": {
+      "repository": "banodoco/otto",
+      "issue": 1237,
+      "url": "https://github.com/banodoco/otto/issues/1237"
+    }
+  }
+}
