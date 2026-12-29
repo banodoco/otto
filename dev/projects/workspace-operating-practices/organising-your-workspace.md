@@ -152,6 +152,14 @@ If one letter explains why your team exists, link it from Start. If you have out
 
 For example, a studio wants viewers to finish a short film without help. A trial shows viewers lose the story halfway through. Record the observation and the repeat screening that would show improvement in a gap. Link a recut project to that gap. Finishing the edit prompts a new screening. Only its evidence can settle the gap. A review procedure can guide the screening, while the result stays with the work.
 
+## Let a collection grow
+
+Leave a thought as a note until someone needs to find it by type. Give a group an introduction when someone needs a way in. For example, `philosophy/making.md` can introduce `philosophy/making/`. A further essay can do the same for its own children. Inside the selected guide, opt participating essays into type search. Outside the guide, link the original contents page from Start using `path`. A link does not enrol those essays in the guide or require moving them. Keep an existing handmade contents page if its ordering matters. Link a raw interview without turning it into instructions.
+
+If the team repeats a procedure, make it a workstream. Put a subprocedure below it or name its procedural parent when it lives elsewhere. Reach it from other places by linking. If losing that step would break the process, require it in the selected template. A sketch beside it needs no header or approval simply because of where it lives.
+
+For a stricter collection, name it once in the workspace or selected template. Decide separately whether a particular page must exist and whether every page of a chosen type in that branch needs a particular section. For example, require one opening essay and require a Question section in each participating philosophy essay. Unfinished thoughts can stay ordinary notes. Check a good example and an intentionally incomplete one before applying the rule to an existing collection.
+
 ## Choose what to enforce
 
 Ask what would break if a page, value or step disappeared. Keep suggestions in prose. Put a rule shared by every record on its kind. Put a requirement that applies only to a particular method on its template. A study can require a named owner and link to a standing task even though a sketch beside it needs neither. Leave examples and extra notes free to change. Decide when a value matters. A draft can be incomplete while a task awaiting dispatch needs proof.

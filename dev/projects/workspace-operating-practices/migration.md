@@ -10,7 +10,7 @@ Every row is a real migration in this project. Apply [one rubric](organising-you
 | --- | --- | ---: | --- |
 | Otto Dev lead | WOP-4 | 75 | Use the shared software base. From Start, file an observation, stop and then amend a plan in a separate request. Keep the local additions and published names. |
 | Astrid Dev lead | WOP-5 | 86 | Apply the same base. Follow Amend to the local Plan and confirm the independent reviewer and product release rules still govern. |
-| Second Renaissance Man owner | WOP-5a | 53 | Adopt typed guidance privately. Give Philosophy a clear route to the existing collection. Apply the local philosophy label to participating pages using the rubric. Keep ordinary essays, order and personal records intact. Follow a question back to its source and reach an unpublished supporting page from the parent skill. |
+| Second Renaissance Man owner | WOP-5a | 53 | Adopt typed guidance privately. Give Philosophy a clear route to the existing collection. Link the external contents page from Start. Apply the local philosophy label only to participating pages inside the declared guide. Keep ordinary essays, order and personal records intact. Follow a question back to its source and reach an unpublished supporting page from the parent skill. |
 | Astrid Marketing lead | WOP-5b | 20 | Organise real studio decisions around the team's vocabulary. Follow a pitch through an existing piece and its campaign or channel. Keep approval, privacy and publication separate. Preserve assets and existing record writers. |
 | Otto Hub lead | WOP-5c | 13 | Upgrade the existing hub selection with local edits preserved. Reach direction and the right workspace from Start, then resume a held handoff without acquiring delivery authority. |
 | Mycelial Hub lead | WOP-5d | 2 | Keep its small local guide and present template choice. Route to the right channel, format or update. Preserve a minimal path without manufacturing roles, folders or a software workflow. |
@@ -22,6 +22,21 @@ Every row is a real migration in this project. Apply [one rubric](organising-you
 **Before each cutover.** Confirm the exact base, installed pin and owner of that workspace. The receiver keeps an old-to-new map covering every effective and unpublished guide entry, inactive or replaced source, local addition, link and dependent file. Apply [the editorial decisions](migrate-guide.md#procedure) individually, with reasons and recovery paths. Include every document in the file inventory. For unchanged collections keep a path and content manifest so reviewers can approve a group and detect any unexpected change. Separate ordinary records from selected guidance. Reconcile new, moved and deleted items before sign-off. Preserve the prefix, stable IDs and entry skill. Enable typed guidance deliberately and review the section selection and generated or hand-written Start. Verify the replacement on the receiver's actual installed pin. Keep common fixes at their publisher and prove the consumer can load them.
 
 **Receipt per receiver.** Record the accountable owner, accepted source change, old and new pins, loaded revision, inventory difference, skill names and installation ownership, section order and sources of descriptions, link and role checks, double generation, first-use result, rollback rehearsal and unresolved exceptions. Use a non-sensitive owner attestation for a private workspace. A rehearsal, open PR or unchanged compatibility result leaves the receiving card open.
+
+## Protect the documents outside the guide
+
+A planning scan of the six tracked workspace trees covered 3,505 Markdown files. Of these, 249 were under `agent/` and 3,256 were elsewhere. Another 273 Markdown files in the Otto repository outside `dev/` were inspected separately, including publisher sources, examples and fixtures. The scan checked paths, headings, front matter and structural patterns. No top-level `otto_type` appeared in the six workspace inventories. These observations guide the migration and are not target counts. Refresh them from the accepted revisions. Keep private inventories with their owners.
+
+| Receiver | Tracked Markdown | Under agent | What a broad rule could break |
+| --- | ---: | ---: | --- |
+| Otto Dev | 547 | 75 | A procedure in a project proposal is still a draft. Selected vendor contributions have their own provider identity. Discover neither by headings alone. |
+| Astrid Dev | 2,453 | 86 | Release references inside a workstream folder stay references. Preserve explicit procedure parents across folders and package boundaries. |
+| Second Renaissance Man | 178 | 53 | Retain the curated external Philosophy collection and supporting material under roles. A procedure-shaped page can be an unpublished reference. Preserve its route from the role and classify its purpose with the author before changing its behaviour. Keep original order and test private cases locally. |
+| Astrid Marketing | 223 | 20 | Keep the 14 independent `SKILL.md` resources outside Otto skill publication. Preserve native links, review scripts and pages under roles. |
+| Otto Hub | 90 | 13 | Workspace role records and guidance charters are different sources even when names coincide. Keep both identities, owners and cross-links. |
+| Mycelial Hub | 14 | 2 | Voice examples, updates and formats remain ordinary material or native records. A small guide requires no other machinery. |
+
+Before changing a reader, inventory its exact scope, independently authored order and incoming links. Include non-Markdown assets, tools and hidden selections in the real receiver manifest. Compare reachable pages, audience, role associations and public skills by identity. Run a synthetic mixed collection with a raw note, a nested reference, a role link and an actual child procedure. Require zero unintended enrolments, lost callers or widened permissions, including in generated output. An owner-approved reclassification is a separate, visible change. The new reader must allow the raw note before recommending that people put it inside a guide.
 
 ## Consolidate existing checks
 

@@ -21,6 +21,8 @@
 
 **Explore this project** · [Decisions and evidence](inputs.md) · [Task sequence](tasks.md) · [Guide design](design.md) · [Project templates](project-templates.md) · [Tools and HTML](tools.md) · [Checks and warnings](checks.md) · [Migration](migration.md)
 
+**End state for authors.** Start with a notebook. Add an introduction when it helps readers. Give an idea a type when it needs to be found again. Turn a repeated action into a workstream with children. Require a particular layout only where there is a real dependency. These choices can coexist in one folder and change independently. [An open collection](documents.md#open-collections) can guarantee a minimum structure without taking ownership of the rest of the folder.
+
 **One way to enforce a promise.** A workspace author [declares a requirement once](checks.md#declare-the-requirement-once). Creation, explanations, ordinary checks, CI, upgrades and removal all use the same selected rules. Ship a complete software example and let another author build a study or publishing workflow without changing core or adding workflow code. [Consolidate the checks already in use](migration.md#consolidate-existing-checks) as part of each adoption.
 
 **Direction and work.** A [vision section](design.md#vision-goals-and-gaps) can open a plain page or a generated view of goals, evidence and related projects. Reuse declared records for anything that needs an independent identity. Preserve [Astrid's existing public consumer](checks.md#direction-and-published-views) and support workspaces with no vision at all.

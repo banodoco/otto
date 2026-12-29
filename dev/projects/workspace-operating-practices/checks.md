@@ -76,6 +76,9 @@ Ordinary two-way links, bare folders, unpublished children, a hand-written Start
 
 ## Regression cases
 
+**Mixed folders.** In an ordinary authored paragraph and in an enabled summary, follow a link to a README-backed introduction. In the paragraph also link to a heading in an untyped note next to it. Verify local Markdown, portable `guidance show`, installed skill output and CI all reach the original targets. Use the resolved source identity for a participating introduction. For ordinary material use a contained resource link that keeps the fragment. Never invent a guidance ID from a Markdown suffix. Keep source boundaries and access checks. Renaming a cited heading with an untouched caller fails. Restoring it succeeds without typing, listing, copying into a generated summary or publishing the note as a skill.
+
+
 1. Reproduce the [rename experiment](evidence/layout-probe.md) with unchanged IDs and stale callers. Break a `pack:` heading on an unpublished participating page and a template's `#procedure` on a selected replacement. Keep a valid original citation beside it. Check relative, same-page, `otto:`, `workspace:` and `pack:` links with fragments, including generated output. Ignore fenced examples. Verify old and new endpoints after repair.
 2. Change a nested description without touching the parent. Fail its stale enabled block even under a changed-target policy. Rebuild only owned content. Start remains unchanged for a grandchild edit. Remove a whole opted-in block deliberately and leave the underlying destinations discoverable. Corrupt half a marker pair and fail.
 3. Remove a previously covered ID and then empty the relocated guide. Both must fail coverage even when filenames or roots change. A workspace genuinely without guidance or projects must pass. Preserve duplicate basenames with distinct identities and detect conflicting active ones.
