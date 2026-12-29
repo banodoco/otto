@@ -974,15 +974,18 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
     its live pull requests could be waiting on."""
     cards = {card.id: card for card in events.cards}
     waits = {ask.scope for ask in events.parked}
-    waits.update(events.written_waits)
     waits.update(b.scope for b in events.blockers if not b.resolved)
     waits.update(ask.scope for ask in events.asks if login(ask.lead) == login(viewer))
     waits.discard(None)
+    # A moving project's written wait explains why work is not taken up; it names
+    # nothing a landed head's tick waits on.
+    staffing_waits = waits | events.written_waits
 
-    def explained(scope, path=frozenset()):
+    def explained(scope, path=frozenset(), *, staffing=True):
         """A recorded wait, block or ask on ``scope`` or the path, or ``scope``'s own
         row already reading a louder stall; a sibling's never counts."""
-        if scope in waits or not waits.isdisjoint(path):
+        held = staffing_waits if staffing else waits
+        if scope in held or not held.isdisjoint(path):
             return True
         found = row_for(scope)
         if found.state == 'JAMMED':
