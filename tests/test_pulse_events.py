@@ -20,8 +20,9 @@ from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
 from otto.pulse_render import render_pulse
-from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle,
+from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle, TaskLogs,
                                collect_pulse_events)
+from otto.task_events import TaskEvent, project_task_states
 from otto.runtime.lead_digest import comment_entry
 from otto.runtime.schedules import derive_routes
 from otto.surfaces import Change, instant
@@ -282,6 +283,18 @@ def table(a1='[ ]'):
     return TABLE.format(f'| A-1 first | — | {a1} | x |\n| A-2 second | — | [ ] | x |\n')
 
 
+#: Task tables recording no ticks: neither has a ``Progress`` column.
+FIVE_COLUMNS = ('| Task | Depends on | Outcome | Owns | Focused proof |\n'
+                '| --- | --- | --- | --- | --- |\n| B-1 only | — | x | y | z |\n')
+QUEUED = ('| Task | Depends on | Owns | Focused proof |\n| --- | --- | --- | --- |\n'
+          '| B-1 only | — | y | z |\n')
+
+
+def logs(**plans):
+    """The event logs of the plans named, as one read of their refs folds them."""
+    return TaskLogs(plans, {plan: project_task_states(events) for plan, events in plans.items()})
+
+
 def git(root, *args, at=None):
     env = dict(os.environ)
     if at:
@@ -360,14 +373,103 @@ class Collected(unittest.TestCase):
         self.root.mkdir()
         fixture(self.root)
 
-    def collect(self, reader, *, changes=(), root=None, since=SINCE):
+    def collect(self, reader, *, changes=(), root=None, since=SINCE, tasks=None, task_logs=None):
         workspace = load_workspace(root or self.root)
         scope_graph, records, _ = workspace_scope_graph(workspace)
         scope_graph = ScopeGraph('workspace:w', scope_graph.release_lanes,
-                                 scope_graph.lane_projects, graph().project_tasks)
+                                 scope_graph.lane_projects, tasks or graph().project_tasks)
         return scope_graph, collect_pulse_events(
             workspace, graph=scope_graph, changes=list(changes), since=since, end=END,
-            read=reader, records=records, board_codec=CODEC)
+            read=reader, records=records, board_codec=CODEC, task_logs=task_logs)
+
+    def commit_table(self, project, text):
+        (self.root / f'projects/{project}/tasks.md').write_text(text)
+        git(self.root, 'commit', '-qam', f'table {project}', at=ago(2))
+
+    def assert_ticks_survive_an_unread_project(self, ticks, unread_table):
+        cards = [f'A-{n}' for n in range(1, ticks + 1)]
+        self.commit_table('a', TABLE.format(''.join(f'| {c} card | — | [x] | x |\n' for c in cards)))
+        self.commit_table('b', unread_table)
+        scope_graph, events = self.collect(Reader(), tasks={
+            'project:a': [f'task:a/{c}' for c in cards], 'project:b': ['task:b/B-1']})
+        self.assertEqual(events.ticks_unread, {'project:b'})
+
+        result = build_pulse(scope_graph, end=END, events=events)
+        counts = {scope: (row.windows[-1].cards_ticked, row.windows[-1].cards_ticked_floor)
+                  for scope, row in rows(result).items() if scope in ('workspace:w', 'release:r')}
+        self.assertEqual(counts, {'workspace:w': (ticks, True), 'release:r': (ticks, True)})
+        text = render_pulse(result, full=True)
+        self.assertIn(f'ticked \u2265{ticks}', text)
+        self.assertIn('card ticks unread for 1 projects: b', text)
+        # Nothing ticked in the last hour, and only one of the two projects could show it.
+        self.assertIn('ticked \u22650', render_pulse(build_pulse(scope_graph, '1h', end=END,
+                                                                 events=events)))
+
+        covered = build_pulse(scope_graph, end=END, events=events, scope='project:a')
+        self.assertIn(f'ticked {ticks}', render_pulse(covered))
+        self.assertFalse(any(gap.startswith('card ticks') for gap in covered.gaps))
+        unseen = build_pulse(scope_graph, end=END, events=events, scope='project:b')
+        self.assertIsNone(unseen.summary.windows[-1].cards_ticked)
+        self.assertIn('ticked \u2013', render_pulse(unseen))
+        self.assertIn('card ticks unread for 1 projects: b', unseen.gaps)
+
+    def test_a_five_column_project_leaves_the_ticks_read_elsewhere_as_a_floor(self):
+        self.assert_ticks_survive_an_unread_project(4, FIVE_COLUMNS)
+
+    def test_a_queued_project_without_progress_leaves_the_other_ticks_as_a_floor(self):
+        self.assert_ticks_survive_an_unread_project(3, QUEUED)
+
+    def test_a_wholly_covered_scope_reads_an_exact_zero(self):
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, '1h', end=END, events=events)
+        [window] = json.loads(result.to_json())['summary']['windows']
+        self.assertEqual((window['cards_started'], window['cards_ticked']), (0, 0))
+        self.assertNotIn('cards_started_floor', window)
+        self.assertNotIn('cards_ticked_floor', window)
+        self.assertNotIn('\u2265', next(line for line in render_pulse(result).splitlines()
+                                        if line.startswith('Cards started')))
+
+    def test_ticks_no_project_records_are_unread_and_never_zero(self):
+        self.commit_table('a', FIVE_COLUMNS.replace('B-1', 'A-1'))
+        self.commit_table('b', QUEUED)
+        scope_graph, events = self.collect(Reader())
+        result = build_pulse(scope_graph, end=END, events=events)
+        self.assertEqual({(c.cards_ticked, c.cards_ticked_floor) for c in result.summary.windows},
+                         {(None, False)})
+        self.assertIn('ticked \u2013', render_pulse(result))
+
+    def test_starts_can_be_a_floor_while_ticks_are_exact(self):
+        boards = {10: [post(1, 3, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
+        scope_graph, events = self.collect(Reader(boards))
+        result = build_pulse(scope_graph, end=END, events=events)
+        widest = result.summary.windows[-1]
+        self.assertEqual((widest.cards_started, widest.cards_started_floor,
+                          widest.cards_ticked, widest.cards_ticked_floor), (1, True, 1, False))
+        self.assertFalse(result.started_known)
+        line = next(line for line in render_pulse(result).splitlines()
+                    if line.startswith('Cards started'))
+        self.assertIn('\u22651', line)
+        self.assertIn('ticked 1', line)
+
+    def test_ticks_can_be_a_floor_while_starts_are_exact(self):
+        self.commit_table('b', QUEUED)
+        git(self.temp, 'clone', '-q', '--depth', '1', f'file://{self.root}', 'shallow')
+        scope_graph, events = self.collect(Reader(), root=self.temp / 'shallow',
+                                           task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, end=END, events=events)
+        widest = result.summary.windows[-1]
+        self.assertEqual((widest.cards_started, widest.cards_started_floor,
+                          widest.cards_ticked, widest.cards_ticked_floor), (0, False, 0, True))
+        self.assertTrue(result.started_known)
+
+    def test_a_project_publishing_events_keeps_the_ticks_its_progress_column_records(self):
+        claim = TaskEvent(schema_version=1, event_id='e1', ts=stamp(ago(3)), plan='a',
+                          task_id='A-2', kind='claim', actor='worker')
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[claim]))
+        result = build_pulse(scope_graph, end=END, events=events, scope='project:a')
+        widest = result.summary.windows[-1]
+        self.assertEqual((widest.cards_started, widest.cards_started_floor,
+                          widest.cards_ticked, widest.cards_ticked_floor), (1, False, 1, False))
 
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
         full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
@@ -704,7 +806,8 @@ class Collected(unittest.TestCase):
         scope_graph, events = self.collect(Reader(), root=self.temp / 'full')
         self.assertEqual([(p.card, p.state, p.evidence) for p in events.checkpoints],
                          [('A-1', 'ticked', '#3')])
-        self.assertIn('task-event refs not on remote: card starts are unread', events.gaps)
+        self.assertIn('task-event refs not on remote for 2 projects: '
+                      'card starts are unread for a, b', events.gaps)
         counts = rows(build_pulse(scope_graph, end=END, events=events))['lane:alpha'].windows
         self.assertEqual([(c.cards_started, c.cards_ticked) for c in counts],
                          [(None, 0), (None, 1), (None, 1)])
