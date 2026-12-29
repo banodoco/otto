@@ -388,7 +388,7 @@ zero.
 | `CARD` | one head holds **7 or more** open cards, spread **1.5 or more abreast** per step behind it | staff or split it |
 | `SERIAL` | a chain **7 or more** steps long, thinner than 1.5 abreast | reorder or overlap |
 | `READY` | **10 or more** ready cards, and ready is at least **10×** what was taken in the last 24h | add takers or find the gate |
-| `REVIEW` | **5 or more** live pull requests wait on one login, and they are at least half the scope's live pull requests | review or delegate |
+| `REVIEW` | **5 or more** live pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
 | `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
 | `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | one fix frees N lanes |
 
@@ -434,10 +434,11 @@ unrelated fan-out or another kind. It is a `plan.md` header field beside
 
 ### `gate:` keys — one shared prerequisite, read across lanes
 
-A `GATE` is built from what roles already publish. Core reads each role's latest
-check-in and takes the `gate:` line's key — the text before the first ` | ` or
-` — `, normalised as an identity — and two or more lanes naming one key is a
-`GATE`:
+A `GATE` is built from what roles already publish. Core takes each role's latest
+check-in (a `check-in:` line in the declared grammar, from the last 24 hours, and
+only for a role serving one active lane) and reads the key of each `gate:` line —
+the text before the first ` | ` or ` — `, normalised as an identity. Two or more
+lanes naming one key is a `GATE`:
 
 ```text
 gate: native-consumer | owner=astrid-lead | receipt=<url> | expect=<url>

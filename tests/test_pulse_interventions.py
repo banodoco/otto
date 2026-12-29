@@ -11,6 +11,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest import mock
 
+from otto import pulse_flow
 from otto.cli import _board_codec, _intervention_history, main
 from otto.config import load_workspace
 from otto.packs.boards.boards import BoardMessage, board_types, format_message, parse_message
@@ -567,6 +568,32 @@ class EveryIntervention(Case):
                          {url(n) for n in (1, 2, 3, 4)})
         for number in (1, 2, 3, 4):
             self.assertIn(f'  link   {url(number)}', text)
+
+
+class Bottlenecked(Case):
+    def test_a_bottleneck_holds_by_its_exact_id_while_the_lane_reads_moving(self):
+        ident = 'ready:lane:alpha'
+        boards = {10: [intervention(1, 2, stall=f'bottleneck {ident}')]}
+        changes = [merged(1, 0.5)]
+
+        def ready(count):
+            cards = {f'task:a/R-{n}': pulse_flow.CardFact('READY') for n in range(count)}
+            return pulse_flow.Inventory(cards, observed=frozenset({'project:a'}))
+
+        held = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes,
+                          inventory=ready(12))
+        item, lane = self.only(held), rows(held)['lane:alpha']
+        self.assertEqual((lane.state, item.state, item.still), ('MOVING', 'MISSED', 'bottleneck'))
+        self.assertIn(item.id, lane.action_ids)
+        text = render_pulse(held).splitlines()
+        entry = next(n for n, line in enumerate(text) if line.lstrip().startswith('READY'))
+        self.assertIn('try 1 \u00b7 fix landed', text[entry + 1])
+        self.assertEqual(sum('try 1' in line for line in text), 1)
+        cleared = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes,
+                             inventory=ready(2))
+        self.assertEqual(self.only(cleared).state, 'WORKED')
+        unread = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes)
+        self.assertEqual(self.only(unread).state, 'UNKNOWN')
 
 
 class Authority(Case):
