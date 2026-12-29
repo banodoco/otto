@@ -26,8 +26,12 @@ declared tool needs — and ``update --apply --commit <sha>`` (PK-4b-core) lands
 the pin move and the bytes it names as one commit. :func:`pack_inputs` is the
 pack block ``otto settings`` reports.
 ``status``, ``decline`` and ``reopen`` (PK-11b) are the adaptation queue's durable
-surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`) and
-routes the due obligations to one owner each (:mod:`otto.adaptations`),
+surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`), reports
+each pass's **live review inputs** (:func:`otto.adaptations.review_inputs`, PK-24:
+every recorded input re-read against the trusted tree, so a changed binding, a
+masked target, a sibling pin or a nested ratchet base re-opens only its own
+review) and routes the due obligations to one owner each
+(:mod:`otto.adaptations`),
 ``decline`` writes the one legal skip as a visible provenance shard, and
 ``reopen`` returns a skipped pass to the queue. The verbs live here, not in
 ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
@@ -61,7 +65,7 @@ from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransa
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
-           "update_transaction", "run_pack_transaction"]
+           "update_transaction", "run_pack_transaction", "reviewed_packs"]
 
 
 def compose_workspace(workspace, *, package_root=None, core=()):
@@ -918,6 +922,8 @@ def _queue_status(root: Path, args, config) -> int:
         queue, scope=f"workspace:{workspace.config.name}", line=line, session=session,
         escalation=escalation, lease=lease, wake=wake, now=moment)
     declined = adaptations.declined_passes(root)
+    review = [row.to_dict() for entry in workspace.config.packs
+              for row in _live_review_inputs(root, entry, workspace.config.packs, config)]
     payload = {
         "queue": adaptations.QUEUE_FILE,
         "clock": view.now.isoformat(),
@@ -928,6 +934,7 @@ def _queue_status(root: Path, args, config) -> int:
         "declined": [{"pack": shard.pack, "pass": shard.semantic,
                       "authority": shard.approval, "triggers": list(shard.triggers)}
                      for shard in declined],
+        "review": review,
     }
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -958,6 +965,12 @@ def _print_status(payload: dict) -> None:
         print("declined (visible until reopened):")
     for row in payload["declined"]:
         print(f"  {row['pack']}/{row['pass']} by {row['authority']}")
+    if payload["review"]:
+        print("live review inputs (reopened reviews owe a fresh sign-off):")
+    for row in payload["review"]:
+        state = ("current" if row["current"]
+                 else f"reopened: {', '.join(row['triggers'])}")
+        print(f"  {row['pack']}/{row['pass']}: {state}")
 
 
 def _decline(root: Path, args, config) -> int:
@@ -1271,6 +1284,83 @@ def _update_workspace(entry, recorded, candidates) -> "adaptations.Workspace":
         facts=by_prefix["fact:"], targets=by_prefix["target:"],
         declarations=by_prefix["binding:"],
         selected=frozenset({entry.id}))
+
+
+def _live_review_inputs(root: Path, entry, selections,
+                        config) -> list["adaptations.ReviewInputs"]:
+    """One selected pack's recorded passes, with their **live** review inputs (PK-24).
+
+    Every recorded input is re-read against the *trusted tree* rather than echoed
+    back from the shard, so a change the shard alone cannot see still re-opens
+    exactly its own review:
+
+    * ``pack:<id>`` for every selected pack, so a **sibling pin** moves;
+    * ``base:<id>`` for the base pack a pass recorded (a **nested ratchet base**);
+    * ``binding:<id>`` from the live ``[[bindings]]`` declaration
+      (:func:`otto.adaptations.declaration_digest`), and a binding the manifest no
+      longer declares resolves to nothing at all;
+    * ``target:<path>`` from the file's current bytes (a **masked target** moves
+      even when the template version does not);
+    * the Facts and chunk digests from the workspace's own Semantic PR document.
+
+    A name no reader resolves falls back to its recorded digest, so only a name a
+    reader owns can move, and the reader that owns it is the one that decides.
+    """
+    revisions = {item.id: _pack_revision(root, item, config) for item in selections}
+    manifest = _safe_manifest(_pack_bytes_root(root, entry, config))
+    declarations = {declaration.id: adaptations.declaration_digest(declaration)
+                    for declaration in getattr(manifest, "bindings", ())}
+    rows: list["adaptations.ReviewInputs"] = []
+    directory = adaptations.shard_path(root, entry.id, "").parent
+    if not directory.is_dir():
+        return rows
+    for path in sorted(directory.glob("*.toml")):
+        shard = adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
+        recorded = _recorded_inputs(shard)
+        document = adaptations.packet_path(root, entry.id, shard.semantic)
+        text = document.read_text(encoding="utf-8") if document.is_file() else None
+        facts: dict[str, str] = {}
+        targets: dict[str, str] = {}
+        for item in recorded:
+            kind, _, key = item.name.partition(":")
+            if kind == "target":
+                targets[key] = file_digest(root / key)
+            elif kind == "fact" and text is not None:
+                if key == adaptations.FACTS_FACT:
+                    facts[key] = adaptations.facts_digest(adaptations.facts_block(text))
+                elif key == adaptations.CHUNK_FACT:
+                    facts[key] = adaptations.tree_chunk(
+                        root, adaptations.parse_facts(text).changed)
+                else:
+                    facts[key] = item.digest
+            elif kind == "fact":
+                facts[key] = item.digest
+        base = next((item.name[len("base:"):] for item in sorted(recorded)
+                     if item.name.startswith("base:")), "")
+        workspace = adaptations.Workspace(
+            base=base, revisions=revisions, facts=facts, targets=targets,
+            declarations=declarations, selected=frozenset(revisions))
+        rows.append(adaptations.review_inputs(
+            adaptations.Pass(shard.pack, shard.semantic, shard.state, recorded),
+            workspace))
+    return rows
+
+
+def reviewed_packs(root: Path, selections, config) -> tuple[str, ...]:
+    """Exactly the selected packs whose live review inputs are all current (PK-24).
+
+    The set ``freeze`` and ``publish`` hold a release against: a pack with any
+    reopened review -- or with no recorded review at all -- is simply absent, so
+    an omitted or stale input can never read as reviewed.
+    """
+    rows = {entry.id: _live_review_inputs(root, entry, selections, config)
+            for entry in selections}
+    # A pack is reviewed only while it has at least one recorded review *and*
+    # every reviewed input still resolves: a pack with no review at all has no
+    # row to be stale, so absence is refused here rather than read as agreement.
+    return tuple(sorted(entry.id for entry in selections
+                        if rows[entry.id]
+                        and all(row.current for row in rows[entry.id])))
 
 
 def _unselected_new_items(entry, old_manifest, new_manifest) -> list[dict]:
