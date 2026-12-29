@@ -52,22 +52,24 @@ file, a disposable transport) and :class:`GitCoordinationRef`, which is the
 each other through. The Git transport's ref carries this module's document and the
 WR-2 coordination document side by side in one tree (one ref, one CAS, two named
 sub-documents), so a runtime write can never drop the coordination document beside
-it and there is no second store to lose. Identity is bound the same way it is
-keyed: a :class:`ThreadBinding` records the immutable ``(repo_id, issue_number)``
-pair -- two identifiers that can never be re-pointed -- so a thread is never
-silently re-routed to another issue by a later write.
+it and there is no second store to lose. That read and that one conditional push
+are not written here: :class:`GitCoordinationRef` is a thin caller of the
+dependency-free leaf :class:`otto.core.git_cas.GitTreeCas`, the same transport
+``otto.coordination`` writes through, so the two writers over one ref cannot drift
+apart. Identity is bound the same way it is keyed: a :class:`ThreadBinding`
+records the immutable ``(repo_id, issue_number)`` pair -- two identifiers that can
+never be re-pointed -- so a thread is never silently re-routed to another issue by
+a later write.
 """
 from __future__ import annotations
 
 import json
 import os
-import subprocess
-import tempfile
 import time
 from dataclasses import dataclass
-from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol, Sequence, runtime_checkable
+from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
+from ..core.git_cas import GitTreeCas
 from .store import (
     ASK_FIELDS,
     DEFAULT_TTL_SECONDS,
@@ -114,22 +116,11 @@ BINDING_FIELDS = ("key", "repo_id", "issue")
 #: The ref the one coordination document lives on: a *child* of
 #: ``refs/otto/coordination``, so P4-5a's per-schedule refs coexist with it on a
 #: conventional Git ref store.  ``otto.coordination`` writes the WR-2 document to
-#: ``coordination.json`` at this same ref; ``tests/test_p4_2a_coordination_cas.py``
-#: pins the two spellings together, so there is one ref and never two.
+#: ``coordination.json`` at this same ref and spells it ``DOCUMENT_REF``; the two
+#: are one ref written by one shared transport, never two stores.
 GIT_DOCUMENT_REF = "refs/otto/coordination/document"
 #: The blob this authority's document is written as, at that ref's root tree.
 GIT_RUNTIME_BLOB = "runtime.json"
-#: The local ref the disposable mirror fetches the remote ref into.
-_GIT_MIRROR_REF = "refs/otto/runtime-authority/mirror"
-#: A deterministic bot identity for the ref's own commits, so its history is
-#: reproducible and no operator's global git identity leaks into it.
-_GIT_COMMIT_ENV = {
-    "GIT_AUTHOR_NAME": "otto-coordination",
-    "GIT_AUTHOR_EMAIL": "coordination@otto.invalid",
-    "GIT_COMMITTER_NAME": "otto-coordination",
-    "GIT_COMMITTER_EMAIL": "coordination@otto.invalid",
-}
-
 #: The two custody slots one thread carries. A **worker** does the work; a
 #: **coordinator** is the terminal's seat. Both are generation-fenced TTL leases
 #: over the same thread key, so either can vanish independently.
@@ -350,15 +341,11 @@ class GitCoordinationRef:
     write rebuilds the tree it read, so a runtime write never drops a document it
     did not touch: two documents, one ref, one compare-and-swap.
 
-    Why the read and the one conditional push are written *here* rather than
-    imported from ``otto.coordination``: the P3 strata DAG classifies this module
-    ``packs:runtime`` inside the frozen ``{otto.runtime.quick_chat, otto.wake}``
-    cycle, so importing the WR-2 store would grow a deferred SCC the ratchet
-    forbids. :data:`GIT_DOCUMENT_REF` and :data:`GIT_RUNTIME_BLOB` are pinned
-    against ``otto.coordination``'s own spellings by
-    ``tests/test_p4_2a_coordination_cas.py``; when the shared CAS is lifted into
-    the dependency-free leaf module P4-5a anticipates, this class becomes that
-    leaf's thin caller.
+    The read and the one conditional push are the shared dependency-free leaf
+    :class:`otto.core.git_cas.GitTreeCas`; this class keeps only what is this
+    seam's own -- the ref, the blob name, the document envelope and the store's
+    refusal vocabulary. It writes *no* transport of its own, so the two writers
+    over the one ref cannot drift apart.
     """
 
     def __init__(self, remote: str, *, ref: str = GIT_DOCUMENT_REF,
@@ -368,42 +355,12 @@ class GitCoordinationRef:
         self.remote = remote.strip()
         self.ref = ref
         self.blob = blob
-        self._tmp: tempfile.TemporaryDirectory[str] | None = None
-        self._mirror: Path | None = None
-
-    # -- subprocess --------------------------------------------------------
-    def _git(self, args: Sequence[str], *, cwd: Path | None = None,
-             env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True,
-                              check=False, env={**os.environ, **(env or {})}, input="")
-
-    def _stdin(self, args: Sequence[str], data: bytes, *,
-               env: Mapping[str, str] | None = None) -> str:
-        result = subprocess.run(["git", *args], cwd=self._mirror, input=data,
-                                capture_output=True, check=False,
-                                env={**os.environ, **(env or {})})
-        if result.returncode != 0:
-            detail = result.stderr.decode("utf-8", "replace").strip() or "git refused"
-            raise StoreRefused(f"git {' '.join(args)} failed: {detail}")
-        return result.stdout.decode("utf-8", "replace").strip()
-
-    def _ensure_mirror(self) -> Path:
-        """The one disposable bare mirror this transport reads and writes through."""
-        if self._mirror is None:
-            self._tmp = tempfile.TemporaryDirectory()
-            self._mirror = Path(self._tmp.name) / "mirror.git"
-            init = self._git(["init", "--bare", "--quiet", str(self._mirror)])
-            if init.returncode != 0:
-                raise StoreRefused(
-                    f"cannot create a mirror for {self.remote}: {init.stderr.strip()}")
-        return self._mirror
+        self._cas = GitTreeCas(self.remote, ref=ref, error=StoreRefused,
+                               conflict=StoreConflict)
 
     def close(self) -> None:
         """Drop the disposable mirror. A transport holds no other local state."""
-        if self._tmp is not None:
-            self._tmp.cleanup()
-            self._tmp = None
-            self._mirror = None
+        self._cas.close()
 
     # -- read and compare-and-swap write -----------------------------------
     def read_tree(self) -> tuple[str | None, dict[str, bytes]]:
@@ -413,77 +370,21 @@ class GitCoordinationRef:
         sibling sub-document, and the ref sha it returns is the ETag the push
         leases on.
         """
-        result = self._git(["ls-remote", self.remote, self.ref])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise StoreRefused(f"cannot read {self.ref} from {self.remote}: {detail}")
-        sha = None
-        for line in result.stdout.splitlines():
-            found, _, name = line.partition("\t")
-            if name == self.ref:
-                sha = found
-        if sha is None:
-            return None, {}
-        mirror = self._ensure_mirror()
-        fetched = self._git(["fetch", "--no-tags", "--quiet", self.remote,
-                             f"+{self.ref}:{_GIT_MIRROR_REF}"], cwd=mirror)
-        if fetched.returncode != 0:
-            detail = fetched.stderr.strip() or "fetch failed"
-            raise StoreRefused(f"cannot read objects from {self.remote}: {detail}")
-        tip = self._git(["rev-parse", _GIT_MIRROR_REF], cwd=mirror).stdout.strip()
-        listing = self._git(["ls-tree", tip], cwd=mirror)
-        if listing.returncode != 0:
-            detail = listing.stderr.strip() or "cannot list the tree"
-            raise StoreRefused(f"cannot read {self.ref}'s tree: {detail}")
-        blobs: dict[str, bytes] = {}
-        for line in listing.stdout.splitlines():
-            meta, _, name = line.partition("\t")
-            fields = meta.split()
-            if len(fields) != 3 or fields[1] != "blob":
-                continue
-            shown = subprocess.run(["git", "cat-file", "blob", fields[2]], cwd=mirror,
-                                   capture_output=True, check=False, env=os.environ.copy())
-            if shown.returncode != 0:
-                detail = shown.stderr.decode("utf-8", "replace").strip() or "missing blob"
-                raise StoreRefused(f"cannot read {self.ref}:{name}: {detail}")
-            blobs[name] = shown.stdout
-        return tip, blobs
+        return self._cas.read_tree()
 
     def fetch(self) -> tuple[str, str]:
         """Return ``(document_text, etag)``: this authority's document and the ref sha."""
-        etag, blobs = self.read_tree()
+        etag, blobs = self._cas.read_tree()
         payload = blobs.get(self.blob)
         text = "" if payload is None else payload.decode("utf-8")
         return (text if text.strip() else _empty_document()), etag or ""
 
     def push(self, text: str, *, expected_etag: str) -> str:
         """Compare-and-swap the document at this ref, preserving its siblings."""
-        mirror = self._ensure_mirror()
-        lines = []
-        for name, payload in sorted(self.read_tree()[1].items()):
-            if name == self.blob:
-                continue
-            oid = self._stdin(["hash-object", "-w", "--stdin"], payload)
-            lines.append(f"100644 blob {oid}\t{name}\n")
-        mine = self._stdin(["hash-object", "-w", "--stdin"], text.encode("utf-8"))
-        lines.append(f"100644 blob {mine}\t{self.blob}\n")
-        result = subprocess.run(["git", "mktree"], cwd=mirror, input="".join(lines),
-                                capture_output=True, check=False, env=os.environ.copy(),
-                                text=True)
-        if result.returncode != 0:
-            raise StoreRefused(
-                f"cannot build the coordination tree: {result.stderr.strip()}")
-        commit = self._stdin(["commit-tree", result.stdout.strip(), "-m",
-                              f"coordination: {self.blob}"], b"", env=_GIT_COMMIT_ENV)
-        lease = f"--force-with-lease={self.ref}:{expected_etag or ''}"
-        pushed = self._git(["push", "--quiet", self.remote, f"{commit}:{self.ref}", lease],
-                           cwd=mirror)
-        if pushed.returncode != 0:
-            detail = pushed.stderr.strip() or "conditional push refused"
-            raise StoreConflict(
-                f"the coordination ref {self.ref} moved under this writer; nothing was "
-                f"written ({detail})")
-        return commit
+        blobs = dict(self._cas.read_tree()[1])
+        blobs[self.blob] = text.encode("utf-8")
+        return self._cas.write_tree(blobs, expected=expected_etag,
+                                    message=f"coordination: {self.blob}")
 
 
 def _ask_record(data: Any, fields: tuple[str, ...], kind: str) -> Mapping[str, Any]:

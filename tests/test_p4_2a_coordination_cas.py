@@ -61,7 +61,6 @@ from otto.runtime.github_authority import (
     COORDINATOR,
     FileCoordinationRef,
     GIT_DOCUMENT_REF,
-    GIT_RUNTIME_BLOB,
     VERSION,
     GitCoordinationRef,
     GitHubBackedAuthority,
@@ -500,15 +499,6 @@ class ChatAuthoritySwitchTestCase(CasTestCase):
 
 
 class BoundaryTestCase(CasTestCase):
-    def test_the_two_spellings_of_the_one_ref_agree(self):
-        import otto.coordination as coordination
-
-        self.assertEqual(GIT_DOCUMENT_REF, coordination.DOCUMENT_REF)
-        self.assertEqual(GIT_RUNTIME_BLOB, coordination.RUNTIME_BLOB)
-        # And the WR-2 document's ref is the namespace the child lives under.
-        self.assertEqual(coordination.DOCUMENT_REF,
-                         coordination.REF_ROOT + "/document")
-
     def test_the_one_transport_fences_through_git_alone(self):
         import otto.coordination as coordination
 

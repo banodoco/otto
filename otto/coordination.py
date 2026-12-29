@@ -18,7 +18,12 @@ The rules, in order:
   document (:data:`DEFAULT_BLOB`) and the runtime authority's
   (:data:`RUNTIME_BLOB`) -- and every write rebuilds the tree it just read, so one
   push moves both and a writer never drops a sibling it did not touch. There is
-  no second ref and no second store: two documents, one compare-and-swap.
+  no second ref and no second store: two documents, one compare-and-swap. The
+  ref read and the one conditional push are the dependency-free leaf
+  :class:`otto.core.git_cas.GitTreeCas` -- the same transport
+  :mod:`otto.runtime.github_authority` writes the runtime document through -- so
+  this module keeps its document, its ref and its refusals and no second spelling
+  of the transport.
 * **The ref lives *below* the namespace, never at its root.** The one ref is
   :data:`DOCUMENT_REF` (``refs/otto/coordination/document``), a child of
   :data:`REF_ROOT`. A ref equal to ``refs/otto/coordination`` itself is a *file*
@@ -55,16 +60,20 @@ Focused proof lives in ``tests/test_coordination.py``.
 from __future__ import annotations
 
 import json
-import os
-import re
-import subprocess
-import tempfile
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping
 
 from . import wake
+from .core.git_cas import (
+    DEFAULT_MIRROR_REF,
+    GitCasConflict,
+    GitCasRefused,
+    GitTreeCas,
+    canonical_utc_slot,
+    ref_ancestors,
+    ref_namespace_collisions,
+)
 from .hosts import issue_handoff
 
 __all__ = [
@@ -120,14 +129,9 @@ DEFAULT_BLOB = "coordination.json"
 #: The blob the runtime authority's document is written as, at the *same* ref's
 #: root tree. One ref, one CAS, two named sub-documents -- never two stores.
 RUNTIME_BLOB = "runtime.json"
-#: The local ref the disposable mirror fetches the remote ref into.
-MIRROR_REF = "refs/otto/mirror"
-
-#: ``YYYY-MM-DDTHH:MM:SSZ`` -- the one spelling of a canonical UTC slot. Fixed
-#: width and zero-padded on purpose: the canonical spelling is also the sort
-#: order, and a slot that is not exactly this shape is refused rather than
-#: normalised into a different instant than the caller meant.
-CANONICAL_SLOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+#: The local ref the disposable mirror fetches the remote ref into: one spelling
+#: for every ref, owned by the shared CAS leaf.
+MIRROR_REF = DEFAULT_MIRROR_REF
 
 #: The marker schema of the durable creation intent, refused when it is anything
 #: else. The intent is persisted *before* the launch POST, so a crash between the
@@ -161,22 +165,12 @@ CUSTODY_ROLE = "lead-custody"
 #: How long a custody lease is good for when the caller says nothing: 60 minutes.
 CUSTODY_TTL_SECONDS = 60 * 60.0
 
-#: A deterministic bot identity for the ref's own commits, so the ref history is
-#: reproducible and no operator's global git identity leaks into it.
-_COMMIT_ENV = {
-    "GIT_AUTHOR_NAME": "otto-coordination",
-    "GIT_AUTHOR_EMAIL": "coordination@otto.invalid",
-    "GIT_COMMITTER_NAME": "otto-coordination",
-    "GIT_COMMITTER_EMAIL": "coordination@otto.invalid",
-}
-
-
-class CoordinationRefused(RuntimeError):
-    """A coordination write the evidence does not authorise. Nothing follows it."""
-
-
-class CoordinationConflict(CoordinationRefused):
-    """The ref moved under this writer; a CAS mismatch refuses, never overwrites."""
+#: The refusal vocabulary is the shared CAS leaf's -- one transport, one set of
+#: refusals, no second spelling of either: :class:`CoordinationRefused` refuses a
+#: write the evidence does not authorise, :class:`CoordinationConflict` is the
+#: compare-and-swap mismatch that moved the ref under this writer.
+CoordinationRefused = GitCasRefused
+CoordinationConflict = GitCasConflict
 
 
 def _component(value: Any, name: str) -> str:
@@ -187,25 +181,6 @@ def _component(value: Any, name: str) -> str:
     return text
 
 
-def canonical_utc_slot(moment: datetime | str) -> str:
-    """Render ``moment`` as the canonical UTC slot string ``YYYY-MM-DDTHH:MM:SSZ``.
-
-    A ``str`` is accepted only in that exact spelling -- a second spelling of one
-    instant would open a second slot, so it is refused rather than normalised.
-    """
-    if isinstance(moment, str):
-        slot = moment
-    elif isinstance(moment, datetime):
-        aware = moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
-        slot = aware.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    else:
-        raise CoordinationRefused("a slot must be a datetime or a canonical UTC string")
-    if not CANONICAL_SLOT_RE.match(slot):
-        raise CoordinationRefused(
-            f"slot {slot!r} is not a canonical UTC instant (YYYY-MM-DDTHH:MM:SSZ)")
-    return slot
-
-
 def slot_key(schedule_id: str, slot: str) -> str:
     """The one uniqueness key for a ``(schedule_id, canonical UTC slot)`` pair.
 
@@ -213,42 +188,6 @@ def slot_key(schedule_id: str, slot: str) -> str:
     invariant, and it is the reason no takeover can ever launch a spent slot twice.
     """
     return f"schedule:{_component(schedule_id, 'schedule_id')}@{canonical_utc_slot(slot)}"
-
-
-def ref_ancestors(ref: str) -> list[str]:
-    """Every strict prefix path of ``ref``.
-
-    ``refs/otto/coordination/schedules/x`` has the ancestors
-    ``refs/otto``, ``refs/otto/coordination`` and ``refs/otto/coordination/schedules``.
-    On a conventional Git ref store each is the *directory* the ref's own file
-    would sit in, so a ref equal to one of them cannot coexist with it.
-    """
-    parts = str(ref).split("/")
-    return ["/".join(parts[:index]) for index in range(1, len(parts))]
-
-
-def ref_namespace_collisions(ref: str, existing: Iterable[str]) -> list[tuple[str, str]]:
-    """The conventional-ref-store collisions between ``ref`` and ``existing``.
-
-    A loose Git ref is a file below ``<gitdir>/refs``. ``refs/otto/coordination``
-    (a file) and ``refs/otto/coordination/schedules/x`` (which needs
-    ``refs/otto/coordination`` to be a directory) therefore cannot both exist:
-    git refuses whichever is written second with ``cannot lock ref ... exists``,
-    *after* the caller believed it had fenced. Either side may be the ancestor --
-    the pair ``(ancestor, descendant)`` is returned for every collision.
-    """
-    ref = str(ref)
-    ancestors = set(ref_ancestors(ref))
-    collisions: list[tuple[str, str]] = []
-    for other in existing:
-        other = str(other)
-        if other == ref:
-            continue
-        if other in ancestors:
-            collisions.append((other, ref))
-        elif ref in ref_ancestors(other):
-            collisions.append((ref, other))
-    return collisions
 
 
 @dataclass(frozen=True)
@@ -447,74 +386,32 @@ class CoordinationStore:
         self.ref = wake._text(ref, "ref")
         self.blob = wake._text(blob, "blob")
         self.board = board
-        self._tmp: tempfile.TemporaryDirectory[str] | None = None
-        self._mirror: Path | None = None
+        #: The one shared CAS leaf carries the transport; this store keeps its
+        #: document schema, its ref and its refusals, and nothing else.
+        self._cas = GitTreeCas(self.remote, ref=self.ref, error=CoordinationRefused,
+                               conflict=CoordinationConflict)
         #: The sibling blobs the last read found at this ref, carried into the
         #: write that follows so no sub-document is dropped by a write that did
         #: not touch it.
         self._siblings: dict[str, bytes] = {}
 
-    # -- subprocess ------------------------------------------------------
-    def _git(self, args: Sequence[str], *, cwd: Path | None = None,
-             env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True,
-                              check=False, env={**os.environ, **(env or {})}, input="")
-
-    def _git_stdin(self, args: Sequence[str], data: bytes, *,
-                   env: Mapping[str, str] | None = None) -> str:
-        result = subprocess.run(["git", *args], cwd=self._mirror, input=data,
-                                capture_output=True, check=False,
-                                env={**os.environ, **(env or {})})
-        if result.returncode != 0:
-            detail = result.stderr.decode("utf-8", "replace").strip() or "git refused"
-            raise CoordinationRefused(f"git {' '.join(args)} failed: {detail}")
-        return result.stdout.decode("utf-8", "replace").strip()
-
-    def _ensure_mirror(self) -> Path:
-        if self._mirror is None:
-            self._tmp = tempfile.TemporaryDirectory()
-            self._mirror = Path(self._tmp.name) / "mirror.git"
-            init = self._git(["init", "--bare", "--quiet", str(self._mirror)])
-            if init.returncode != 0:
-                raise CoordinationRefused(
-                    f"cannot create a mirror for {self.remote}: {init.stderr.strip()}")
-        return self._mirror
+    @property
+    def _mirror(self) -> Path | None:
+        """The disposable mirror this store reads and writes through, once opened."""
+        return self._cas.mirror
 
     def close(self) -> None:
-        if self._tmp is not None:
-            self._tmp.cleanup()
-            self._tmp = None
-            self._mirror = None
+        """Drop the disposable mirror. The store holds no other local state."""
+        self._cas.close()
 
     # -- read ------------------------------------------------------------
-    def _remote_sha(self, ref: str | None = None) -> str | None:
-        ref = self.ref if ref is None else ref
-        result = self._git(["ls-remote", self.remote, ref])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise CoordinationRefused(f"cannot read {ref} from {self.remote}: {detail}")
-        for line in result.stdout.splitlines():
-            sha, _, name = line.partition("\t")
-            if name == ref:
-                return sha
-        return None
-
     def list_refs(self) -> list[str]:
         """Every ref name the remote advertises, sorted -- read-only, no objects fetched.
 
         The whole advertisement is read, not just this ref, because the collision
         this guards against is between *siblings* and their shared ancestor path.
         """
-        result = self._git(["ls-remote", "--refs", self.remote])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise CoordinationRefused(f"cannot list refs at {self.remote}: {detail}")
-        names = []
-        for line in result.stdout.splitlines():
-            _sha, _, name = line.partition("\t")
-            if name:
-                names.append(name)
-        return sorted(names)
+        return self._cas.list_refs()
 
     def assert_namespace_free(self, ref: str | None = None) -> None:
         """Refuse when the remote already holds a ref that collides with ``ref``.
@@ -524,14 +421,7 @@ class CoordinationStore:
         namespace collision is a refusal with nothing written rather than a first
         write that silently makes the second impossible.
         """
-        target = self.ref if ref is None else wake._text(ref, "ref")
-        collisions = ref_namespace_collisions(target, self.list_refs())
-        if collisions:
-            rendered = ", ".join(f"{ancestor} <-> {descendant}"
-                                 for ancestor, descendant in collisions)
-            raise CoordinationRefused(
-                f"{target} collides with an existing ref on a conventional Git ref store "
-                f"({rendered}); refs/otto/coordination and its children cannot coexist")
+        self._cas.assert_namespace_free(None if ref is None else wake._text(ref, "ref"))
 
     def read_raw(self, ref: str | None = None) -> tuple[str | None, dict[str, bytes]]:
         """Read one ref's whole root tree as ``{blob name: bytes}``, read-only.
@@ -540,34 +430,7 @@ class CoordinationStore:
         compare-and-swap token, and the tree is read whole so a writer can rebuild
         it without dropping a sibling blob it did not touch.
         """
-        ref = self.ref if ref is None else ref
-        sha = self._remote_sha(ref)
-        if sha is None:
-            return None, {}
-        mirror = self._ensure_mirror()
-        fetched = self._git(["fetch", "--no-tags", "--quiet", self.remote,
-                             f"+{ref}:{MIRROR_REF}"], cwd=mirror)
-        if fetched.returncode != 0:
-            detail = fetched.stderr.strip() or "fetch failed"
-            raise CoordinationRefused(f"cannot read objects from {self.remote}: {detail}")
-        tip = self._git(["rev-parse", MIRROR_REF], cwd=mirror).stdout.strip()
-        listing = self._git(["ls-tree", tip], cwd=mirror)
-        if listing.returncode != 0:
-            detail = listing.stderr.strip() or "cannot list the tree"
-            raise CoordinationRefused(f"cannot read {ref}'s tree: {detail}")
-        blobs: dict[str, bytes] = {}
-        for line in listing.stdout.splitlines():
-            meta, _, name = line.partition("\t")
-            fields = meta.split()
-            if len(fields) != 3 or fields[1] != "blob":
-                continue
-            shown = subprocess.run(["git", "cat-file", "blob", fields[2]], cwd=mirror,
-                                   capture_output=True, check=False, env=os.environ.copy())
-            if shown.returncode != 0:
-                detail = shown.stderr.decode("utf-8", "replace").strip() or "missing blob"
-                raise CoordinationRefused(f"cannot read {ref}:{name}: {detail}")
-            blobs[name] = shown.stdout
-        return tip, blobs
+        return self._cas.read_tree(ref)
 
     def _parse(self, blobs: Mapping[str, bytes]) -> CoordinationDocument:
         payload = blobs.get(self.blob)
@@ -594,36 +457,7 @@ class CoordinationStore:
         "the ref must still not exist". The push leases on it, so a tree that moved
         under this writer raises :class:`CoordinationConflict` and changes nothing.
         """
-        ref = self.ref if ref is None else ref
-        if not blobs:
-            raise CoordinationRefused("a coordination tree needs at least one blob")
-        mirror = self._ensure_mirror()
-        lines = []
-        for name in sorted(blobs):
-            payload = blobs[name]
-            if isinstance(payload, str):
-                payload = payload.encode("utf-8")
-            oid = self._git_stdin(["hash-object", "-w", "--stdin"], payload)
-            lines.append(f"100644 blob {oid}\t{wake._text(name, 'blob')}\n")
-        result = subprocess.run(["git", "mktree"], cwd=mirror, input="".join(lines).encode("utf-8"),
-                                capture_output=True, check=False, env=os.environ.copy())
-        if result.returncode != 0:
-            raise CoordinationRefused(
-                f"cannot build the coordination tree: {result.stderr.decode().strip()}")
-        tree = result.stdout.decode().strip()
-        args = ["commit-tree", tree]
-        if expected:
-            args += ["-p", expected]
-        args += ["-m", message]
-        commit = self._git_stdin(args, b"", env=_COMMIT_ENV)
-        lease = f"--force-with-lease={ref}:{expected or ''}"
-        pushed = self._git(["push", "--quiet", self.remote, f"{commit}:{ref}", lease], cwd=mirror)
-        if pushed.returncode != 0:
-            detail = pushed.stderr.strip() or "conditional push refused"
-            raise CoordinationConflict(
-                f"the coordination ref {ref} moved under this writer; nothing was "
-                f"written ({detail})")
-        return commit
+        return self._cas.write_tree(blobs, expected=expected, ref=ref, message=message)
 
     def _push(self, document: CoordinationDocument, *, expected: str | None) -> str:
         """CAS-push ``document`` at this ref, preserving every sibling blob.
