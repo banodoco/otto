@@ -241,6 +241,7 @@ class GitHubBudget:
         self._remaining: dict[str, int | None] = {kind: None for kind in BUDGETS}
         self._reset: dict[str, float | None] = {kind: None for kind in BUDGETS}
         self._inflight = {kind: 0 for kind in BUDGETS}
+        self._probe_after = {kind: 0.0 for kind in BUDGETS}
         if remaining is not None:
             for kind, value in remaining.items():
                 if kind not in BUDGETS:
@@ -261,32 +262,33 @@ class GitHubBudget:
         if not callable(request):
             raise GitHubBudgetError("request must be a callable returning a Reply")
         pages = _positive_int(pages, "pages")
-        reason = self._admit(kind, control, pages)
-        if reason is not None:
-            return Outcome(UNKNOWN, reason=reason)
-        try:
-            attempts, waited = 0, 0.0
-            while True:
+        attempts, waited = 0, 0.0
+        while True:
+            # Retry is a fresh admission. Do not retain capacity while asleep
+            # or let simultaneous waiters all spend the first post-reset call.
+            reason, probe = self._admit(kind, control, pages)
+            if reason is not None:
+                return Outcome(UNKNOWN, reason=reason, attempts=attempts)
+            try:
                 attempts += 1
                 reply = request()
                 if not isinstance(reply, Reply):
                     raise GitHubBudgetError("request returned something other than a Reply")
-                self._observe(kind, reply)
-                disposition = classify(reply)
-                if disposition == OK:
-                    return Outcome(OK, payload=reply.payload, attempts=attempts)
-                if disposition == REFUSED:
-                    raise GitHubBudgetError(f"{kind} read refused (HTTP {reply.status})")
-                # Never replay a whole walk if a later page failed.
-                if pages > 1 or attempts >= self.max_attempts:
-                    return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
-                wait = self._wait(kind, disposition, reply)
-                if wait is None or waited + wait >= self.max_wait:
-                    return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
-                self._sleep(wait)
-                waited += wait
-        finally:
-            self._release(kind, pages)
+                self._observe(kind, reply, probe=probe)
+            finally:
+                self._release(kind, pages)
+            disposition = classify(reply)
+            if disposition == OK:
+                return Outcome(OK, payload=reply.payload, attempts=attempts)
+            if disposition == REFUSED:
+                raise GitHubBudgetError(f"{kind} read refused (HTTP {reply.status})")
+            if probe or pages > 1 or attempts >= self.max_attempts:
+                return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
+            wait = self._wait(kind, disposition, reply)
+            if wait is None or waited + wait >= self.max_wait:
+                return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
+            self._sleep(wait)
+            waited += wait
 
     def snapshot(self) -> dict[str, dict[str, object]]:
         """The last observed remaining and reset per budget, for telemetry."""
@@ -300,23 +302,45 @@ class GitHubBudget:
         return kind
 
     def _admit(self, kind, control, pages):
-        """Admit all requested pages atomically against the same reserve."""
+        """One single-page request may probe a depleted window after reset."""
         with self._lock:
             remaining = self._remaining[kind]
-            if remaining is not None:
-                available = remaining - self._inflight[kind]
-                floor = 0 if control else self.reserve[kind]
-                if available - pages < floor:
-                    return EXHAUSTED if available < pages else "reserve"
+            reset = self._reset[kind]
+            available = (self.limits[kind] if remaining is None else remaining) - self._inflight[kind]
+            floor = 0 if control else self.reserve[kind]
+            probe = False
+            if available - pages < floor:
+                now = self._clock()
+                if (pages != 1 or self._inflight[kind] or reset is None
+                        or now < max(reset, self._probe_after[kind])):
+                    return (EXHAUSTED if available < pages else "reserve"), False
+                # A failed or unmetered probe cannot cause a retry storm.
+                self._probe_after[kind] = now + self.secondary_backoff
+                probe = True
             self._inflight[kind] += pages
-            return None
+            return None, probe
 
-    def _observe(self, kind, reply):
+    def _observe(self, kind, reply, *, probe=False):
         with self._lock:
-            if reply.remaining is not None:
-                self._remaining[kind] = reply.remaining
-            if reply.reset_at is not None:
-                self._reset[kind] = reply.reset_at
+            reset, remaining = reply.reset_at, reply.remaining
+            epoch, prior = self._reset[kind], self._remaining[kind]
+            if epoch is not None and reset is not None and reset < epoch:
+                return
+            if reset is not None and reset >= 0:
+                self._reset[kind] = reset
+            if remaining is None or remaining < 0:
+                return
+            # A late reply in this window may only lower the estimate. A new
+            # window or an isolated successful reset probe can replenish it.
+            renewed = (epoch is not None and reset is not None and reset > epoch
+                       and self._clock() >= epoch)
+            if renewed or prior is None:
+                self._remaining[kind] = remaining
+            elif probe and reset is None and classify(reply) == OK:
+                self._remaining[kind] = remaining
+                self._reset[kind] = None
+            else:
+                self._remaining[kind] = min(prior, remaining)
 
     def _release(self, kind, pages):
         with self._lock:

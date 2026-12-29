@@ -13,6 +13,16 @@ The reference workload at 2026-12-26 04:50 UTC has 50 callers and three pages ea
 - Only successful bounded JSON observations are reusable. Return a separate decoded copy to each reader. Expire after 60 seconds in the fixture, measured from the start of collection. An older response cannot overwrite a new generation. A caller must treat missing, expired or incomplete evidence as unknown. Do a full sweep by 15 minutes or immediately on a coverage hole. Keep direct reads for verification, approvals, spend, send readback and new custody.
 - Coalesce identical requests before spending quota. Preserve the control reserve. Limit routine calls by remaining capacity and in-flight work. A reset admits a single bounded probe. Readers that time out retain their obligation. A refusal, stale retry or incomplete page never becomes a clean result.
 
+## First isolation review
+
+The independent review of [a14c3272](https://github.com/banodoco/otto/commit/a14c3272a699e7d137544d93ce56a92db8872081) returned **HOLD**. A follower could inherit another reader’s transport exception. Unqualified JSON could be taken for a complete page. An abandoned partition could retain data indefinitely.
+
+The corrected broker requires the authenticated adapter to return an explicit HTTP 200 result with a complete page and collection timestamp. Each reader receives a separate value and can request the original cutoff with `observe`. Grant checks bracket delivery, including the decode step. Timeouts and failed flights leave coverage unknown. An independent timer expires unused pages even after the last reader leaves. A coordinator keeps at most 128 authorized pages of at most 4 MiB each. The 60-second default applies to the age of the source. A shorter grant lifetime also bounds retention. The 900-second ceiling does not replace the consumer’s full sweep.
+
+An exhausted bucket admits one single-page probe after reset. In-flight probes exclude competitors. A failed probe backs off. Older windows cannot overwrite newer observations, and out-of-order replies cannot increase the balance within a window. A retry must pass admission again.
+
+Keep deployment off until parity, cross-process fairness, measured benefit and authoritative fallback have been verified.
+
 ## Measurements and residual load
 
 Run `PYTHONPATH=tests python3 -m unittest test_pulse_read_cost test_pulse_read_parity test_shared_reads test_github_budget`. The cost fixture executes Otto’s board-page and portfolio paths against synthetic GitHub responses. The four profiles replay board walks, including a fourteen-board mix. They exclude live authentication, service queues, local graph construction, proof discovery and branch lookups. Report these as unmeasured stages, separate from the page timings. The full pending and rollout decisions still require parity and a real traffic sample.

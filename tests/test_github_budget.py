@@ -151,6 +151,40 @@ class BoundedRetryTests(unittest.TestCase):
 
 
 class ResetTests(unittest.TestCase):
+    def test_only_one_probe_and_late_reply_cannot_replenish_a_window(self):
+        now = [1000]
+        budget = GitHubBudget(clock=lambda: now[0], max_attempts=1)
+        def metered(left, reset):
+            return Reply(200, {"x-ratelimit-remaining": str(left),
+                               "x-ratelimit-reset": str(reset)})
+        budget.read(CORE, lambda: metered(0, 1050))
+        denied = lambda: self.fail("unexpected request")
+        self.assertFalse(budget.read(CORE, denied).known)
+        now[0] = 1050
+        self.assertFalse(budget.read(CORE, denied, pages=2).known)
+        def probe():
+            self.assertFalse(budget.read(CORE, denied).known)
+            return metered(4900, 2050)
+        self.assertTrue(budget.read(CORE, probe).known)
+        self.assertEqual(budget.snapshot()[CORE]["remaining"], 4900)
+        budget.read(CORE, lambda: metered(4999, 2050))
+        budget.read(CORE, lambda: metered(0, 1050))
+        self.assertEqual(budget.snapshot()[CORE],
+                         {"remaining": 4900, "reset_at": 2050, "inflight": 0})
+
+    def test_failed_probe_is_throttled_and_other_buckets_stay_open(self):
+        now = [1000]
+        budget = GitHubBudget(clock=lambda: now[0])
+        budget.read(CORE, lambda: Reply(200, {"x-ratelimit-remaining": "0",
+                                              "x-ratelimit-reset": "1005"}))
+        now[0] = 1005
+        self.assertEqual(budget.read(CORE, lambda: Reply(503)).attempts, 1)
+        self.assertFalse(budget.read(CORE, lambda: self.fail("second probe")).known)
+        self.assertTrue(budget.read(SEARCH, lambda: ok(25)).known)
+        now[0] += 60
+        self.assertTrue(budget.read(CORE, lambda: ok(4500)).known)
+        self.assertTrue(budget.read(CORE, lambda: ok(4499)).known)
+
     def test_an_exhausted_primary_limit_waits_for_the_reported_reset(self):
         clock, sleep, slept = clocked(1000.0)
         exhausted = Reply(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1005"})
