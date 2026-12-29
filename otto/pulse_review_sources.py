@@ -20,8 +20,13 @@ from pathlib import Path
 from urllib.parse import quote
 from collections.abc import Mapping
 
-from .pulse_reviews import (EXPECTED_DISPATCH_CONDITION, ReviewSpec, ReviewEvidence, ReviewHold,
-                            review_specs, review_comms_bindings, review_evidence, review_proof_ref)
+from .pulse_reviews import (ATTEMPT_OUTCOME_CONDITION, EXPECTED_DISPATCH_CONDITION, ReviewSpec,
+                            ReviewEvidence, ReviewHold, ReviewCustody, review_attempt_evidence,
+                            review_specs, review_comms_bindings, review_evidence, review_proof_ref,
+                            _expected_dispatch_rows)
+from .hosts.attempt_observation import (AttemptExecution, AttemptGap, AttemptIdentity,
+                                        read_attempt_observation)
+from .pulse_review_dispatch import DispatchReviewSource
 from .surfaces import instant
 from .gh import GitHubUnavailable
 from .packs.delivery.dispatch_types import workspace_scope_graph
@@ -567,7 +572,130 @@ def worker_replies(document, route, posts, whole):
                                    complete=True, condition=spec.condition)
 
 
-def collect_sources(workspace, document, *, run, assignments, records, posts, responses, read=None):
+def _dispatch_reviews(rows, *, workspace, run, assignments, cutoff, existing, document):
+    """Join only independently resolved provider inputs; never infer a grant."""
+    specs, evidence, custody = [], [], []
+    rows = tuple(rows)
+    counts = {}
+    for row in rows:
+        if isinstance(row, DispatchReviewSource) and isinstance(row.spec, ReviewSpec):
+            counts[row.spec.id] = counts.get(row.spec.id, 0) + 1
+    for row in rows:
+        if not isinstance(row, DispatchReviewSource) or not isinstance(row.spec, ReviewSpec):
+            continue
+        spec = row.spec
+        if (spec.workspace != workspace or spec.run != run
+                or spec.condition not in (ATTEMPT_OUTCOME_CONDITION, EXPECTED_DISPATCH_CONDITION) or not spec.dispatch
+                or any(not isinstance(value, str) or not value for value in
+                       (spec.target, spec.scope, spec.outcome, spec.role))
+                or not _time(spec.issued_at) or _time(spec.issued_at) > cutoff
+                or not _time(spec.deadline) or _time(spec.deadline) < _time(spec.issued_at)):
+            continue
+        if spec.condition == EXPECTED_DISPATCH_CONDITION:
+            matches = [item for item in existing if item.id == spec.id]
+            if len(matches) != 1:
+                continue
+            original = matches[0]
+            if ((spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, spec.role,
+                 spec.assignment, spec.issued_at, spec.deadline) !=
+                (original.workspace, original.run, original.scope, original.target,
+                 original.outcome, original.role, original.assignment, original.issued_at,
+                 original.deadline)):
+                continue
+            spec = replace(original, authority=spec.authority, dispatch=True)
+        if not spec.assignment or assignments.get(spec.role) != spec.assignment:
+            spec = replace(spec, assignment='', authority='')
+        specs.append(spec)
+
+        def gap(code):
+            evidence.append(ReviewEvidence(
+                spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                cutoff.isoformat(), 'gap:' + code, None, condition=spec.condition,
+                authoritative=True, complete=False))
+
+        if counts[row.spec.id] != 1:
+            gap('ambiguous-dispatch-provider')
+            continue
+        if (not isinstance(spec.assignment, str) or not spec.assignment
+                or not isinstance(spec.authority, str) or not spec.authority):
+            gap('missing-dispatch-authority')
+            continue
+        binding = row.binding
+        if spec.condition == EXPECTED_DISPATCH_CONDITION:
+            item, until = row.custody, row.custody_valid_until
+            expected = [entry for entry, target in _expected_dispatch_rows(document, run)
+                        if target == spec.target and _get(entry, 'scope') == spec.scope]
+            if (len(expected) == 1 and isinstance(item, ReviewCustody)
+                    and (item.workspace, item.run, item.scope, item.target, item.outcome, item.assignment)
+                        == (spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, spec.assignment)
+                    and item.source and item.revision and _time(item.at)
+                    and _time(spec.issued_at) <= _time(item.at) <= cutoff
+                    and hasattr(until, 'utcoffset') and until.utcoffset() is not None and cutoff < until
+                    and type(item.complete) is bool
+                    and all(value is None or type(value) is bool for value in
+                            (item.authorized, item.ready, item.held, item.lease_conflict))
+                    and isinstance(item.attempt, str)
+                    and item.attempt == (_get(expected[0], 'binding') or '')):
+                custody.append(item)
+                if item.authorized is not True or item.complete is not True:
+                    gap('missing-dispatch-authority' if item.authorized is not True
+                        else 'incomplete-dispatch-custody')
+            else:
+                gap('missing-or-stale-dispatch-custody')
+            continue
+        if (not isinstance(binding, AttemptIdentity) or not binding.attempt
+                or spec.workspace not in (binding.workspace, 'workspace:' + binding.workspace)
+                or (binding.run, binding.target) != (spec.run, spec.target)
+                or spec.scope != 'task:' + binding.task):
+            gap('missing-attempt-binding')
+            continue
+        try:
+            observed = read_attempt_observation(
+                row.raw, binding=binding, source_ref=row.source_ref,
+                source_digest=row.source_digest, cutoff=cutoff)
+        except (AttemptGap, ValueError, TypeError):
+            gap('unavailable-or-invalid-attempt-observation')
+            continue
+        if observed.observed_at < _time(spec.issued_at):
+            gap('stale-attempt-observation')
+            continue
+        item = row.custody
+        until = row.custody_valid_until
+        if (isinstance(item, ReviewCustody)
+                and (item.workspace, item.run, item.scope, item.target, item.outcome, item.assignment)
+                    == (spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, spec.assignment)
+                and item.source and item.revision and _time(item.at)
+                and _time(spec.issued_at) <= _time(item.at) <= cutoff
+                and hasattr(until, 'utcoffset') and until.utcoffset() is not None and cutoff < until
+                and type(item.complete) is bool
+                and all(value is None or type(value) is bool for value in
+                        (item.authorized, item.ready, item.held, item.lease_conflict))
+                and item.attempt == binding.attempt):
+            custody.append(item)
+            if item.authorized is not True or item.complete is not True:
+                gap('missing-dispatch-authority' if item.authorized is not True
+                    else 'incomplete-dispatch-custody')
+        else:
+            gap('missing-or-stale-dispatch-custody')
+        if (row.execution is not None and not isinstance(row.execution, AttemptExecution)
+                or not isinstance(row.trusted_verifiers, tuple)
+                or not isinstance(row.worker_actors, tuple)
+                or any(not isinstance(value, str) for value in
+                       (*row.trusted_verifiers, *row.worker_actors))):
+            gap('invalid-independent-execution')
+            continue
+        # The portable identity uses the workspace name. Managed Pulse uses
+        # its workspace: URI. Normalize only the checked name, never the bytes.
+        result = review_attempt_evidence(
+            replace(spec, workspace=binding.workspace), observed, cutoff=cutoff, execution=row.execution,
+            trusted_verifiers=row.trusted_verifiers, worker_actors=row.worker_actors)
+        if result is not None:
+            evidence.append(replace(result, workspace=spec.workspace))
+    return specs, evidence, custody
+
+
+def collect_sources(workspace, document, *, run, assignments, records, posts, responses, read=None,
+                    dispatch_rows=()):
     """Rebuild facts without writes. ``read`` is the authenticated GitHub reader."""
     name = _get(document, 'workspace', '')
     at = _get(document, 'generated_at', '')
@@ -601,6 +729,15 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
     evidence.extend(_resolved(workspace, document, specs, run, bindings))
     evidence.extend(_landed_holds(document, specs, run))
     holds = []
+    custody = []
+    if dispatch_rows:
+        extra_specs, extra_evidence, custody = _dispatch_reviews(
+            dispatch_rows, workspace=name, run=run, assignments=assignments, cutoff=_time(at),
+            existing=specs, document=document)
+        replaced = {item.id for item in extra_specs if item.condition == EXPECTED_DISPATCH_CONDITION}
+        specs = [item for item in specs if item.id not in replaced]
+        specs.extend(extra_specs)
+        evidence.extend(extra_evidence)
     def earliest(spec):
         return min((s for s in specs if s.id == spec.id and s.instruction == spec.instruction
                     and s.assignment == spec.assignment and s.role == spec.role),
@@ -641,4 +778,4 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
             config = dict(hold_roles=[role], hold_authors=binding.get('trusted', []),
                           hold_board=binding.get('board'))
             holds.extend(_holds(earliest(spec), config, responses, posts_by_board.get(config.get('hold_board'), ()), bindings))
-    return tuple(specs), tuple(dict.fromkeys(evidence)), tuple(dict.fromkeys(holds)), ()
+    return tuple(dict.fromkeys(specs)), tuple(dict.fromkeys(evidence)), tuple(dict.fromkeys(holds)), tuple(dict.fromkeys(custody))

@@ -190,6 +190,57 @@ class PulseReviewTests(unittest.TestCase):
                                     actor=replace(given.actor, generation=2, session='replacement'))
         self.assertEqual(len(one(subject, evidence, passes=[given, replace_same_slot]).missed_passes), 1)
 
+    def test_checked_historical_miss_survives_revised_evidence_and_custody(self):
+        subject = spec(deadline=at(12))
+        missing = proof(subject, 3, 'provider:missing', False)
+        initial = one(subject, [missing])
+        managed = pass_for([initial])
+        checked = replace(managed, url='board:original', items=(
+            replace(managed.items[0], eligible_at=at(3), due=at(12), miss_eligible=True),
+        ))
+        new_owner = replace(subject, assignment='successor', issued_at=at(13))
+        changed = proof(subject, 16, 'provider:unknown', None, complete=False)
+        history = dict(now=at(20), passes=[checked])
+        restored, = reconcile_reviews([subject, new_owner], [missing, changed], **history)
+        self.assertEqual(restored.coverage, 'unknown')
+        self.assertEqual(restored.historical_misses, (checked,))
+        routes = (
+            ReviewRoute(WORKSPACE, RUN, ASSIGNMENT, 'orchestrator', LANE, reports_to='lead'),
+            ReviewRoute(WORKSPACE, RUN, 'successor', 'orchestrator', LANE, reports_to='lead'),
+            ReviewRoute(WORKSPACE, RUN, 'lead', 'lead', root=True),
+        )
+        exception, = review_routes([restored], routes)
+        self.assertEqual((exception.owner, exception.recipient, exception.reason),
+                         (ASSIGNMENT, 'lead', 'missed'))
+
+        for unread in (replace(checked, complete=False), replace(checked, url=''),
+                       replace(checked, state='folded'), replace(checked, state='failed')):
+            result, = reconcile_reviews([subject, new_owner], [missing, changed], now=at(20),
+                                        passes=[unread])
+            self.assertFalse(result.historical_misses)
+        answer = respond(initial, checked, kind='follow', at=at(14), published_at=at(15))
+        wrong = replace(answer, actor=actor('successor', generation=2))
+        for response, open_miss in ((wrong, True), (answer, False)):
+            result, = reconcile_reviews([subject, new_owner], [missing, changed],
+                                        responses=[response], **history)
+            self.assertEqual(bool(result.historical_misses), open_miss)
+            self.assertEqual(result.state, 'unknown')
+
+    def test_dispatch_preserves_deadline_and_requires_linked_progress(self):
+        subject = spec(condition='attempt-outcome', dispatch=True, deadline=at(8))
+        revision = replace(subject, issued_at=at(10), deadline=at(40))
+        failure = proof(subject, 4, 'provider:terminal', False, operation_id='original')
+        start_only = proof(subject, 14, 'provider:start', None, complete=False,
+                           operation_id='replacement', predecessor_operation='original')
+        unrelated = proof(subject, 15, 'provider:unrelated', operation_id='other')
+        progress = proof(subject, 17, 'provider:progress', operation_id='replacement',
+                         predecessor_operation='original')
+        for evidence, state in (([failure, start_only, unrelated], 'unknown'),
+                                ([failure, start_only, unrelated, progress], 'verified')):
+            finding, = reconcile_reviews([subject, revision], evidence, now=at(20),
+                                         custody=[gates(revision, 19)])
+            self.assertEqual((finding.state, finding.due), (state, at(8)))
+
     def test_follow_rechecks_only_count_new_eligible_misses_and_never_hide_changed_evidence(self):
         subject = spec()
         missing = proof(subject, 1, 'provider:missing', False)

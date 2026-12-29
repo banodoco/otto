@@ -12,11 +12,13 @@ import fcntl
 import hashlib
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import tempfile
 
 _MARKER = 'pulse-reviews-v1: '
+_REVIEW_LINE = re.compile(r'^(?:<!-- )?pulse-reviews-v[0-9]+:')
 _MAX_BODY = 60000
 _KEYS = ('workspace', 'run', 'role', 'actor', 'session', 'repo', 'issue',
          'assignment', 'scope', 'generation', 'parent')
@@ -199,9 +201,10 @@ def _compact(receipt):
     if not receipt:
         return {}
     result = {k: receipt[k] for k in ('id', 'at', 'complete', 'binding') if k in receipt}
-    if 'prior' in receipt:
-        result['prior'] = receipt['prior']
-    result['items'] = [{k: item[k] for k in ('id', 'finding_id', 'occurrence', 'revision', 'condition', 'target', 'scope', 'expected', 'success_test', 'deadline', 'due', 'spec', 'handle', 'required', 'state') if k in item}
+    for key in ('prior', 'checkpoint', 'history_gap', 'delivery_ref'):
+        if key in receipt:
+            result[key] = receipt[key]
+    result['items'] = [{k: item[k] for k in ('id', 'finding_id', 'occurrence', 'revision', 'condition', 'target', 'scope', 'expected', 'success_test', 'deadline', 'due', 'spec', 'handle', 'required', 'state', 'eligible_at', 'miss_eligible') if k in item}
                        for item in receipt.get('items', []) if isinstance(item, dict)]
     return result
 
@@ -230,9 +233,26 @@ def encode_reviews(binding, receipt, responses):
     return '<!-- ' + _MARKER + encoded + ' -->'
 
 
+def has_reviews(body):
+    return any(_REVIEW_LINE.match(line) for line in body.splitlines())
+
+
+def _strict_object(pairs):
+    result = dict(pairs)
+    if len(result) != len(pairs):
+        raise ValueError('duplicate key in managed review')
+    return result
+
+
+def _invalid_constant(value):
+    raise ValueError(f'invalid constant in managed review: {value}')
+
+
 def decode_reviews(body):
     lines = []
     for line in body.splitlines():
+        if _REVIEW_LINE.match(line) and not line.startswith((_MARKER, '<!-- ' + _MARKER)):
+            return None
         if line.startswith('<!-- ' + _MARKER) and line.endswith(' -->'):
             lines.append(line[len('<!-- ' + _MARKER):-4])
         elif line.startswith(_MARKER):  # compatibility with early v1 records
@@ -241,12 +261,44 @@ def decode_reviews(body):
         return None
     try:
         raw = base64.b64decode(lines[0] + '=' * (-len(lines[0]) % 4), altchars=b'-_', validate=True)
-        obj = json.loads(raw)
+        obj = json.loads(raw, object_pairs_hook=_strict_object, parse_constant=_invalid_constant)
         if not isinstance(obj, dict) or not isinstance(obj.get('binding'), dict) or not isinstance(obj.get('receipt'), dict) or not isinstance(obj.get('responses'), list):
             return None
         return obj
     except (ValueError, UnicodeError):
         return None
+
+
+def checkpoint(record):
+    """Reference exact checked content by its original immutable board locator."""
+    url = record.get('url')
+    receipt = record.get('receipt') or {}
+    if not url or not receipt.get('id') or record.get('completed') is False:
+        return None
+    content = [record['binding'], receipt, record['responses']]
+    return {'version': 1, 'url': url, 'id': receipt['id'],
+            'digest': hashlib.sha256(_json(content).encode()).hexdigest()}
+
+
+def _lineage(binding):
+    return {key: value for key, value in _identity(binding).items()
+            if key not in ('actor', 'parent', 'generation', 'session')}
+
+
+def _latest_checkpoint(data, binding):
+    for slot in reversed(data['slots'].values()):
+        if slot.get('url') and _lineage(slot['binding']) == _lineage(binding):
+            decoded = decode_reviews(slot['body'])
+            if decoded and (reference := checkpoint(dict(decoded, url=slot['url']))):
+                return reference
+    return None
+
+
+def _compose(body, binding, receipt, responses):
+    preview = f"Pulse reviews: {len(receipt.get('items', []))} findings, {len(responses)} responses."
+    if receipt.get('history_gap'):
+        preview += ' Review history coverage incomplete.'
+    return body + '\n\n' + preview + '\n' + encode_reviews(binding, receipt, responses)
 
 
 def _pending(data, binding):
@@ -290,9 +342,19 @@ def freeze(root, binding, body, *, force=False, preflight=None):
         responses = [e['value'] for e in entries if e['kind'] == 'response']
         # Retain the delivery receipt that each rolled response actually answers.
         pass_ids = {r.get('pass_id') for r in responses if r.get('pass_id')}
-        sources = [dict(e['value'], binding=e['binding']) for e in data['entries'] if e['kind'] == 'pass'
-                   and _identity(e['binding']) == _identity(binding)
-                   and e['value'].get('id') in pass_ids]
+        sources = []
+        for entry in data['entries']:
+            if (entry['kind'] != 'pass' or _identity(entry['binding']) != _identity(binding)
+                    or entry['value'].get('id') not in pass_ids):
+                continue
+            original = dict(entry['value'], binding=entry['binding'])
+            published = data['slots'].get(_slot(entry['binding']), {})
+            if published.get('url') and (decoded := decode_reviews(published['body'])):
+                if decoded['receipt'].get('id') == original['id']:
+                    reference = checkpoint(dict(decoded, url=published['url']))
+                    if reference:
+                        original['delivery_ref'] = reference
+            sources.append(original)
         # Preserve the source binding for answered passes. Choose the latest
         # read before deduplication, since it can also appear among sources.
         all_passes = sources + passes
@@ -300,13 +362,32 @@ def freeze(root, binding, body, *, force=False, preflight=None):
         for p in all_passes:
             by_id.setdefault(p.get('id'), p)
         receipt = by_id.pop(all_passes[-1].get('id')) if all_passes else {}
+        anchor = receipt.get('checkpoint') or _latest_checkpoint(data, binding)
+        if anchor and receipt:
+            receipt = dict(receipt, checkpoint=anchor)
         if by_id:
             receipt = dict(receipt, prior=[_compact(p) for p in by_id.values()])
-        section = encode_reviews(binding, receipt, responses)
-        preview = f"Pulse reviews: {len(receipt.get('items', []))} findings, {len(responses)} responses."
-        composed = body + '\n\n' + preview + '\n' + section
+        composed = _compose(body, binding, receipt, responses)
         if len(composed.encode('utf-8')) > _MAX_BODY:
-            raise ValueError('review batch exceeds board size budget; staged entries remain pending')
+            # Leave every unsent response staged so a later checked slot can
+            # retry it. Each already published pass remains at its own anchor.
+            current = next((e for e in reversed(entries) if e['kind'] == 'pass'), None)
+            if current:
+                receipt = _compact(current['value'])
+            else:
+                ident = hashlib.sha256(_json([binding, receipt.get('id')]).encode()).hexdigest()[:24]
+                receipt = dict(id=ident, at=receipt.get('at'), complete=False, items=[])
+            receipt.pop('prior', None)
+            receipt['history_gap'] = 'review history exceeds the board size budget'
+            if anchor:
+                receipt['checkpoint'] = anchor
+            entries = [current] if current else []
+            composed = _compose(body, binding, receipt, [])
+            if len(composed.encode('utf-8')) > _MAX_BODY:
+                receipt.update(complete=False, items=[])
+                composed = _compose(body, binding, receipt, [])
+            if len(composed.encode('utf-8')) > _MAX_BODY:
+                raise ValueError('review batch exceeds board size budget; staged entries remain pending')
         frozen = {'binding': binding, 'base_body': body, 'body': composed, 'ids': [e['id'] for e in entries]}
         if preflight is not None:
             preflight(composed)

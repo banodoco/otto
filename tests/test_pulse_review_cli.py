@@ -322,6 +322,68 @@ board = "acme/hub#1"
         self.assertIn("original slot closed", self.invoke(*answer))
         self.assertIsNone(writer.freeze(self.root, dict(binding, slot="S3"), "body"))
 
+    def test_checked_checkpoint_and_bounded_status_keep_oversized_response_pending(self):
+        self.invoke("pulse", *self.holder, "--full")
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        original = writer.freeze(self.root, first, "body")
+        anchor = "https://github.com/acme/team/issues/11#issuecomment-99"
+        writer.settle(self.root, first, anchor)
+        first_receipt = writer.decode_reviews(original["body"])["receipt"]
+        item = first_receipt["items"][0]
+        writer.stage_response(self.root, first, {
+            "id": item["id"], "pass_id": first_receipt["id"], "did": "x" * 60_000,
+        })
+        self.invoke("pulse", *self.holder[:-1], "S2", "--full")
+        second = dict(first, slot="S2")
+        frozen = writer.freeze(self.root, second, "body")
+        self.assertLessEqual(len(frozen["body"].encode()), 60_000)
+        decoded = writer.decode_reviews(frozen["body"])
+        self.assertEqual(decoded["responses"], [])
+        self.assertEqual(decoded["receipt"]["checkpoint"],
+                         writer.checkpoint(dict(writer.decode_reviews(original["body"]), url=anchor)))
+        self.assertTrue(decoded["receipt"]["history_gap"])
+        self.assertEqual(decoded["receipt"]["items"][0]["id"], item["id"])
+        writer.settle(self.root, second, "https://github.com/acme/team/issues/11#issuecomment-100")
+        self.assertTrue(writer.response_deferred(self.root, first, {
+            "pass_id": first_receipt["id"], "id": item["id"],
+        }))
+        self.assertIsNone(writer.decode_reviews(frozen["body"] + "\n<!-- pulse-reviews-v2: e30 -->"))
+
+    def test_retired_pass_requires_independent_checkpoint_readback(self):
+        from otto.packs.boards.checkin import render_checkin
+        from otto.pulse_review_cli import Observations
+
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        previous = self.posts[0]
+        changed = CONFIG.replace('generation = 2', 'generation = 3').replace('"h2"', '"h3"')
+        (self.root / "otto.toml").write_text(changed)
+        workspace = load_workspace(self.root)
+        routes = _routes(workspace)
+        binding = routes["holder"].binding(workspace, "S2")
+        writer.stage_pass(self.root, binding, dict(id="f" * 24, at=self.now().isoformat(),
+                                                  complete=True, items=[]))
+        frozen = writer.freeze(self.root, binding, render_checkin(slot="S2", state="ok"))
+        message = BoardMessage("r1", "checkin:sample:holder:S2", "holder", "supervisor",
+                               "STATUS", None, frozen["body"], "h3", "l1")
+        current = previous._replace(comment_id=100, at=self.now(),
+                                    url=previous.url.replace("99", "100"),
+                                    message_id=message.message_id, body=format_message(message))
+
+        for posts, verified, gap in (([previous, current], 2, False),
+                                     ([current], 1, True),
+                                     ([previous._replace(edited=True), current], 1, True)):
+            observed = Observations(workspace, routes)
+            observed(posts, {"acme/team#11", "acme/team#12"})
+            self.assertEqual(len(observed.records), verified)
+            self.assertEqual(bool(observed.history_gaps), gap)
+
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "cold-state")}):
+            cold = Observations(workspace, routes)
+            cold([previous, current], {"acme/team#11", "acme/team#12"})
+            self.assertEqual(len(cold.records), 1)
+            self.assertTrue(cold.history_gaps)
+
     def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
         self.invoke("pulse", *self.holder, "--full")
         answer = ["pulse", "respond", "A", "fixed", *self.holder,
