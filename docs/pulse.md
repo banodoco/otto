@@ -331,6 +331,16 @@ the incident. A shared bot alone cannot prove which holder acted.
 
 ### Evidence and pilot limits
 
+A host integrating the review reader can supply `read_publication` in code.
+The host looks up the native repository, issue and comment through its trusted
+controller, verifies the broker receipt and current access, then returns the
+original assignment and exact published bytes' digest. Pulse compares that
+evidence with the unedited post, author ID, URL, slot and full binding. A
+withdrawn grant, mismatched object or unavailable lookup leaves the report
+unverified, even on a host with a local send receipt. Re-reading the same
+comment does not spend the receipt. The conformance tests simulate this
+lookup on two readers. The stock CLI has no enrolled broker lookup yet.
+
 A board post from a shared bot alone cannot establish who reviewed a finding.
 Pulse labels the response count as reported until the exact checked send can
 be matched to independent custody. Silent check-ins leave only a local receipt.

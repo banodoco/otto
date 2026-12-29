@@ -317,10 +317,29 @@ def _message(post, route):
     return None
 
 
+@dataclass(frozen=True)
+class ReviewPublication:
+    """Verified broker evidence projected onto the original Pulse assignment.
+
+    Only an operator-installed reader may provide this projection. It resolves
+    the native repository and object, validates the broker receipt and current
+    access, and joins the original assignment at publication time. It must not
+    derive a binding from the comment or consume a delivery on each read.
+    An unavailable or withdrawn grant cannot be replaced by a login match.
+    """
+
+    receipt_id: str
+    url: str
+    author_id: int
+    content_sha256: str
+    binding: dict
+    grant_valid: bool
+
+
 class Observations:
     """Consume only previously trusted posts, from the same source read as Pulse."""
 
-    def __init__(self, workspace, routes, *, verify_historical=None):
+    def __init__(self, workspace, routes, *, verify_historical=None, read_publication=None):
         self.workspace = workspace
         self.routes = routes
         self.contacts = routes
@@ -335,15 +354,56 @@ class Observations:
         self.dispatch_rows = ()
         self.anchors = {}
         self.verify_historical = verify_historical or writer.confirmed
+        self.read_publication = read_publication
         self.last = {}
         self.worker_boards = {board: route.scope for route in routes.values()
                               for board in route.worker_boards}
+
+    def _publication(self, post, route, binding):
+        """Resolve by native location alone. No sender-supplied receipt selector."""
+        failure = "refused"
+        expected = f"https://github.com/{route.repo}/issues/{route.issue}#issuecomment-{post.comment_id}"
+        if (type(post.comment_id) is int and post.comment_id > 0 and post.url == expected
+                and type(post.author_id) is int and post.author_id > 0 and not post.edited):
+            try:
+                record = self.read_publication(route.repo, route.issue, post.comment_id)
+            except OSError:
+                failure = "unavailable"
+            except ValueError:
+                failure = "refused"
+            else:
+                if record is None:
+                    failure = "missing"
+                elif (isinstance(record, ReviewPublication) and record.grant_valid is True
+                      and isinstance(record.receipt_id, str) and record.receipt_id.strip()
+                      and record.url == expected and type(record.author_id) is int
+                      and record.author_id == post.author_id
+                      and record.content_sha256 == hashlib.sha256(post.body.encode("utf-8")).hexdigest()
+                      and type(record.binding) is dict and record.binding == binding
+                      and all(type(value) is type(binding[key]) for key, value in record.binding.items())):
+                    return True
+        self.history_gaps.append(f"Review publication {failure} at {post.url}")
+        return False
 
     def __call__(self, history, whole):
         self.whole.update(whole)
         self.posts = history
         for board in sorted(self.worker_boards.keys() - self.whole):
             self.gaps.append(f"{board} worker coverage incomplete")
+        if self.read_publication is not None:
+            # One native comment can appear in both overlapping page reads.
+            # Conflicting copies cannot establish an immutable publication.
+            unique = {}
+            for index, post in enumerate(history):
+                key = ((post.board, post.comment_id) if post.type == "STATUS" and post.comment_id
+                       else ("unkeyed", index))
+                if key in unique and post != unique[key]:
+                    if unique[key] is not None:
+                        self.history_gaps.append(f"Conflicting review observations at {post.url}")
+                    unique[key] = None
+                else:
+                    unique[key] = post
+            history = [post for post in unique.values() if post is not None]
         for post in sorted(history, key=lambda p: (p.at, p.comment_id or 0)):
             route = self.routes.get(post.role)
             if not route:
@@ -377,8 +437,12 @@ class Observations:
             # which assignment ran it from self-declared headers alone.
             identities = [r for r in self.directory.values()
                           if login(post.author) in {login(author) for author in r.trusted}]
-            if (len(identities) != 1 and not writer.confirmed(
-                    self.workspace.root, data["binding"], msg.body, post.url)):
+            if self.read_publication is not None:
+                verified = self._publication(post, route, data["binding"])
+            else:
+                verified = len(identities) == 1 or writer.confirmed(
+                    self.workspace.root, data["binding"], msg.body, post.url)
+            if not verified:
                 self.reported[post.role] = dict(url=post.url, at=post.at.isoformat(),
                                                 responses=len(data["responses"]))
                 if post.role in self.sender_faults:
@@ -454,8 +518,12 @@ class Observations:
                 or msg.from_role != route.assignment or msg.run != route.mailbox_run
                 or original != dict(expected, generation=generation, session=original["session"],
                                     parent=original.get("parent"))
-                or not self._matches(data, msg, route, checkin, post, historical=original)
-                or not self.verify_historical(self.workspace.root, original, msg.body, post.url)):
+                or not self._matches(data, msg, route, checkin, post, historical=original)):
+            return None
+        if self.read_publication is not None:
+            if not self._publication(post, route, original):
+                return None
+        elif not self.verify_historical(self.workspace.root, original, msg.body, post.url):
             return None
         return dict(data, url=post.url, completed=checkin["state"] != "failed",
                     completed_at=post.at.isoformat())
@@ -840,7 +908,7 @@ def _recheck_claim(route, slot, expected):
 
 
 def review_command(args, workspace, *, read, progress, branch_checks, emit, read_source=None,
-                   read_dispatch=None):
+                   read_dispatch=None, read_publication=None):
     """Run a bounded read, a managed delivery or a response. Only check-in sends."""
     from .pulse_hub_parent import hub_parent
     from .pulse_reviews import review_parent
@@ -906,7 +974,7 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
                                   assignment=name, scope=routes[name].scope)
         if parent and parent.assignment in contacts:
             sources[name] = routes[name]
-    observed = Observations(workspace, sources)
+    observed = Observations(workspace, sources, read_publication=read_publication)
     observed.contacts = contacts
     report = read(workspace, scope=scope, windows=tuple(args.window), viewer=route.assignment,
                   progress=progress, branch_checks=None if external else branch_checks, review_reader=observed)

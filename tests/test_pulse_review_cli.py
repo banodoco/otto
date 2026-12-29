@@ -762,6 +762,91 @@ future_work = true
             self.assertTrue(view["gaps"])
             self.assertFalse(view["reports"][0]["reported"])
 
+    def _checked_publication(self):
+        from otto.pulse_review_cli import ReviewPublication
+
+        (self.root / "otto.toml").write_text(CONFIG.replace("lead-bot", "holder-bot"))
+        self.routes = _routes(load_workspace(self.root))
+        self.invoke("pulse", *self.holder, "--json", "--full")
+        self.post()
+        post = self.posts[0]._replace(author_id=7001)
+        # Simulate the controller registration and the broker's checked send.
+        # Neither the role nor the assignment comes from decoding the post.
+        publication = ReviewPublication(
+            "broker-99", "https://github.com/acme/team/issues/11#issuecomment-99", 7001,
+            hashlib.sha256(post.body.encode("utf-8")).hexdigest(),
+            self.routes["holder"].binding(self.workspace, "S1"), True)
+        return post, publication
+
+    def test_independent_publication_read_is_repeatable_and_bound_to_the_original_assignment(self):
+        from dataclasses import replace
+        from otto.pulse_review_cli import Observations
+
+        post, publication = self._checked_publication()
+        calls = []
+
+        def read(repo, issue, comment):
+            calls.append((repo, issue, comment))
+            return publication
+
+        for retired in (False, True):
+            routes = dict(self.routes)
+            if retired:
+                routes["holder"] = replace(routes["holder"], generation=3, session="replacement")
+            for reader in ("remote-a", "remote-b"):
+                with self.subTest(retired=retired, reader=reader), patch.dict(
+                        os.environ, {"XDG_STATE_HOME": str(self.root / reader)}):
+                    observed = Observations(load_workspace(self.root), routes, read_publication=read)
+                    observed([post, post], {post.board})
+                    self.assertFalse(observed.gaps + observed.history_gaps)
+                    records = list(observed.checked_records())
+                    self.assertEqual(len(records), 1)
+                    self.assertEqual(records[0]["binding"], publication.binding)
+                    self.assertEqual(records[0]["url"], post.url)
+        self.assertEqual(calls, [("acme/team", 11, 99)] * 4)
+
+    def test_authoritative_refusal_or_gap_cannot_fall_back_to_a_local_send(self):
+        from dataclasses import replace
+        from otto.pulse_review_cli import Observations
+
+        post, publication = self._checked_publication()
+        cases = (
+            (post, None, "missing"),
+            (post, True, "refused"),
+            (post, replace(publication, receipt_id=""), "refused"),
+            (post, replace(publication, grant_valid=False), "refused"),
+            (post, replace(publication, author_id=7002), "refused"),
+            (post, replace(publication, content_sha256="0" * 64), "refused"),
+            (post, replace(publication, binding=dict(publication.binding, generation=3)), "refused"),
+            (post, replace(publication, binding=dict(publication.binding, session="elsewhere")), "refused"),
+            (post._replace(comment_id=101, url=post.url[:-2] + "101"), publication, "refused"),
+        )
+        with patch.object(writer, "confirmed", side_effect=AssertionError("unexpected fallback")):
+            for candidate, result, problem in cases:
+                with self.subTest(problem=problem, result=repr(result)[:70]):
+                    observed = Observations(load_workspace(self.root), self.routes,
+                                            read_publication=lambda *args: result)
+                    observed([candidate], {candidate.board})
+                    self.assertFalse(observed.records)
+                    self.assertIn(problem, observed.history_gaps[0])
+                    self.assertIn("holder", observed.reported)
+
+            def offline(*args):
+                raise OSError("private diagnostic")
+
+            observed = Observations(load_workspace(self.root), self.routes, read_publication=offline)
+            observed([post], {post.board})
+            self.assertEqual(observed.history_gaps, [f"Review publication unavailable at {post.url}"])
+            self.assertFalse(observed.records)
+
+            observed = Observations(load_workspace(self.root), self.routes,
+                                    read_publication=lambda *args: publication)
+            observed([post._replace(edited=True)], {post.board})
+            self.assertFalse(observed.records)
+            observed([post, post._replace(edited=True)], {post.board})
+            self.assertFalse(observed.records)
+            self.assertIn("Conflicting review observations", observed.history_gaps[0])
+
     def test_failed_preflight_leaves_the_answer_for_the_corrected_send(self):
         self.invoke("pulse", *self.holder, "--json", "--full")
         self.invoke("pulse", "respond", "A", "fixed", *self.holder,
