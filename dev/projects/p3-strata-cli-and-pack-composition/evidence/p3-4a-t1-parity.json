@@ -265,7 +265,7 @@
  },
  "resources": {
   "hub": {
-   "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+   "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
    "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
    "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
    "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
@@ -340,7 +340,7 @@
    "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
    "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
    "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
-   "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+   "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
    "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
    "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
    "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
@@ -380,7 +380,7 @@
    "templates/loop/rounds.md": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
    "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
    "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-   "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+   "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
    "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
    "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
    "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -394,7 +394,7 @@
    "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
    "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
    "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-   "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+   "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
    "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
    "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
    "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -415,7 +415,7 @@
    "templates/marketing/guidance.md": "9ad13670b89a98154b18aa0f9657493efe93309293eea4b7ce8dfee548e11de8",
    "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
    "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-   "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+   "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
    "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
    "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
    "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -425,7 +425,7 @@
    "templates/vision/subject.md": "f21b62a4cdeef30ce088fecc7804159e29e2ed095919862da8c7e5e1c2c7320d"
   },
   "projects": {
-   "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+   "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
    "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
    "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
    "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
@@ -500,7 +500,7 @@
    "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
    "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
    "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
-   "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+   "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
    "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
    "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
    "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
@@ -533,7 +533,7 @@
    "templates/loop/rounds.md": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
    "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
    "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-   "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+   "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
    "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
    "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
    "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -543,7 +543,7 @@
    "templates/vision/subject.md": "f21b62a4cdeef30ce088fecc7804159e29e2ed095919862da8c7e5e1c2c7320d"
   },
   "software": {
-   "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+   "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
    "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
    "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
    "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
@@ -618,7 +618,7 @@
    "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
    "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
    "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
-   "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+   "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
    "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
    "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
    "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
@@ -679,7 +679,7 @@
    "templates/loop/rounds.md": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
    "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
    "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-   "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+   "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
    "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
    "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
    "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -692,22 +692,22 @@
  "selections": {
   "hub": {
    "name": "hub",
-   "sha256": "ebb403e21724fa862a17adc528daddb27a5a6a108570acd63492dd3600ff171a",
+   "sha256": "9fb21651a2a4fa026385a1405b87a73f34d6f7e73e4b813260343dc4d60b76a4",
    "version": "1"
   },
   "marketing": {
    "name": "marketing",
-   "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+   "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
    "version": "1"
   },
   "projects": {
    "name": "projects",
-   "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+   "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
    "version": "1"
   },
   "software": {
    "name": "software",
-   "sha256": "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b",
+   "sha256": "8bff9df239352986afcc711bad9b8b1ac35b7503dd74168283e0d4c2b2b0e1ea",
    "version": "1"
   }
  },
@@ -822,7 +822,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "342c77ef6e88d231ca4dbf9f0e0368cc7cbe6d159b0676819e75f47558289e4c",
+   "otto.toml": "e3662aaec88c6f31cf0e3b78e34fb482988c93ad74fd0b59de0247c85a469f3d",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
    "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -849,7 +849,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "d4c431ecddeb97a6ac12858e8d3a19cbd6a8c24580a0ba6228192320507816d4",
+   "otto.toml": "1d7a0f1d0207650370741365487d9d2d1446d256f0a2603631e4bc8e42e35099",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
    "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -870,7 +870,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "acbf1b8bdec3e5dc5e3cb6dcc1f93d61f133365c9885962f11894b56cd375a95",
+   "otto.toml": "a4a423d08f2340c15417647452773a9ab5907deae2629c28acb162c7e256ac56",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
    "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -891,7 +891,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "c65c2f0ba3239d064d7d53ce1a25d0c349e23c0fbfce73f1691c1cc4f2ed75d3",
+   "otto.toml": "511fa9c738d9da8d249e1f4fbe7eea9b75043f0a1a239822dcb0c31c24f0cf92",
    "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
    "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
    "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
