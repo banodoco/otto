@@ -530,8 +530,9 @@ head several cards all wait on, where none of them starts on it alone, is a
 staffing a card that frees nothing by landing is not a move. A head that landed
 and was never ticked always names `tick it`, the cheapest unblock there is. A
 review round consumed by a `HOLD` is never a head: nobody can take it again. A
-claim released and taken again, or work started after a landing, is aged from
-that new start.
+claim released and taken again, or work started after a landing or a review
+verdict, is aged from that new start; a release and a claim stamped the same
+instant keep the task log's order.
 
 Each zoom computes its own and inherits what is below it:
 
@@ -595,10 +596,11 @@ the head commit's checks — `checks red`, `checks pending`, `checks green` — 
 adds `(also red on base)` only when the complete set of its failing checks was
 proved to fail on its base as well. That remark says where a failure was seen,
 never whose it is: `own`-basis and unproven reds print plainly, a comparison is
-drawn only from a complete list, a check the base never ran leaves the basis empty
-rather than assumed, and a truncated list can prove red but never green. A GitHub
-Actions job is compared only with its workflow named, which REST cannot do, and
-only a `success` conclusion on the base proves a failure `own`. So a red
+drawn only when both check lists are complete, a check the base never ran leaves
+the basis empty rather than assumed, and a truncated list can prove red but never
+green. A GitHub Actions job is compared only by its workflow's id, never its
+display name, which REST cannot give, and only a `success` conclusion on the base
+proves a failure `own`. So a red
 head is named as its own problem, and a green one never stands in for a review or
 an approval.
 

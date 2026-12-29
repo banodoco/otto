@@ -36,7 +36,7 @@ Use when the Lead prepares accepted plan work for an Orchestrator to assign to *
 
 - **One contract per packet, aimed at about 3 hours.** Never bundle cards; split a big card at its seams.
 
-- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, and both **May touch** (files and functions) and **Must not touch**; a packet without both is not Ready. See the [packet workstream](#receive-implement-submit).
+- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, the anticipated files and functions and any explicit **Must not touch** restrictions. See the [packet workstream](#receive-implement-submit).
 
 - **A sweep carries its count:** every site found and every site changed, in the PR before review. Audit it against a count you take yourself.
 
@@ -84,7 +84,7 @@ Use when a fresh ChatGPT session receives **one** accepted packet from the [Orch
 
 - **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../operating-contract.md#review-and-promotion)) and name it in STATUS.
 
-- **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under "adjacent edits". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.
+- **Scope.** Treat **May touch** as a forecast. Explain supporting edits outside it in the PR and show their proof. Stop for explicit **Must not touch** restrictions, competing writers or a change to the assigned outcome.
 
 - **Tests.** Change test setup and assertions only as the [preserve checks](../operating-contract.md#preserve-checks) allows.
 
@@ -110,7 +110,7 @@ The author should preserve pushed progress, collect the related conflicts into o
 
 - Run disjoint tasks at once, even in one file, and land them in an agreed order by merging the plan branch in.
 
-- A lease is a dispatched card's exact scope: exact files or `path:symbol`. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.
+- A lease coordinates writers on named files or `path:symbol`. A card's estimated paths do not define its edit permissions. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.
 
 ## Liveness and replacement
 

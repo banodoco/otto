@@ -1005,25 +1005,17 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
 
     found = []
     if inventory is not None:
-        times, starts = defaultdict(dict), defaultdict(list)
+        times = defaultdict(dict)
         day = end - pulse_flow.TAKEN_WITHIN
         taken = defaultdict(set)
         for card, state, at in events.transitions:
             stamp = instant(at)
-            if state == 'started':
-                starts[card].append(stamp)
-            else:  # the latest landing, tick and release
+            if state != 'started':  # the latest landing and tick
                 times[card][state] = max(stamp, times[card].get(state, stamp))
             if state in ('started', 'landed') and stamp >= day:
                 taken[pulse_flow.project_of_card(card)].add(card)
-        # A card has run since its first start after its last release, and, once it
-        # has landed, since the first start after that: older custody is history.
-        for card, stamps in starts.items():
-            released, landed = times[card].get('released'), times[card].get('landed')
-            standing = [at for at in stamps if released is None or at > released]
-            after = [at for at in standing if landed and at > landed]
-            if standing:
-                times[card]['started'] = min(after or standing)
+        for card, at in events.running_since:
+            times[card]['started'] = instant(at)
         for card in cards.values():
             if card.state in ('in_progress', 'in_review'):
                 taken[card.project].add(card.id)

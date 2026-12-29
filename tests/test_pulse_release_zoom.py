@@ -203,6 +203,14 @@ class PushPromotions(unittest.TestCase):
             event(4, 'main', 'M0', 'T1', at='10:20')])
         self.assertEqual((counts, live), ((2, 1, 1), [self.change('T1')]))
 
+    def test_pushes_sharing_one_timestamp_keep_the_logs_order(self):
+        counts, live, _ = self.observe([
+            event(1, self.PLAN, 'M0', 'T1', at='10:00'),
+            event(2, self.PLAN, 'T1', 'T2', at='10:00'),
+            event(3, self.RELEASE, 'M0', 'T1', at='10:10'),
+            event(4, 'main', 'M0', 'T1', at='10:20')])
+        self.assertEqual((counts, live), ((2, 1, 1), [self.change('T1')]))
+
     def test_work_a_force_push_dropped_is_not_carried(self):
         counts, live, _ = self.observe([
             event(1, self.PLAN, 'M0', 'T1', at='10:00'),

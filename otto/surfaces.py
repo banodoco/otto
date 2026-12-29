@@ -15,6 +15,7 @@ from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
 from inspect import getattr_static, signature, unwrap
+from math import inf
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -352,8 +353,10 @@ class _RefLog:
         self.records = tuple(unique.values())
         self._moves = defaultdict(list)  # ref -> indices of its records
         self._held = defaultdict(dict)  # sha -> {ref: the index from which it held it}
+        self._reached = {}  # (ref, sha) -> index of the first record moving ref to it
         for index, record in enumerate(self.records):
             self._moves[record.ref].append(index)
+            self._reached.setdefault((record.ref, record.after), index)
             self._held[record.before].setdefault(record.ref, index - 1)
             self._held[record.after].setdefault(record.ref, index)
 
@@ -403,37 +406,53 @@ class _RefLog:
                 return False
         return sha in states and all(state == sha for state in states[states.index(sha):])
 
-    def arrival(self, ref, sha, index) -> tuple[datetime | None, datetime | None]:
+    def position(self, ref, sha) -> float:
+        """The index of the first record moving ``ref`` to ``sha``; after every record
+        when none says."""
+        return self._reached.get((ref, sha), inf)
+
+    def arrival(self, ref, sha, index) -> tuple[tuple | None, tuple]:
         """``(when ref reached sha, when it was last rewritten up to then)`` from the
-        records before ``index``; ``None`` where they do not say."""
-        rewritten = None
+        records before ``index``, each as ``(instant, log index)``; the first is
+        ``None`` when they do not say."""
+        rewritten = _BEGINNING, 0
         for move in self._moves.get(ref, ()):
             if move >= index:
                 break
             record = self.records[move]
             if record.activity_type in _REWRITES:
-                rewritten = record.at
+                rewritten = record.at, move
             if record.after == sha:
-                return record.at, rewritten
+                return (record.at, move), rewritten
         return None, rewritten
 
 
 @dataclass(frozen=True)
 class _Promotion:
-    """One integration branch's content moving onto ``base``."""
+    """One integration branch's content moving onto ``base``.
+
+    Arrivals are ``(instant, log index)``, so equal timestamps keep the activity
+    log's order; the index is ``inf`` where the log holds no record of the move.
+    """
 
     at: datetime
-    order: int  # the pull request number or log index, among equal instants
+    order: int  # the pull request number or log index, where the log orders neither
     source: str
     base: str
-    #: What reached ``source`` after ``floor`` and by ``cutoff`` is carried.
-    cutoff: datetime
-    floor: datetime = _BEGINNING
-    #: The commit a push carried; empty for a pull request.
-    sha: str = ''
+    #: The commit a push carried, or a pull request's merge commit.
+    commit: str | None
+    #: When ``source`` reached a push's ``commit``; ``None`` for a pull request,
+    #: which carries what reached ``source`` by its own merge.
+    cutoff: tuple[datetime, float] | None = None
+    #: The last rewrite of ``source`` up to then, which dropped what came before.
+    floor: tuple[datetime, float] = (_BEGINNING, 0)
 
-    def carries(self, arrived: datetime, commit: str | None) -> bool:
-        return self.floor < arrived <= self.cutoff or bool(self.sha) and commit == self.sha
+    def carries(self, arrived: tuple, commit: str | None, moved: tuple) -> bool:
+        """Whether this move, made at ``moved``, takes what reached ``source`` at
+        ``arrived`` as ``commit``."""
+        if self.cutoff is None:
+            return arrived <= moved
+        return self.floor < arrived <= self.cutoff or commit == self.commit
 
 
 def _placement_project(scope):
@@ -689,7 +708,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                     attribution(branch, base, head)[0] or release_of(base, branch)))
 
     # A promotion advances its contents, not a second, synthetic deliverable.
-    merged = {}  # branch -> {change id: (change, when it arrived there)}
+    # branch -> {change id: (change, when it arrived there, the log index that brought it,
+    # ``None`` for its own pull request's merge)}
+    merged = {}
     promotions = []
     seen_heads = set()
     #: What merged pull requests account for, so no push counts it again.
@@ -738,7 +759,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 continue  # closed unmerged: neither output nor review, so never attributed
             # Promotions from before the window still consume what they already shipped.
             if accepted and local and integrates(branch):
-                promotions.append(_Promotion(accepted, number, branch, base, accepted))
+                promotions.append(_Promotion(accepted, number, branch, base,
+                                             pr.get('merge_commit_sha')))
                 if since <= accepted < end and receives(base):
                     join(f'{repo}#{number}', accepted, branch, base, head)
                 continue
@@ -811,7 +833,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 step = 'live' if base == trunk else 'accepted'
                 change = replace(change, step=step, at=accepted, closed_at=None)
                 changes.append(change)
-                merged.setdefault(base, {})[key] = change, accepted
+                merged.setdefault(base, {})[key] = change, accepted, None
         except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
     try:
@@ -835,9 +857,13 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 return read(endpoint, immutable=True)
             return read(endpoint)
 
+        comparisons = {}  # (base, head) -> the answer, so one question costs one inspection
+
         def compared(base, head):
-            return inspect(f'compare/{quote(base, safe="")}...{head}',
-                           immutable=_OID.fullmatch(base) is not None)
+            if (base, head) not in comparisons:
+                comparisons[base, head] = inspect(f'compare/{quote(base, safe="")}...{head}',
+                                                  immutable=_OID.fullmatch(base) is not None)
+            return comparisons[base, head]
 
         heads = {}  # integration branch -> (head, commit date or None)
         for row in branches:
@@ -888,9 +914,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 reached, rewritten = log.arrival(branch, sha, index)
                 if reached is None:  # no record says when; at worst it held it all window
                     base, when = merge_commits.get(sha, ('', None))
-                    reached = when if base == branch and when <= record.at else since
-                promotions.append(_Promotion(record.at, index, branch, record.ref, reached,
-                                             rewritten or _BEGINNING, sha))
+                    reached = when if base == branch and when <= record.at else since, inf
+                promotions.append(_Promotion(record.at, index, branch, record.ref, sha,
+                                             reached, rewritten))
 
         def bound(ref, head):
             """``(scope, basis)`` this task branch is bound to; ``None`` for any other
@@ -928,6 +954,13 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             errors.append(f'{repo}:{record.ref}: push {record.after[:12]} does not advance '
                           f'{record.before[:12]}; not counted')
 
+        def advances(record):
+            """Whether the push moved its branch forward; one that did not is disclosed."""
+            if compared(record.before, record.after)['behind_by']:
+                rewound(record)
+                return False
+            return True
+
         capped = []
         # Newest first, so a spent budget leaves the oldest pushes unread.
         for index in reversed(range(len(log.records))):
@@ -945,8 +978,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 if merge_commits.get(after, ('',))[0] == record.ref:
                     continue  # this push is a pull request's merge
                 if sources := carried_by(after, index, record.at, record.ref):
-                    join(joined, record.at, sources[0], record.ref, after)
-                    promote(record, index, after, sources)
+                    if advances(record):
+                        join(joined, record.at, sources[0], record.ref, after)
+                        promote(record, index, after, sources)
                     continue
                 if after in merged_heads or after in merge_commits:
                     continue  # a pull request already counted this work
@@ -960,7 +994,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 if not found['ahead_by']:
                     if record.ref == trunk:
                         rewound(record)  # the trunk went back to what it already held
-                    else:
+                    elif advances(record):
                         join(joined, record.at, trunk, record.ref, after)
                     continue
                 commits = {row['sha']: row for row in found['commits']}
@@ -1013,7 +1047,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 changes.append(change)
                 if record.ref != trunk:
                     # A promotion carries it on.
-                    merged.setdefault(record.ref, {})[key] = change, record.at
+                    merged.setdefault(record.ref, {})[key] = change, record.at, index
                 seen_heads.update((ref, after) for ref in log.carriers(after, index)
                                   if not receives(ref))
             except _Uninspected:
@@ -1023,28 +1057,40 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         if capped:
             errors.append(f'{repo}: {len(capped)} direct pushes not inspected past the '
                           f'{budget.cap}-read cap: {", ".join(capped)}')
+        return log
 
+    log = _RefLog(())
     # Without the pull requests nothing shows which pushes they account for.
     if repository.role != 'control' and listed_pulls:
-        direct_landings()
+        log = direct_landings()
     shipped = set()  # branches a pull request already promoted inside the window
     landed_as = {f'{repo}#{row[0]}': row[8] for row in kept}
     reached_trunk = set()
-    for move in sorted(promotions, key=lambda move: (move.at, move.order)):
+
+    def made(move):
+        """``(instant, log index)`` of a promotion: a push's own, or its merge's."""
+        return move.at, (log.position(move.base, move.commit) if move.cutoff is None
+                         else move.order)
+
+    for moved, move in sorted(((made(move), move) for move in promotions),
+                              key=lambda pair: (pair[0], pair[1].order)):
         if move.at >= end:
             continue
-        if not move.sha:
+        if move.cutoff is None:
             if (move.base == trunk and move.at >= since and status != 'exhausted'
                     and move.source not in shipped):
                 errors.append(f'{repo}#{move.order}: promotion of {move.source}: '
                               'constituents accepted before the window are unknown')
             if move.at >= since:
                 shipped.add(move.source)
-        for key, (change, arrived) in merged.get(move.source, {}).items():
-            if not move.carries(arrived, change.head_sha if change.landing else landed_as.get(key)):
+        for key, (change, at, index) in merged.get(move.source, {}).items():
+            if index is None:
+                index = log.position(move.source, landed_as.get(key))
+            if not move.carries((at, index),
+                                change.head_sha if change.landing else landed_as.get(key), moved):
                 continue
             if move.base != trunk:
-                merged.setdefault(move.base, {}).setdefault(key, (change, move.at))
+                merged.setdefault(move.base, {}).setdefault(key, (change, *moved))
             elif key not in reached_trunk:
                 reached_trunk.add(key)
                 changes.append(replace(change, step='live', at=move.at, branch=move.source,

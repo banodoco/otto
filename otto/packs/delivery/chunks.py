@@ -17,9 +17,9 @@ transition-rules module calls `classify_chunk` over the chunk record it read,
 recomputes `chunk_sha256` over that record's text, and projects both under
 the `templates/dispatch/chunk-admit.toml` declaration, whose guards
 re-verify identity, class, SHA and receipt. A card that spans more than one
-repository declares its scope per repository, and `recheck_pr_scope` proves
+repository declares its scope per repository, and `recheck_pr_scope` reports
 the actual diff against that declaration one repository at a time rather than
-as a single flattened path set; `otto.packs.delivery.landing_scope` owns that proof. Path
+as a single flattened path set; `otto.packs.delivery.landing_scope` owns that comparison. Path
 matching reuses the single root-anchored glob in `otto.checks._matches`; this
 module adds no matcher.
 """
@@ -224,10 +224,8 @@ def recheck_pr_scope(changed_paths, *, declared_scope, admitted_class: str,
                      protected_paths: Sequence[str] = DEFAULT_PROTECTED_PATHS) -> dict:
     """Re-evaluate an actual multi-repository pull-request diff against a card's scope.
 
-    Extends `recheck_pr_diff` to a repository-keyed diff: every changed path is
-    proved against its own repository's declaration, so a path outside the
-    declaration in any one repository is refused at its line, naming the
-    repository, and never passes because another repository declared it.
+    Report unexpected files for review in their own repository. An undeclared
+    repository remains a refusal. A filename mismatch alone never escalates.
 
     A `routine` admission that touched a protected path or deleted past the
     routine limit still escalates, exactly as the single-repository recheck
@@ -249,7 +247,9 @@ def recheck_pr_scope(changed_paths, *, declared_scope, admitted_class: str,
         if count is not None and count > ROUTINE_DELETION_LIMIT:
             reasons.append(f"routine admission deletes {count} lines, over the limit of "
                            f"{ROUTINE_DELETION_LIMIT}")
-    return {"escalated": bool(reasons), "requires_review": bool(reasons), "reasons": reasons}
+    return {"escalated": bool(reasons), "requires_review": bool(reasons),
+            "reasons": reasons, "advisories": proof["advisories"]}
+
 
 
 def _declared_scope(declared, repo_names: Sequence[str], reasons: list[str]):
