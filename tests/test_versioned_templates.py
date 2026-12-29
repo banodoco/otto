@@ -31,6 +31,7 @@ from pathlib import Path
 
 from otto import templates
 from otto.core.workspace import PackSelection
+from otto.pack_manifest import PackRefused, pack_digest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -89,9 +90,20 @@ class FreshSoftwareTemplateTests(unittest.TestCase):
         self.command("new", self.ws, "--template", "software")
         text = (self.ws / "otto.toml").read_text(encoding="utf-8")
         preset = templates.template_preset("software")
-        self.assertEqual(preset, (templates.TemplatePreset("delivery", "wheel",
-                                                           ("software",), ()),))
         self.assertIn(preset[0].to_toml(), text)
+        # The pin creation wrote is the identity the same composer resolves, so
+        # an existing pin and its seeds are preserved, never re-derived.
+        identity = templates.template_identity("software")
+        self.assertIn(f'name = "software"\nversion = "1"\nsha256 = "{identity.digest}"',
+                      text)
+        # The pack's own seeds are written verbatim: the creation projection is
+        # the pack's bytes, and the generated views render *from* that seed
+        # rather than replacing the selection's starter values.
+        seed = templates.PACKAGE_ROOT / "templates" / "delivery" / "strategy.md"
+        projected = templates.workspace_files(templates.organisation_selection("software"))
+        self.assertEqual(projected["strategy.md"], seed.read_bytes())
+        self.assertEqual((self.ws / "strategy.md").read_text(encoding="utf-8")
+                         .splitlines()[0], seed.read_text(encoding="utf-8").splitlines()[0])
         # The created workspace composes exactly the selected pack, so a reader
         # that consumes the one composer agrees with what creation wrote.
         composed = templates.workspace_packs(self.ws)
@@ -152,6 +164,38 @@ class SecondTemplateTests(unittest.TestCase):
         self.assertEqual(files["agent/atlas-notes.md"], b"Atlas notes\n")
         self.assertIn(b"[checks.keep]", files["otto.toml"])
         self.assertIn(b'name = "atlas"', files["otto.toml"])
+
+
+class GitTemplateTests(unittest.TestCase):
+    """Claim 2 continued: the same reader resolves a ``git`` origin by commit."""
+
+    COMMIT = "a" * 40
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.outer = Path(scratch.name).resolve()
+        self.root = self.outer / "atlas-root"
+        self.pack = _write_pack(self.root / ".otto" / "packs" / "atlas")
+        self.selection = PackSelection(
+            "atlas", "git", ("atlas",), repo="https://example.invalid/atlas.git",
+            commit=self.COMMIT, sha256=pack_digest(self.pack), vendor=".otto/packs/atlas")
+
+    def test_a_git_template_names_its_commit_and_refuses_a_moved_tree(self):
+        composed = templates.compose_selections(self.root, [self.selection])
+        self.assertEqual(composed.inventory.refusals(), ())
+        identity = templates.template_identity("atlas", packs=composed)
+        bundle = templates.organisation_bundle("atlas", packs=composed)
+        self.assertEqual(identity.digest, bundle.selection.sha256)
+        self.assertEqual(bundle.selection.version, "1")
+        self.assertEqual(identity.revision, self.COMMIT)
+        # A byte the recorded ``sha256`` did not cover is refused by name before
+        # anything composes: an incompatible upgrade never looks valid.
+        (self.pack / "templates" / "atlas" / "declarations.toml").write_text(
+            "[checks.keep]\nkind = \"package-check\"\n# moved\n", encoding="utf-8")
+        with self.assertRaises(PackRefused) as caught:
+            templates.compose_selections(self.root, [self.selection])
+        self.assertEqual(caught.exception.code, "digest")
 
 
 class UpgradeAndReplayTests(unittest.TestCase):
