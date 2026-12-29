@@ -18,6 +18,10 @@ from otto.config import load_workspace
 from otto.packs.delivery.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
 from otto.inventory import PackSelection, compose, compose_workspace
 from otto.pack_manifest import load_pack, pack_digest
+# The engine reads guidance documents through a declared seam that the guidance
+# pack fills when its readers are imported (§2: the engine never imports packs),
+# so a caller that drives ``views`` directly composes it first.
+from otto.packs.guidance import workstreams as _guidance_readers  # noqa: F401
 from otto.runtime.brief import parse_board_header
 from otto.runtime.lead_digest import (SUMMARY_KEYS, build_lead_digest,
                                       format_lead_digest_markdown)

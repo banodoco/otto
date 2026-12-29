@@ -29,6 +29,31 @@ from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
                             RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
                             ratchet_state, refused_review_operation)
 
+#: The guidance pack's generated-skill-package readers, declared at import (§2
+#: forbids ``engine`` from importing ``packs``).  ``(check_packages,
+#: output_root, expected_packages)``; see :func:`register_skill_package_readers`.
+_SKILL_PACKAGE_READERS = None
+
+
+def register_skill_package_readers(check_packages, output_root, expected_packages) -> None:
+    """Declare the readers the generated-skill-package check composes against.
+
+    ``check_packages`` reports currency drift in the published packages,
+    ``output_root`` locates them and ``expected_packages`` renders the expected
+    sources without publishing them.  This machinery lives with the guidance
+    pack and §2 forbids ``engine`` from importing ``packs``, so the pack hands
+    the three readers over at import instead of being imported here.
+    """
+    global _SKILL_PACKAGE_READERS
+    _SKILL_PACKAGE_READERS = (check_packages, output_root, expected_packages)
+
+
+def _skill_package_readers():
+    readers = _SKILL_PACKAGE_READERS
+    if readers is None:
+        raise RuntimeError("no generated-skill-package readers are registered")
+    return readers
+
 
 @dataclass(frozen=True)
 class Context:
@@ -645,15 +670,14 @@ def skill_config(workspace):
 
 
 def _skill_findings(workspace, *, allow_missing_output=False, composed=None):
-    from .skills.builder import check_packages
+    check_packages, output_root, expected_packages = _skill_package_readers()
     config = skill_config(workspace)
     if allow_missing_output:
         # A clean checkout can declare generated output optional until built.
         # Still validate source rendering and the output path's safety. An
         # existing (even empty) output must pass the full currency check.
-        from .skills.builder import _output_root, expected_packages
         try:
-            if not _output_root(workspace.root, config).exists():
+            if not output_root(workspace.root, config).exists():
                 expected_packages(workspace.root, config, composed=composed)
                 return []
         except (OSError, UnicodeError, ValueError) as exc:

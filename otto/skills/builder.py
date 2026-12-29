@@ -788,3 +788,17 @@ def _build_packages(root: Path, published: list[bool], config: SkillConfig, *,
                     output.rmdir()
                 raise
             return actions
+
+
+def _register_skill_package_readers() -> None:
+    """Hand the generated-skill-package readers to :mod:`otto.checks` at import.
+
+    §2 forbids ``engine`` from importing ``packs``, so the skills-currency check
+    reads the generated packages through the seam instead of importing this
+    module.
+    """
+    from ..checks import register_skill_package_readers
+    register_skill_package_readers(check_packages, _output_root, expected_packages)
+
+
+_register_skill_package_readers()

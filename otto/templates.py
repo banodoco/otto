@@ -227,6 +227,28 @@ def register_registry_factory(factory) -> None:
     _REGISTRY_FACTORY = factory
 
 
+_DOCUMENT_READERS = None
+
+
+def register_document_readers(discover_documents, effective_document) -> None:
+    """Declare the guidance pack's authored-document readers.
+
+    ``discover_documents`` resolves the one composed document inventory and
+    ``effective_document`` resolves an authored reference to its effective
+    replacement.  Both live with the guidance pack, and §2 forbids ``engine``
+    from importing ``packs``, so the pack hands them over at import.
+    """
+    global _DOCUMENT_READERS
+    _DOCUMENT_READERS = (discover_documents, effective_document)
+
+
+def _document_readers():
+    readers = _DOCUMENT_READERS
+    if readers is None:
+        raise RuntimeError("no guidance document readers are registered")
+    return readers
+
+
 class _TemplateBindings:
     """Resolve dependencies once per discovery, without invoking their actions."""
 
@@ -260,7 +282,7 @@ class _TemplateBindings:
 
     @cached_property
     def _documents(self):
-        from .skills.documents import discover_documents
+        discover_documents, _ = _document_readers()
         return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   composed=self.composed, include_replaced=True)
 
@@ -280,7 +302,7 @@ class _TemplateBindings:
         discovery run before guidance is installed) raises here instead of
         silently keeping a stale authored file.
         """
-        from .skills.documents import effective_document
+        _, effective_document = _document_readers()
         document = next((doc for doc in self._documents if doc.path == path), None)
         if document is None:
             return path
@@ -318,7 +340,6 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
 
 def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
                    bindings: _TemplateBindings | None) -> TemplateManifest:
-    from .skills.documents import effective_document
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -376,6 +397,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         doc = guidance.get(address)
         if doc is None or doc.kind != "workstream":
             _error(where, f"template {name}: unknown workstream {address!r}")
+        _, effective_document = _document_readers()
         workstream = effective_document(doc, guidance).path
     else:
         workstream = _relative(owner_root, address, where,
