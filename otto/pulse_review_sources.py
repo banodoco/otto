@@ -8,6 +8,8 @@ No observation here gives permission to dispatch.
 """
 from __future__ import annotations
 
+import ast
+import base64
 import hashlib
 import json
 import re
@@ -15,6 +17,7 @@ import tomllib
 from dataclasses import asdict, fields, is_dataclass, replace
 from datetime import timedelta
 from pathlib import Path
+from urllib.parse import quote
 from collections.abc import Mapping
 
 from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs,
@@ -34,6 +37,10 @@ def _time(value):
         return instant(value)
     except (ValueError, TypeError):
         return None
+
+
+def _login(value):
+    return value.strip().lstrip('@').casefold() if isinstance(value, str) else ''
 
 
 def _hash(value):
@@ -68,8 +75,8 @@ def _spec(row):
 def _instructions(workspace, document, run, assignments):
     """The instruction is authority, not its own independent proof.
 
-    Required controls for PR proof: proof_repo, implementation_paths and
-    implementation_authors. Wait controls: hold_board, hold_roles, hold_authors.
+    Required controls for PR proof: proof_repo, implementation_paths,
+    implementation_authors and implementation_terms (exact Python identifiers). Wait controls: hold_board, hold_roles, hold_authors.
     Paths are exact repository paths or directory prefixes ending in '/'.
     """
     path = Path(workspace.root) / 'pulse-reviews.toml'
@@ -143,12 +150,17 @@ def _resolved(workspace, document, specs, run, bindings):
         if not isinstance(fact, Mapping) or not fact.get('owner') or not fact.get('refs'):
             continue
         state = states.get(spec.scope)
-        route = bindings.get(spec.assignment, {})
+        # An initially unowned project is reviewed by the workspace holder.
+        # Its new lane can establish placement without transferring the original
+        # review or claiming that any work on that project actually started.
+        holder = spec.assignment if spec.role else fact["owner"]
+        route = bindings.get(holder, {})
         lane = route.get('scope', '') if isinstance(route, dict) else ''
         if (state not in ('accounted', 'moving', 'waiting', 'parked', 'unknown')
                 or not graph or not lane.startswith('lane:')
+                or route.get("run", run) != run
                 or spec.scope not in graph.lane_projects.get(lane, ())
-                or fact['owner'] not in (spec.role, spec.assignment)):
+                or _login(fact['owner']) not in {_login(spec.role), _login(holder)}):
             continue
         result.append(ReviewEvidence(spec.workspace, run, spec.scope, spec.target, spec.outcome,
                       at, str(fact['refs'][0]), True, revision=_hash((states[spec.scope], fact, lane, sorted(graph.lane_projects[lane]))),
@@ -159,6 +171,102 @@ def _resolved(workspace, document, specs, run, bindings):
 _PR = re.compile(r'^(?:https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)|([\w.-]+/[\w.-]+)#([1-9]\d*))$')
 
 
+_HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+
+
+def _source(read, repo, path, ref, expected=''):
+    """Read and validate a Git blob at an immutable revision."""
+    row = read(f'/repos/{repo}/contents/{quote(path, safe="/")}?ref={ref}')
+    if (not isinstance(row, dict) or row.get('type') != 'file' or row.get('path') != path
+            or row.get('encoding') != 'base64' or not isinstance(row.get('content'), str)
+            or type(row.get('size')) is not int or row['size'] > 1_000_000 or row['size'] < 0):
+        return None
+    try:
+        blob = base64.b64decode(''.join(row['content'].split()), validate=True)
+        sha = hashlib.sha1(b'blob ' + str(len(blob)).encode() + b'\0' + blob).hexdigest()
+        if row.get('sha') != sha or expected and expected != sha or row.get('size') != len(blob):
+            return None
+        return blob.decode('utf-8')
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _added_lines(before, after, row):
+    """Apply every hunk to both full files; truncated or inconsistent patches fail."""
+    patch = row.get('patch')
+    if not isinstance(patch, str) or not patch:
+        return None
+    old, new = before.splitlines(), after.splitlines()
+    lines = patch.splitlines()
+    oi = ni = index = additions = deletions = 0
+    added = set()
+    while index < len(lines):
+        match = _HUNK.match(lines[index])
+        if not match:
+            return None
+        a, b = int(match[1]), int(match[3])
+        # Explicit zero is distinct from an omitted length.
+        ac = int(match[2]) if match[2] is not None else 1
+        bc = int(match[4]) if match[4] is not None else 1
+        start_old, start_new = a if ac == 0 else a - 1, b if bc == 0 else b - 1
+        if (start_old < oi or start_new < ni or old[oi:start_old] != new[ni:start_new]):
+            return None
+        oi, ni, index = start_old, start_new, index + 1
+        oc = nc = 0
+        while index < len(lines) and not lines[index].startswith('@@ '):
+            line = lines[index]
+            if not line or line[0] not in ' +-':
+                return None
+            kind, text = line[0], line[1:]
+            if kind in ' -':
+                if oi >= len(old) or old[oi] != text:
+                    return None
+                oi += 1
+                oc += 1
+            if kind in ' +':
+                if ni >= len(new) or new[ni] != text:
+                    return None
+                ni += 1
+                nc += 1
+            if kind == '+':
+                added.add(ni)
+                additions += 1
+            elif kind == '-':
+                deletions += 1
+            index += 1
+        if oc != ac or nc != bc:
+            return None
+    if (old[oi:] != new[ni:] or additions != row.get('additions')
+            or deletions != row.get('deletions')
+            or before and after and before.endswith('\n') != after.endswith('\n')):
+        return None
+    return added
+
+
+def _changed_code(before, after, added, terms):
+    """Compare relevant statements, ignoring strings and comments as evidence."""
+    try:
+        old, new = ast.parse(before), ast.parse(after)
+    except (SyntaxError, ValueError):
+        return False
+
+    def relevant(tree, changed=None):
+        rows = set()
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in ast.walk(tree):
+            term = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ''
+            if term not in terms or changed is not None and getattr(node, 'lineno', None) not in changed:
+                continue
+            parent = parents.get(node)
+            while parent is not None and not isinstance(parent, ast.stmt):
+                parent = parents.get(parent)
+            if (parent is not None and not (isinstance(parent, ast.Expr)
+                    and isinstance(parent.value, (ast.Name, ast.Attribute, ast.Constant, ast.JoinedStr)))):
+                rows.add(ast.dump(parent, include_attributes=False))
+        return rows
+    return bool(relevant(new, added) - relevant(old))
+
+
 def _proof(spec, config, ref, at, read):
     ref = review_proof_ref(ref or '')
     match = _PR.fullmatch(ref)
@@ -167,9 +275,13 @@ def _proof(spec, config, ref, at, read):
         return None
     repo, number = (match[1], match[2]) if match[1] else (match[3], match[4])
     paths, authors = config.get('implementation_paths'), config.get('implementation_authors')
+    terms = config.get('implementation_terms')
     if (repo.casefold() != str(config.get('proof_repo', '')).casefold()
             or not isinstance(paths, list) or not paths or any(not isinstance(p, str) or not p for p in paths)
-            or not isinstance(authors, list) or not authors):
+            or not isinstance(authors, list) or not authors
+            or any(not _login(x) for x in authors)
+            or not isinstance(terms, list) or not terms
+            or any(not isinstance(x, str) or not x.isidentifier() for x in terms)):
         return None
     try:
         pr = read(f'/repos/{repo}/pulls/{number}')
@@ -181,7 +293,7 @@ def _proof(spec, config, ref, at, read):
         base = (pr.get('base') or {}).get('sha', '')
         body = pr.get('body') or ''
         # The full target, not a bare card number, must be independently associated.
-        if (not isinstance(author, str) or author.casefold().removesuffix('[bot]') not in {str(x).casefold().removesuffix('[bot]') for x in authors}
+        if (not _login(author) or _login(author) not in {_login(x) for x in authors}
                 or not created or created < _time(spec.issued_at) or created > _time(at)
                 or not isinstance(body, str) or not (re.search(r'(?<![\w/.-])' + re.escape(spec.target) + r'(?![\w/.-])', body)
                     or spec.instruction.startswith('https://') and spec.instruction in body
@@ -200,7 +312,8 @@ def _proof(spec, config, ref, at, read):
                 break
         else:
             return None
-        if not commits or commits[-1].get('sha') != head:
+        if (not commits or type(pr.get('commits')) is not int
+                or len(commits) != pr['commits'] or commits[-1].get('sha') != head):
             return None
         times = []
         for commit in commits:
@@ -220,38 +333,51 @@ def _proof(spec, config, ref, at, read):
                 break
         else:
             return None
-        def allowed(name):
-            return any(name == p or p.endswith('/') and name.startswith(p) for p in paths)
-        def has_code(f):
-            path, patch = f.get('filename'), f.get('patch')
-            if not isinstance(path, str) or not isinstance(patch, str) or not allowed(path):
-                return False
-            if Path(path).suffix.lower() not in ('.py', '.js', '.jsx', '.ts', '.tsx', '.rs', '.go',
-                                                '.java', '.kt', '.swift', '.c', '.h', '.cc', '.cpp'):
-                return False
-            lines = (line[1:].strip() for line in patch.splitlines()
-                     if line.startswith('+') and not line.startswith('+++'))
-            return any(line and not line.startswith(('#', '//', '/*', '*', '*/')) for line in lines)
-        substantive = [f for f in files if isinstance(f, dict)
-                       and f.get('status') in ('added', 'modified', 'renamed')
-                       and type(f.get('additions')) is int and f['additions'] > 0 and has_code(f)]
+        if (type(pr.get('changed_files')) is not int or len(files) != pr['changed_files']
+                or any(not isinstance(f, dict) or not isinstance(f.get('filename'), str)
+                       or type(f.get('additions')) is not int or type(f.get('deletions')) is not int
+                       or f['additions'] < 0 or f['deletions'] < 0 for f in files)
+                or len({f['filename'] for f in files}) != len(files)
+                or type(pr.get('additions')) is not int or type(pr.get('deletions')) is not int
+                or sum(f['additions'] for f in files) != pr['additions']
+                or sum(f['deletions'] for f in files) != pr['deletions']):
+            return None
+        substantive = False
+        for f in files:
+            name = f['filename']
+            if (not any(name == p or p.endswith('/') and name.startswith(p) for p in paths)
+                    or not name.endswith('.py') or f.get('status') not in ('added', 'modified')
+                    or not f.get('additions')):
+                continue
+            before = '' if f['status'] == 'added' else _source(read, repo, name, base)
+            after = _source(read, repo, name, head, f.get('sha', ''))
+            if before is None or after is None or not f.get('sha'):
+                continue
+            added = _added_lines(before, after, f)
+            if added and _changed_code(before, after, added, set(terms)):
+                substantive = True
+                break
         if not substantive:
             return None
         # A concurrent push invalidates the sampled file list.
         again = read(f'/repos/{repo}/pulls/{number}')
         if (not isinstance(again, dict) or (again.get('head') or {}).get('sha') != head
-                or (again.get('base') or {}).get('sha') != base):
+                or (again.get('base') or {}).get('sha') != base
+                or ((again.get('head') or {}).get('repo') or {}).get('full_name', '').casefold() != repo.casefold()
+                or _login((again.get('user') or {}).get('login')) != _login(author)
+                or any(again.get(key) != pr.get(key) for key in
+                       ('body', 'created_at', 'commits', 'changed_files', 'additions', 'deletions'))):
             return None
         return ReviewEvidence(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
                               at, ref, True,
                               revision=f'{head}:{base}', actor='', authoritative=True, complete=True,
                               occurred_at=min(times).isoformat(), condition=spec.condition,
                               mechanism='implementation-present-in-authorized-pull')
-    except (OSError, ValueError, TypeError, KeyError, AttributeError, GitHubUnavailable):
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, GitHubUnavailable):
         return None
 
 
-def _holds(spec, config, answers, posts, bindings):
+def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
     roles, authors = config.get('hold_roles'), config.get('hold_authors')
     if not isinstance(roles, list) or not isinstance(authors, list):
         return []
@@ -261,29 +387,38 @@ def _holds(spec, config, answers, posts, bindings):
         at = at.isoformat() if hasattr(at, 'isoformat') else at
         if (not _time(at) or _time(at) < _time(spec.issued_at) or _get(post, 'edited')
                 or _get(post, 'run') != spec.run or _get(post, 'board') != config.get('hold_board')
-                or _get(post, 'role') not in roles
-                or str(_get(post, 'author', '')).casefold() not in {str(a).casefold() for a in authors}):
+                or _login(_get(post, 'role')) not in {_login(role) for role in roles}
+                or not _login(_get(post, 'author', ''))
+                or _login(_get(post, 'author', '')) not in {_login(a) for a in authors}):
             continue
-        binding = bindings.get(_get(post, 'role'), {})
-        if (not isinstance(binding, dict) or binding.get('run') != spec.run
-                or binding.get('board') != _get(post, 'board')
-                or str(_get(post, 'author', '')).casefold() not in
-                {str(a).casefold() for a in binding.get('trusted', [])}
-                or _get(post, 'role') in (spec.assignment, spec.role)):
+        role = _get(post, 'role')
+        author = _login(_get(post, 'author', ''))
+        if _login(role) in {_login(spec.assignment), _login(spec.role)} or author in {
+                _login(spec.assignment), _login(spec.role)}:
             continue
-        # A shared bot's role/session headers are claims, not authentication.
-        # Its login may attest only if uniquely assigned among the bindings.
-        author = str(_get(post, 'author', '')).casefold()
-        owners = [name for name, route in bindings.items() if isinstance(route, dict)
-                  and author in {str(x).casefold() for x in route.get('trusted', [])}]
-        if owners != [_get(post, 'role')]:
-            continue
+        owner_ruling = (allow_owner and _login(role) == 'owner' and _get(post, 'type') == 'RULING'
+                        and not _get(post, 'bot') and not author.endswith('[bot]'))
         try:
-            message = parse_message(_get(post, 'body', ''))
+            message = parse_message(_get(post, 'body', ''),
+                                    extra_types={'RULING': 'Owner ruling'} if owner_ruling else None)
         except BoardFormatError:
             continue
-        if message.from_role != _get(post, 'role') or message.from_session != binding.get('session'):
+        if message.run != spec.run:
             continue
+        if owner_ruling:
+            if message.message_type != 'RULING' or _login(message.from_role) not in (author, 'owner'):
+                continue
+        else:
+            binding = bindings.get(role, {})
+            if (not isinstance(binding, dict) or binding.get('run') != spec.run
+                    or binding.get('board') != _get(post, 'board')
+                    or author not in {_login(a) for a in binding.get('trusted', [])}):
+                continue
+            # Session and role headers alone cannot authenticate a shared bot.
+            owners = [name for name, route in bindings.items() if isinstance(route, dict)
+                      and author in {_login(x) for x in route.get('trusted', [])}]
+            if owners != [role] or _login(message.from_role) != _login(role) or message.from_session != binding.get('session'):
+                continue
         lines = [line.removeprefix('pulse-review-hold-v1:').strip()
                  for line in str(_get(post, 'body', '')).splitlines()
                  if line.startswith('pulse-review-hold-v1:')]
@@ -314,7 +449,7 @@ def _holds(spec, config, answers, posts, bindings):
         lifts = [_time(t) for _, r, t in eligible if r.get('status') == 'lifted' and _time(t) > _time(at)]
         holds.append(ReviewHold(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
                      at, url, row['recheck'], row['reason'], row['next_actor'],
-                     revision=_hash(row), actor=_get(post, 'author', ''), verified=True,
+                     revision=_hash(row), actor=_login(_get(post, 'author', '')), verified=True,
                      lifted_at=min(lifts).isoformat() if lifts else ''))
     return holds
 
@@ -351,6 +486,10 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
                 for e in review_evidence(document, run=run)]
     evidence.extend(_resolved(workspace, document, specs, run, bindings))
     holds = []
+    def earliest(spec):
+        return min((s for s in specs if s.id == spec.id and s.instruction == spec.instruction
+                    and s.assignment == spec.assignment and s.role == spec.role),
+                   key=lambda s: _time(s.issued_at), default=spec)
     for spec, config in configured:
         candidates = set()
         configured_proof = config.get('proof', '')
@@ -367,7 +506,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
             item = _proof(spec, config, ref, at, read)
             if item:
                 evidence.append(item)
-        holds.extend(_holds(spec, config, responses, posts, bindings))
+        holds.extend(_holds(earliest(spec), config, responses, posts, bindings, allow_owner=True))
     configured_ids = {spec.id for spec, _ in configured}
     for spec in specs:
         if spec.id in configured_ids:
@@ -377,5 +516,5 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
                 continue
             config = dict(hold_roles=[role], hold_authors=binding.get('trusted', []),
                           hold_board=binding.get('board'))
-            holds.extend(_holds(spec, config, responses, posts, bindings))
+            holds.extend(_holds(earliest(spec), config, responses, posts, bindings))
     return tuple(specs), tuple(dict.fromkeys(evidence)), tuple(dict.fromkeys(holds)), ()

@@ -180,6 +180,8 @@ def _fingerprint(receipt):
         if isinstance(value, list):
             return [stable(v) for v in value]
         return value
+    if "comparison" in receipt:
+        return _json([receipt.get("complete"), receipt["comparison"]])
     compact = _compact(receipt)
     items = sorted((_json(stable(item)) for item in compact.get('items', [])))
     return _json([compact.get('complete'), items])
@@ -210,7 +212,7 @@ def decode_reviews(body):
         return None
 
 
-def freeze(root, binding, body, *, force=False):
+def freeze(root, binding, body, *, force=False, preflight=None):
     """Freeze this slot's exact body and pending entries before any send."""
     with _ledger(root) as data:
         key = _slot(binding)
@@ -260,6 +262,8 @@ def freeze(root, binding, body, *, force=False):
         if len(composed.encode('utf-8')) > _MAX_BODY:
             raise ValueError('review batch exceeds board size budget; staged entries remain pending')
         frozen = {'binding': binding, 'base_body': body, 'body': composed, 'ids': [e['id'] for e in entries]}
+        if preflight is not None:
+            preflight(composed)
         data['slots'][key] = frozen
         return frozen
 
@@ -296,3 +300,15 @@ def settle_silent(root, binding):
                 entry['settled'] = True
                 entry['url'] = None
                 entry['completed_at'] = datetime.now(timezone.utc).isoformat()
+
+
+def confirmed(root, binding, body, url):
+    """Match the remote STATUS to an independently settled checked send."""
+    record = _read(root)["slots"].get(_slot(binding))
+    return bool(record and url and record.get("url") == url and record["binding"] == binding
+                and record["body"].replace("\r\n", "\n").strip() == body.replace("\r\n", "\n").strip())
+
+
+def frozen_slot(root, binding):
+    """Return a pre-existing frozen slot without reserving any new entries."""
+    return _read(root).get('slots', {}).get(_slot(binding))

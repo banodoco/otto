@@ -820,7 +820,9 @@ def _review_compact(row):
     action = str(row.get('action') or '')
     handle = f"{row['handle']}  " if row.get('handle') else ''
     target = str(spec.get('target') or spec.get('scope') or '')
-    if target.startswith('task:'):
+    if target.startswith('resurfaced_loop:'):
+        target = 'reopened ' + target.split(':', 1)[1]
+    elif target.startswith('task:'):
         target = target.rsplit('/', 1)[-1]
     elif target.startswith(('ownership:', 'drift:')):
         target = target.rsplit(':', 1)[-1]
@@ -830,7 +832,7 @@ def _review_compact(row):
     if proof.startswith('projects/'):
         proof = proof.rsplit('/', 1)[-1]
     parts = [f'  {handle}{state}', _clip(target, 26), actor]
-    if due:
+    if due and state != 'verified':
         parts.append(_stamp(due, date=False))
     if proof:
         parts.append(proof)
@@ -901,6 +903,8 @@ def render_reviews(reviews, *, full: bool = False) -> str:
         for label, key in [('last run', 'last_run'), ('delivered', 'delivered_at'),
                            ('posted', 'posted_at'), ('verified', 'verified_at')]:
             lines.append(_field('  ' + label, _stamp(report.get(key))))
+        if pending := report.get('reported'):
+            lines.append(_clip(f"  Shared account reported {pending['responses']} response(s) · holder unverified"))
         counts = report.get('counts') or {}
         status = ' · '.join(f'{key}: {value}' for key, value in sorted(counts.items())) or DASH
         lines.append(_field('  STATUS', status))
@@ -912,10 +916,13 @@ def render_reviews(reviews, *, full: bool = False) -> str:
         lines.extend(_wrap_detail(_field('COMPARE', group['mechanism'] + ' · ' + lanes)))
     for gap in reviews.get('gaps') or ():
         lines.extend(_wrap_detail(_field('GAP', str(gap))))
+    printed = set()
     for exception in reviews.get('exceptions') or ():
         text = ' · '.join(str(exception.get(key)) for key in ('reason', 'detail', 'owner', 'recipient')
                           if exception.get(key))
-        lines.extend(_wrap_detail(_field('EXCEPTION', text)))
+        if text not in printed:
+            lines.extend(_wrap_detail(_field('EXCEPTION', text)))
+            printed.add(text)
     return _finish(lines)
 
 

@@ -888,6 +888,16 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     current = parse_pulse(composed) or fields
     previous = _previous_checkin(records, role)
     post = not is_unchanged(previous, current)
+    # A ledger declaration or resolved receipt is a semantic delta, even when
+    # the pulse counters did not move. Quoted examples never open a control.
+    def loop_lines(text):
+        return {re.sub(r"\s+", " ", line.strip()).casefold()
+                for line in text.splitlines()
+                if re.match(r"^(?:- )?(?:LOOP|resolved):\s*\S", line, re.I)}
+    prior_record = _previous_checkin_record(records, role)
+    prior_lines = loop_lines(getattr(prior_record, "body", "") or "")
+    if loop_lines(composed) - prior_lines:
+        post = True
     reason = None if post else f"unchanged since {previous.get('slot')}"
     return CheckinPlan(post=post, line=line, body=composed,
                        message_id=line_name, reason=reason,

@@ -536,6 +536,7 @@ class _Outcome:
     first_seen: datetime
     last_change: datetime
     verified_at: datetime | None = None
+    fact_changes: tuple[datetime, ...] = ()
 
 
 def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
@@ -557,6 +558,8 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
     state = 'unknown'
     last_change = first_seen
     material = ()
+    known_facts = set()
+    fact_changes = []
     for at, observations in groupby(sorted(rows, key=lambda row: (instant(row.at), _record_key(row))),
                                     key=lambda row: instant(row.at)):
         unique = {_evidence_material(row): row for row in observations}
@@ -565,8 +568,16 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
         if current != material:
             last_change = at
             material = current
-        values = {row.met for row in retained if not row.edited
-                  and (row.met is True or row.met is False and row.complete)}
+        definite = tuple(row for row in retained if not row.edited
+                         and (row.met is True or row.met is False and row.complete))
+        values = {row.met for row in definite}
+        facts = {(row.source, row.revision, row.met, row.attempt, row.occurred_at) for row in definite}
+        if facts and facts != known_facts:
+            # A first negative read establishes the baseline for a pending step.
+            # Losing coverage and then reading the same facts leaves it intact.
+            if known_facts or True in values:
+                fact_changes.append(at)
+            known_facts = facts
         if values == {True, False}:
             state = 'contradicted'
         elif any(row.edited or row.met is None or row.met is False and not row.complete
@@ -581,7 +592,8 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
             if verified_at:
                 occurrence = _digest((occurrence, _iso(verified_at)))
                 first_seen, verified_at = at, None
-    return _Outcome(occurrence, state, retained, first_seen, last_change, verified_at)
+    return _Outcome(occurrence, state, retained, first_seen, last_change, verified_at,
+                    tuple(fact_changes))
 
 
 def _hold_window(spec, holds, answers, outcome, now):
@@ -599,8 +611,7 @@ def _hold_window(spec, holds, answers, outcome, now):
         origin = min(row[0] for row in proof)
         base = min(proof, key=lambda row: (row[0], row[1], _record_key(row[3])))[3]
         end = min(min(recheck, lifted or recheck) for _, recheck, lifted, _ in proof)
-        if origin < outcome.last_change < end:
-            end = outcome.last_change
+        end = next((change for change in outcome.fact_changes if origin < change < end), end)
         if end <= now:
             available = max(available, end)
         else:

@@ -254,6 +254,59 @@ class PulseReviewTests(unittest.TestCase):
         self.assertTrue(resumed.dispatch_ready)
         self.assertNotEqual(resumed.revision, waiting.revision)
 
+    def test_only_a_proven_fact_change_can_end_a_verified_hold_early(self):
+        subject = spec(deadline=at(17), dispatch=True)
+        initial = proof(subject, 0, 'attempts:missing', False)
+        unread = ReviewEvidence(WORKSPACE, RUN, PROJECT, CARD, subject.outcome, at(9),
+                                'unread', None, authoritative=True)
+        hold = wait(subject)
+        before = one(subject, [initial], custody=[gates(subject, 8, held=True)], minute=8)
+        delivered = pass_for([before])
+        answer = respond(before, delivered, 'explained', proof=hold.source)
+
+        observations = {
+            'no reads': [],
+            'first read unavailable': [unread],
+            'unread after a failure': [initial, unread],
+            'same fact after an unread interval': [initial, unread, replace(initial, at=at(13))],
+            'first negative read': [replace(initial, at=at(13))],
+            'incomplete read': [initial, replace(initial, at=at(13), complete=False,
+                                                 revision='partial-read')],
+        }
+        for case, observed in observations.items():
+            with self.subTest(case=case):
+                waiting = one(subject, observed, holds=[hold], custody=[gates(subject, 19, held=True)],
+                              passes=[delivered], responses=[answer])
+                self.assertEqual(waiting.state, 'explained')
+                self.assertEqual(waiting.hold.recheck, hold.recheck)
+                self.assertEqual(waiting.due, at(17))
+                self.assertFalse(waiting.missed_passes)
+                self.assertFalse(waiting.dispatch_ready)
+                self.assertEqual(waiting.verified_at, '')
+
+        changed = replace(initial, at=at(6), revision='new-attempt-evidence')
+        later_change = replace(changed, at=at(8), revision='another-attempt-evidence')
+        recheck = one(subject, [initial, changed, later_change, unread], holds=[hold],
+                      custody=[gates(subject, 19, held=True)], passes=[delivered], responses=[answer])
+        self.assertIsNone(recheck.hold)
+        self.assertEqual(recheck.state, 'unknown')
+        self.assertFalse(recheck.dispatch_ready)
+
+        started = one(subject, [unread, proof(subject, 14, 'pr:acme/otto#42')], holds=[hold],
+                      passes=[delivered], responses=[answer])
+        self.assertIsNone(started.hold)
+        self.assertEqual(started.state, 'verified')
+        self.assertEqual(started.verified_at, at(14))
+
+        for existing, end in ((hold, 25), (replace(hold, lifted_at=at(21)), 21)):
+            past_end = one(subject, [unread], holds=[existing], minute=end,
+                           custody=[gates(subject, end, complete=False)],
+                           passes=[delivered], responses=[answer])
+            self.assertIsNone(past_end.hold)
+            self.assertEqual(past_end.eligible_at, at(end))
+            self.assertEqual(past_end.occurrence, before.occurrence)
+            self.assertFalse(past_end.dispatch_ready)
+
     def test_distinct_independent_lanes_group_but_same_lane_cards_do_not(self):
         a = spec(target='task:chat/A')
         b = spec(target='task:chat/B')

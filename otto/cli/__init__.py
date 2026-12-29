@@ -1611,8 +1611,40 @@ def _comms_check_in(args, workspace, config) -> int:
                         role=args.role, slot=args.slot, fields=fields, body=body)
     from ..pulse_review_cli import review_binding, writer
 
-    binding = review_binding(args, workspace, config)
-    frozen = writer.freeze(workspace.root, binding, plan.body, force=plan.post) if binding else None
+    # Failed passes cannot establish delivery and must leave staged work pending.
+    binding = None if args.state == "failed" else review_binding(args, workspace, config)
+    to_session = getattr(args, "to_session", None) or (
+        args.actor_session if args.to in ("self", args.actor) else "all")
+
+    def envelope(text):
+        return BoardMessage(run=args.run, message_id=plan.message_id, from_role=args.actor,
+                            to_role=args.to, message_type="STATUS", reply_to=None, body=text,
+                            from_session=args.actor_session, to_session=to_session)
+
+    def prepare(message, reconcile):
+        effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
+                              actor_session=args.actor_session,
+                              extra_types=workspace.config.board_type_extensions, reconcile=reconcile)
+        effect.needed()
+        return effect
+
+    pending = None
+
+    def preflight(text):
+        # The ledger lock protects this exact batch through validation. Provider
+        # construction and read errors leave no reservation. Only apply can send.
+        nonlocal pending
+        message = envelope(text)
+        _check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
+        pending = prepare(message, False)
+
+    if binding:
+        _check_authored_body(workspace, envelope(plan.body), f"{args.repo}#{args.issue}")
+        if (any(getattr(m, "message_id", None) == plan.message_id for m, _ in records)
+                and not writer.frozen_slot(workspace.root, binding)):
+            raise ValueError("comms check-in: slot already occupied; staged reviews remain pending")
+    frozen = writer.freeze(workspace.root, binding, plan.body, force=plan.post,
+                           preflight=preflight) if binding else None
     if frozen:
         from dataclasses import replace
         plan = replace(plan, post=True, body=frozen["body"],
@@ -1624,8 +1656,6 @@ def _comms_check_in(args, workspace, config) -> int:
             f"comms check-in: {plan.message_id} is already on {args.repo}#"
             f"{args.issue} with a different body; refusing to discard the new "
             "check-in — post it under a new slot or reconcile the existing record")
-    if reconciliation.found:
-        plan = replace(plan, post=True) if frozen else plan
     # The reader is built only when a gate was recorded, so a check-in with no
     # gate facts never touches the provider.
     observe = _gate_observer() if plan.gate_facts else None
@@ -1648,11 +1678,7 @@ def _comms_check_in(args, workspace, config) -> int:
             emitter.err(f"otto comms check-in: {plan.reason}; the supplied body declares nothing "
                   "new and was not posted")
         return exits.OK
-    message = BoardMessage(
-        run=args.run, message_id=plan.message_id, from_role=args.actor,
-        to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
-        from_session=args.actor_session,
-        to_session=getattr(args, "to_session", None) or (args.actor_session if args.to == args.actor else "all"))
+    message = envelope(plan.body)
     gate_lines = _check_authored_body(workspace, message, f"{args.repo}#{args.issue}",
                                       gate_facts=plan.gate_facts, observe=observe)
     # A record already carrying this deterministic id is reconciled by
@@ -1666,11 +1692,7 @@ def _comms_check_in(args, workspace, config) -> int:
         emitter.out(plan.line)
         report(gate_lines)
         return exits.OK
-    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
-                          actor_session=args.actor_session,
-                          extra_types=workspace.config.board_type_extensions,
-                          reconcile=reconciliation.found)
-    effect.needed()
+    effect = pending if pending is not None else prepare(message, reconciliation.found)
     created = effect.apply()
     result = effect.confirmed_result()
     if not result:

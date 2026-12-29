@@ -187,6 +187,27 @@ when the holder changes. Missing credentials or an unavailable binding mean
 use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
 managed writes without deleting receipts. No automatic notices are sent.
 
+### Evidence and pilot limits
+
+A board post from a shared bot alone cannot establish who reviewed a finding.
+Pulse labels the response count as reported until the exact checked send can
+be matched to independent custody. Silent check-ins leave only a local receipt.
+A remote supervisor sees unknown coverage when that receipt is unavailable.
+The pilot permits no automatic escalation outside the declared reporting graph.
+
+For a supported wait, cite the permalink of an independent holder's check-in or
+a configured owner ruling. The body must contain a single `pulse-review-hold-v1:`
+line with a JSON object naming `instruction` (the authority URL or finding ID),
+`scope`, `target`, `outcome`, `status` (`held` or `lifted`), `reason`, `next_actor`
+and an absolute UTC `recheck`. The current holder cannot attest their own hold.
+Unsupported proof stays unverified.
+
+The included implementation-start check compares a named Python source file
+(up to 1 MB) against its base using a pinned GitHub pull request. The instruction
+sets allowed paths, identifiers and authors. This verifies that code work began.
+It does not establish correctness, merge, CI success or release. Other source
+types need a suitable verifier. See the [pilot bindings](../dev/pulse-reviews.toml).
+
 ## Stalls and what is being done about them
 
 A stalled row, an open block and a stale wait each show what is recorded about
