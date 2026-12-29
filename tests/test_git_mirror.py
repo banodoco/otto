@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 from tempfile import TemporaryDirectory
 import time
 import unittest
@@ -33,6 +34,26 @@ class Deadlines(unittest.TestCase):
                                   {'PATH': f'{fake.parent}{os.pathsep}{os.environ["PATH"]}'})
         patched.start()
         self.addCleanup(patched.stop)
+
+    @unittest.skipUnless(sys.platform == "linux", "requires Linux child supervision")
+    def test_fetch_timeout_reaps_transport_after_its_own_session_start(self):
+        flag = self.root / "transport.pid"
+        binary = self.root / "git"
+        binary.write_text(
+            "#!" + sys.executable + "\n"
+            "import os, signal, sys, time\n"
+            "from pathlib import Path\n"
+            "if 'fetch' in sys.argv:\n"
+            "    if os.fork() == 0:\n"
+            "        os.setsid()\n"
+            "        signal.signal(signal.SIGINT, signal.SIG_IGN)\n"
+            f"        Path({str(flag)!r}).write_text(str(os.getpid()))\n"
+            "    time.sleep(8)\n")
+        binary.chmod(0o700)
+        with mock.patch.dict(os.environ, {"PATH": str(self.root) + os.pathsep + os.environ["PATH"]}):
+            self.assertFalse(GitMirror("org/project", budget=1.5).sync())
+        pid = int(flag.read_text())
+        self.assertFalse(Path(f"/proc/{pid}").exists(), "git transport was left alive or unreaped")
 
     def test_a_lock_held_elsewhere_is_given_up_within_the_budget(self):
         mirror = GitMirror('org/app', budget=0.2)

@@ -1,0 +1,66 @@
+# Freeze these two installation values on the host. A separate approval pins the resulting file.
+schema = "otto-cli-executor/1"
+id = "codex"
+binary = "codex"
+version_argv = ["--version"]
+argv = [
+    "exec", "--json", "--ephemeral", "--ignore-user-config",
+    "--model", "{model}", "--sandbox", "read-only",
+    "-c", 'model_reasoning_effort="{effort}"',
+    "-c", 'model_provider="{provider}"',
+    "-c", 'force_login_method="chatgpt"',
+    "-c", 'shell_environment_policy.inherit="none"',
+    "-"
+]
+prompt = "stdin"
+
+[models]
+openai = "openai"
+
+[effort]
+low = "low"
+medium = "medium"
+high = "high"
+xhigh = "xhigh"
+max = "max"
+
+[capabilities]
+supports_resume = false
+supports_subagents = false
+
+[process]
+grace_seconds = 2
+[process.exit]
+"0" = "success"
+[process.signal]
+SIGINT = "interrupted"
+SIGTERM = "interrupted"
+
+[output]
+format = "jsonl"
+[output.final_when]
+"/type" = "item.completed"
+"/item/type" = "agent_message"
+[output.complete_when]
+"/type" = "turn.completed"
+[output.pointers]
+final = "/item/text"
+model = "/model"
+session = "/thread_id"
+usage = "/usage"
+[output.usage_keys]
+input = "input_tokens"
+output = "output_tokens"
+cache_read = "cached_input_tokens"
+[output.reducers]
+final = "last"
+usage = "last"
+
+[install]
+source = "https://developers.openai.com/codex/cli/"
+version = @VERSION@
+artifact_sha256 = "@ARTIFACT_SHA256@"
+
+[billing]
+metered = false
+basis = "none"
