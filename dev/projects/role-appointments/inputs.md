@@ -10,7 +10,7 @@
 
 **Approach:** Extend the existing shared Git authority. Store a small versioned appointment record with the role claim in one conditional update, following the [sibling document pattern](../../../otto/runtime/quick_chat_open.py). Existing controllers remain responsible for their work. Issue comments alone cannot arbitrate simultaneous claims. A second database would introduce another writer. Keeping only the local receipt cannot tell a second machine who holds the role. The smallest useful first delivery is read-only inspection.
 
-**Challenge:** Independent GPT-6.3 Astra at maximum effort returned HOLD on the first draft (`ff8bfffe`). After the [six corrections](#planning-review), the same reviewer returned ACCEPT on the revised plan (`1490cc43`). All four blocking findings and both advisory findings were resolved. This is a planning verdict.
+**Challenge:** Independent GPT-6.3 Astra at maximum effort returned HOLD on the first draft (`ff8bfffe`). After the [six corrections](#planning-review), the same reviewer returned ACCEPT on the revised plan (`1490cc43`). All four blocking findings and both advisory findings were resolved. The reviewer also checked the owner-only PR example, held it for the distinction between ownership and activation, then accepted the corrected example and AP-8 fixture at `b5c67915`. These are planning verdicts.
 
 **Taste / UX check:** At AP-2 use the T route to check whether an operator can distinguish assigned, working, sleeping, stale and cleanup pending, and identify the next safe action. Presentation only. No delivery review round.
 
