@@ -10,15 +10,17 @@ GitHub writes use the safe-send attempt fence. The deployment must supply
 one durable authoritative operation database shared by every caller; a
 marker scan is discovery only, never proof that an attempt did not occur.
 
-The board grammar itself lives in exactly one place: the ``otto.packs.boards.boards``
-codec owns parsing, formatting and validation of a board message, and this
-module imports its canonical markers and continuation grammar rather than
-re-deriving them. The public transport/credential seam for board I/O is
+The board grammar itself lives in exactly one place: :mod:`otto.core.board_codec`
+owns parsing, formatting and validation of a board message and
+:mod:`otto.core.board_reader` owns the canonical markers and continuation
+grammar; this module imports them rather than re-deriving them, and owns the
+board write transport (:func:`post_message`). The public transport/credential
+seam for board I/O is
 :func:`github_api`, :func:`github_cli_api`, :func:`board_transport_mode`,
 :func:`board_credentials`, :func:`gh_board_credentials` and
 :func:`board_binding`; no ``_``-private transport or binding is reached.
 """
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing, contextmanager
 import hashlib
 import http.client
@@ -37,6 +39,9 @@ from .templates import TASK_ID
 from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
                    SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
+from .core.board_codec import (BoardFormatError, BoardMessage, _validate_header_value,
+                               format_message, validate_body_form, validate_task_field)
+from .core.board_reader import message_marker
 
 __all__ = [
     "board_binding",
@@ -49,6 +54,7 @@ __all__ = [
     "github_api",
     "github_cli_api",
     "logical_board_comment",
+    "post_message",
     "record_from_template",
     "record_revision",
     "software_run_citation",
@@ -346,7 +352,8 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
             header=header, heading=section, heading_level=heading_level,
             match=match, layout="omit",
             key_column=None if compound_form else key_columns[0],
-            leading_token=bool(task_id))
+            leading_token=bool(task_id),
+            key_value=None if compound_form else key)
         selected = (located.row_matching(compound_pairs) if compound_form
                     else located.row(key))
         line_number = selected.source.line
@@ -1333,20 +1340,23 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     return SendEffect(effect.name, effect.kind, needed, apply, effect.confirmed_result)
 
 
-def _root_declared_run(issue) -> str | None:
-    """Return the canonical `run:` header declared by a root board issue body, if any.
+def _root_declared_runs(issue) -> tuple[str, ...]:
+    """Every canonical `run:` value in a root board issue's opening key-value block.
 
     A root board issue opened with a board header (`run: ...` in its opening
     key-value block, optionally preceded by a repeated issue title line) owns
-    its canonical run identity. Returning None for non-header issue bodies keeps
-    unheaded fixtures compatible while preventing an ad-hoc comment carrying a
-    different run from poisoning `board_routing`'s `root` row.
+    its canonical run identity. An empty tuple means the body declares no
+    parseable header at all — a headerless (or non-header) body, or a `run:`
+    value that is not a canonical identity — so the issue owns no run of its
+    own and a repair must fall back to the stored `board_routing` row. A tuple
+    longer than one names a body whose block declares several runs at once; no
+    single one is canonical on the issue's word alone.
     """
     from .packs.boards import boards
 
     body = issue.get("body") if isinstance(issue, dict) else None
     if not isinstance(body, str) or not body.strip():
-        return None
+        return ()
     title = issue.get("title")
     first, newline, rest = body.partition("\n")
     if isinstance(title, str) and newline and first.rstrip("\r") == title:
@@ -1355,23 +1365,36 @@ def _root_declared_run(issue) -> str | None:
     block = body[:separator.start()] if separator is not None else body
     lines = [line for line in re.split(r"\r?\n", block) if line.strip()]
     if not lines:
-        return None
-    found = None
+        return ()
+    found = []
     for line in lines:
         key, colon, value = line.partition(":")
         if not colon or not re.fullmatch(r"[a-z_]+", key):
-            return None
+            return ()
         if key == "run":
-            if found is not None:
-                return None
-            found = value.strip()
-    if not found or any(c.isspace() for c in found):
-        return None
-    try:
-        boards._validate_header_value("run", found)
-    except Exception:
-        return None
-    return found
+            value = value.strip()
+            if not value or any(c.isspace() for c in value):
+                return ()
+            try:
+                boards._validate_header_value("run", value)
+            except Exception:
+                return ()
+            found.append(value)
+    return tuple(found)
+
+
+def _root_declared_run(issue) -> str | None:
+    """Return the one canonical `run:` header declared by a root board issue body.
+
+    A root board issue opened with a board header (`run: ...` in its opening
+    key-value block, optionally preceded by a repeated issue title line) owns
+    its canonical run identity. Returning None for a headerless body, or one
+    whose block declares several runs, keeps unheaded fixtures compatible while
+    preventing an ad-hoc comment carrying a different run from poisoning
+    `board_routing`'s `root` row.
+    """
+    runs = _root_declared_runs(issue)
+    return runs[0] if len(runs) == 1 else None
 
 
 class _BoardRouter:
@@ -1760,6 +1783,33 @@ def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
                       lambda: confirmed)
 
 
+def post_message(repository: str, issue: int, message: BoardMessage, *,
+                 run: str, actor: str, actor_session: str,
+                 extra_types: Mapping[str, str] | None = None,
+                 reconcile: bool = False, logical_board: str | None = None,
+                 task_row_ids: Iterable[str] | None = None):
+    """Prepare a checked logical board comment with a stable message ID.
+
+    The caller supplies its authorized exact board/run and actor binding;
+    the envelope does not itself confer that authority. GitHub account and
+    shared operation-store custody are checked by the board effect. No read
+    or watch operation imports the write/transition implementation.
+    """
+    _validate_header_value("expected run", run)
+    _validate_header_value("expected actor", actor)
+    _validate_header_value("expected actor session", actor_session)
+    body = format_message(message, extra_types=extra_types)
+    fields = validate_body_form(message, extra_types=extra_types)
+    validate_task_field(message, fields, task_row_ids)
+    if message.run != run:
+        raise BoardFormatError("board post run must match the authorized run")
+    if message.from_role != actor or message.from_session != actor_session:
+        raise BoardFormatError("board post from/from_session must match the authorized actor binding")
+    # The canonical envelope already contains this exact marker line.
+    return logical_board_comment(repository, issue, body, message_marker(message),
+                                 run=run, logical_board=logical_board, reconcile=reconcile)
+
+
 def can_canonicalise_bot_poster(stored_poster, poster) -> bool:
     """True when a stored bare app slug is the canonical form of ``poster``.
 
@@ -1775,12 +1825,20 @@ def can_canonicalise_bot_poster(stored_poster, poster) -> bool:
 
 
 def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
-                          dry_run: bool = False) -> dict:
+                          poster: str | None = None, dry_run: bool = False) -> dict:
     """Reconcile a conflicting local `board_routing` `root` row to the root issue's `run:`.
 
     Preserves `segment`, prior `message` rows, and `sends` custody records untouched,
     updating only `("root", "<repo>#<root>")["run"]` when the live GitHub root issue
     declares a canonical `run:` header and no continuation chain binds the old run.
+
+    The live header is not the only source of the run. An explicit `run` (and the
+    `poster` it is proved for) is honoured, so a headerless or multi-run root does
+    not refuse an explicit repair; without one, a root whose issue names no single
+    canonical run reconciles to the run the stored `board_routing` row already
+    holds. The run written is always one the issue or the caller proves: a
+    requested run the live header contradicts is still refused, and a multi-run
+    body refuses unless the stored row or the caller names one of its runs.
     """
     from .packs.boards import boards
 
@@ -1791,15 +1849,19 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
         _single_line(run, "board run")
         if any(c.isspace() for c in run):
             raise ValueError("continuation board/run identities cannot contain whitespace")
+    if poster is not None:
+        _single_line(poster, "board poster")
+        poster = poster.lower()
     if type(dry_run) is not bool:
         raise ValueError("dry_run must be boolean")
 
     root_key = boards.segment_key(repo, root)
-    path, poster = board_binding(repo)
+    path, bound_poster = board_binding(repo)
+    poster = bound_poster if poster is None else poster
     store = _BoardRoutingStore(path)
 
     with store.writer():
-        if board_binding(repo) != (path, poster):
+        if board_binding(repo) != (path, bound_poster):
             raise SendError("authorization")
         creds = board_credentials(Destination("github", _repository(repo)
                                               + "/" + str(root), poster, poster))
@@ -1817,18 +1879,32 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             raise ValueError("board issue does not verify its native repository/body")
         if boards.continuation_link(issue.get("body"), "predecessor") is not None:
             raise ValueError("board repair requires the configured root, not a continuation segment")
-        declared_run = _root_declared_run(issue)
-        if declared_run is None:
-            raise ValueError(f"board root {root_key} body declares no canonical run header")
-        if run is not None and run != declared_run:
-            raise ValueError(
-                f"requested run {run!r} disagrees with board root {root_key} header {declared_run!r}")
+        binding = store.metadata("root", root_key)
+        stored_run = binding.get("run") if isinstance(binding, dict) else None
+        declared_runs = _root_declared_runs(issue)
+        if run is not None:
+            if declared_runs and run not in declared_runs:
+                raise ValueError(
+                    f"requested run {run!r} disagrees with board root {root_key} "
+                    f"header {'/'.join(declared_runs)!r}")
+            declared_run = run
+        elif len(declared_runs) == 1:
+            declared_run = declared_runs[0]
+        elif declared_runs:
+            # Several runs named at once: the row must already prove one of them.
+            if stored_run not in declared_runs:
+                raise ValueError(
+                    f"board root {root_key} declares several runs {'/'.join(declared_runs)!r}; "
+                    "pass --run to name the one it proves")
+            declared_run = stored_run
+        else:
+            # Headerless: reconcile to the run the stored row already holds.
+            declared_run = stored_run
         segment = store.metadata("segment", root_key)
         if (boards.continuation_link(issue.get("body"), "successor") is not None
                 or (segment is not None and segment.get("link") is not None)):
             raise ValueError(
                 f"board root {root_key} has a continuation link; refusing to rewrite root run")
-        binding = store.metadata("root", root_key)
         endpoint = _repository(repo) + f"/{root}/comments"
         if poster.endswith("[bot]"):
             bare_poster = poster[:-5]
@@ -1855,8 +1931,14 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             if (stored_poster != poster
                     and not can_canonicalise_bot_poster(stored_poster, poster)):
                 raise SendError("operation-collision")
-            root_needs_repair = binding.get("run") != declared_run or stored_poster != poster
-            updated = dict(binding, run=declared_run, poster=poster) if root_needs_repair else binding
+            run_change = declared_run is not None and binding.get("run") != declared_run
+            root_needs_repair = run_change or stored_poster != poster
+            if root_needs_repair:
+                updated = dict(binding, poster=poster)
+                if run_change:
+                    updated["run"] = declared_run
+            else:
+                updated = binding
         else:
             root_needs_repair = False
             updated = None

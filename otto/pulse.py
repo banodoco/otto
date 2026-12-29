@@ -1890,9 +1890,10 @@ def _local_files(root, ref):
     if not ref or ref.casefold() != _checkout_repository(str(root)):
         return None
 
+    options = ('--name-status', '-r', '-M', '-m', '--first-parent')
+
     def changed(sha):
-        result = git_result(Path(root), 'diff-tree', '--no-commit-id', '--name-status',
-                            '-r', '-M', '-m', '--first-parent', sha)
+        result = git_result(Path(root), 'diff-tree', '--no-commit-id', *options, sha)
         if result.returncode:
             return None
         paths = []
@@ -1902,6 +1903,27 @@ def _local_files(root, ref):
                 paths.extend(fields[1:])
         return paths
 
+    def many(shas):
+        # Feed only object IDs. A header may occur once per parent of a merge.
+        # Missing objects and empty diffs print no header; leave both for changed().
+        wanted = {sha for sha in shas if re.fullmatch(r'[0-9a-f]{40}(?:[0-9a-f]{24})?', sha)}
+        if len(wanted) < 2:
+            return {}
+        result = git_result(Path(root), 'diff-tree', '--stdin', *options,
+                            stdin=''.join(f'{sha}\n' for sha in sorted(wanted)))
+        if result.returncode:
+            return {}
+        answers, paths = {}, None
+        for line in result.stdout.splitlines():
+            if line in wanted:
+                paths = answers.setdefault(line, [])
+            elif paths is not None and '\t' in line:
+                paths.extend(line.split('\t')[1:])
+            else:
+                return {}  # unexpected framing: resolve the commits individually
+        return answers
+
+    changed.many = many
     return changed
 
 
@@ -1916,6 +1938,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
     """
     graph, records, waits = sources
     errors, repo_changes, surface_rows, tips, joins = [], [], [], [], []
+    closed_pulls = {}
     # One push-inspection budget for the whole read, whatever the repositories.
     inspections = Inspections()
     registry = workspace.repositories
@@ -1984,7 +2007,8 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
                                   zoom=scope, on_progress=progress, scope=narrowed,
                                   local_files=_local_files(workspace.root, repo.ref),
-                                  joins=joins, inspections=inspections, historical=historical)
+                                  joins=joins, inspections=inspections, historical=historical,
+                                  closed_pulls=closed_pulls)
 
     # Repositories are independent reads; results keep the declared order.
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
@@ -2008,7 +2032,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         graph=graph, records=records, waits=waits, live=live, snapshot=snapshot, stale=stale,
         inventory=inventory, dispatch=dispatch, dispatch_error=dispatch_error, errors=errors,
         repo_changes=repo_changes, surface_rows=surface_rows, tips=tips, joins=joins,
-        policies=policies)
+        policies=policies, closed_pulls=closed_pulls)
 
 
 def _adherence_ticks(workspace, adherence, control_dir):
@@ -2091,7 +2115,8 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                 checks = {}
         events = collect_pulse_events(workspace, graph=graph, changes=changes, since=floor, end=end,
                                       read=read, records=records, board_codec=board_codec,
-                                      historical=historical, fetched=fetched, task_logs=logs)
+                                      historical=historical, fetched=fetched, task_logs=logs,
+                                      closed_pulls=seen.closed_pulls)
         if pending:
             try:
                 checks = pending.result()

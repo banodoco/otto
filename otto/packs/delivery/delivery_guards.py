@@ -22,7 +22,8 @@ from typing import TYPE_CHECKING
 import re
 import tomllib
 
-from ..boards.boards import BoardFormatError, read_board, validate_body_form
+from ...core.board_codec import BoardFormatError, validate_body_form
+from ...core.board_reader import read_board
 from ...checks import Check, LINK
 from ...core.delivery import (
     CURRENT,

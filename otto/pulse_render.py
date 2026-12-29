@@ -988,7 +988,12 @@ def _gap_lines(doc, full):
     if not gaps:
         return []
     if full:
-        return ['GAPS'] + [f'  - {_clip(gap)}' for gap in gaps]
+        wrapped = []
+        for gap in gaps:
+            wrapped.extend(textwrap.wrap(
+                f'  - {gap}', WIDTH, subsequent_indent='    ',
+                break_long_words=False, break_on_hyphens=False) or [f'  - {gap}'])
+        return ['GAPS', *wrapped]
     kinds = list(OrderedDict.fromkeys(_short_gap(gap) for gap in gaps))
     shown = (list(OrderedDict((_short_gap(gap), gap) for gap in gaps).values())
              if len(kinds) <= GAP_KINDS else gaps[:2])
@@ -999,7 +1004,7 @@ def _gap_lines(doc, full):
 
 def _short_gap(gap):
     """A gap's leading clause: plain words, never the whole paragraph."""
-    return str(gap).split(':')[0].strip()
+    return str(gap).split(': ')[0].strip()
 
 
 # --- what is being done, and the line budget ----------------------------------------
@@ -1134,7 +1139,8 @@ def _workspace_view(doc, *, full, viewer):
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
-    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
     return _finish(_fit(entries, full))
 
 
@@ -1776,7 +1782,8 @@ def _lane_view(doc, *, full, viewer):
     entries.extend(_open_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
-    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
     return _finish(_fit(entries, full))
 
 

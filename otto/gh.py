@@ -31,7 +31,7 @@ Entries live under `${XDG_CACHE_HOME:-~/.cache}/otto/gh-etag`, one file per
 `(credential, endpoint)`, written atomically so concurrent processes on one
 machine share them safely — two tokens on one host never share an ETag or a
 cached body. `OTTO_GH_CACHE=0` turns the cache off; `OTTO_GH_CACHE_STATS=1`
-prints a one-line `304`/`200` count to stderr when the process exits.
+prints cache counts and cumulative subprocess timings by operation to stderr at exit.
 """
 from __future__ import annotations
 
@@ -59,6 +59,8 @@ from .core.observations import ActivityRecord, ActivitySnapshot, BranchCheck, Ch
 from .effects import _repository_name
 
 STATS = {"304": 0, "200": 0}
+_TIMINGS = {}
+_MEASURE = os.environ.get("OTTO_GH_CACHE_STATS") == "1"
 STATES = {"success": 0, "failure": 1, "pending": 3}
 _TIMEOUT = 60
 _PRUNE_DAYS = 7
@@ -229,10 +231,12 @@ def _parse(stdout: str):
 
 
 def _report() -> None:
-    print(f"gh: 304={STATS['304']} 200={STATS['200']}", file=sys.stderr)
+    timings = " ".join(f"{key}={count} calls/{seconds:.1f}s"
+                       for key, (count, seconds) in sorted(_TIMINGS.items()))
+    print(f"gh: 304={STATS['304']} 200={STATS['200']} {timings}".rstrip(), file=sys.stderr)
 
 
-if os.environ.get("OTTO_GH_CACHE_STATS") == "1":
+if _MEASURE:
     atexit.register(_report)
 
 
@@ -256,8 +260,20 @@ def _run(command, text=""):
         left = _time_left()
         if left is not None and left < _MIN_REQUEST:
             raise ValueError(refusal)
-        return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
-                              timeout=_TIMEOUT if left is None else min(_TIMEOUT, left), check=False)
+        started = time.monotonic()
+        try:
+            return subprocess.run(command, input=text, capture_output=True, encoding="utf-8",
+                                  timeout=_TIMEOUT if left is None else min(_TIMEOUT, left), check=False)
+        finally:
+            if _MEASURE:
+                # Only fixed labels. Never emit an endpoint, query, header or body.
+                path = command[-1].partition("?")[0]
+                group = next((name for name in ("graphql", "issues", "pulls", "activity",
+                                                "commits", "compare") if name in path.split("/")),
+                             "other")
+                with _STATS_LOCK:
+                    count, seconds = _TIMINGS.get(group, (0, 0.0))
+                    _TIMINGS[group] = count + 1, seconds + time.monotonic() - started
     except (OSError, UnicodeError, subprocess.TimeoutExpired) as exc:
         raise ValueError(refusal) from exc
     finally:
@@ -444,6 +460,84 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     return parsed
 
 
+def _board_tail_reply(endpoint, run, pages):
+    """Read an advertised tail in one broker process. Require each response boundary.
+
+    With --include, gh preserves the HTTP headers and array of each page, even
+    on versions that otherwise join arrays. A short walk cannot prove absence.
+    """
+    result = run(["gh", "api", "--hostname", "github.com", "--include", "--paginate", endpoint])
+    output = (result.stdout or "").lstrip()
+    decoder = json.JSONDecoder()
+    rows = []
+    for index in range(pages):
+        status, _, body, headers = _parse_headers(output)
+        if status is None:
+            raise ValueError("unverified paginated GitHub board response")
+        if status != 200:
+            return budget.Reply(status, headers)
+        body = body.lstrip()
+        page, end = decoder.raw_decode(body)
+        output = body[end:].lstrip()
+        if (not isinstance(page, list) or not 0 < len(page) <= 100
+                or index < pages - 1 and len(page) != 100):
+            raise ValueError("malformed paginated GitHub board response")
+        rows.extend(page)
+        _count("200")
+    reply = budget.Reply(200, headers, rows)
+    if result.returncode or output or 'rel="next"' in (reply.header("link") or ""):
+        raise ValueError("incomplete paginated GitHub board response")
+    return reply
+
+
+def _board_pages(endpoint, cap, *, run=None, operation="pulse", control=False, scope=None):
+    """Return (rows, complete, error) for the since-filtered comments of one board.
+
+    Keep the conditional first GET. Only combine the remaining pages when
+    GitHub explicitly bounds them within this read's cap. On an older CLI or
+    missing pagination metadata the caller can continue page by page.
+    """
+    _check_endpoint(endpoint)
+    run, scope = run or _run, _cache_scope(scope)
+    credential = _credential(scope)
+    first = None
+
+    def start():
+        nonlocal first
+        first = _rest_reply(endpoint + "&page=1", run, scope)
+        return first
+
+    outcome = credential.read(operation, start, control=control)
+    if not outcome.known:
+        raise GitHubUnavailable(f"gh read {operation} incomplete: {outcome.reason}")
+    rows = outcome.payload
+    if not isinstance(rows, list) or len(rows) > 100:
+        raise ValueError("invalid comments response")
+    if len(rows) < 100:
+        return rows, True, None
+    link = first.header("link") or ""
+    last = re.search(r'<https://api\.github\.com/[^>]*[?&]page=(\d+)(?:&[^>]*)?>;\s*rel="last"', link)
+    if not last or not 2 <= (count := int(last[1])) <= cap or first.remaining is None:
+        return rows, False, None
+    try:
+        outcome = credential.read(
+            operation, lambda: _board_tail_reply(endpoint + "&page=2", run, count - 1),
+            control=control, pages=count - 1)
+    except ValueError:
+        # A wrapper may not implement --paginate or preserve headers.
+        return rows, False, None
+    except budget.GitHubBudgetError as exc:
+        return rows, False, str(exc)
+    if not outcome.known:
+        if not outcome.attempts:
+            return rows, False, None
+        return rows, False, f"gh read {operation} incomplete: {outcome.reason}"
+    return rows + outcome.payload, True, None
+
+
+read.board_pages = _board_pages
+
+
 def _number(value):
     if type(value) is not int or value <= 0:
         raise ValueError("pull request number must be a positive integer")
@@ -585,26 +679,27 @@ def _graphql(query: str, variables: dict, label: str, *, run, operation: str | N
             verdict = _GRAPHQL_PROBED.get(label)
             if verdict is None:
                 gate = _GRAPHQL_PROBES.setdefault(label, threading.Lock())
-            elif verdict:
-                raise refused()
-            else:
-                return send()
+        if verdict:
+            raise refused()
+        if verdict is False:
+            return send()
         with gate:
             with _GRAPHQL_LOCK:
                 verdict = _GRAPHQL_PROBED.get(label)
-                if verdict is not None:
-                    if verdict:
-                        raise refused()
-                    return send()
-            try:
-                result = send()
-            except GraphQLRefused:
+            if verdict:
+                raise refused()
+            if verdict is None:
+                try:
+                    result = send()
+                except GraphQLRefused:
+                    with _GRAPHQL_LOCK:
+                        _GRAPHQL_PROBED[label] = True
+                    raise
                 with _GRAPHQL_LOCK:
-                    _GRAPHQL_PROBED[label] = True
-                raise
-            with _GRAPHQL_LOCK:
-                _GRAPHQL_PROBED[label] = False
-            return result
+                    _GRAPHQL_PROBED[label] = False
+                return result
+        # Another thread just confirmed support. Never hold a probe lock over I/O.
+        return send()
 
     def parse(result):
         try:
@@ -1164,16 +1259,15 @@ class RepositoryBatch:
         return reply.payload, link and re.sub(r"^/repositories/\d+/",
                                               f"/repos/{self.repository}/", link[1])
 
-    def prefetch(self, since: datetime, page_cap: int, branch_page_cap: int) -> None:
-        """Start the three independent listings together; each caller reports its own failure.
-
-        Returns without the open listing, much the slowest: little needs it early.
-        """
-        pool = ThreadPoolExecutor(max_workers=3)
+    def prefetch(self, since: datetime, page_cap: int, branch_page_cap: int, *,
+                 activity: bool = False) -> None:
+        """Start independent listings. The first consumer of each awaits its shared future."""
+        pool = ThreadPoolExecutor(max_workers=4)
         pool.submit(self.open_pulls, page_cap)
-        for future in (pool.submit(self.pulls, since, page_cap),
-                       pool.submit(self.branches, since, branch_page_cap)):
-            future.exception()
+        pool.submit(self.pulls, since, page_cap)
+        pool.submit(self.branches, since, branch_page_cap)
+        if activity:
+            pool.submit(self.activity, since, branch_page_cap)
         pool.shutdown(wait=False)
 
     def _pull_pages(self, states, page_cap, done):

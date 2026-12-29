@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from otto.core import board_reader
 from otto.packs.boards import boards
 from otto.packs.boards.checkin import render_checkin
 from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, MalformedComment, RecipientState, acknowledge, attempts_board_message, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, read_messages, read_messages_with_findings, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
@@ -345,8 +346,8 @@ class BoardReadWatchTests(unittest.TestCase):
         from otto.cli import main
 
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out), redirect_stderr(err):
             code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                          "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -682,8 +683,8 @@ class BoardReadWatchTests(unittest.TestCase):
             comment(1, board_text("m-other", to_role="lead")),
             comment(2, board_text("m-2"))]})
         out = io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out):
             status = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                            "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -694,8 +695,8 @@ class BoardReadWatchTests(unittest.TestCase):
                          [FILTERED_WRONG_RECIPIENT, ACTIONABLE])
         state_path = Path(self.tmp.name) / "cli-state.json"
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
             main(["board", "watch", "--repo", "example/board-repo", "--issue", "1",
                   "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -971,8 +972,8 @@ class BoardReadWatchTests(unittest.TestCase):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
         for output in ([], ["--json"]):
             with self.subTest(output=output), \
-                    patch.object(boards, "_gh_transport", transport), \
-                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    patch.object(board_reader, "_gh_transport", transport), \
+                    patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                     redirect_stdout(io.StringIO()) as out:
                 status = main(["board", "read", "--repo", "example/board-repo",
                                "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -1223,8 +1224,8 @@ class BoardReadWatchTests(unittest.TestCase):
         text = board_text(body=body).replace("type: REQUEST", "type: READY-PROOF")
         transport = FakeTransport({1: issue(1, 2)}, {1: [
             comment(1, text), comment(2, board_text("m-other"), author="outsider")]})
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                 redirect_stdout(io.StringIO()) as out:
             code = main(["--root", str(root), "board", "read", "--repo", "example/board-repo",
                          "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -2013,8 +2014,8 @@ class BoardReadWatchTests(unittest.TestCase):
         transport = FakeTransport({1: issue(1, 2)}, {1: [
             comment(1, board_text("original")),
             comment(2, board_text("edited"), updated_at=EDIT_TIME)]})
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                 redirect_stdout(io.StringIO()) as out:
             code = main(["board", "read", "--repo", "example/board-repo",
                          "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -2031,8 +2032,8 @@ class BoardReadWatchTests(unittest.TestCase):
         from otto.cli import main
         transport = FakeTransport({1: issue(1, 1)}, {1: []})
         for args in (["--scan", "0:1"], ["--scan", "1:1", "--scan", "1:2"], []):
-            with self.subTest(args=args), patch.object(boards, "_gh_transport", transport), \
-                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+            with self.subTest(args=args), patch.object(board_reader, "_gh_transport", transport), \
+                    patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                     redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                              "--run", "run-1", "--to", "manager", "--cache-dir", str(self.cache),

@@ -405,18 +405,18 @@ def checked_post_spec(binding, message_type, payload, *, reply_to=None, note="")
     The body uses the existing form formatter and HB envelope formatter.
     This is request identity for safe-send's public API, not a board parser.
     """
-    from ..boards import boards
+    from ...core.board_codec import BoardMessage, format_message
     ports, board, sender, to = binding.ports, binding.board, binding.sender, binding.recipient
     from .dispatch_ports import render_dispatch_body
     effect = prepare_dispatch_post(ports, board, message_type, payload, sender,
                     to_role=to.header_role, to_session=to.header_session, reply_to=reply_to,
                     note=note)
     body = render_dispatch_body(ports, message_type, payload, note=note)
-    message = boards.BoardMessage(run=board.run, message_id=payload["event_id"],
+    message = BoardMessage(run=board.run, message_id=payload["event_id"],
                   from_role=sender.header_role, from_session=sender.header_session,
                   to_role=to.header_role, to_session=to.header_session,
                   message_type=message_type, reply_to=reply_to, body=body)
-    body = boards.format_message(message, extra_types=ports.extra_types)
+    body = format_message(message, extra_types=ports.extra_types)
     marker = "message_id: " + payload["event_id"]
     repo = board.repository.lower()
     poster = sender.provider_author.lower()
