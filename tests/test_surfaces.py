@@ -1,5 +1,5 @@
 """Output evidence: records, PRs and push-only work all use change identity."""
-from functools import partial
+from functools import partial, wraps
 import hashlib
 import json
 import os
@@ -639,11 +639,12 @@ class FakeGh:
             nodes = [node(1, True, None), node(2, False, '2026-12-10T10:00:00Z')]
             open_only = variables['states'] == ['OPEN']
             if 'reviewRequests' in query:
-                # A requested team has no login.
-                asked = [{'requestedReviewer': {'login': 'owner'}}, {'requestedReviewer': {}}]
+                # A requested team has no login, only a slug.
+                asked = {'pageInfo': {'hasNextPage': False}, 'nodes': [
+                    {'requestedReviewer': {'login': 'owner'}}, {'requestedReviewer': {'slug': 'core'}}]}
                 rollup = {'statusCheckRollup': {'state': 'ERROR'}}
                 nodes[0].update(mergeable='CONFLICTING', reviewDecision='REVIEW_REQUIRED',
-                                reviewRequests={'nodes': asked}, commits={'nodes': [{'commit': rollup}]})
+                                reviewRequests=asked, commits={'nodes': [{'commit': rollup}]})
             if open_only and self.open_fails:
                 return 'open', None, 1
             return ('open' if open_only else 'pulls',
@@ -864,11 +865,26 @@ class BatchedReads(unittest.TestCase):
         self.assertEqual(states, {
             'org/app#1': (('owner',), 'FAILURE', True, 'REVIEW_REQUIRED', updated),
             'org/app#2': (None, None, None, None, updated)})
+        asked, = [c for c in changes if c.id == 'org/app#1']
+        self.assertEqual((asked.requested_teams, asked.reviewers_complete), (('core',), True))
 
     def test_review_state_is_unread_not_empty_when_the_open_listing_fails(self):
-        changes, _ = self.observe(FakeGh(open_fails=True))
+        changes, errors = self.observe(FakeGh(open_fails=True))
         draft, = [c for c in changes if c.id == 'org/app#1']
-        self.assertEqual((draft.requested_reviewers, draft.checks, draft.conflicted), (None,) * 3)
+        self.assertEqual((draft.requested_reviewers, draft.checks, draft.conflicted,
+                          draft.reviewers_complete), (None, None, None, False))
+        self.assertTrue([e for e in errors if e.startswith('org/app: open review state unread: ')],
+                        errors)
+
+    def test_a_rest_row_keeps_the_teams_beside_the_people_asked(self):
+        rows = [dict(pull(1, 'x'), requested_reviewers=[{'login': 'bob'}],
+                     requested_teams=[{'slug': 'core'}]),
+                pull(2, 'y')]
+        changes, errors = observe(read_pages(rows))
+        self.assertEqual(errors, [])
+        self.assertEqual(
+            {c.id: (c.requested_reviewers, c.requested_teams, c.reviewers_complete) for c in changes},
+            {'org/app#1': (('bob',), ('core',), True), 'org/app#2': (None, (), False)})
 
     def test_later_callers_read_only_what_no_earlier_caller_asked_for(self):
         run = FakeGh()
@@ -1188,9 +1204,10 @@ class Repo(RestSource):
             self.compared.append(path)
             base, head = (unquote(part) for part in path.split('/compare/')[1].split('...'))
             held = self.ancestors(self.refs.get(base, base))
-            ahead = sorted(self.ancestors(head) - held, key=lambda sha: len(self.ancestors(sha)))
+            reached = self.ancestors(head)
+            ahead = sorted(reached - held, key=lambda sha: len(self.ancestors(sha)))
             total, ahead = len(ahead), ahead[:self.listed]
-            return {'ahead_by': total, 'total_commits': total,
+            return {'ahead_by': total, 'total_commits': total, 'behind_by': len(held - reached),
                     'files': [{'filename': name} for sha in ahead
                               for name in self.files.get(sha, ['src/a.py'])],
                     'commits': [{'sha': sha, 'parents': [{'sha': p} for p in self.commits[sha]],
@@ -1307,7 +1324,8 @@ class DirectLandings(unittest.TestCase):
                 changes, joins, errors = landings(source)
                 self.assertEqual((pushed(changes), errors), ([], []))
                 self.assertEqual([(j.id, j.branch, j.base, j.scope) for j in joins],
-                                 [(f'org/app@{oid("B")[:12]}', 'main', PLAN, 'project:alpha')])
+                                 [(f'join:org/app@{oid("B")[:12]}:{PLAN}', 'main', PLAN,
+                                   'project:alpha')])
 
     def test_a_branch_refreshed_to_the_trunk_is_a_join_not_the_fresh_branches_card(self):
         source = Repo({'M0': [], 'M1': ['M0']},
@@ -1367,6 +1385,38 @@ class DirectLandings(unittest.TestCase):
         self.assertEqual([len(rows) for rows in found], [7, 3])
         self.assertEqual(len(first.compared) + len(second.compared), 10)
 
+    def test_a_task_branch_that_left_the_commit_before_the_push_names_no_card(self):
+        commits = {**self.WORK, 'U': ['M0']}
+        card = 'task/alpha/B'
+        created = event(1, card, None, 'T', 'branch_creation', '10:00')
+        for label, moves in (
+                ('moved on', [event(2, card, 'T', 'U', at='10:10')]),
+                ('reset', [event(2, card, 'T', 'M0', 'force_push', '10:10')]),
+                ('moved and back', [event(2, card, 'T', 'U', at='10:10'),
+                                    event(3, card, 'U', 'T', 'force_push', '10:20')]),
+                ('deleted and recreated', [event(2, card, 'T', None, 'branch_deletion', '10:10'),
+                                           event(3, card, None, 'T', 'branch_creation', '10:20')]),
+                ('a move is missing', [event(2, card, 'U', 'T', at='10:10')])):
+            with self.subTest(label):
+                source = Repo(commits, [created, *moves, event(9, PLAN, 'M0', 'T')], refs={'main': 'M0'})
+                found, = pushed(landings(source)[0])
+                self.assertEqual((found.scope, found.branch), ('project:alpha', ''))
+        with self.subTest('moved on only after the push'):
+            source = Repo(commits, [created, event(2, PLAN, 'M0', 'T', at='10:10'),
+                                    event(3, card, 'T', 'U')], refs={'main': 'M0'})
+            found, = pushed(landings(source)[0])
+            self.assertEqual((found.scope, found.branch), ('task:alpha/B', card))
+
+    def test_a_push_that_does_not_advance_its_branch_lands_nothing(self):
+        commits = {'M0': [], 'P': ['M0'], 'W': ['M0']}
+        for ref, before, after in ((PLAN, 'P', 'W'), ('main', 'P', 'M0')):
+            with self.subTest(ref=ref):
+                source = Repo(commits, [event(1, ref, before, after)], refs={'main': 'M0', ref: after})
+                changes, joins, errors = landings(source)
+                self.assertEqual((pushed(changes), joins), ([], []))
+                self.assertEqual(errors, [f'org/app:{ref}: push {oid(after)[:12]} does not advance '
+                                          f'{oid(before)[:12]}; not counted'])
+
     def test_a_mixed_repository_classifies_the_push_by_its_own_paths(self):
         app = Repository('org/app', control=('dev/**',))
         for paths, role in ((['dev/plan.md'], 'control'), (['dev/plan.md', 'src/a.py'], 'deliverable')):
@@ -1377,6 +1427,60 @@ class DirectLandings(unittest.TestCase):
                 changes, _, errors = landings(source, repository=app)
                 self.assertEqual(errors, [])
                 self.assertEqual([c.role for c in pushed(changes)], [role])
+
+
+class HistoricalDirectLandings(unittest.TestCase):
+    """A read of a past instant answers as the live read did then."""
+
+    COMMITS = {'M0': [], 'T': ['M0'], 'U': ['T']}
+    EVENTS = [event(1, 'task/alpha/B', None, 'T', 'branch_creation', '10:00'),
+              event(2, PLAN, 'M0', 'T')]
+
+    def test_movement_after_the_instant_changes_nothing_about_it(self):
+        opened = pull(7, 'task/alpha/B', PLAN)
+        opened['head']['sha'] = oid('T')
+        live = Repo(self.COMMITS, self.EVENTS, refs={'main': 'M0', PLAN: 'T'}, pulls=[opened])
+        # Since then the task branch moved, the trunk and the plan took more, and the pull merged.
+        merged = dict(pull(7, 'task/alpha/B', PLAN, merged='13:30'), head=opened['head'])
+        later = [event(3, 'task/alpha/B', 'T', 'U', at='13:00'), event(4, 'main', 'M0', 'T', at='13:00'),
+                 event(5, PLAN, 'T', 'U', at='13:10')]
+        past = Repo(self.COMMITS, self.EVENTS + later, refs={'main': 'T', PLAN: 'U'}, pulls=[merged])
+        then, _, errors = landings(live)
+        self.assertEqual(errors, [])
+        now, _, errors = landings(past)
+        self.assertEqual(errors, [])
+        self.assertEqual(pushed(now), pushed(then))
+        self.assertEqual([(c.scope, c.step) for c in pushed(then)], [('task:alpha/B', 'accepted')])
+
+    def test_a_past_instant_without_an_activity_log_is_disclosed_over_undated_listings(self):
+        changes, errors = repository_changes(
+            Repository('org/app'), read_pages(branches=[(PLAN, 'x')]), dates=tips,
+            since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={}, policies=TRAINS,
+            historical=True)
+        self.assertEqual((changes, errors),
+                         ([], ['org/app: no activity log for this instant; direct pushes unread']))
+
+    def test_a_wrapping_reader_borrows_the_wrapped_readers_activity_log(self):
+        source = Repo({'M0': [], 'T': ['M0']}, [event(1, PLAN, 'M0', 'T')], refs={'main': 'M0'})
+
+        def reader(path):
+            return source.read(path)
+
+        reader.batched = lambda repository, read: source
+        seen = []
+
+        @wraps(reader)
+        def recorded(path):
+            seen.append(path)
+            return reader(path)
+
+        changes, errors = repository_changes(
+            Repository('org/app'), recorded, dates=tips, since=WINDOW.start, end=WINDOW.end,
+            graph=graph(), proofs={}, policies=TRAINS, historical=True)
+        self.assertEqual(errors, [])
+        self.assertEqual([c.head_sha for c in pushed(changes)], [oid('T')])
+        # The wrapper still sees the comparisons it wraps the reader to see.
+        self.assertTrue([path for path in seen if '/compare/' in path])
 
 
 class PullHead(unittest.TestCase):

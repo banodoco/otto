@@ -415,7 +415,8 @@ read the prose too. Prose waits are reported separately, by the wait reader — 
 `STALE WAIT` names one — and are never folded into this count.
 
 `running` carries a `≥`, and `running_floor` says why, when card starts were not
-observed for every project the read covers; when any project's task table could
+observed for every project the read covers — at zero too, so `≥0 running` reads as
+a floor and never as a proven empty bucket; when any project's task table could
 not be read the line reads `Cards now (≥ all)`, and `flow.unread_projects` names
 it, so while that list is nonempty every bucket is a lower bound rather than a
 zero.
@@ -429,7 +430,7 @@ zero.
 | `READY` | **10 or more** ready cards, and ready is at least **10×** what was taken in the last 24h | add takers or find the gate |
 | `REVIEW` | **5 or more** live pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
 | `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
-| `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | one fix frees N lanes |
+| `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | same gate reported by N lanes |
 
 *Taken* means the cards running, in review, or positively started or landed in the
 last 24 hours, counted once each however they were seen, and an unread taker
@@ -484,8 +485,9 @@ gate: native-consumer | owner=astrid-lead | receipt=<url> | expect=<url>
 ```
 
 The key is a **correlation, never a proven cause**: Core does not interpret it, so
-a shared key says two lanes report the same thing and never that one fix frees all
-of them; the fix is owed by whoever owns the shared prerequisite. Lanes are
+a shared key says two lanes report the same thing — a shared gate across N lanes —
+and never proves that one fix clears them all; the fix is owed by whoever owns the
+shared prerequisite. Lanes are
 counted once each and dropped from the count once inactive, and a newer check-in
 that names no gate clears the observation rather than adding to it. Only published
 facts are visible: permits and files on a dispatcher's disk are not read.
@@ -508,22 +510,27 @@ names the head commit's own time as `head committed` and calls it `pushed` only
 where a matched push event proves it. An old commit pushed today therefore reads
 its true commit age.
 
-**`untouched`, not `waiting`.** A review age counts from the later of the pull
-request being opened and its head last moving. The time a reviewer has actually
-been asked needs a timeline read per pull request, so the line says `untouched`
-and means only that nothing moved.
+**`opened`, not `waiting`.** A review age counts from the pull request being
+opened, so the line says `opened` and means only that nothing moved there. A
+commit's own time is not a push and proves no activity after opening; only a
+**matched push event** does, and then the clock counts from the later of the two
+and the line says `untouched`. The time a reviewer has actually been asked needs a
+timeline read per pull request, which no read here makes.
 
 **Churn** is a count, not a state: red, not `also red on base`, open over a day,
-and its head pushed within that day. Reds whose basis could not be proved are
-counted apart from it.
+and its head pushed within that day. The standard read carries no matched push
+event, so no churn count is emitted; a read that never proved a push never
+advertises one. Reds whose basis could not be proved are counted apart from it.
 
 **Base CI.** One line per base read — the trunk of each deliverable repository,
 the bases the policy's `[default]` names, and any base with five or more live pull
 requests — reading `N red`, `all green (N)`, `unread (N)` or `mixed: …`, so a base
 is never silent and never a false green. A red base names its branches, the
-repository that reads it, and `≥` how long it has been red, from the earliest
-failing check seen on the current head: the age is a floor, because an earlier
-head may have been red too. Silence means the document carried no base read.
+repository that reads it, and `seen ≥` how long ago the failure was first
+observed, from the earliest failing check seen on the current head: it is when the
+failure was seen, never a claim the branch stood red the whole time, and a floor
+besides, because an earlier head may have been red too. Silence means the document
+carried no base read.
 
 **Direct landings.** Product that reached an integration branch without a pull
 request counts in `merged_product` and prints beside it as `· N direct`. It is
