@@ -843,25 +843,39 @@ def _review_compact(row):
     return _clip(' · '.join(parts))
 
 
-def _sender_warnings(reviews):
+def _review_context(reviews):
+    if parent := reviews.get('parent'):
+        if parent['state'] == 'resolved':
+            count = len(parent['exceptions'])
+            yield (f"HUB REVIEW · {parent['role']} · {parent['board']} · read only · "
+                   f"{plural(count, 'exception')} · no notice sent")
+        elif parent['state'] == 'declared':
+            yield f"HUB REVIEW · {parent['role']} unverified · check with --for {parent['member']} --reviews pending"
+        else:
+            yield f"HUB REVIEW UNAVAILABLE · {parent['reason']}"
     sender = reviews.get('sender') or {}
     if sender.get('state') == 'blocked':
         yield 'PUBLICATION BLOCKED · ' + sender['reason']
         yield 'Keep answers staged. Include “pulse-sender: blocked” on its own line in the usual fallback STATUS.'
     for report in reviews.get('reports') or ():
         if report.get('sender_fault') and report.get('assignment') == reviews.get('assignment'):
-            yield f"PUBLICATION · {report['assignment']} reported blocked delivery · {report['sender_fault']}"
+            if (report.get('reported') or {}).get('after_fault') == report['sender_fault']:
+                yield f"PUBLICATION · later shared report · recovery unverified · {report['sender_fault']}"
+            else:
+                yield f"PUBLICATION · {report['assignment']} reported blocked delivery · {report['sender_fault']}"
 
 
 def _review_entries(reviews, full):
     rows = list(reviews.get('rows') or ())
     entries = [(_KEEP, _field('REVIEWS', f"{reviews.get('total', len(rows))} total"), '')]
-    for warning in _sender_warnings(reviews):
+    for warning in _review_context(reviews):
         entries.extend((_KEEP, line, '') for line in _wrap_detail(warning))
     if not full:
         for fault in reviews.get('exceptions') or ():
             if fault.get('reason') == 'publication-blocked':
                 entries.append((_KEEP, _clip(f"  PUBLICATION BLOCKED · {fault['owner']} · check sender"), ''))
+            if fault.get('reason') == 'publication-unverified':
+                entries.append((_KEEP, _clip(f"  PUBLICATION UNVERIFIED · {fault['owner']} · check receipt"), ''))
     for row in rows:
         entries.append((_KEEP, _review_compact(row), 'review'))
         if full:
@@ -912,7 +926,7 @@ def render_reviews(reviews, *, full: bool = False) -> str:
     rows = list(reviews.get('rows') or ())
     mode = str(reviews.get('mode') or 'all')
     lines = [f'REVIEWS  {mode} · {reviews.get("total", len(rows))} total']
-    for warning in _sender_warnings(reviews):
+    for warning in _review_context(reviews):
         lines.extend(_wrap_detail(warning))
     for row in rows:
         lines.append(_review_compact(row))

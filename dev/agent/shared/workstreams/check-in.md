@@ -60,6 +60,12 @@ continue with ordinary Pulse and the existing process. See
 [Managed review in the normal check-in](../../../../docs/pulse.md#managed-review-in-the-normal-check-in)
 for response fields, pilot fallback and Deep Dive evidence rules.
 
+When the Otto Lead needs to check an escalation, run
+`otto --root dev pulse --for otto-lead --reviews pending --full` from the
+repository root. Check the [Hub review](../../../../docs/pulse.md#review-a-workspace-lead-from-the-hub)
+and follow up through the existing handoff. A declared reviewer does not
+prove that anyone received or acted on the finding.
+
 ### Act on what the pulse shows
 
 This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.

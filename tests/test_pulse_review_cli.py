@@ -1,10 +1,13 @@
 """One real parser, managed storage and board codec, with only the providers replaced."""
 from __future__ import annotations
 
+import base64
 import contextlib
+import hashlib
 import io
 import json
 import os
+import subprocess
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -114,6 +117,165 @@ class ManagedReviewTests(unittest.TestCase):
         self.posts.append(_Post("acme/team#11", 99, url, self.now(),
                                 "holder", message.to_role, "STATUS", "", message.message_id,
                                 "", body[0], "holder-bot", False, "r1", True))
+
+    def hub(self):
+        subprocess.run(["git", "init", "-q", str(self.root)], check=True)
+        subprocess.run(["git", "remote", "add", "origin", "git@github.com:acme/team.git"],
+                       cwd=self.root, check=True)
+        (self.root / "otto.toml").write_text(CONFIG + 'reports_to = "chairman"\n')
+        (self.root / "pulse-reviews.toml").write_text(
+            'workspace = "sample"\n[hub]\nrepository = "acme/hub"\nmember = "team"\n')
+        self.concerns.append(Concern("ownership:project:two", "project:two", "No lane",
+                                     "Restore placement", "", ("two/plan.md",)))
+        self.hub_files = {
+            "otto.toml": """
+[organisation]
+name = "hub"
+[[repos]]
+role = "control"
+ref = "acme/hub"
+[kinds.workspace]
+files = ["workspaces/*.md"]
+[kinds.role]
+files = ["roles/*.md"]
+[[relation_kinds]]
+name = "reports-to"
+sources = ["workspace"]
+targets = ["role"]
+roles = ["review"]
+per_source = "at-most-one"
+[bindings.lead]
+role = "lead"
+board = "acme/hub#1"
+""",
+            "roles/chairman.md": "# Chairman\n**Role:** Chairman\n**Scope:** workspace\n",
+            "workspaces/team.md": """# Team
+
+**Repository:** github.com/acme/team
+**Otto root:** ./
+**Lead board:** github.com/acme/team/issues/12
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| reports-to | role:chairman | review |
+"""}
+        self.board = dict(state="open", html_url="https://github.com/acme/hub/issues/1")
+
+        def get(endpoint, **kwargs):
+            if endpoint == "/repos/acme/hub/commits?per_page=1":
+                return [{"sha": "a" * 40}]
+            if endpoint == "/repos/acme/hub/issues/1":
+                return self.board
+            prefix = "/repos/acme/hub/contents/"
+            self.assertTrue(endpoint.startswith(prefix), endpoint)
+            path, ref = endpoint[len(prefix):].split("?ref=")
+            self.assertEqual(ref, "a" * 40)
+            raw = self.hub_files[path].encode()
+            return dict(type="file", path=path, size=len(raw), encoding="base64",
+                        content=base64.b64encode(raw).decode(),
+                        sha=hashlib.sha1(f"blob {len(raw)}\0".encode() + raw).hexdigest())
+
+        return patch("otto.gh.read", side_effect=get)
+
+    def test_hub_reads_only_its_lead_and_cannot_bind_or_publish(self):
+        from otto.pulse_review_cli import _destination, review_parents
+        with self.hub() as get:
+            local = self.inspect()
+            self.assertEqual(local["parent"]["board"], "acme/hub#1")
+            self.assertEqual(local["exceptions"], [])
+            self.assertEqual(len(local["rows"]), 2)
+            cmd = ["pulse", "--for", "chairman", "--reviews", "pending"]
+            view = json.loads(self.invoke(*cmd, "--json"))
+            self.assertEqual(view["assignment"], "chairman")
+            self.assertEqual([r["assignment"] for r in view["reports"]], ["supervisor"])
+            row, = view["rows"]
+            self.assertEqual(row["spec"]["assignment"], "supervisor")
+            self.assertFalse(row["required"] or row["handle"] or view["exceptions"])
+            self.assertIn("no notice sent", self.invoke(*cmd))
+            self.assertFalse((self.root / "state").exists())
+            loaded = load_workspace(self.root)
+            routes = _routes(loaded)
+            self.assertNotIn("chairman", routes)
+            self.assertEqual(routes["supervisor"].binding(loaded, "S1")["parent"], "chairman")
+            self.assertEqual(review_parents(loaded)["r1", "acme/team#12", "supervisor",
+                                                    "workspace:sample"], ("r1", ""))
+            self.assertFalse(_destination(routes["supervisor"], routes, "chairman", "l1"))
+            get.reset_mock()
+            self.invoke(*cmd, "--actor-session", "l1", error=True)
+            self.invoke("pulse", "--for", "chairman", "--managed", "S1", error=True)
+            self.invoke("pulse", "respond", "A", "fixed", "--for", "chairman", "--managed", "S1",
+                        "--did", "fiction", error=True)
+            self.invoke("pulse", "--for", "holder", "--reviews", "pending")
+            managed = json.loads(self.invoke("pulse", "--for", "supervisor", "--managed", "S2",
+                                             "--actor-session", "l1", "--json"))["reviews"]
+            self.assertEqual(managed["parent"]["state"], "declared")
+            self.assertFalse(managed["exceptions"])
+            self.assertTrue(any(row["handle"] for row in managed["rows"]))
+            get.assert_not_called()
+
+    def test_hub_exception_is_visible_to_both_sides_without_reassigning_work(self):
+        from otto.pulse_reviews import ReviewSpec
+        subject = ReviewSpec("workspace:sample", "r1", "start", "task:two/A", "project:two",
+                             "implementation", "supervisor", "", "2026-01-01T00:00:00Z", dispatch=True)
+        from dataclasses import replace
+        orphan = replace(subject, assignment="chairman", target="task:orphan")
+        with self.hub(), patch("otto.pulse_review_sources.collect_sources",
+                               return_value=([subject, orphan], [], [], [])):
+            lead = self.inspect()
+            view = json.loads(self.invoke("pulse", "--for", "chairman", "--reviews", "all", "--json"))
+            self.assertEqual(lead["parent"]["exceptions"], view["exceptions"])
+            ex, = view["exceptions"]
+            self.assertEqual((ex["reason"], ex["owner"], ex["recipient"]),
+                             ("authority-gap", "supervisor", "chairman"))
+            self.assertTrue(lead["rows"][0]["required"])
+            self.assertEqual(view["total"], 1)
+            self.assertFalse(view["rows"][0]["handle"])
+
+    def test_hub_disagreement_or_revocation_preserves_local_work_and_routing_gap(self):
+        with self.hub():
+            path = "workspaces/team.md"
+            original = self.hub_files[path]
+            for old, new in [("acme/team", "acme/foreign"), ("./", "dev/"), ("issues/12", "issues/11"),
+                             ("role:chairman", "role:other"), ("reports-to", "observes"),
+                             ("| review |", "| review |\n| reports-to | role:chairman | review |")]:
+                with self.subTest(field=old):
+                    self.hub_files[path] = original.replace(old, new)
+                    local = self.inspect()
+                    self.assertEqual(local["parent"]["state"], "unavailable")
+                    self.assertEqual(local["exceptions"][0]["reason"], "routing-gap")
+                    self.assertEqual(local["gaps"], [])
+                    self.invoke("pulse", "--for", "chairman", "--reviews", "pending", error=True)
+            self.hub_files[path] = original
+            role = self.hub_files["roles/chairman.md"]
+            self.hub_files["roles/chairman.md"] = role.replace("workspace", "project")
+            self.assertEqual(self.inspect()["parent"]["state"], "unavailable")
+            self.hub_files["roles/chairman.md"] = role
+            for board in (dict(self.board, state="closed"), dict(self.board, pull_request={}),
+                          dict(self.board, html_url="https://github.com/acme/other/issues/1")):
+                self.board = board
+                self.assertEqual(self.inspect()["parent"]["state"], "unavailable")
+            from otto.github_budget import GitHubBudgetError
+            with patch("otto.gh.read", side_effect=GitHubBudgetError("private access details")):
+                text = self.invoke("pulse", "--for", "supervisor", "--reviews", "all")
+                self.assertIn("HUB REVIEW UNAVAILABLE", text)
+                self.assertNotIn("private access details", text)
+
+    def test_hub_external_projection_refuses_identity_collisions_and_explicit_roots(self):
+        from dataclasses import replace
+        from otto.pulse_hub_parent import hub_parent
+        with self.hub() as get:
+            loaded = load_workspace(self.root)
+            routes = _routes(loaded)
+            lead = routes["supervisor"]
+            self.assertIsNone(hub_parent(loaded, routes, replace(lead, root=True), get))
+            alternate = replace(lead, run="other", assignment="alternate")
+            self.assertEqual(hub_parent(loaded, dict(routes, alternate=alternate), lead, get)["state"],
+                             "unavailable")
+            other = replace(alternate, assignment="chairman", role="chairman", parent="")
+            self.assertIsNone(hub_parent(loaded, dict(routes, chairman=other), lead, get))
+            get.assert_not_called()
 
     def test_scoped_delivery_checked_response_and_supervisor_readback(self):
         self.assertEqual(self.inspect()["rows"][0]["coverage"], "unknown")
@@ -569,6 +731,32 @@ future_work = true
                     "--did", "Restored placement", "--proof", "acme/team#42")
         self.post()
         self.assertIsNone(self.inspect()["reports"][0]["sender_fault"])
+
+    def test_later_shared_report_makes_sender_recovery_uncertain_until_checked(self):
+        from otto.packs.boards.checkin import render_checkin
+        (self.root / "otto.toml").write_text(CONFIG.replace("lead-bot", "holder-bot"))
+        msg = BoardMessage("r1", "checkin:sample:holder:X", "holder", "supervisor",
+                           "STATUS", None, render_checkin(slot="X", state="ok")
+                           + "\npulse-sender: blocked", "h2", "l1")
+        fault = _Post("acme/team#11", 1, "https://example.test/1", self.now(), "holder",
+                      "supervisor", "STATUS", "", msg.message_id, "", format_message(msg),
+                      "holder-bot", False, "r1", True)
+        self.posts.append(fault)
+        original, = self.inspect()["exceptions"]
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        self.assertIsNone(self.inspect()["reports"][0]["sender_fault"])
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "remote")}):
+            view = self.inspect()
+            exception, = view["exceptions"]
+            self.assertEqual(exception["id"], original["id"])
+            self.assertEqual(exception["reason"], "publication-unverified")
+            self.assertIn(self.posts[1].url, exception["detail"])
+            self.assertIn(fault.url, exception["detail"])
+            self.assertFalse(view["reports"][0]["last_run"])
+            self.assertEqual(view["rows"][0]["coverage"], "unknown")
+            self.posts.append(fault._replace(at=self.now(), comment_id=2, url="https://example.test/2"))
+            self.assertEqual(self.inspect()["exceptions"][0]["reason"], "publication-blocked")
 
     def test_deployment_enrollment_and_fresh_role_shell_without_exports(self):
         from otto.engine import board_sender
