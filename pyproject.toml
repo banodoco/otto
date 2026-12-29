@@ -29,6 +29,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 "otto" = [
+    "catalogue_ledger.toml",
     "starter/*",
     "starter/.gitignore",
     "starter/agent/*.md",

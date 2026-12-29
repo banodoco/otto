@@ -1850,6 +1850,28 @@ _PROJECTS_V1 = OrganisationTemplate(
 )
 
 
+#: Published catalogue digests grouped by the record schema each carried, so a
+#: read-only report can tell prose drift from schema drift.
+CATALOGUE_LEDGER = Path(__file__).resolve().parent / "catalogue_ledger.toml"
+
+
+def record_schema_digest(bundle: "OrganisationBundle") -> str:
+    """What of a catalogue decides how records are declared and read: all but its prose."""
+    digest = hashlib.sha256()
+    for relative, identity in sorted(bundle.resources.items()):
+        if not relative.endswith(".md"):
+            digest.update(relative.encode("utf-8") + b"\0" + identity.encode("ascii"))
+    digest.update(json.dumps(_digest_document(bundle.selection.name, bundle.entry),
+                             sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def same_record_schema(sha256: str, bundle: "OrganisationBundle") -> bool:
+    """Whether the ledger records the published ``sha256`` with ``bundle``'s record schema."""
+    ledger = tomllib.loads(CATALOGUE_LEDGER.read_text(encoding="utf-8"))
+    return sha256 in ledger.get(bundle.selection.name, {}).get(record_schema_digest(bundle), ())
+
+
 def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     """Whether a pin predates the complete resource inventory.
 

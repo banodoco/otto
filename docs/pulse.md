@@ -519,6 +519,22 @@ The default render fits 45 lines. `--json` emits `otto.pulse.portfolio/1` under
 Its `interventions` rows name their `workspace`, and `interventions_unread` names
 the workspaces whose interventions were not read whole.
 
+### A stale organisation pin
+
+`otto pulse` and `otto pulse portfolio` still read a workspace whose
+`[organisation]` version or digest differs from the installed catalogue. Every
+other command, including `otto check` and the `--reviews`, `--managed` and
+`respond` forms of pulse, refuses it until it is repinned. The read names the
+difference in a `catalogue_skew` gap, also shown by `--interventions`:
+
+- **Record schema unchanged.** `otto/catalogue_ledger.toml` lists the pinned
+  digest beside the installed record schema, so only prose moved. The workspace
+  adapter runs and the read is whole.
+- **`PROVISIONAL`.** The pin is not listed, or the adapter re-reads `otto.toml`
+  through a strict loader while being imported. No adapter code is used:
+  adapter-backed records, and the boards and asks only they name, are unread. The
+  portfolio marks the row `PROVISIONAL`.
+
 ## On a host that refuses GraphQL
 
 A broker `gh` serves REST reads only, one round trip each. There pulse reads pushed
