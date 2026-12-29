@@ -1015,6 +1015,17 @@ def _reverted(text: str, adapter: "TargetAdapter", owned: "OwnedSpan") -> str:
     span through the adapter, so an edit elsewhere in the file cannot move it;
     every other format falls back to the recorded byte range, which is the
     lossless record the shard keeps.
+
+    Only *exactly* the recorded ``before`` bytes prove a located span already
+    unwound. A mere prefix match does not: an insertion whose ``before`` is
+    empty prefixes every possible live value, and an edit that appends to the
+    prior bytes prefixes them too, so either would read as "already unwound"
+    while the human's bytes still sit inside the pack's span — and the pack's
+    bytes and its ownership record would be released underneath them. Such a
+    span is refused by name instead. The one exception is a span located from
+    the recorded byte range alone (a format with no inline grammar), whose
+    extent a revert has already invalidated: there the non-empty prior bytes
+    at its start remain the most the record can still prove.
     """
     located = next((span for span in adapter.spans(text) if span.key == str(owned.key)), None)
     if located is None:
@@ -1026,13 +1037,40 @@ def _reverted(text: str, adapter: "TargetAdapter", owned: "OwnedSpan") -> str:
     else:
         start, end = located.start, located.end
     live = text[start:end]
-    if text[start:start + len(owned.before)] == owned.before and live != owned.after:
-        return text  # already unwound: the prior bytes are back in place
+    if live == owned.before:
+        return text  # already unwound: the prior bytes are back, byte for byte
     if live != owned.after:
+        # A format with no inline grammar records only a byte range, and a revert
+        # shortens the file, so that range is stale on a resumed removal: there
+        # the prior bytes at its start are the most the record can still prove,
+        # and only while the prior text is non-empty. An insertion prefixes every
+        # value it could ever hold, so an empty ``before`` proves nothing and is
+        # refused like any other span the record cannot account for.
+        if (located is None and owned.before
+                and text[start:start + len(owned.before)] == owned.before):
+            return text
         raise AdaptationRefused(
-            "unwind", f"{owned.key} in {owned.target} is not yet unwound: its bytes match "
-                      "neither the recorded edit nor the bytes before it")
+            "unwind", f"{owned.key} in {owned.target} is not yet unwound: "
+                      f"{_unproven_reason(owned, live)}")
     return adapter.replace(text, Span(str(owned.key), start, end, live), owned.before)
+
+
+def _unproven_reason(owned: "OwnedSpan", live: str) -> str:
+    """Why ``live`` proves neither the recorded edit nor a reverted span.
+
+    An insertion has no prior text at all, and an appended edit *contains* the
+    prior text, so in both cases the span now carries human-authored bytes
+    interleaved with, or instead of, the pack's. Reverting it would delete them
+    and releasing it would strand them, so the refusal names which it is.
+    """
+    if not owned.before:
+        return ("its prior text is empty and the span now holds other bytes, so the "
+                "insertion was edited rather than reverted")
+    if live.startswith(owned.before):
+        return ("its bytes begin with the prior text but carry an edit beyond it, so "
+                "the span is only partly unwound")
+    return "its bytes match neither the recorded edit nor the bytes before it"
+
 
 # ========================================================================== #
 # §12 — Facts v1: the byte-checked generated block
