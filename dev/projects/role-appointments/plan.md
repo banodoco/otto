@@ -26,11 +26,27 @@ Use one workflow for a project manager, lane orchestrator, release lead or initi
 | Proposed operator action | Observable result |
 | --- | --- |
 | `otto launch --role manager --target 42 --backend local` | Preview with `--dry-run`, then use the approved local executor. Neither operation needs AWS. |
-| `otto launch --role manager --target 42 --fresh` | After authority and budget checks, reserve once, stage the approved brief, claim and verify the first STATUS. An existing eligible host can instead be selected by `--host`. |
+| `otto launch --role manager --target 42 --fresh` | After authority and budget checks, reserve once, stage the approved brief, claim and verify the first STATUS. Add `--size large` to override the default for this launch. |
+| `otto launch --role manager --target 42 --backend aws --host <id>` | Check the existing machine and its lease before attaching. Do not provision, resize or change its disposal policy. |
 | `otto appointments --project 42` and `otto appointments inspect <id> --live` | Show who holds the role, last verified activity, current work, machine allocation, expiry, next wake, cleanup state and owner of any uncertainty. |
 | `otto appointments transfer <id>` or `otto appointments retire <id>` | Preview the exact effects. Require the current appointment, expected ownership version and authorized reason or successor. Report what remains. |
 
 A role can span many jobs. A single-use launch grant expires independently of the holder's tenure. A machine lease covers one allocation. Completion of a worker job proves only the outcome of that attempt. Continuing coverage requires a verified wake. The first check-in may legitimately show **appointed, idle, no recurring wake**.
+
+## Machine choice and cleanup
+
+Keep the existing fleet CLI usable on its own. For example, `otto-ec2 launch --name research-box --size t3.large` provisions a machine without assigning a role. Operators can use `otto-ec2 list`, `status`, `ready`, `start`, `stop` and `terminate` independently. A fleet owner label alone grants no role. An authorized appointment may later attach the instance by ID. Independent management must respect active allocations and drains.
+
+For fresh EC2, default a release lead to **small** and a manager or lane orchestrator to **medium**. Resolve initiative lead sizing from its approved role definition before provisioning. Reuse the [host profile and size mapping](inputs.md#size-resolution-and-evidence). Preview the requested class, actual instance type, reason for selection, budget and end policy before committing.
+
+| Where the work runs | Default when that allocation ends |
+| --- | --- |
+| Local computer | Release the appointment or attempt as appropriate. Never call AWS or power off the computer. |
+| Existing or independently provisioned EC2 | Retain the host and disk. Safely detach only the ended allocation. Show who remains responsible for cost. |
+| Shared capacity | Release only this assignment’s share. Other jobs and leases continue. |
+| Fresh, dedicated EC2 explicitly authorized as disposable | Terminate after verified completion, drain, recoverable checkpoint, exclusive ownership and provider checks. Record the observed exit. |
+
+Record how capacity was acquired and the approved disposal policy on each allocation. Keep both through retries and handovers. Fresh capacity alone gives no deletion authority. If ownership, policy or evidence is uncertain, hold cleanup and name the next check. Stopping retains storage. Never infer termination from a completed job.
 
 ## From a project claim to a running manager
 
@@ -75,4 +91,4 @@ Use the authoritative transition for the workspace. Otto task events and Astrid 
 2. Transfer project 42 to B. Replay A’s claim, wake and cleanup. B keeps control. In a separate failed check-in case, report the gap without reviving A.
 3. Verify completion of that run twice. Retire B once. Project 43 and its lane keep running. Shared machines and laptops receive zero power operations.
 4. Reopen 42 with holder C. Deliver the old close event again. C stays active. Recover a lost provider reply and account for each disposable allocation once, including storage or costs that remain.
-5. Supply redacted evidence for all four roles, rollback and board-independent recovery. Distinguish offline acceptance from any separately authorized AWS proof.
+5. Demonstrate a size override, attachment of a separately provisioned machine and closure with that machine still intact. Supply redacted evidence for all four roles, rollback and board-independent recovery. Distinguish offline acceptance from any separately authorized AWS proof.

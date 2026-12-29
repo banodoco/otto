@@ -70,6 +70,16 @@ A separate Astra Max walk-through and six independent DeepSeek reviews examined 
 
 **Filing proposal for the contribution adapter.** One future command such as `otto project submit 42 --kind owner --json` could check eligibility, prepare the minimal owner diff, open or reuse the PR and return the URL, state and next action. For new project records it could sequence the registration and records PRs where required. Keep this proposal with [contribution automation](../contribution-automation/inputs.md). It is outside this project's appointment writer and is not required for local use.
 
+## Size resolution and evidence
+
+Reuse [the AWS size resolver](https://github.com/banodoco/otto/blob/10d7576daf7456b7251f69cef63068ad625eea8f/otto/runtime/launch.py#L1364-L1397), [the lead default](https://github.com/banodoco/otto/blob/10d7576daf7456b7251f69cef63068ad625eea8f/otto/runtime/brief.py#L1014-L1015) and [the fleet’s allowed types](https://github.com/banodoco/otto/blob/10d7576daf7456b7251f69cef63068ad625eea8f/deploy/aws/driver/ec2_fleet_transport.py#L114-L115). Keep policy in the operator’s host profile. No machine binding belongs in the project PR.
+
+1. For a fresh role launch, an explicit `--size` wins. Otherwise use the role recommendation where present. Resolve the class through `[backends.aws.sizes]` in `~/.otto/host-profile.toml` or the profile selected with `--profile`. Built-ins map `small` to `t3.small`, `medium` to `t3.medium`, `large` to `t3.large` and `compute` to `t3.xlarge`.
+2. With no selected class, use `[backends.aws].instance_type`, falling back to `t3.medium`. Refuse a disallowed or over-budget type before spend. An approved profile can map a class to `t3.2xlarge`. Standalone `otto-ec2 launch` takes an explicit fleet instance type.
+3. Keep `--host` and `--fresh` mutually exclusive. Inspect an attached host’s actual type, readiness and eligibility. Reject an incompatible size request without replacing the machine. Preserve explicit operator retention and block destructive operations on a shared, active or reassigned host.
+
+Seven offline previews of the unpublished trial confirmed the three defaults, a large orchestrator, a compute lead, a profile default of `t3.large` and a remapped compute class of `t3.2xlarge`. Those previews did not allocate capacity. The existing-host path still needs verified staging for briefs larger than the fleet prompt limit. Use the same staging and receipt checks on both paths to preserve the entire assignment.
+
 ## Owner decisions
 
 - [ ] [actor: owner, blocks: project:role-appointments, status: open] AP-D1 — Select a home and authorize a run when ready. Prefer integration alongside P4 and Stateless role jobs under the existing controller owner. Keep the parked Fleet lane and historical Controller proposal unchanged. Registration leaves the project queued.
