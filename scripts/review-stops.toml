@@ -42,6 +42,11 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
+# Follow-up projects requested 29 December 2026. Preserve previous project
+# verdicts. Check each integration contract once and the joined candidate once.
+"pulse-recovery" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"pulse-read-performance" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
