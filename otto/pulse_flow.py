@@ -352,27 +352,25 @@ def check_refs(pulls: Iterable[tuple[str, str, str, str | None]], trunks: Mappin
 
 
 def _identity(context) -> tuple:
-    return (context.kind, context.app_slug, context.workflow_id or context.workflow_name,
-            context.name)
+    return (context.kind, context.app_slug, context.workflow_id, context.name)
 
 
 def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
     """How ``head``'s failures compare with its base: ``own`` when one passed there,
     ``base`` when the complete failing set also fails there, else ``''``.
 
-    A context is matched by kind, App, workflow and full job name; one named twice
-    on either side proves nothing. A workflow is its id, or its name on two
-    complete lists. A GitHub Actions job (or a check run naming no App) is matched
-    only with its workflow, which REST cannot name; another App's check run without
-    one only on two complete lists. Only a ``SUCCESS`` conclusion passed: a neutral
-    or skipped run is no pass.
+    Both lists must be complete: past a cut one a second run of the same name may
+    hide. A context is matched by kind, App, workflow id and full job name; one
+    named twice on either side proves nothing. A workflow's display name is no id,
+    so a GitHub Actions job (or a check run naming no App) is matched only with its
+    workflow id, which REST cannot give. Only a ``SUCCESS`` conclusion passed: a
+    neutral or skipped run is no pass.
     """
-    if base is None or head.state != 'FAILURE':
+    if base is None or head.state != 'FAILURE' or not (head.complete and base.complete):
         return ''
     failing = [c for c in head.contexts if c.state == 'FAILURE']
     if not failing:
         return ''
-    complete = head.complete and base.complete
     named = Counter(map(_identity, head.contexts))
     there: dict[tuple, list] = defaultdict(list)
     for context in base.contexts:
@@ -381,9 +379,8 @@ def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
     for context in failing:
         key = _identity(context)
         matched = there.get(key, ())
-        workflow = context.workflow_id or complete and context.workflow_name
-        unnamed = (context.kind == 'check_run' and not workflow
-                   and (context.app_slug in ('', 'github-actions') or not complete))
+        unnamed = (context.kind == 'check_run' and not context.workflow_id
+                   and context.app_slug in ('', 'github-actions'))
         if unnamed or named[key] != 1 or len(matched) != 1:
             every_failed = False
             continue
@@ -391,4 +388,4 @@ def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
         if other.state == 'SUCCESS' and other.conclusion == 'SUCCESS':
             return 'own'
         every_failed = every_failed and other.state == 'FAILURE'
-    return 'base' if every_failed and head.complete else ''
+    return 'base' if every_failed else ''

@@ -615,6 +615,18 @@ class BottleneckTests(Fixture):
                          ['  BASE     beta \u00b7 acme/beta@main \u00b7 3 live PRs behind it '
                           '\u00b7 red \u22652h0m'])
 
+    def test_bases_differing_only_in_branch_case_are_two_facts(self):
+        self.members('alpha', 'beta')
+        upper = card_bottleneck(1, kind='base', subject='acme/beta@release/Foo', held=3)
+        lower = card_bottleneck(2, kind='base', subject='acme/beta@release/foo', held=2)
+        shouted = card_bottleneck(2, kind='base', subject='Acme/Beta@release/foo', held=2)
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: {'alpha': (upper, shouted), 'beta': (lower,)}.get(name, ())))
+
+        # The repository's case never splits one branch; the branch's case is two branches.
+        self.assertEqual([row['subject'] for row in result.document.bottlenecks],
+                         ['acme/beta@release/Foo', 'acme/beta@release/foo'])
+
     def test_a_member_shows_the_bottlenecks_its_own_row_names(self):
         self.members('alpha')
         loud, quiet = card_bottleneck(1, held=9), card_bottleneck(2, loud=False, reason='idle')
