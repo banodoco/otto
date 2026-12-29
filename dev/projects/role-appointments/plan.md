@@ -32,6 +32,13 @@ Use one workflow for a project manager, lane orchestrator, release lead or initi
 
 A role can span many jobs. A single-use launch grant expires independently of the holder's tenure. A machine lease covers one allocation. Completion of a worker job proves only the outcome of that attempt. Continuing coverage requires a verified wake. The first check-in may legitimately show **appointed, idle, no recurring wake**.
 
+## From a project claim to a running manager
+
+1. **Publish the project once.** The planning PR adds scope, tasks and review limits to the directory. It creates no session. A claimant never has to register those limits again.
+2. **Claim ownership.** For an eligible [Astrid contributor claim](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/contribution-workflow.md#L168-L176), the PR changes only the Owner line. After merge, inspection reads the canonical revision and shows the owner and “not started”. Two competing claims resolve against that same line. No machine, second owner file or extra PR is needed.
+3. **Authorize the run.** In a managed lane, resolve the approved manager from the brief and run record. Astrid’s [plan claim](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/workflow-transitions.md#L33-L34) can also establish the board. Respect each workspace's assignment rules. A project owner and a manager session can be different.
+4. **Start once.** An authorized local or AWS launch rechecks that assignment at its exact revision, reserves the role and delivers the brief. The session redeems the appointment. Otto automatically links the receipt and any machine lease, then includes the opaque reference in the first permitted STATUS. There is no separate machine-registration PR. A second launch shows the holder and offers inspection or authorized transfer.
+
 ## Existing work and decision
 
 Build on [shared coordination](../workspace-runtime-and-coordination/tasks.md), [the P4 controller](../p4-headless-runtime-and-relay-boundary/tasks.md), [Stateless role jobs](../stateless-role-jobs/plan.md) and [Fleet Operations](../../releases/managed-workers/briefs/fleet-operations.md). This project connects the holder to those contracts and exposes that relationship to operators. It adds no scheduler, credential service, fleet inventory or task ledger. After migration, a managed workspace uses one shared decision about its holder. Local receipts are evidence and caches.
