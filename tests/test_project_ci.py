@@ -13,6 +13,7 @@ from unittest.mock import patch
 from otto import project_ci
 from otto.project_ci import Plan, check_inventory, classify, plan
 from otto.templates import read_task_rows
+from tests.dev_candidate import load_candidate_dev
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -304,9 +305,8 @@ class ProjectRecordsTests(unittest.TestCase):
 
 class ProjectPackTests(unittest.TestCase):
     def test_project_sources_and_identity(self):
-        from otto.config import load_workspace
         from otto.records import read_record
-        workspace = load_workspace(ROOT / "dev", validate_registrations=False)
+        workspace = load_candidate_dev(validate_registrations=False)
         kind = next(kind for kind in workspace.config.record_kinds if kind.name == "project")
         packs = _selected_packs()
         self.assertTrue(packs)
