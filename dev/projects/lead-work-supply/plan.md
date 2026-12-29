@@ -13,7 +13,7 @@
 - **The software template scopes its own decision authority.** Which decisions are a Lead's and which are the owner's is software-template policy over the existing lifecycle reader and claim guards; it consumes the workspace's permission ledger and does not duplicate it.
 - **One witness proves the neutral semantics across workspaces.** The same neutral decision and supply semantics hold on `otto-dev`, on a software witness and on a non-software negative witness, with no software behaviour active outside the software template.
 
-**Status:** active
+**Status:** done
 
 **Owner:** templates-orchestrator
 
@@ -65,7 +65,7 @@ Reuse what the workspace already reads rather than adding a parallel mechanism. 
 
 ## Sequence and readiness
 
-`LS-1 → LS-2 → LS-RS1 → LS-3 → LS-6 → LS-R`. `LS-1` freezes the neutral row grammar, the two starters, the two views and the migration; `LS-2` scopes software-template decision authority over it and the permission ledger; `LS-RS1` is the independent contract stop taken **after** `LS-2` and **before** any consumer advances, so a blocking finding is dispositioned before `LS-3` starts; `LS-3` ships the supply procedure over the ordered strategy references and `FEED`; `LS-6` witnesses the whole thing across workspaces; `LS-R` is the final blind review. Nothing consumes a contract before its stop closes. The critical path is the whole chain; there is no parallel branch.
+`LS-1 → LS-2 → LS-RS1 → LS-RS1.1 → LS-3 → LS-6 → LS-R`. `LS-1` freezes the neutral row grammar, the two starters, the two views and the migration; `LS-2` scopes software-template decision authority over it and the permission ledger; `LS-RS1` is the independent contract stop taken **after** `LS-2` and **before** any consumer advances, so a blocking finding is dispositioned before `LS-3` starts; `LS-3` ships the supply procedure over the ordered strategy references and `FEED`; `LS-6` witnesses the whole thing across workspaces; `LS-R` is the final blind review. Nothing consumes a contract before its stop closes. The critical path is the whole chain; there is no parallel branch.
 
 Dependencies: the two effective starters and both generated views must move together with the reader, or a non-software workspace breaks; `LS-2` consumes the permission-ledger reader (`SP`) as an interface, not an edit, reading **trusted effective authority** and never [`dev/.otto/permissions.toml`](../../.otto/permissions.toml) as a live grant while [`dev/otto.toml`](../../otto.toml) is unenrolled (the reader resolves the packaged defaults); `LS-3` **creates** the minimal ordered strategy references and names their accountable writer, and joins supply to the same trusted effective authority. Enrollment is exercised through an **isolated enrolled witness** until an authorized [`dev/otto.toml`](../../otto.toml) enrollment lands on a compatible pin. The pack is allocated to **`Organisations → Templates`** ([#133](https://github.com/banodoco/otto/issues/133)) with the run **authorized** and its two stops declared by [#999](https://github.com/banodoco/otto/pull/999), all under the [owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749); `LS-1` starts once both landing pull requests merge.
 
