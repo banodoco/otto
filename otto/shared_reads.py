@@ -28,7 +28,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -131,6 +133,14 @@ class SharedReadCoordinator:
             self.invalidations += 1
             return generation
 
+    def expire(self, scope, endpoint, representation, observed):
+        """One stale reader cannot invalidate a newer fill."""
+        key = ReadKey(scope, endpoint, representation)
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry is not None and entry[1] is observed:
+                self.invalidate(scope, endpoint, representation)
+
     def reconcile(self, scope: str) -> int:
         """Staggered sweep: revalidate every read this scope has cached."""
         with self._lock:
@@ -200,6 +210,118 @@ class SharedReadCoordinator:
     def _retire(self, key: ReadKey, flight: _Flight) -> None:
         if self._inflight.get(key) is flight:
             del self._inflight[key]
+
+
+
+
+@dataclass(frozen=True)
+class PageAccess:
+    """An authenticated broker decision for one caller and one exact GET.
+
+    Only the broker resolves this value. Never infer it from a role label,
+    bearer string, client-supplied group or a host's default gh context.
+    Access and charge identity are different. Rotating a token can leave
+    both stable, but a change of visibility must change the revision.
+    """
+
+    principal: str
+    visibility: str
+    revision: str
+    quota_owner: str
+    expires_at: float
+
+    def validate(self, now: float) -> None:
+        for value in (self.principal, self.visibility, self.revision, self.quota_owner):
+            if (not isinstance(value, str) or not value.strip() or value != value.strip()
+                    or value.startswith("ctx-") or value.lower() in {"unknown", "anonymous"}):
+                raise BoardReadError("unverified shared-read identity")
+        if (type(self.expires_at) not in (int, float) or not math.isfinite(self.expires_at)
+                or not math.isfinite(now) or now >= self.expires_at):
+            raise BoardReadError("expired shared-read authority")
+
+    def partition(self) -> str:
+        # Exact endpoint and API representation are separate ReadKey fields.
+        fields = ["otto-github-page/1", self.visibility, self.revision, self.quota_owner]
+        return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class PageObservation:
+    observed_at: float
+    body: bytes
+
+    def value(self):
+        # A recipient may update its own objects, never another recipient's result.
+        return json.loads(self.body)
+
+
+class AuthorizedPages:
+    """Read-only broker boundary. No posts, delivery journals or approval state.
+
+    The caller of read cannot supply a grant or callback. The broker supplies
+    both on construction, authenticates the current request and resolves the
+    exact page before any lookup and again at delivery. No cross-host trust is
+    inferred from a local coordinator. Use the existing direct path for writes,
+    readback, grant checks and unresolved identities.
+    """
+
+    def __init__(self, *, authorize, fetch, coordinator=None, clock=time.time,
+                 max_age=60, max_bytes=4 * 1024 * 1024):
+        if type(max_age) not in (int, float) or not math.isfinite(max_age) or not 0 < max_age <= 900:
+            raise ValueError("invalid maximum observation age")
+        if type(max_bytes) is not int or max_bytes < 1:
+            raise ValueError("invalid maximum observation size")
+        self.coordinator = coordinator or SharedReadCoordinator()
+        self._authorize = authorize
+        self._fetch = fetch
+        self._clock = clock
+        self._max_age = max_age
+        self._max_bytes = max_bytes
+
+    def _grant(self, endpoint, representation):
+        grant = self._authorize(endpoint, representation)
+        if not isinstance(grant, PageAccess):
+            raise BoardReadError("page access unavailable")
+        grant.validate(self._clock())
+        return grant
+
+    def read(self, endpoint, *, representation=REPRESENTATION):
+        grant = self._grant(endpoint, representation)
+        scope = grant.partition()
+
+        def current():
+            latest = self._grant(endpoint, representation)
+            if latest != grant:
+                raise BoardReadError("page access changed during read")
+
+        def collect(_generation):
+            current()
+            observed = self._clock()
+            value = self._fetch(endpoint, representation, grant.quota_owner)
+            current()
+            if not isinstance(value, (list, dict)):
+                raise BoardReadError("incomplete upstream page")
+            data = json.dumps(value, allow_nan=False, separators=(",", ":")).encode()
+            if len(data) > self._max_bytes:
+                raise BoardReadError("observation too large")
+            return PageObservation(observed, data)
+
+        for _ in range(2):
+            current()
+            stamp = (self.coordinator.generation(scope, endpoint, representation),
+                     self.coordinator.epoch(scope))
+            page = self.coordinator.read(scope, endpoint, collect, representation=representation)
+            current()
+            if not isinstance(page, PageObservation):
+                raise BoardReadError("shared page incomplete")
+            age = self._clock() - page.observed_at
+            if (self.coordinator.generation(scope, endpoint, representation),
+                    self.coordinator.epoch(scope)) != stamp:
+                raise StaleRead("page invalidated during delivery")
+            if 0 <= age < self._max_age:
+                return page.value()
+            self.coordinator.expire(scope, endpoint, representation, page)
+        raise StaleRead("no fresh authorized observation")
 
 
 # --- Signed invalidations -------------------------------------------------

@@ -439,3 +439,15 @@ def for_credential(scope: str) -> CredentialBudget:
             ledger = CredentialBudget(scope)
             _CREDENTIALS[scope] = ledger
         return ledger
+
+
+def for_quota_owner(owner: str) -> CredentialBudget:
+    """Budget for an authenticated provider installation or account.
+
+    Only the broker supplies this opaque identity. Visibility partitions
+    remain separate even if rate accounting belongs to the same owner.
+    """
+    if (not isinstance(owner, str) or not owner.strip() or owner != owner.strip()
+            or owner.startswith("ctx-") or owner.lower() in {"unknown", "anonymous"}):
+        raise GitHubBudgetError("an independently verified quota owner is required")
+    return for_credential("provider-owner:" + owner)

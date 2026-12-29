@@ -16,10 +16,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from itertools import groupby
+from typing import TYPE_CHECKING
 
 from .surfaces import instant
 
+if TYPE_CHECKING:
+    from .hosts.attempt_observation import AttemptExecution, AttemptObservation
+
 EXPECTED_DISPATCH_CONDITION = 'expected-dispatch'
+ATTEMPT_OUTCOME_CONDITION = 'attempt-outcome'
 
 
 @dataclass(frozen=True)
@@ -574,6 +579,49 @@ def _fact_source(row):
     if row.condition == 'hold-review' and row.met is False and row.revision:
         return row.target
     return row.source
+
+
+def review_attempt_evidence(
+    spec: ReviewSpec, observation: AttemptObservation, *, cutoff: datetime,
+    execution: AttemptExecution | None = None, trusted_verifiers: Iterable[str] = (),
+    worker_actors: Iterable[str] = (),
+) -> ReviewEvidence | None:
+    """Join checked attempt facts to a dispatch review's independent outcome.
+
+    The provider resolves the current attempt binding and authenticates both
+    sources before calling. A reply, admission, ETA or launch alone cannot
+    settle the outcome. The expected-dispatch reducer handles empty slots.
+    """
+    identity = observation.identity
+    issued = _time(spec.issued_at)
+    if (spec.condition != ATTEMPT_OUTCOME_CONDITION or not spec.dispatch or not spec.authority
+            or not spec.assignment or not identity.attempt or not issued
+            or (spec.workspace, spec.run, spec.target) != (identity.workspace, identity.run, identity.target)
+            or not issued <= observation.observed_at <= cutoff < observation.valid_until):
+        return None
+
+    facts = observation.facts
+    met = None
+    if (facts.process == 'exited' and facts.relay in ('terminal-failed', 'terminal-empty')
+            or facts.process == 'absent' and facts.relay == 'expired-untaken'
+            and observation.deadline <= observation.observed_at):
+        met = False
+    source = observation.source_ref
+    actor, occurred_at = '', ''
+    excluded = _principal_names(spec.role, spec.assignment, identity.holder, *worker_actors)
+    if (execution and execution.identity == identity and execution.revision == observation.head
+            and issued <= execution.started_at < execution.progressed_at <= observation.observed_at
+            and _principal_names(execution.verifier) <= _principal_names(*trusted_verifiers)
+            and _independent(execution.verifier, excluded)
+            and source not in (execution.start_ref, execution.progress_ref)):
+        met = True
+        source = execution.progress_ref
+        actor, occurred_at = execution.verifier, _iso(execution.progressed_at)
+    return ReviewEvidence(
+        spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, _iso(observation.observed_at),
+        source, met, revision=observation.source_digest, attempt=identity.attempt, actor=actor,
+        authoritative=True, complete=met is not None, occurred_at=occurred_at,
+        condition=ATTEMPT_OUTCOME_CONDITION)
 
 
 def _evidence_material(row: ReviewEvidence) -> tuple:

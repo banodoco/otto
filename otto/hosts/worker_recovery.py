@@ -120,6 +120,8 @@ SECOND_EFFECT = "second-effect"
 LATE_RESULT = "late-result"
 UNKNOWN_OPERATION = "unknown-operation"
 UNREADABLE_LEDGER = "unreadable-ledger"
+MISSING_GENERATION = "missing-generation"
+STALE_CHECKPOINT = "stale-checkpoint"
 
 
 def _sha256(data):
@@ -315,6 +317,8 @@ class RecoveryRequest:
     admission: AdmissionEvidence | None = None
     receipt: DeliveryReceipt | None = None
     checkpoints: object | None = None
+    checkpoint_digest: str | None = None
+    checked_identity: bool = False
 
     def __post_init__(self):
         import_now = _text(self.now, "now")
@@ -338,6 +342,12 @@ class RecoveryRequest:
             raise RecoveryError("admission must be AdmissionEvidence")
         if self.receipt is not None and not isinstance(self.receipt, DeliveryReceipt):
             raise RecoveryError("receipt must be a DeliveryReceipt")
+        if self.checkpoint_digest is not None and (
+                not isinstance(self.checkpoint_digest, str)
+                or not re.fullmatch(r"[0-9a-f]{64}", self.checkpoint_digest)):
+            raise RecoveryError("expected an exact checkpoint digest")
+        if not isinstance(self.checked_identity, bool):
+            raise RecoveryError("checked_identity must be a boolean")
 
 
 @dataclass(frozen=True)
@@ -355,6 +365,7 @@ class RecoveryDecision:
     gaps: tuple
     evidence: dict
     authorized_attempt: str | None = None
+    checked_identity: bool = False
 
     def to_dict(self):
         return {
@@ -381,6 +392,7 @@ def _newest(observations):
 
 def _same_assignment(previous, successor):
     return (previous.workspace == successor.workspace
+            and previous.run == successor.run
             and previous.task == successor.task
             and previous.repo == successor.repo
             and previous.issue == successor.issue)
@@ -402,22 +414,33 @@ def _restored_matches(request, result):
     if getattr(result, "workspace", None) != previous.workspace:
         return False
     return (getattr(result, "repo", None) == previous.repo
-            and getattr(result, "issue", None) == previous.issue)
+            and getattr(result, "issue", None) == previous.issue
+            and getattr(result, "run", None) == previous.run)
 
 
 def _restore(request, gaps):
     """Read the last complete SR-2 checkpoint for the previous attempt."""
     store = request.checkpoints
     if store is None:
+        if request.checkpoint_digest is not None:
+            raise RecoveryRefused(STALE_CHECKPOINT, "checkpoint store unavailable")
         return None, gaps + ("no checkpoint store supplied",)
     result = store.restore(request.previous.attempt_id)
     if not getattr(result, "found", False):
+        if request.checkpoint_digest is not None:
+            raise RecoveryRefused(STALE_CHECKPOINT, "observed checkpoint cannot be restored")
         reason = getattr(result, "reason", "") or "no complete checkpoint"
         return None, gaps + (f"no complete checkpoint: {reason}",)
     if not _restored_matches(request, result):
         raise RecoveryRefused(
             CROSS_ASSIGNMENT,
             "the stored checkpoint belongs to another assignment; not restored")
+    if request.checkpoint_digest is not None and (
+            getattr(result, "manifest_digest", None) != request.checkpoint_digest
+            or getattr(result, "generation", None) != request.previous.generation
+            or getattr(result, "holder", None) != request.previous.holder
+            or not getattr(result, "complete", False)):
+        raise RecoveryRefused(STALE_CHECKPOINT, "checkpoint revision or generation changed")
     redactor = getattr(store, "redactor", None) or worker_checkpoint.DEFAULT_REDACTOR
     payload = getattr(result, "unpushed_patch", b"") or b""
     summary = {
@@ -455,7 +478,8 @@ def _decision(request, event_id, outcome, reason, *, holder, generation,
         outcome=outcome, event_id=event_id, reason=reason,
         attempt=request.previous.attempt_id, holder=holder, generation=generation,
         restored=restored, receipt=receipt, gaps=tuple(gaps), evidence=evidence,
-        authorized_attempt=authorized_attempt or request.previous.attempt_id)
+        authorized_attempt=authorized_attempt or request.previous.attempt_id,
+        checked_identity=request.checked_identity)
 
 
 def plan_recovery(request):
@@ -488,15 +512,20 @@ def plan_recovery(request):
         return _decision(request, event_id, Outcome.HOLD, NO_SUCCESSOR,
                          holder=None, generation=None, restored=None, gaps=())
     successor = request.successor
+    if request.checked_identity and (
+            previous.generation is None or successor.generation is None
+            or not previous.holder or not successor.holder):
+        return _decision(request, event_id, Outcome.HOLD, MISSING_GENERATION,
+                         holder=None, generation=None, restored=None, gaps=())
     if not _same_assignment(previous, successor):
         raise RecoveryRefused(
             CROSS_ASSIGNMENT,
             "the successor belongs to another assignment; its checkpoint is not restored")
 
     if successor.attempt_id == previous.attempt_id:
-        if successor.holder != previous.holder:
+        if successor.holder != previous.holder or successor.generation != previous.generation:
             raise RecoveryRefused(
-                IDENTITY_MISMATCH, "one attempt cannot change holder")
+                IDENTITY_MISMATCH, "one attempt cannot change holder or generation")
         restored, gaps = _restore(request, ())
         return _decision(request, event_id, Outcome.RESUME, "same-holder restart",
                          holder=successor.holder, generation=successor.generation,
@@ -517,8 +546,9 @@ def plan_recovery(request):
                          holder=successor.holder, generation=successor.generation,
                          restored=None, gaps=())
     previous_generation = previous.generation
-    if previous_generation is not None and (
-            admission.generation is None or admission.generation <= previous_generation):
+    if (admission.generation != successor.generation
+            or previous_generation is not None and (
+                admission.generation is None or admission.generation <= previous_generation)):
         return _decision(request, event_id, Outcome.HOLD, STALE_SUCCESSOR,
                          holder=successor.holder, generation=admission.generation,
                          restored=None, gaps=())
@@ -550,7 +580,7 @@ class RecoveryLedger:
 
     # -- reads -----------------------------------------------------------
     def _path(self, event_id):
-        if not isinstance(event_id, str) or not _EVENT.match(event_id):
+        if not isinstance(event_id, str) or not _EVENT.fullmatch(event_id):
             raise RecoveryError(f"invalid recovery event id {event_id!r}")
         return self.events / f"{event_id}.json"
 
@@ -558,8 +588,10 @@ class RecoveryLedger:
         path = self._path(event_id)
         try:
             text = path.read_text(encoding="utf-8")
-        except OSError:
+        except FileNotFoundError:
             return None
+        except (OSError, UnicodeError) as exc:
+            raise RecoveryRefused(UNREADABLE_LEDGER, "cannot read recovery entry") from exc
         try:
             entry = json.loads(text)
         except ValueError as exc:
@@ -594,6 +626,15 @@ class RecoveryLedger:
     # -- the single effect ----------------------------------------------
     def accept(self, decision):
         """Record one recovery decision; a duplicate returns the same receipt."""
+        receipt, _ = self.claim(decision)
+        return receipt
+
+    def claim(self, decision):
+        """Return the receipt and whether this call recorded it first.
+
+        Reconcile after an interrupted effect using the same operation ID.
+        The claim alone provides no proof of a launch or task result.
+        """
         if not isinstance(decision, RecoveryDecision):
             raise RecoveryError("accept needs a RecoveryDecision")
         if decision.outcome not in (Outcome.RESUME, Outcome.REPLACE):
@@ -608,7 +649,14 @@ class RecoveryLedger:
                     raise RecoveryRefused(
                         IDENTITY_MISMATCH,
                         "the recorded operation belongs to another attempt")
-                return existing
+                if decision.checked_identity or existing.get("checked_identity"):
+                    old = tuple(existing.get(key) for key in
+                                ("outcome", "authorized_attempt", "holder", "generation"))
+                    new = (decision.outcome, decision.authorized_attempt or decision.attempt,
+                           decision.holder, decision.generation)
+                    if old != new or not existing.get("checked_identity"):
+                        raise RecoveryRefused(SECOND_EFFECT, "operation already claimed")
+                return existing, False
             entry = {
                 "schema": SCHEMA,
                 "ledger_version": LEDGER_VERSION,
@@ -623,11 +671,13 @@ class RecoveryLedger:
                 "gaps": list(decision.gaps),
                 "results": [],
             }
+            if decision.checked_identity:
+                entry["checked_identity"] = True
             _atomic_write(self._path(event_id),
                           json.dumps(entry, sort_keys=True, indent=2).encode("utf-8"))
-            return entry
+            return entry, True
 
-    def record_result(self, event_id, *, attempt, result_id):
+    def record_result(self, event_id, *, attempt, result_id, holder=None, generation=None):
         """Record one returned result; dedupe a duplicate, refuse a late one."""
         _text(attempt, "attempt")
         _text(result_id, "result_id")
@@ -637,10 +687,12 @@ class RecoveryLedger:
                 raise RecoveryRefused(
                     UNKNOWN_OPERATION, "no accepted recovery to reconcile")
             authorized = entry.get("authorized_attempt") or entry.get("attempt")
-            if attempt != authorized:
+            if (attempt != authorized or entry.get("checked_identity") and (
+                    holder != entry.get("holder") or type(generation) is not int
+                    or generation != entry.get("generation"))):
                 raise RecoveryRefused(
                     LATE_RESULT,
-                    "a result from a superseded attempt cannot cause another accepted effect")
+                    "the result does not match the authorized attempt, holder and generation")
             results = entry.setdefault("results", [])
             if result_id in results:
                 return entry
@@ -693,6 +745,7 @@ __all__ = [
     "IDENTITY_MISMATCH",
     "LATE_RESULT",
     "LIVE_INCUMBENT",
+    "MISSING_GENERATION",
     "NO_FRESH_ADMISSION",
     "NO_SUCCESSOR",
     "Observation",
@@ -706,6 +759,7 @@ __all__ = [
     "SCHEMA",
     "SECOND_EFFECT",
     "SILENCE",
+    "STALE_CHECKPOINT",
     "STALE_SUCCESSOR",
     "State",
     "UNCONFIRMED_TRANSFER",

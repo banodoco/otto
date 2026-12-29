@@ -99,5 +99,29 @@ class CostTests(GhTestCase):
         self.assertIn('unread: missing page', gap)
 
 
+    def test_synthetic_reader_profiles(self):
+        # Same upstream cutoff and grants for every sample. Measure the actual
+        # reader, including parsing and queue waits, with zero network latency.
+        for profile, sizes in (("quiet", (12,)), ("busy", (950,)),
+                               ("pending", (250,)), ("release", (12,) * 8 + (250,) * 6)):
+            elapsed, launches, pages, failures = [], 0, 0, []
+            for sample in range(100):
+                total = 0.0
+                for count in sizes:
+                    rows, seen, gap, calls, _, took, scope = self.exercise(count, True)
+                    total += took
+                    launches += len(calls)
+                    pages += (count + 99) // 100
+                    if gap or rows != seen:
+                        failures.append((sample, count, gap))
+                elapsed.append(total)
+            elapsed.sort()
+            print(f'SYNTHETIC reader={profile} cutoff={CUTOFF} n=100 '
+                  f'median_s={(elapsed[49]+elapsed[50])/2:.6f} p95_s={elapsed[94]:.6f} '
+                  f'errors={len(failures)} launches={launches} pages={pages} '
+                  'network=fixture auth=fixture concurrency=1')
+            self.assertFalse(failures)
+
+
 if __name__ == '__main__':
     unittest.main()
