@@ -888,9 +888,12 @@ def _review_detail(row):
               ('reason', row.get('reason')), ('action', row.get('action')),
               ('proof', row.get('proof')), ('actor', row.get('actor')),
               ('due', _stamp(row.get('due')) if row.get('due') else ''),
+              ('source deadline', _stamp(spec['deadline']) if spec.get('deadline')
+               and spec['deadline'] != row.get('due') else ''),
               ('verified', _stamp(row.get('verified_at')) if row.get('verified_at') else ''),
               ('success test', spec.get('success_test')), ('coverage', row.get('coverage')),
-              ('response', response.get('kind')), ('did', response.get('did')),
+              ('response', response.get('kind')), ('assessment', row.get('response_state')),
+              ('did', response.get('did')),
               ('because', response.get('because')), ('cited proof', response.get('proof')),
               ('expect', response.get('expect')), ('receipt', response.get('receipt')),
               ('systemic', row.get('systemic'))]
