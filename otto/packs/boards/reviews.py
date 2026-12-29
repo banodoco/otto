@@ -142,6 +142,16 @@ def active_pass(root, binding):
     return passes[-1] if passes else None
 
 
+def existing_response(root, binding, pass_id, finding_id):
+    """Include staged entries for local retries only, never for public history."""
+    for entry in _read(root)['entries']:
+        value = entry['value']
+        if (entry['kind'] == 'response' and _slot(entry['binding']) == _slot(binding)
+                and value.get('pass_id') == pass_id and value.get('id') == finding_id):
+            return value
+    return None
+
+
 def history(root, binding):
     data = _read(root)
     out = []
