@@ -16,6 +16,7 @@ import sys
 from . import exits
 from .pulse_expected import (
     DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot, reduce_expected_dispatches,
+    expected_dispatch_visibility,
 )
 from .pulse_expected_source import MAX_BYTES, encode, latest, safe_json, source, timestamp
 
@@ -36,8 +37,10 @@ def _blocker(row, at):
         return "schedule_disabled"
     if row.get("permit_expires_at") and timestamp(row["permit_expires_at"]) <= at:
         return "permit_expired"
-    for field, code in (("dirty_checkout", "dirty_checkout"), ("handoff_missed", "missed_handoff"),
-                        ("stale_reservation", "stale_reservation"), ("retained_receipt", "retained_receipt")):
+    if not _flag(row, "grant_present", True):
+        return "missing_grant"
+    for field, code in (("dirty_checkout", "dirty_checkout"), ("retained_receipt", "retained_receipt"),
+                        ("handoff_missed", "missed_handoff"), ("stale_reservation", "stale_reservation")):
         if _flag(row, field):
             return code
     return None
@@ -71,6 +74,8 @@ def _execution(path, verifier, at):
             return False, ()
         events = []
         for raw in feed["events"]:
+            if raw.get("actor", verifier) != verifier:
+                raise ValueError("execution identity differs from trusted observer")
             event = DispatchEvidence(**{**raw, "actor": verifier,
                                         "observed_at": timestamp(raw["observed_at"])})
             if event.observed_at <= at:
@@ -84,7 +89,7 @@ def _merge(previous, report, at, verifier, proof):
     complete, events = _execution(proof, verifier, at)
     complete = _flag(report, "complete") and complete
     prior = {_key(row): row for row in previous.expectations} if previous else {}
-    items = dict(prior)
+    items = {key: replace(row, observed=False) for key, row in prior.items()}
     seen = set()
     if not isinstance(report["expectations"], list):
         raise ValueError("expected an inventory")
@@ -93,11 +98,17 @@ def _merge(previous, report, at, verifier, proof):
             continue
         row = _expected(raw, at)
         key = _key(row)
+        if _flag(raw, "observed_binding_only") and key not in prior:
+            continue
         if key in seen:
             raise ValueError("duplicate expected dispatch")
         seen.add(key)
         if key in prior:
             old = prior[key]
+            if old.settled:
+                # A genuinely new obligation must have a new occurrence ID.
+                items[key] = old
+                continue
             row = replace(row, issued_at=old.issued_at, due_at=old.due_at, missed_at=old.missed_at,
                           refs=tuple(dict.fromkeys((*old.refs, *row.refs))))
         items[key] = row
@@ -114,15 +125,26 @@ def _merge(previous, report, at, verifier, proof):
     findings = {_key(f): f for f in reduce_expected_dispatches(snapshot, end=at)}
     for key, row in items.items():
         finding = findings[key]
-        if finding.missed_at:
-            items[key] = replace(row, missed_at=finding.missed_at)
-        if key not in seen and finding.state != "recovered":
-            complete = False
+        items[key] = replace(row, missed_at=finding.missed_at,
+                             settled=finding.state == "recovered")
     return replace(snapshot, expectations=tuple(items.values()), complete=complete)
+
+
+def join(reports):
+    """Combine the enrolled lanes in one transaction at their shared coverage cutoff."""
+    if not reports:
+        raise ValueError("empty observation set")
+    at = max(timestamp(r["observed_at"]) for r in reports)
+    expiry = min(timestamp(r["valid_until"]) for r in reports)
+    return dict(observed_at=at.isoformat(), valid_until=max(at, expiry).isoformat(),
+                complete=expiry >= at and all(_flag(r, "complete") for r in reports),
+                expectations=[item for r in reports for item in r["expectations"]])
 
 
 def record(root, report):
     """Serialize passes and preserve the original deadline and first missed observation."""
+    if isinstance(report, list):
+        report = join(report)
     path, verifier, proof = source(root)
     at = timestamp(report["observed_at"])
     now = datetime.now(timezone.utc)
@@ -160,8 +182,9 @@ def main():
             RuntimeError, OverflowError):
         print("Dispatch observation rejected. Check source binding, timestamps and inventory.", file=sys.stderr)
         return exits.FAILURE
-    print(json.dumps({"complete": snapshot.complete, "tracked": len(snapshot.expectations)}))
-    return exits.OK if snapshot.complete else exits.FAILURE
+    covered = expected_dispatch_visibility(snapshot, end=datetime.now(timezone.utc))
+    print(json.dumps({"complete": covered, "tracked": len(snapshot.expectations)}))
+    return exits.OK if covered else exits.FAILURE
 
 
 if __name__ == "__main__":

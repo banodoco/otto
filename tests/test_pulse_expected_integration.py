@@ -21,20 +21,20 @@ from otto.surfaces import Change
 
 
 REPO = "banodoco/astrid-dev"
-RUN = "r18-steerable-motion"
+RUN = "release-19"
 WORKSPACE = "workspace:astrid"
 LANE = "lane:steerable-motion"
-PROJECT = "project:142-pack-relationships"
+PROJECT = "project:142"
 SIBLING_PROJECT = "project:107"
-TASK = "task:142-pack-relationships/R1.12"
+TASK = "task:142/R1.12"
 SIBLING = "task:107/R1.6"
 DISPATCHER = "steerable-motion-orchestrator"
-SUPERVISOR = "steerable-motion-lead"
-EXPECTATION = "steerable-motion-142-R1.12"
+SUPERVISOR = "release-19-lead"
+EXPECTATION = "steerable-motion/142/R1.12"
 ATTEMPT = "steerable-motion-142-R1.12-2"
 INCIDENT = f"https://github.com/{REPO}/issues/4871#issuecomment-8198243301"
 PROGRESS = "fixture:142/R1.12-2/progress"
-GRAPH = ScopeGraph(WORKSPACE, {"release:r19": [LANE]},
+GRAPH = ScopeGraph(WORKSPACE, {"release:19": [LANE]},
                    {LANE: [PROJECT, SIBLING_PROJECT]}, {PROJECT: [TASK], SIBLING_PROJECT: [SIBLING]})
 CONFIG = f"""version = 1
 repos = ["{REPO}"]
@@ -55,12 +55,14 @@ run = "{RUN}"
 generation = 2
 session = "holder"
 trusted = ["holder-bot"]
-board = "{REPO}#4871"
+board_run = "r18-steerable-motion"
+board = "{REPO}#4869"
+worker_boards = ["{REPO}#4871"]
 reports_to = "{SUPERVISOR}"
 
 [bindings.{SUPERVISOR}]
 role = "lead"
-scope = "{WORKSPACE}"
+scope = "release:19"
 run = "{RUN}"
 generation = 1
 session = "lead"
@@ -169,6 +171,8 @@ class ExpectedDispatchPulseTests(unittest.TestCase):
         self.snapshot = replace(self.snapshot, complete=False)
         partial = json.loads(self.invoke("--json"))
         self.assertEqual(partial["expected_dispatch_coverage"], "unknown")
+        managed = self.managed("UNREAD")
+        self.assertIn("Expected dispatch coverage incomplete", managed["reviews"]["gaps"])
         finding, = partial["expected_dispatches"]
         self.assertEqual((finding["state"], finding["open"]), ("unknown", True))
         self.snapshot = None

@@ -1,0 +1,109 @@
+"""Read the same operator-bound inventory as Pulse, with no board side effects."""
+from datetime import datetime, timedelta, timezone
+import json
+import os
+from pathlib import Path
+import tempfile
+from types import SimpleNamespace
+import unittest
+from unittest.mock import patch
+
+from otto.dispatch_expectations import record
+from otto.pulse_expected import expected_dispatch_visibility, reduce_expected_dispatches
+from otto.pulse_expected_source import read_expected_dispatches
+
+
+class InventoryTests(unittest.TestCase):
+    def setUp(self):
+        state = self.enterContext(tempfile.TemporaryDirectory())
+        workspace = self.enterContext(tempfile.TemporaryDirectory())
+        self.root = Path(workspace)
+        self.workspace = SimpleNamespace(root=self.root)
+        self.state = Path(state)
+        self.proof = self.state / "observed.json"
+        self.enterContext(patch.dict(os.environ, {"OTTO_PULSE_EXPECTED_DIR": state}))
+        (self.state / "source.json").write_text(json.dumps({
+            "workspace": str(self.root.resolve()), "verifier": "monitor", "execution": str(self.proof)}))
+        self.now = datetime.now(timezone.utc) - timedelta(hours=2)
+        self.identity = dict(expectation_id="lane/142/R1.12", scope="task:142/R1.12",
+                             repo="banodoco/astrid-dev", run="release-19")
+        self.card = dict(self.identity, dispatcher="orchestrator", issued_at=self.iso(-10),
+                         due_at=self.iso(0), refs=["fixture:permit"])
+
+    def time(self, t):
+        return self.now + timedelta(seconds=t)
+
+    def iso(self, t):
+        return self.time(t).isoformat()
+
+    def update(self, t, rows, events=(), *, complete=True, through=None):
+        self.proof.write_text(json.dumps({"complete": True, "events": events,
+                                         "through": self.iso(t if through is None else through)}))
+        return record(self.root, {"observed_at": self.iso(t), "valid_until": self.iso(t + 20),
+                                  "complete": complete, "expectations": rows})
+
+    def read(self, t):
+        snapshot = read_expected_dispatches(self.workspace, self.time(t), True)
+        return reduce_expected_dispatches(snapshot, end=self.time(t))
+
+    def test_partial_or_disappearing_inventory_does_not_clear_debt_or_blind_another_lane(self):
+        self.update(0, [dict(self.card, schedule_enabled=False)])
+        self.assertIn("disabled", self.read(0)[0].reason)
+        sibling = dict(self.card, scope="task:107/R1.6", expectation_id="other", dirty_checkout=True)
+        changed = self.update(1, [sibling])
+        self.assertFalse(expected_dispatch_visibility(changed, end=self.time(1)))
+        results = {r.scope: r for r in self.read(1)}
+        self.assertEqual(results["task:142/R1.12"].state, "unknown")
+        self.assertIn("dirty", results["task:107/R1.6"].reason)
+        self.update(2, [dict(self.card, eligible=False)])
+        self.assertTrue(all(r.open for r in self.read(2)))
+        self.update(3, [dict(self.card, due_at=self.iso(800), permit_expires_at=self.iso(0)), sibling])
+        row = next(r for r in self.read(3) if r.scope == self.card["scope"])
+        self.assertEqual((row.due_at, row.missed_at), (self.now, self.now))
+        self.assertIn("expired", row.reason)
+        self.assertEqual(self.read(24)[0].state, "unknown")
+        with self.assertRaises(ValueError):
+            self.update(2, [])
+
+    def test_trust_and_continuity_across_retry_and_subsequent_archival(self):
+        row = dict(self.card, binding="worker")
+        start = dict(self.identity, binding="worker", observed_at=self.iso(1), kind="start", ref="obs:start")
+        progress = dict(start, observed_at=self.iso(2), kind="progress", ref="obs:progress")
+        self.update(0, [row])
+        self.update(3, [dict(row, evidence=[start, progress])])
+        self.assertEqual(self.read(3)[0].state, "open")
+        self.update(4, [row], [start, dict(progress, actor="worker")])
+        self.assertEqual(self.read(4)[0].state, "unknown")
+        self.update(5, [row], [start, progress], through=3)
+        self.assertTrue(self.read(5)[0].open)
+        self.update(6, [row], [start, dict(progress, binding="worker:recovery:1")])
+        self.assertEqual(self.read(6)[0].state, "running")
+        self.update(7, [row], [progress])
+        self.assertEqual(self.read(7)[0].state, "recovered")
+        self.update(8, [self.card])
+        self.update(9, [], complete=False)
+        self.assertEqual(self.read(50)[0].state, "recovered")
+        self.assertEqual(self.read(3)[0].state, "open")
+
+    def test_configured_missing_state_is_unknown_and_read_never_creates_a_database(self):
+        snapshot = read_expected_dispatches(self.workspace, self.now, False)
+        self.assertFalse(snapshot.complete)
+        self.assertFalse((self.state / "observations.sqlite").exists())
+        with patch.dict(os.environ, {}, clear=True):
+            self.assertIsNone(read_expected_dispatches(self.workspace, self.now, False))
+
+    def test_old_healthy_binding_is_not_a_new_expectation(self):
+        self.update(0, [dict(self.card, binding="old", observed_binding_only=True)])
+        self.assertFalse(self.read(0))
+        self.update(1, [dict(self.card, grant_present=False)])
+        self.assertIn("grant", self.read(1)[0].reason)
+        self.update(2, [dict(self.card, binding="retry", observed_binding_only=True)])
+        self.assertEqual(self.read(2)[0].binding, "retry")
+
+    def test_most_specific_current_blocker_and_no_progress_predating_first_miss(self):
+        self.update(0, [dict(self.card, retained_receipt=True, stale_reservation=True, handoff_missed=True)])
+        self.assertIn("retained receipt", self.read(0)[0].reason)
+        event = dict(self.identity, binding="old", observed_at=self.iso(-2), kind="start", ref="obs:start")
+        self.update(1, [dict(self.card, binding="old")],
+                    [event, dict(event, observed_at=self.iso(-1), kind="progress", ref="obs:old")])
+        self.assertTrue(self.read(1)[0].open)

@@ -652,6 +652,12 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
     if args.managed and not args.full:
         rows = rows[:3]
     gaps = list(observations.gaps)
+    if document.get("expected_dispatch_coverage") == "unknown":
+        gaps.append("Expected dispatch coverage incomplete")
+    for item, _ in _expected_dispatch_rows(document, route.run):
+        owner = routes.get(item["dispatcher"])
+        if owner is None or owner.run != route.run:
+            gaps.append(f'Expected dispatch assignment unavailable for {item["scope"]}')
     for contact in observations.contacts.values():
         board = f"{contact.repo}#{contact.issue}"
         if board not in observations.whole:

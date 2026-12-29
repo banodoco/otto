@@ -17,11 +17,13 @@ from typing import Literal
 from .core.dispatch_vocabulary import canonical_task
 
 
-DispatchBlocker = Literal['no_worker', 'schedule_disabled', 'permit_expired', 'dirty_checkout',
+DispatchBlocker = Literal['missing_grant', 'no_worker', 'schedule_disabled', 'permit_expired', 'dirty_checkout',
                           'missed_handoff', 'stale_reservation', 'retained_receipt']
 DispatchState = Literal['pending', 'held', 'unknown', 'open', 'running', 'recovered']
 
 _BLOCKERS: dict[DispatchBlocker, tuple[str, str]] = {
+    'missing_grant': ('Eligible work lacks a dispatch grant',
+                      'Confirm eligibility and request the appropriate authorization'),
     'no_worker': ('No worker is assigned', 'Arrange a worker and verify the start and progress'),
     'schedule_disabled': ('The dispatch schedule is disabled',
                           'Restore or replace the schedule and verify the start and progress'),
@@ -66,6 +68,9 @@ class ExpectedDispatch:
     dispatcher_actor: str = ''
     binding_actor: str = ''
     missed_at: datetime | None = None
+    # Recorder-only state. Recheck both immutable receipts on every read.
+    settled: bool = False
+    observed: bool = True
 
     def __post_init__(self):
         _check_identity(self.expectation_id, self.scope, self.run, self.repo)
@@ -149,7 +154,7 @@ def _identity(item):
     return item.repo.casefold(), item.run, item.scope, item.expectation_id
 
 
-def expected_dispatch_visibility(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool:
+def _covered(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool:
     """A missing, incomplete, stale or contradictory read cannot warrant absence."""
     if snapshot is None or snapshot.complete is not True:
         return False
@@ -160,6 +165,11 @@ def expected_dispatch_visibility(snapshot: ExpectedDispatchSnapshot | None, *, e
         item.issued_at <= snapshot.observed_at
         and (item.missed_at is None or item.missed_at <= snapshot.observed_at)
         for item in snapshot.expectations)
+
+
+def expected_dispatch_visibility(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool:
+    return _covered(snapshot, end=end) and all(
+        item.observed or item.settled for item in snapshot.expectations)
 
 
 def _principal(actor):
@@ -182,7 +192,8 @@ def _execution(item, evidence, *, trusted, observed_at):
                              key=lambda event: (event.observed_at, event.ref))
     for progress in progress_events:
         for start in starts:
-            if start.observed_at <= progress.observed_at and start.ref != progress.ref:
+            if (start.observed_at <= progress.observed_at and start.ref != progress.ref
+                    and (not item.missed_at or progress.observed_at >= item.missed_at)):
                 return start, progress
     return starts[0], None
 
@@ -199,19 +210,21 @@ def _finding(item, *, state, reason, action='', open=False, start=None, progress
 def _assess(item, *, end, observed_at, visible, evidence, trusted):
     due = item.due_at <= end
     start, progress = (None, None)
-    if visible:
+    if visible or item.settled:
         start, progress = _execution(item, evidence, trusted=trusted, observed_at=observed_at)
     if progress:
         late = item.due_at if start.observed_at > item.due_at else None
         return _finding(item, state='recovered', reason='Verified start and progress for the expected dispatch',
                         start=start, progress=progress, missed_at=late)
+    visible = visible and item.observed
     if visible and item.hold_reason.strip() and item.refs and item.hold_until and end < item.hold_until:
         return _finding(item, state='held', reason=item.hold_reason,
                         action=f'Recheck the intentional hold at {item.hold_until.isoformat()}', open=due)
     if not due:
         return _finding(item, state='pending', reason='The expected start is still in the future')
     if not visible or observed_at < item.due_at:
-        return _finding(item, state='unknown', reason='Current dispatch or execution evidence is missing',
+        cause = f'. Last observed: {_BLOCKERS[item.blocker][0]}' if item.blocker else ''
+        return _finding(item, state='unknown', reason='Current dispatch or execution evidence is missing' + cause,
                         action='Verify the expected dispatch and its execution evidence', open=True)
     missed_at = observed_at if start is None else item.due_at if start.observed_at > item.due_at else None
     if start and not item.blocker:
@@ -230,7 +243,7 @@ def reduce_expected_dispatches(snapshot: ExpectedDispatchSnapshot | None, *,
     """Project durable, task-scoped expectations at the given instant."""
     if snapshot is None or snapshot.observed_at > end:
         return ()
-    visible = expected_dispatch_visibility(snapshot, end=end)
+    visible = _covered(snapshot, end=end)
     trusted = {_principal(actor) for actor in snapshot.trusted_verifiers} - {''}
     evidence = defaultdict(list)
     for event in snapshot.evidence:

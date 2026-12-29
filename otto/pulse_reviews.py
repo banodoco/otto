@@ -327,7 +327,7 @@ def _concern_key(row) -> tuple[str, str, str]:
 
 def _expected_dispatch_rows(document, run):
     for row in _get(document, 'expected_dispatches') or ():
-        if (_get(row, 'run') == run and (_get(row, 'open') or _get(row, 'state') in ('unknown', 'recovered'))
+        if (_get(row, 'run') == run and (_get(row, 'open') or _get(row, 'missed_at'))
                 and all(_get(row, key) for key in ('expectation_id', 'scope', 'repo', 'issued_at', 'due_at'))):
             target = f"{EXPECTED_DISPATCH_CONDITION}:{_get(row, 'repo').casefold()}:{_get(row, 'expectation_id')}"
             yield row, target

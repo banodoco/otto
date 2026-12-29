@@ -12,8 +12,8 @@ def at(hour, minute, second=0):
 
 
 REPO = 'banodoco/astrid-dev'
-RUN = 'r18-steerable-motion'
-SCOPE = 'task:142-pack-relationships/R1.12'
+RUN = 'release-19'
+SCOPE = 'task:142/R1.12'
 DISPATCHER = 'steerable-motion-orchestrator'
 RELEASE = 'https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8195015788'
 INCIDENT = 'https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301'
@@ -178,7 +178,7 @@ class ExpectedDispatchTests(unittest.TestCase):
 
     def test_checked_temporal_and_task_identity_contract(self):
         with self.assertRaises(ValueError):
-            replace(INCIDENT_EXPECTATION, scope='project:142-pack-relationships')
+            replace(INCIDENT_EXPECTATION, scope='project:142')
         with self.assertRaises(ValueError):
             replace(INCIDENT_EXPECTATION, due_at=at(16, 20))
         with self.assertRaises(ValueError):
