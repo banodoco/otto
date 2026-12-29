@@ -12,6 +12,7 @@ The directory uses the project status and every declared release and lane, inclu
 | --- | --- |
 | [Actor agenda](actor-agenda/plan.md) (queued) | No lane declared |
 | [Agent hosts and boards](agent-hosts-and-boards/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
+| [Agentic regression tests from incident data](agent-test-rehearsals/plan.md) (queued) | No lane declared |
 | [Adopt the workspace delivery release in astrid-dev](astrid-dev-adoption/plan.md) (queued) | No lane declared |
 | [AWS worker environment](aws-worker-environment/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Fast, change-aware workspace checks](change-aware-validation/plan.md) (queued) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
@@ -47,6 +48,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Headless runtime and relay boundary](p4-headless-runtime-and-relay-boundary/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Pluggable CLI executors](pluggable-cli-executors/plan.md) (queued) | No lane declared |
+| [Pulse reviews and verified follow-through](pulse-reviews/plan.md) (queued) | No lane declared |
 | [Pluggable measurement for &#96;otto pulse&#96;](pulse-units/plan.md) (queued) | No lane declared |
 | [Reusable release and lane delivery](release-lane-delivery/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |

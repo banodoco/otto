@@ -1,0 +1,42 @@
+# Inputs — Pulse reviews and verified follow-through
+
+[Plan](plan.md) · [Tasks](tasks.md)
+
+## Planning evidence
+
+**Scope decision:** On 29 December 2026 the owner requested an Otto dev project covering tool-driven answers, validation, responsibility and escalation, including a recreation of the actual Otto Hub Chat stall. Prefer existing board comments for routine reviews. Keep optional systemic concerns discoverable after a local fix.
+
+**Prior art:** [Pulse concerns](../../../otto/pulse_concerns.py) already validate bounded explanations. The [check-in parser](../../../otto/packs/boards/checkin.py) compares semantic changes. The [planner](../../../otto/packs/boards/comms.py) identifies one slot and checks prior gate facts. The [writer](../../../otto/cli/__init__.py) handles silence, reconciliation and confirmed sends. The [assignment model](../../../otto/core/workspace.py) includes optional reporting relationships. Use existing review and [Chairman](../../../guidance/workstreams/chairman-meta-checkin.md) procedures.
+
+**Approach:** Use managed delivery receipts for what reached an assignment, one checked board batch for the judgment and independent evidence for the result. A board-only scheme cannot record silent completions. Opening an issue for every answer would duplicate ownership. Prefer interventions on exceptions over universal sign-off.
+
+**Challenge:** The independent planning review identified four failures even with compliant agents. A change can disappear on a quiet pass, a self-report can look like a start, a merge can erase an outstanding instruction and quoted review text can change an older reader’s state. The [task proofs](tasks.md) address all four. Planning review consumed no delivery round.
+
+**Taste / UX check:** PV-T assigns Astra Max a read-only design task. The result should let the reader find the next actor, reason, evidence and escalation in a compact view, expand a justified wait and distinguish changed from unchanged results. Show one row per outcome across overlapping releases.
+
+**Proof and limits:** The original post-merge read at `231e7d68` showed three ready cards and unread starts. Both lane check-ins used seconds where the check-in parser expected minute precision. Normalizing the timestamp still left a busy lane with unrelated gates. The reviewed baseline suppressed a hypothetical unknown response line on unchanged counts. These are regression inputs, not evidence that the planned feature exists.
+
+**Review rounds:** Two independent Astra Max rounds, within the owner’s requested allowance of one or two on 29 December 2026. RS1 assesses the finished build before the trial. R assesses the final candidate and observed behavior before wider use. Each gets one round. The earlier PV-T design task consumes neither.
+
+**Run start:** Pending. No deployment, live message, worker launch, model change or budget authorized by these records.
+
+**Phase:** planning
+
+## Owner decisions
+
+None for queueing. Before activation record the assigned lane, effective local and parent bindings, permitted trial scopes, writable destinations and fallback. The dev checkout alone lacked a complete reporting graph and Deep Dive log at the planning baseline.
+
+## Source identities
+
+Selected template: standard; Otto version 0.7.0 (package/version label, not a verified release commit).
+
+- Otto package: templates/standard/template.toml; UTF-8 text sha256 831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf
+- Otto package: templates/project/plan.md; UTF-8 text sha256 ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577
+- Otto package: templates/project/inputs.md; UTF-8 text sha256 49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268
+- Otto package: templates/project/tasks.md; UTF-8 text sha256 ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8
+
+Planning baseline [banodoco/otto at 3f416556](https://github.com/banodoco/otto/commit/3f416556fbcd005ea70d7d987a98ccf2918030b6). Confirm the candidate SHA, effective installed package, current receipt readers and role bindings at launch. Separate source, installed and operational proof.
+
+## References
+
+[Hub Chat incident and sources](../agent-test-rehearsals/hub-chat.md) · [Run the existing workflow](../../../guidance/workstreams/check-in.md) · [Agent rehearsal project](../agent-test-rehearsals/plan.md)
