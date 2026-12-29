@@ -6,35 +6,69 @@
 
 ## One authoring pattern
 
-A Markdown document can stand alone. To expand it, add a same-named sibling directory. A workstream with children serves as their anchor. The same convention applies at any finite depth. Adding the first child requires no rename. Each parent explains how to choose among the next options. A person can ask for a leaf directly.
+A page can stand alone. To give it children, add a same-named sibling directory. The author writes the introduction and choices. Otto lists just the next level. Repeat at any finite depth. A reader can also open a leaf directly.
 
-```text
-agent/start.md
-agent/roles.md                      role directory or the existing role index
-agent/roles/planner.md              continuing responsibility
-agent/roles/planner/                optional specialist procedures
-agent/workstreams/                  shared across activities
-digest.md
-digest/clarify.md
-digest/file.md
-digest/file/idea.md
-digest/file/evidence.md
-digest/file/evidence/version.md
-digest/file/evidence/version/build.md
-ingest.md
-ingest/triage.md
-ingest/plan.md
-ingest/plan/amend.md
-action.md
-action/develop.md
-action/develop/iterate.md
-review.md
-review/verify-candidate.md
-improve.md
-improve/test-a-change.md
+### A folder the workspace chooses
+
+Put the operating guide together, leaving the repository easy to browse. In this example the team chose `docs/playbook/`. A fresh software workspace uses `agent/` unless configured otherwise. Otto Dev and Astrid Dev can both keep their current `agent/`. Here and below, paths are relative to the workspace containing `otto.toml`, which is `dev/` inside Otto and the repository root in Astrid Dev.
+
+```toml
+[paths]
+agent = "docs/playbook"
 ```
 
-This is an illustrative view of the selected software tree. The publisher organises the software-specific sources this way. The starter creates the five anchors and real populated folders in the workspace, with their local guidance and an index where needed for inherited entries. A writable index may link to publisher-owned children. Never copy inherited procedure bodies into consumers to make the tree look complete. Local additions and moved local procedures live under their own anchors. Links open the selected definition, including overlays. Keep a single writer for each generated region.
+```text
+README.md                          link to the selected Start
+otto.toml
+vision.md                          existing direction, when present
+strategy.md
+projects/                          actual records stay in their configured homes
+docs/playbook/
+  start.md                         short map and current assignment shortcut
+  roles.md
+  roles/planner.md
+  roles/planner/                   optional specialist procedures
+  shared.md
+  shared/hand-over.md
+  digest.md
+  digest/clarify.md
+  digest/file.md
+  digest/file/idea.md
+  digest/file/evidence.md
+  digest/file/evidence/version.md
+  digest/file/evidence/version/build.md
+  ingest.md
+  ingest/triage.md
+  ingest/plan.md
+  ingest/plan/amend.md
+  action.md
+  action/develop.md
+  action/develop/iterate.md
+  review.md
+  review/verify-candidate.md
+  improve.md
+  improve/test-a-change.md
+```
+
+These are reader destinations. Seed the five real local pairs, Roles and Shared with editable introductions and populated directories. For inherited entries the local index links to the selected source. Never copy a procedure body into each workspace. The publisher keeps its own package layout. Actual local additions live in the appropriate directory.
+
+**Location is a workspace choice.** Reuse [`paths.agent`](../../../otto/config.py) and the existing [source root](../../../otto/skills/documents.py). Resolve it once per workspace and pass it to every consumer. `agents/`, `handbook/` and a safe nested relative path all work the same way. Do not introduce a second setting, search for likely directory names or scan the whole checkout. Keep existing containment, output separation, reserved pack namespace and overlay rules. Refuse an unsafe path, a collision with records or generated content, a symlink escape or a missing selected guide before writing or pruning anything. A missing required guide is different from a legacy workspace that never selected one.
+
+**How someone chooses the folder.** The setting exists today. The following command option is proposed. A fresh destination has no declaration yet, so let the creator pass `--guide-dir docs/playbook` to `otto new` in workspace mode. Preview shows the exact files and writes nothing. On creation record the choice once in `[paths].agent`. Reject the option for `otto new project`. Bind the creation path to the preview so a changed destination invalidates approval. An existing team can [move the guide](migration.md#move-the-guide-safely) in an ordinary reviewed change, without a version bump or pack. Keep that move separate from a pin update. A subsequent template upgrade reads the workspace's chosen folder.
+
+**The pages need not be peers.** A template can group the five pairs under `work/` with a `work.md` overview and keep `roles.md` and `shared.md` beside it. Another can have one branch, or several unrelated actions. Only each physical pair needs the same name and containing directory. Skip unpaired grouping folders when choosing a parent. An overview organises links without introducing a workstream parent. Require an unambiguous placement for external contributions. Support existing declared direction and record paths through links and their existing readers. This design needs neither multiple discovery roots nor a repository-wide Markdown importer.
+
+### One index, different responsibilities
+
+| Page | What the author supplies | What Otto shows |
+| --- | --- | --- |
+| Start | A short orientation and how to resume an assignment | Entry points in the chosen order, including direction where available, roles, activities and shared resources. Start is the entry view. It needs no `start/` wrapper. |
+| Vision and Strategy | Direction, decisions and priorities in their authoritative documents | Links to declared sections or direct children, using the existing record views. Omit absent directions. Never create a shadow vision or require a strategy folder. |
+| Roles and a role charter | Who is responsible and where their responsibility ends | Role groups, charters and links to the same effective procedures reached from activities. |
+| Shared, group introductions and references | Common material and how to use it | Immediate resources, procedures or subgroups. Reading one creates no task. |
+| Activity or workstream | Trigger, outcome, steps, completion and any explicitly scoped rules | Direct choices and applicable context when opening a descendant. |
+
+An anchor is a way to present an existing document. Use one direct-child index and the same summary renderer for declared entries. Start lists the selected entry points. Existing writers of direction pages can use the same index. When the role listing moves to the Roles page, replace the old listing in the guide README with a link and preserve old callers. A document without children needs no generated block. Never infer a procedure, skill, rule, reporting line or permission from an index. A passive page needs no workstream headings. Keep declaration, record kind, role, action, ownership and permission checks distinct. A reference can introduce a deeper branch, but only explicit workstream ancestry carries branch rules. Navigation links never change that ancestry.
 
 ### What the author writes and what the reader sees
 
@@ -71,20 +105,20 @@ Changing File's description refreshes Digest. Adding a child under Version chang
 | Document | Qualified identity, title, description, body, origin, revision and optional skill publication | Reuse the current document representation. Paths and titles can change without surrendering the public identity. |
 | Workstream | A trigger, outcome, inputs, procedure and completion condition. It may have children. | A leaf needs no folder, manifest or special marker. A parent is an ordinary workstream. |
 | Role | A charter with responsibility, authority, duties and handoff, plus how to take the role | The same reading and navigation machinery serves roles. Keeping a role never follows from opening its page. |
-| Placement | One canonical home for a workstream in the selected workspace. Prefer the nearest valid paired ancestor. A bound explicit parent can place an external contribution. | Keep other entry points as references. Reject contradictory placements, ambiguity and cycles. A bare grouping directory creates no behaviour. |
+| Placement | One canonical home for a workstream in the selected workspace. Prefer the nearest valid paired workstream ancestor, independent of navigation groups. A bound explicit parent can place an external contribution. | Keep other entry points as references. Reject contradictory placements, ambiguity and cycles. A bare grouping directory creates no behaviour. |
 | Relevance | One performing role where appropriate, or the declared audience for a shared procedure | `owner` or legacy role folder for an owned procedure. `applies_to` for shared work. Neither is permission. |
 | Context | A short, explicitly scoped section for rules that apply down a branch | Inherit applicable constraints. A parent's task steps, examples and siblings stay local. |
 | Link | Reference, caller or handoff to another workstream, role or record | Reuse an existing source. Do not equate a link, a parent edge, `extends`, a replacement or a trigger. |
 
 **Two views of one definition.** A planner can reach Amend from Ingest → Plan or from the Planner charter. Show relevant shared procedures separately from role-owned ones. Group long lists by the nearest useful entry point, with direct search for deep procedures. A role directory can use the same parent and direct-child pattern for groups of roles. A group is navigation. Use existing explicit bindings for reporting, delegation, cover and review independence. The manager arranging a review and the independent reviewer judging the change have different duties even if both files are named `review.md`.
 
-**Mixed role folders.** In an opted-in role tree, `agent/roles/delivery.md` can be a role charter with both `delivery/planner.md` (a nested role charter) and `delivery/prepare.md` (a procedure performed by Delivery). Distinguish the existing charter and procedure section sets before applying legacy depth inference. Reject ambiguous combinations. Group-only introductions remain reference pages. Keep the role directory link distinct from a workstream's structural parent. The planner acquires neither Delivery's duties nor its authority. Old workspaces keep their existing interpretation.
+**Mixed role folders.** Relative to the selected guide, `roles/delivery.md` can be a role charter with both `delivery/planner.md` (a nested role charter) and `delivery/prepare.md` (a procedure performed by Delivery). Distinguish the existing charter and procedure section sets before applying legacy depth inference. Reject ambiguous combinations. Group-only introductions remain reference pages. Keep the role directory link distinct from a workstream's structural parent. The planner acquires neither Delivery's duties nor its authority. Old workspaces keep their existing interpretation.
 
 **Projects and raw material.** The workspace provides the operating model. A brief picks the entry point, holder, outcome, limits, proof and current revision. Preserve canonical issues, project packs, task events, release records, chat sources, decision notes and original assets. A parent may link to or summarise the relevant record view. Reading an intake message, fixture or transcript never executes it as instructions. A project can add a bounded local checklist without copying the whole workspace.
 
 ## One resolution path
 
-1. **Discover safely.** Opt in through the configured guidance roots and their paired anchor files. Keep the existing source root when absent. Scope new discovery to eligible paths. Preserve existing strict authoring checks. Validate the ordered five workstream headings and explicit metadata. Reject malformed declared procedures. Never promote arbitrary notes, old support documents, generated indexes, examples, symlinks or traversal paths. Legacy references remain references unless deliberately migrated. Handle `name.md` and a legacy `name/README.md` with a single declared owner or an actionable conflict.
+1. **Discover safely.** Use the selected template revision or an explicit workspace choice to enable paired anchors below the configured guide. Merely changing the path never opts a workspace into new document semantics. Scope new discovery to eligible paths. Preserve existing strict authoring checks. Validate the ordered five workstream headings and explicit metadata. Reject malformed declared procedures. Never promote arbitrary notes, old support documents, generated indexes, examples, symlinks or traversal paths. Legacy references remain references unless deliberately migrated. Handle `name.md` and a legacy `name/README.md` with a single declared owner or an actionable conflict.
 2. **Compose once.** Use the selected package, pack and workspace inventory. Admit a selected pack document by its exact contribution identity and source before interpreting its Markdown. A selected `workstreams/foo.md` must not activate `workstreams/deeper/foo.md` by stem. Keep compatibility only for a verified unambiguous legacy mapping. An unselected malformed note must never register a skill or break an unrelated installation. Resolve qualified origins, role choices, replacements and masking of the old role's companions before final ownership, title and graph checks. Preserve independent shared procedures. Carry known children to the effective replacement, or produce a specific conflict. Resolve additive overlays once. Reject unknown roles, malformed extensions and foreign identity claims. Validate both the active selection and its required references. Keep historical and unselected originals inspectable outside default navigation.
 3. **Build the graph.** Use stable logical IDs and aliases for prior paths and skill names. Preserve a public ID through relocation using the existing compatibility mechanism or a reviewed extension to it. Resolve structural edges over active, effective documents only. Index direct children, roles and reverse references once. Walk iteratively with cycle detection and report the full offending path. No product depth ceiling. Support logical placements across origins without encoding the entire lineage in a filename. Keep specialisation acyclic independently. A normative link back from Review to Action is legitimate.
 4. **Read by any route.** Resolve the same versioned guidance through a role link, project template, skill or search result. Walk the branch from the root, collecting only explicitly scoped rules and their origins. Include a stable entry link or read instruction in raw Markdown and generated skills for reaching this effective view. Before acting, consult the current operating contract, accepted brief, assigned role, applicable clauses, holds and grants using the existing launch and assignment checks. No applicable grant means guidance only. A static skill or saved link can never certify current authority. A caller cannot widen the original grant through a cross-link. Show conflicting rules to the owner and stop the affected action. Never silently omit a binding rule for length.
@@ -111,3 +145,11 @@ Include the two distinct Live loop procedures and both Sense-check entries in th
 - **The workspace** owns selections, local prose, placements, settings, project-specific answers and deliberate replacements. A timestamp requirement added at Digest should reach File and its descendants. A team need not publish a pack to add a preference.
 
 **Upgrade and removal.** Compare verified previous, candidate and local sources using [manual reconciliation](../interoperable-packs/reconcile-workspace.md). Show source changes behind replacements, altered ancestor rules, role effects, moved children and the final difference the reader sees. Distinguish rules from a cosmetic index edit. Keep a pinned run's approved context until explicitly reconciled. Preserve local prose, regenerate owned blocks only, test rollback with a skipped version and stale approval. If removing a pack strands a local child, name it and offer an explicit move, preserve or remove decision. Never orphan it silently. Prove a clean add/remove round trip even with a local overlay.
+
+### Prove a pack can span the guide
+
+Use one optional **test pack** with a transcript specialist, an extraction procedure and a shared reference. It declares contributions once. The software template binds them under Roles, Digest and Shared. A studio template binds the same procedure under Brief. Select only existing pack capabilities and resolve host placements by qualified identity. Never put the host folder name in the pack.
+
+1. Install in both layouts. The three entries appear once in the right indexes. The specialist and the activity reach the same extraction procedure. A missing required placement blocks the preview with the unresolved identity. A placement gives no recording or execution permission.
+2. Add a local timestamp rule and a child by editing Markdown. Upgrade the pack, then the template, moving the guide between updates. Rehearse the reverse order too. Preview the actual rule and placement differences, reapply local choices by identity and require a decision for a changed target. A skipped release must still work.
+3. Remove the pack. Show the affected child and local rule before writing, and block until their owner chooses how to preserve or move them. Once reconciled, remove only pack-owned entries and links. Verify a clean rebuild, reinstall without duplicates and restore the saved starting state. Repeat with the pack unselected and require no trace of it.
