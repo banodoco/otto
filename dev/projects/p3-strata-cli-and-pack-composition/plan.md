@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P2 `R` landing SHA on main; RS0-4 and RS0-5a owner rulings (both ruled 22 December 2026). **`P3-1`'s DAG test may land early, right after its `T1` delta inventory and before `P2` `R`**, so pack and CLI code starts compliant.
+**Waiting on:** RS3 Finding 1 (`P3-F1`) closing the DAG ratchet to zero, then the closing `R` (route `S`) — no other card is open. `P3-1`…`P3-5` and every RS3/RT1 post-RS fix card are **merged on `main`** ([Landed baseline](#landed-baseline)); `P2`'s `R` landed, RS0-4 and RS0-5a were ruled (22 December 2026), and `P3-1`'s DAG test landed early (23 December 2026) so pack and CLI code started compliant.
 
 ## Outcome and scope
 
@@ -40,6 +40,30 @@ The DAG is violated by construction today; Dossier B §B1 names the components a
 ## Sequence and readiness
 
 Shortest path: **`P3-1` DAG test (may land before `P2` `R`)** → split the CLI → dissolve the largest SCC → co-locate packs (through `PK-S`) → `P3-4a` template-to-pack parity → strip org bleed → `RS3` + `RT1` → `R`. Every mandatory card `P3-1 … P3-5` (with `P3-4a`) is on the critical path in [tasks.md](tasks.md); the DAG test lands first and is the gate for every later task.
+
+## Landed baseline
+
+Measured on `origin/main` `9cf69c74` (29 December 2026). The mandatory cards and every RS3/RT1 post-RS fix card are **merged on `main`**; `tasks.md` keeps zero ticks until the closing `R` verifies the integrated landing. The `RS3` disposition is [round 1](evidence/rs3-round-1.md) and the `RT1` taste verdict is [round 1](evidence/rt1-round-1.md).
+
+| Card | Outcome | Evidence |
+| --- | --- | --- |
+| `P3-1` | The mechanical Strata-DAG test (`tests/test_strata_dag.py`) and the `T1` delta inventory | [PR #819](https://github.com/banodoco/otto/pull/819) `7a830770` |
+| `P3-2` | `otto/cli.py` dismantled into thin per-noun `cli/` modules, plus the one exit-helper chokepoint | [PR #1011](https://github.com/banodoco/otto/pull/1011) `9bc07de8`, [PR #885](https://github.com/banodoco/otto/pull/885) `d3d7101b` |
+| `P3-3` | The `runtime.lanes` consolidation and the core data-model lift | [PR #1032](https://github.com/banodoco/otto/pull/1032) `1d09d2c8`, [PR #1035](https://github.com/banodoco/otto/pull/1035) `dcaff114` |
+| `P3-4` | Outcome-channel consolidation onto `P1-0b`'s `Outcome`/`Refused` and first-party pack co-location | [PR #1049](https://github.com/banodoco/otto/pull/1049) `2d554ffb`, [PR #1059](https://github.com/banodoco/otto/pull/1059) `acb2564b` |
+| `P3-4a` | `OrganisationTemplate` converted to a pack selection with starter values | [PR #1065](https://github.com/banodoco/otto/pull/1065) `d97eba0f` |
+| `P3-5` | The role ladder read from `pack:guidance`, not Core | [PR #1066](https://github.com/banodoco/otto/pull/1066) `b4d8def2` |
+| `P3-F5` (RS3 Finding 5) | First-party wheel selection through the production root | [PR #1076](https://github.com/banodoco/otto/pull/1076) `3283cb66` |
+| `P3-F10` (RS3 Finding 10) | The trusted role vocabulary carried through packaged policy, fences and mutation | [PR #1075](https://github.com/banodoco/otto/pull/1075) `f5de5ec4` |
+| `P3-FT1` (RT1 B1/B2/N1/N4, RS3 #9) | Role neutrality | [PR #1080](https://github.com/banodoco/otto/pull/1080) `b1908a99` |
+| `P3-F2` (RS3 Finding 2) | CLI noun decisions extracted into library use cases | [PR #1084](https://github.com/banodoco/otto/pull/1084) `cd760fe5` |
+| `P3-F6` (RS3 Findings 6+7) | Templates resolved from the effective pack selection; starter data bound to verified identity | [PR #1086](https://github.com/banodoco/otto/pull/1086) `16a4a026` |
+| `P3-F3` (RS3 Finding 3) | Selected help rendered at the requested root | [PR #1126](https://github.com/banodoco/otto/pull/1126) `a14b2556` |
+| `P3-F4` (RS3 Finding 4) | Exit, output and consumer parity at the public entry points | [PR #1127](https://github.com/banodoco/otto/pull/1127) `c3f6d230` |
+| `P3-F8` (RS3 Finding 8) | Both missing consumer replays and comparative previews | [PR #1136](https://github.com/banodoco/otto/pull/1136) `e49f15d6` |
+| `P3-F1a`…`P3-F1g` (RS3 Finding 1, bounded slices) | Core lifts and ratchet tightening, closing the two §2 sibling-pack edges | [PR #1143](https://github.com/banodoco/otto/pull/1143) `5f22272d`, [PR #1153](https://github.com/banodoco/otto/pull/1153) `bd0c52e6`, [PR #1162](https://github.com/banodoco/otto/pull/1162) `7943f78f`, [PR #1167](https://github.com/banodoco/otto/pull/1167) `9d1a9e32`, [PR #1183](https://github.com/banodoco/otto/pull/1183) `624429ee`, [PR #1184](https://github.com/banodoco/otto/pull/1184) `e76fd6f8`, [PR #1186](https://github.com/banodoco/otto/pull/1186) `9cf69c74` |
+
+**Open (RS3 Finding 1, `P3-F1`).** The DAG ratchet is tightened but **not yet at the zero Finding 1 requires**: on `origin/main` `9cf69c74` the frozen baseline in `tests/test_strata_dag.py` measures `BASELINE_EDGES` 39, `BASELINE_LAZY_EDGES` 73, `BASELINE_CLI_IMPORTS` 0 and `BASELINE_CORE_PATH_SCC_MEMBERS` 44 (`python3 -m unittest tests.test_strata_dag` → 15 tests OK; `--print-baseline` → no `NEW`/`STALE`). Finding 1 declares it **blocks** P3 completion, so the closing `R` (`S`) rests on the Lead's ruling that the residual is a named handoff rather than a join condition. No other RS3/RT1 finding is open.
 
 ## Interfaces and handoff
 
