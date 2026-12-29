@@ -64,14 +64,26 @@ class MarketingRehearsalTests(unittest.TestCase):
     @contextmanager
     def release_two(self):
         """A disposable second organisation version with one changed procedure."""
-        catalogue = {"marketing": replace(
+        entries = {"marketing": replace(
             templates.ORGANISATION_CATALOGUE["marketing"], version="2")}
         guidance = self.assets / "templates/marketing/guidance.md"
         original = guidance.read_text()
+        # The workspace declares the pack that publishes its template (PK-20),
+        # so release two is simulated where that pack is read: the entry the
+        # candidate's own resolution returns. A previous package supplies its
+        # catalogue explicitly — ``catalogue=`` — and is never touched.
+        declared = templates._declared_template
+
+        def second_release(name, packs=(), *, catalogue=None):
+            resolved = declared(name, packs, catalogue=catalogue)
+            if catalogue is None and name in entries:
+                return replace(resolved, entry=entries[name])
+            return resolved
+
         try:
             guidance.write_text(original
                                 + "\nReconfirm the approver before commissioning.\n")
-            with patch.object(templates, "ORGANISATION_CATALOGUE", catalogue):
+            with patch.object(templates, "_declared_template", second_release):
                 yield
         finally:
             guidance.write_text(original)

@@ -27,7 +27,7 @@ from ..outcomes import Refused
 from ..pack_cli import compose_workspace
 from ..skills.builder import build_packages
 from ..templates import (ALLOCATION_EXAMPLE, PACKAGE_ROOT, allocation_example,
-                         compose_selections, create_project, organisation_selection,
+                         compose_selections, create_project, organisation_bundle,
                          workspace_files)
 
 
@@ -427,12 +427,16 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
     if not target.is_relative_to(repo):
         raise Refused("new-refused", "workspace must be within its repository root")
     # Creation has no declaration to read yet: a fresh workspace's ``otto.toml``
-    # is the starter plus this selection's declarations and declares no
-    # ``[[packs]]`` of its own, so the wheel base is the creation-time
-    # composition. One value governs the resolved pin and the bytes it is
-    # written into, exactly as the created workspace resolves it afterwards.
+    # is the starter plus this selection's declarations. A template *is* its
+    # pack selection (contract §11), so the selection the pack proposes is
+    # written here as its ``[[packs]]`` entry: starting with a template then
+    # composes exactly what selecting that template would, instead of the fresh
+    # workspace inheriting rules while listing no packs. One bundle governs the
+    # resolved pin, the bytes it is written into and the selection recorded
+    # beside it, so a fresh start and an upgraded equivalent agree.
     packs = compose_selections(target, ())
-    selection = organisation_selection(template, packs=packs) if template is not None else None
+    bundle = organisation_bundle(template, packs=packs) if template is not None else None
+    selection = bundle.selection if bundle is not None else None
     if (pin_commit is None) != (pin_tag is None):
         raise Refused("new-refused", "supply both --pin-commit and --pin-tag")
     pin = {"commit": pin_commit, "tag": pin_tag} if pin_commit is not None else None
@@ -459,6 +463,9 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
             files["otto.toml"] += f'tag = "{pin_tag}"\n'.encode()
     else:
         notes.append("Unpinned candidate. Supply --pin-commit and --pin-tag for reproducible creation.")
+    presets = bundle.identity.preset if bundle is not None and bundle.identity else ()
+    for preset in presets:
+        files["otto.toml"] += f"\n{preset.to_toml()}".encode("utf-8")
     # Generate the exact candidate in scratch, without a live skill install.
     # Relative workspace links and absolute package resource links keep their
     # meaning after publication; the scratch directory itself is not recorded.
