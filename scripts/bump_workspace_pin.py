@@ -192,12 +192,25 @@ def install_target(otto: Path, commit: str, scratch: Path) -> Path:
     return venv
 
 
-def target_organisation(venv: Path, name: str) -> tuple[str, str]:
-    """``(version, sha256)`` of an organisation as the target Otto digests it."""
-    code = ("import json, sys; from otto.templates import organisation_selection; "
-            "s = organisation_selection(sys.argv[1]); print(json.dumps([s.version, s.sha256]))")
-    result = subprocess.run([str(venv / "bin/python"), "-I", "-c", code, name],
-                            capture_output=True, text=True)
+def target_organisation(venv: Path, name: str, root: Path) -> tuple[str, str]:
+    """Resolve the same pack selections that the installed catalogue checks."""
+    code = """
+import json, sys, tomllib
+from pathlib import Path
+from otto import templates
+
+root = Path(sys.argv[2])
+with (root / "otto.toml").open("rb") as source:
+    selected = tomllib.load(source).get("packs")
+# A pre-composition package is still usable for an unlayered declaration.
+# Never silently fall back to its bare catalogue for a selected pack.
+options = {"packs": templates.workspace_packs(root)} if selected else {}
+selection = templates.organisation_selection(sys.argv[1], **options)
+print(json.dumps([selection.version, selection.sha256]))
+"""
+    result = subprocess.run([str(venv / "bin/python"), "-I", "-c", code, name, str(root)],
+                            capture_output=True, text=True,
+                            env={k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)})
     if result.returncode != 0:
         raise ValueError(f"the target Otto cannot select organisation {name!r}:\n{result.stderr}")
     version, digest = json.loads(result.stdout)
@@ -359,12 +372,30 @@ def prepare(request: Request, github, *, install=install_target,
 
     with tempfile.TemporaryDirectory(prefix="otto-pin-bump-") as scratch_name:
         scratch = Path(scratch_name)
+        # Never repair a mismatched old catalogue by silently replacing its
+        # digest. Authenticate both ends against the same local pack choices.
+        if "organisation" in data:
+            if not is_ancestor(request.otto, current, main):
+                raise PinBumpError("cannot verify the selected organisation against an unreachable pin")
+            pinned = data["organisation"]
+            if not isinstance(pinned, dict) or not all(
+                    isinstance(pinned.get(field), str) for field in ("name", "version", "sha256")):
+                raise PinBumpError("[organisation] needs an exact name, version and sha256")
+            previous = scratch / "previous"
+            previous.mkdir()
+            old_venv = install(request.otto, current, previous)
+            try:
+                old = organisation(old_venv, pinned["name"], root)
+            except ValueError as exc:
+                raise PinBumpError(f"cannot verify the pinned organisation: {exc}") from exc
+            if old != (pinned["version"], pinned["sha256"]):
+                raise PinBumpError("organisation does not match the pinned catalogue")
         venv = install(request.otto, target, scratch)
         changes = {("otto", "commit"): target}
         code, output = 0, ""
         if "organisation" in data:
             try:
-                version, digest = organisation(venv, data["organisation"]["name"])
+                version, digest = organisation(venv, data["organisation"]["name"], root)
                 changes[("organisation", "version")] = version
                 changes[("organisation", "sha256")] = digest
             except ValueError as exc:
