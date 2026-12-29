@@ -279,6 +279,25 @@ board = "acme/hub#1"
             self.assertIsNone(hub_parent(loaded, dict(routes, chairman=other), lead, get))
             get.assert_not_called()
 
+    def test_hold_source_context_reaches_managed_view_without_entering_the_receipt(self):
+        from otto.pulse_review_cli import _item
+        from otto.pulse_render import _review_entries, render_reviews
+
+        context = "t-2 · idle with a declared hold · PR changed from acme/team#11 to acme/team#22"
+        self.concerns = [Concern("hold-review:r1:acme/team#11:t-2", "lane:orch", context,
+                                 "Check what must wait", "holder",
+                                 ("https://github.com/acme/team/issues/11#issuecomment-99",),
+                                 review_basis="idle")]
+        managed = json.loads(self.invoke("pulse", *self.holder, "--json", "--full"))["reviews"]
+        row, = managed["rows"]
+        self.assertEqual(row["hold_context"], context)
+        self.assertNotIn("hold_context", _item(row))
+        self.assertNotIn("PR changed", json.dumps(_item(row)))
+        compact = " ".join(line for _, line, _ in _review_entries(managed, False))
+        for output in (compact, render_reviews(managed, full=True)):
+            self.assertIn("acme/team#11", output)
+            self.assertIn("acme/team#22", output)
+
     def test_scoped_delivery_checked_response_and_supervisor_readback(self):
         self.assertEqual(self.inspect()["rows"][0]["coverage"], "unknown")
         self.assertFalse((self.root / "state").exists())

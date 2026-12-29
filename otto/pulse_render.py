@@ -916,6 +916,8 @@ def _review_entries(reviews, full):
                 entries.append((_KEEP, _clip(f"  PUBLICATION UNVERIFIED · {fault['owner']} · check receipt"), ''))
     for row in rows:
         entries.append((_KEEP, _review_compact(row), 'review'))
+        if not full and row.get('hold_context'):
+            entries.extend((_KEEP, part, 'review') for part in _wrap_detail('    ' + row['hold_context']))
         if full:
             entries.extend(_entries(_review_detail(row), _DETAIL, 'review', head=0))
     folded = int(reviews.get('folded') or 0)
@@ -939,6 +941,7 @@ def _review_detail(row):
     spec = row.get('spec') or {}
     response = row.get('response') or {}
     fields = [('scope', spec.get('scope')), ('outcome', spec.get('outcome')),
+              ('hold', row.get('hold_context')),
               ('reason', row.get('reason')), ('action', row.get('action')),
               ('proof', row.get('proof')), ('actor', row.get('actor')),
               ('due', _stamp(row.get('due')) if row.get('due') else ''),

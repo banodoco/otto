@@ -753,6 +753,10 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
     comparison = []
     index = 0
     targets = [finding.spec.target for finding in selected]
+    # Surface the contemporaneous consumer context without changing the
+    # obligation, its proof, a previous explanation or the delivery receipt.
+    hold_context = {(row["id"], row["scope"]): row.get("reason")
+                    for row in document.get("concerns", ()) if row.get("review_basis")}
     expected_reasons = {(target, row["scope"]): row["reason"]
                         for row, target in _expected_dispatch_rows(document, route.run)}
     for finding in selected:
@@ -797,6 +801,8 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
                    hold=asdict(finding.hold) if finding.hold else None,
                    response=_answer(finding.response, mode == "systemic"),
                    responses=[_answer(answer, mode == "systemic") for answer in finding.responses])
+        if context := hold_context.get((finding.spec.target, finding.spec.scope)):
+            row["hold_context"] = context
         if ex:
             row.update(action=ex.detail or "Review with the holder and agree a new route",
                        reason=ex.reason)

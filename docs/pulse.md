@@ -132,6 +132,11 @@ gate: acme/app#10:t-2 — live adapter needed for integration
 LOOP: acme/app#10:t-2 | PENDING | owner=supplier;lead | receipt=https://github.com/acme/app/issues/12 | expect=adapter@2027-01-05T18:00Z | depends_on=acme/app#12:adapter
 ```
 
+When a continuing hold switches from one direct pull request link to another,
+the next qualifying review shows both. Check what each PR prevents. The first
+may already have supplied the dependency while the second reserves only
+specific files. The comparison leaves the deadline and review unchanged.
+
 Changing the estimate or repeating a status keeps the same review. The waiting
 role owns it unless the named owners include its configured direct supervisor.
 Check the decision and the actual start separately. If a new ruling allows a

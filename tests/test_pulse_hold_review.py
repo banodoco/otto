@@ -89,6 +89,44 @@ class HoldReviewTests(unittest.TestCase):
         self.assertFalse(holds(first, idle, scope='lane:b'))
         self.assertEqual(holds(first, idle, scope='project:widget')[0].id, row.id)
 
+    def test_changed_pull_on_the_same_hold_shows_both_sources_without_a_new_ruling(self):
+        # Otto #590, 29 Dec 2026. A landed adapter and a file reservation
+        # concerned different operations on the same pending card.
+        before = status(1, 120, extra=' | receipt=https://github.com/banodoco/otto/pull/1199')
+        after = status(2, 60, idle=True, did=3, extra=' | receipt=https://github.com/banodoco/otto/pull/1222')
+        repeat = status(3, 10, idle=True, extra=' | receipt=https://github.com/Banodoco/Otto/pull/1222/')
+        repeat = repeat._replace(body=repeat.body.replace('18:00Z', '21:00Z'))
+        self.assertFalse(holds(before, after._replace(body=after.body.replace('activity: idle', ''))))
+        row, = holds(before, after, repeat)
+        self.assertEqual((row.id, row.owner, row.refs), (SUBJECT, 'lead', (before.url, after.url)))
+        self.assertIn('banodoco/otto#1199', row.reason)
+        self.assertIn('banodoco/otto#1222', row.reason)
+        self.assertEqual(row.review_basis, 'idle')
+        self.assertEqual(review_evidence(read(before, after, repeat), run='r'),
+                         review_evidence(read(before, after), run='r'))
+        self.assertEqual(review_evidence(read(before, after), run='r')[0].revision,
+                         review_evidence(read(after), run='r')[0].revision)
+
+        def reviewed(doc):
+            specs = review_specs(doc, run='r', assignments={'lead': 'lead'})
+            evidence = review_evidence(doc, run='r')
+            finding, = reconcile_reviews(specs, evidence, now=doc.generated_at)
+            return specs, evidence, finding.revision, finding.due
+
+        same = before._replace(body=before.body.replace('1199', '1222'))
+        self.assertEqual(reviewed(read(before, after, repeat)), reviewed(read(same, after, repeat)))
+
+    def test_hold_source_comparison_needs_two_direct_pr_receipts_in_one_wait(self):
+        first = status(1, 120, extra=' | receipt=https://github.com/org/app/pull/9')
+        for link in ('https://github.com/org/app/pull/9/', 'https://github.com/org/app/issues/8',
+                     'https://github.com/org/app/pull/9#issuecomment-22', 'https://other.invalid/org/app/pull/7'):
+            row, = holds(first, status(2, 60, idle=True, extra=' | receipt=' + link))
+            self.assertNotIn('org/app#9', row.reason)
+        third = status(3, 10, idle=True, extra=' | receipt=https://github.com/org/app/pull/11')
+        row, = holds(first, status(2, 60, gate=False), third)
+        self.assertNotIn('org/app#9', row.reason)
+        self.assertFalse(holds(first, third, whole=set()))
+
     def test_only_a_bound_named_supervisor_gets_the_review(self):
         idle = status(1, 50, idle=True)
         self.assertEqual(holds(idle, parents={})[0].owner, 'ops')
