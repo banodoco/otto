@@ -10,15 +10,17 @@ GitHub writes use the safe-send attempt fence. The deployment must supply
 one durable authoritative operation database shared by every caller; a
 marker scan is discovery only, never proof that an attempt did not occur.
 
-The board grammar itself lives in exactly one place: the ``otto.packs.boards.boards``
-codec owns parsing, formatting and validation of a board message, and this
-module imports its canonical markers and continuation grammar rather than
-re-deriving them. The public transport/credential seam for board I/O is
+The board grammar itself lives in exactly one place: :mod:`otto.core.board_codec`
+owns parsing, formatting and validation of a board message and
+:mod:`otto.core.board_reader` owns the canonical markers and continuation
+grammar; this module imports them rather than re-deriving them, and owns the
+board write transport (:func:`post_message`). The public transport/credential
+seam for board I/O is
 :func:`github_api`, :func:`github_cli_api`, :func:`board_transport_mode`,
 :func:`board_credentials`, :func:`gh_board_credentials` and
 :func:`board_binding`; no ``_``-private transport or binding is reached.
 """
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing, contextmanager
 import hashlib
 import http.client
@@ -37,6 +39,9 @@ from .templates import TASK_ID
 from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
                    SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
+from .core.board_codec import (BoardFormatError, BoardMessage, _validate_header_value,
+                               format_message, validate_body_form, validate_task_field)
+from .core.board_reader import message_marker
 
 __all__ = [
     "board_binding",
@@ -49,6 +54,7 @@ __all__ = [
     "github_api",
     "github_cli_api",
     "logical_board_comment",
+    "post_message",
     "record_from_template",
     "record_revision",
     "software_run_citation",
@@ -1775,6 +1781,33 @@ def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
     name = f"board post {router.root_key}: {marker}"
     return SendEffect(name, "change" if reconcile else "post", router.needed, apply,
                       lambda: confirmed)
+
+
+def post_message(repository: str, issue: int, message: BoardMessage, *,
+                 run: str, actor: str, actor_session: str,
+                 extra_types: Mapping[str, str] | None = None,
+                 reconcile: bool = False, logical_board: str | None = None,
+                 task_row_ids: Iterable[str] | None = None):
+    """Prepare a checked logical board comment with a stable message ID.
+
+    The caller supplies its authorized exact board/run and actor binding;
+    the envelope does not itself confer that authority. GitHub account and
+    shared operation-store custody are checked by the board effect. No read
+    or watch operation imports the write/transition implementation.
+    """
+    _validate_header_value("expected run", run)
+    _validate_header_value("expected actor", actor)
+    _validate_header_value("expected actor session", actor_session)
+    body = format_message(message, extra_types=extra_types)
+    fields = validate_body_form(message, extra_types=extra_types)
+    validate_task_field(message, fields, task_row_ids)
+    if message.run != run:
+        raise BoardFormatError("board post run must match the authorized run")
+    if message.from_role != actor or message.from_session != actor_session:
+        raise BoardFormatError("board post from/from_session must match the authorized actor binding")
+    # The canonical envelope already contains this exact marker line.
+    return logical_board_comment(repository, issue, body, message_marker(message),
+                                 run=run, logical_board=logical_board, reconcile=reconcile)
 
 
 def can_canonicalise_bot_poster(stored_poster, poster) -> bool:

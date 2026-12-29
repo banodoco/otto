@@ -683,8 +683,6 @@ hosts.worker_helpers -> worker_brief
 hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
-packs.delivery.delivery_guards -> packs.boards.boards
-packs.delivery.dispatch_ports -> packs.boards.boards
 records -> checks
 runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base

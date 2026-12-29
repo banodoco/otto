@@ -22,6 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
+from otto import effects
 from otto.packs.boards import boards
 from otto.config import load_workspace
 from otto.declarations import Invocation, RuleRegistry
@@ -451,7 +452,7 @@ class DevAdoptionTests(unittest.TestCase):
                  "-c", "commit.gpgsign=false", "commit", "-q", "-m", message)
 
     def call(self, command, *args, session):
-        with patch.object(boards, "post_message", self.state.post_message):
+        with patch.object(effects, "post_message", self.state.post_message):
             return invoke(self.workspace, command,
                           (TASK, "--session", session.ref, "--request", "td5a-test", *args))
 
