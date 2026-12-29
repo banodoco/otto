@@ -28,6 +28,16 @@ generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"
 
+[bindings.pack-integration-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:pack-integration"
+board = "banodoco/otto#863"
+session = "i-00a3cd7092ab2f65b"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
 # The existing Lead ruling is independently actionable after the placement repair.
 # This source proves only an attributable implementation start, never completion.
 [[instructions]]
