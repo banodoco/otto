@@ -167,8 +167,17 @@ actionable item, use one of these responses, always with `--proof`.
 | `explained` | `--because`, `--recheck 6h` | Cite independent evidence for the specific wait. An unverified explanation stays visible. |
 | `follow` | `--did`, `--expect`, `--by 13:00Z` | Name what happened and when its result should be visible. |
 
-A deadline may be at most 24 hours away. Earlier source deadlines win. Check
-the actual authority and leases before dispatch. A repaired record or a
+Answer the rows with handles. A published follow-up for the same assignment,
+occurrence and evidence stays on file until its check is due. An unverified
+follow-up stays open. A reported repair awaiting evidence also stays pending.
+Read `--reviews pending` to see the action, proof and next check. Recheck
+the original condition when prompted. A changed finding or a fresh failure
+needs attention again. A supervisor's response covers only their own review.
+
+Set a check within 24 hours. An earlier source deadline wins. Once it passes,
+record the next honest check. The original deadline remains in the history.
+An earlier answered pass cannot count as a missed check when that time arrives.
+Check the actual authority and leases before dispatch. A repaired record or a
 reservation alone cannot prove an implementation start. Immediate requests,
 faults and interventions still use their usual routes.
 

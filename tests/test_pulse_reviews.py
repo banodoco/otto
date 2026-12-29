@@ -6,7 +6,7 @@ from otto.pulse_events import ChildRow, Concern, PulseV2
 from otto.pulse_reviews import (ReviewActor, ReviewCustody, ReviewDelivery, ReviewEvidence,
                                 ReviewHold, ReviewPass, ReviewResponse, ReviewRoute, ReviewSpec,
                                 reconcile_reviews, response_delivered, review_evidence, review_parent,
-                                review_records, review_routes, review_specs, reviews_for,
+                                review_answered, review_records, review_routes, review_specs, reviews_for,
                                 systemic_reviews)
 from otto.surfaces import instant
 
@@ -190,6 +190,52 @@ class PulseReviewTests(unittest.TestCase):
                                     actor=replace(given.actor, generation=2, session='replacement'))
         self.assertEqual(len(one(subject, evidence, passes=[given, replace_same_slot]).missed_passes), 1)
 
+    def test_follow_rechecks_only_count_new_eligible_misses_and_never_hide_changed_evidence(self):
+        subject = spec()
+        missing = proof(subject, 1, 'provider:missing', False)
+        initial = one(subject, [missing])
+        first = pass_for([initial])
+        answer = respond(initial, first, 'follow')
+        attempt = proof(subject, 11, answer.proof, outcome='dispatch-request')
+        for context in ([], [attempt]):
+            evidence = [missing, *context]
+            waiting = one(subject, evidence, passes=[first], responses=[answer])
+            self.assertTrue(review_answered(waiting, ASSIGNMENT))
+            self.assertFalse(waiting.verified_at or waiting.missed_passes)
+            self.assertEqual(waiting.response_state, 'follow' if context else 'unverified')
+            stale = one(subject, [*evidence, replace(missing, revision='changed', at=at(19))],
+                        passes=[first], responses=[answer])
+            self.assertEqual(stale.response_state, 'stale')
+            self.assertFalse(review_answered(stale, ASSIGNMENT))
+            due = one(subject, evidence, minute=30, passes=[first], responses=[answer])
+            self.assertEqual((due.response_state, due.missed_passes), ('follow-due', ()))
+            self.assertFalse(review_answered(due, ASSIGNMENT))
+            later = pass_for([due], holder=actor(slot=2), minute=31)
+            missed = one(subject, evidence, minute=33, passes=[first, later], responses=[answer])
+            self.assertEqual(missed.missed_passes, (later.id,))
+
+    def test_follow_cannot_borrow_a_passive_delivery_or_roll_past_a_source_deadline(self):
+        subject = spec(deadline=at(16))
+        missing = proof(subject, 1, 'provider:missing', False)
+        initial = one(subject, [missing])
+        first = pass_for([initial])
+        answer = respond(initial, first, 'follow')
+        self.assertFalse(response_delivered(answer, [pass_for([initial], required=False)]))
+        self.assertFalse(response_delivered(replace(answer, by=at(1500)), [first]))
+        overdue = one(subject, [missing], passes=[first], responses=[answer])
+        self.assertEqual(overdue.response_state, 'follow-due')
+        self.assertFalse(review_answered(overdue, ASSIGNMENT))
+
+    def test_an_unsupported_explanation_cannot_erase_an_omission_at_expiry(self):
+        subject = spec()
+        missing = proof(subject, 1, 'provider:missing', False)
+        initial = one(subject, [missing])
+        first = pass_for([initial])
+        answer = respond(initial, first, 'explained')
+        for minute in (20, 25):
+            reviewed = one(subject, [missing], minute=minute, passes=[first], responses=[answer])
+            self.assertEqual(reviewed.missed_passes, (first.id,))
+
     def test_edited_self_authored_and_wrong_proof_cannot_clear_a_delivered_item(self):
         subject = spec()
         missing = proof(subject, 2, 'independent:missing', False)
@@ -343,6 +389,23 @@ class PulseReviewTests(unittest.TestCase):
                          {('missed', 'lead'), ('parent-missed', 'owner')})
         self.assertEqual(reviews_for([with_miss], routes, workspace=WORKSPACE, run=RUN,
                                      assignment='owner'), (with_miss,))
+        answer = respond(child_miss, responsible, 'follow', at=at(14))
+        handled = one(subject, evidence, passes=[first, responsible], responses=[answer])
+        self.assertTrue(review_answered(handled, 'lead'))
+        self.assertFalse(review_answered(handled, ASSIGNMENT))
+        self.assertEqual(review_routes([handled], routes), (exception,))
+        due = one(subject, evidence, passes=[first, responsible], responses=[answer], minute=30)
+        self.assertFalse(review_answered(due, 'lead'))
+        self.assertEqual(review_routes([due], routes), (exception,))
+        child_again = pass_for([initial], holder=actor(slot=3), minute=16)
+        parent_again = pass_for([initial], holder=replace(parent, slot='slot:lead/4'), minute=19)
+        reopened = one(subject, evidence, passes=[first, responsible, child_again, parent_again],
+                       responses=[answer], minute=21)
+        routed = {e.recipient: e for e in review_routes([reopened], routes)}
+        self.assertFalse(review_answered(reopened, 'lead', routed['lead'].latest_miss))
+        self.assertEqual(routed['owner'].latest_miss, at(20))
+        self.assertEqual({(e.reason, e.recipient) for e in review_routes([reopened], routes)},
+                         {('repeated-miss', 'lead'), ('parent-missed', 'owner')})
         replacement = replace(routes[1], reports_to=ASSIGNMENT)
         self.assertEqual(review_parent([routes[0], replacement], workspace=WORKSPACE, run=RUN,
                                        assignment=ASSIGNMENT)[1], 'Cyclic reporting relationship')
@@ -363,6 +426,7 @@ class PulseReviewTests(unittest.TestCase):
         self.assertEqual(answered, (answer,))
         self.assertTrue(response_delivered(answered[0], passed))
         self.assertEqual(review_records([dict(envelope, url=None)])[1], ())
+        self.assertEqual(review_records([dict(envelope, completed=False)])[1], ())
 
         current = pass_for([], holder=actor(slot=2), minute=15)
         envelope['binding'] = asdict(current.actor)

@@ -114,7 +114,7 @@ from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, Activ
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
-from .pulse_claims import BoardClaim, Explanation, extract_board_claims
+from .pulse_claims import BoardClaim, Explanation, extract_board_claims, resolved_ref as _resolved_ref
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
                           project_task_states, workspace_remote)
@@ -1501,7 +1501,6 @@ _LOOP = re.compile(r'^\W{0,4}LOOP:\s*(.+)$')
 #: close the loop that opened it; :func:`_resolved_ref` cuts it at ``|`` and drops a
 #: trailing receipt URL (``resolved: <ref> https://...``).
 _RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(.+)$', re.IGNORECASE)
-_TRAILING_URL = re.compile(r'\s+https?://\S+$')
 _OPEN_LOOPS = frozenset({'PENDING', 'RE_STALLED'})
 #: ``expect`` words a merge of the loop's pull request already satisfies, and the
 #: words naming an outcome past the merge, which the merge alone does not prove.
@@ -2230,13 +2229,6 @@ def _loop_ref(value: str) -> str:
     backticks and surrounding whitespace stripped, so a ref carrying spaces
     (``org/app#31:p3 join rs3``) stays intact."""
     return value.split('|', 1)[0].replace('`', '').strip()
-
-
-def _resolved_ref(value: str) -> str:
-    """The ref a ``resolved:`` line closes: :func:`_loop_ref` with any trailing
-    whitespace-delimited receipt URL stripped, preserving space-bearing refs and
-    bare URL refs."""
-    return _TRAILING_URL.sub('', _loop_ref(value))
 
 
 def _canonical_ref(ref: str, repository: str, repositories) -> str:
