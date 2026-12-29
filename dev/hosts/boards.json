@@ -1,0 +1,25 @@
+{
+  "version": 1,
+  "boards": {
+    "release:reliability": {
+      "repository": "banodoco/otto",
+      "issue": 1243,
+      "url": "https://github.com/banodoco/otto/issues/1243"
+    },
+    "lane:reliability": {
+      "repository": "banodoco/otto",
+      "issue": 1243,
+      "url": "https://github.com/banodoco/otto/issues/1243"
+    },
+    "project:pulse-read-performance": {
+      "repository": "banodoco/otto",
+      "issue": 1243,
+      "url": "https://github.com/banodoco/otto/issues/1243"
+    },
+    "project:pulse-recovery": {
+      "repository": "banodoco/otto",
+      "issue": 1243,
+      "url": "https://github.com/banodoco/otto/issues/1243"
+    }
+  }
+}

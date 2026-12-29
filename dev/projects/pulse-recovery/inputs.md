@@ -16,13 +16,13 @@
 
 **Review rounds:** One independent RS1 on the contract and one independent R on the integrated candidate. Record findings with bounded remediation and evidence per the [review policy](../../../scripts/review-stops.toml). The design critique is separate.
 
-**Run start:** Started 29 December 2026. `reliability-20261229` owns the development candidate on `codex/reliability-20261229` from `4069a08d6576d69288ea1a786a6686b78f3a3899`. Use isolated fixtures and GitHub CI with the matching Astrid candidate. The coordinating session assigns bounded helpers, integrates changes and retains review evidence.
+**Run start:** Started 29 December 2026. Manager and session `reliability-20261229` own direct development on `codex/reliability-20261229` from `4069a08d6576d69288ea1a786a6686b78f3a3899` under the [recorded start](https://github.com/banodoco/otto/commit/d53096348e2749f7e48bf349aeb1ce8032491394). Use [lane board #1243](https://github.com/banodoco/otto/issues/1243) and isolated fixtures with GitHub CI for the paired Astrid candidate. The same coordinator assigns helpers and integrates the results.
 
 **Check-ins:** Use the assigned board, session and slot. Record the loaded candidate, adapter version, observation coverage, remaining gate and next decision. Never invent a sender, owner or operational authority.
 
 ## Owner decisions
 
-The owner directly assigned the coordinating Codex session to take this programme through implementation, the registered reviews and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
+The owner directly assigned the coordinating Codex session to take this programme through implementation, the registered reviews and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. The [reliability brief](../../releases/reliability/briefs/reliability.md) records the manual assignment. Live dispatch requires its own transfer and proof.
 
 The owner asked to cover both supervision and GitHub efficiency. Keep distinct delivery tracks, shared acceptance evidence and one operational outcome. Reuse existing comments and tools. Only independent evidence of the intended result settles recovery. Changes to live host identity, permissions and fleet state remain with the designated operator.
 

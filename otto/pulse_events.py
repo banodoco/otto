@@ -113,6 +113,7 @@ from typing import NamedTuple
 
 from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, ActivitySnapshot,
                                 BranchCheck, BranchChecksPort, CheckContext, JoinRecord)
+from .core.board_codec import BoardFormatError, parse_message
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
@@ -1779,6 +1780,7 @@ class _Post(NamedTuple):
     run: str = ''
     #: Posted by a bot account, which many sessions share: its ``from:`` is a claim.
     bot: bool = False
+    author_id: int | None = None
 
 
 def _installed_app(comment) -> bool:
@@ -1841,7 +1843,8 @@ def _post(comment, board: str, end: datetime, trusted, owners,
             or _installed_app(comment) and (entry['structured'] or _WAKE.match(body))):
         return None, None
     header = codec.fields(body) if entry['structured'] else {}
-    bot = (comment.get('user') or {}).get('type') == 'Bot'
+    user = comment.get('user') or {}
+    bot = user.get('type') == 'Bot'
     if entry['structured']:
         role = (entry['from'].split() or [''])[0].strip('`').lstrip('@')
         role = 'owner' if login(role) in owners else role
@@ -1850,12 +1853,18 @@ def _post(comment, board: str, end: datetime, trusted, owners,
     else:
         role = 'owner' if author in owners else ''
     posted = instant(entry['posted_at'])
-    updated = comment.get('updated_at')
-    post = _Post(board, entry['comment_id'], entry['url'] or '', posted, role,
+    updated = instant(comment['updated_at']) if comment.get('updated_at') else None
+    url, native_url = entry['url'] or '', comment.get('html_url')
+    author_id = user.get('id')
+    if not (author and updated and updated >= posted and user.get('type') in ('User', 'Bot')
+            and type(author_id) is int and author_id > 0 and url and isinstance(native_url, str)
+            and url.casefold() == native_url.casefold()):
+        author_id = None
+    post = _Post(board, entry['comment_id'], url, posted, role,
                  entry['to'], entry['type'], header.get('reply_to', ''),
                  header.get('message_id', ''), entry['summary'], body, author,
-                 bool(updated) and instant(updated) > posted, header.get('run', ''), bot)
-    return post, codec.successor(body, 'successor')
+                 bool(updated and updated > posted), header.get('run', ''), bot, author_id)
+    return post, None if _void_intervention_body(post, codec) else codec.successor(body, 'successor')
 
 
 def _board_tail(read, board: str) -> list:
@@ -3169,13 +3178,64 @@ def _names_subject(ruling: _Post, record) -> bool:
                if kind == 'card' else target in named for kind, target in record['proofs'])
 
 
+def _void_intervention_body(post: _Post, codec) -> str:
+    """Identify a standalone retirement so it cannot act as an ordinary decision."""
+    if post.type == 'DECISION' and (header := codec.header(post.body)):
+        body = header['body']
+        if body.lstrip().startswith('void-intervention:'):
+            return body
+    return ''
+
+
+_VOID_INTERVENTION = re.compile(r'void-intervention: (\S+)\r?\n'
+                                r'on: (\S[^\r\n]*)\r?\nreason: (\S[^\r\n]*)')
+
+
+def _intervention_retirements(posts, codec):
+    """Read expressly scoped retirements with authenticated human authors."""
+    retired = defaultdict(list)
+    for post in posts:
+        body = _void_intervention_body(post, codec)
+        if not body or post.edited or post.bot or not post.author_id:
+            continue
+        try:
+            message = parse_message(post.body)
+        except BoardFormatError:
+            continue
+        if (message.to_role != 'all' or message.reply_to is not None
+                or message.from_role != post.role):
+            continue
+        match = _VOID_INTERVENTION.fullmatch(body.rstrip('\r\n'))
+        if not match or not is_comment_url(match[1]):
+            continue
+        scopes = tuple(re.split(r'[,\s]+', match[2].rstrip()))
+        if len(set(scopes)) == len(scopes):
+            retired[match[1]].append((post, frozenset(scopes)))
+    return retired
+
+
+def _intervention_retired(post, scopes, retirements, declared_owners) -> bool:
+    """Only the verified author or a workspace-declared owner can retire this record."""
+    if post.edited or not post.author_id:
+        return False
+    return any(marker.board == post.board and marker.run == post.run and marker.at > post.at
+               and named_scopes == frozenset(scopes)
+               and (not post.bot and (marker.author_id, marker.role) == (post.author_id, post.role)
+                    or marker.role == 'owner' and marker.author in declared_owners)
+               for marker, named_scopes in retirements.get(post.url, ()))
+
+
 def _interventions(graph, posts, older, boards, read, since, end, trusted, owners, codec, merged,
-                   pulls, points, known, starts_unread, gaps, workspace) -> list[InterventionRow]:
+                   pulls, points, known, starts_unread, gaps, workspace, *,
+                   declared_owners) -> list[InterventionRow]:
     """One row per stall loop. ``points`` holds only what repositories and task
     events show, so no board post proves itself. ``pulls`` are open at ``end``."""
     reads = _Reads(read)
     posts = [*posts, *_carried_posts(posts, older, boards, reads, end, trusted, owners, codec, gaps)]
     by_url = {post.url: post for post in (*older, *posts)}
+    retirements = _intervention_retirements(by_url.values(), codec)
+    # A retirement is record-specific. Its text cannot be a ruling about other work.
+    posts = [post for post in posts if not _void_intervention_body(post, codec)]
     loops: dict = defaultdict(dict)
     unverified = set()
     malformed: list = []
@@ -3285,6 +3345,8 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     rows = []
     for (run, origin), attempts in loops.items():
         post, record = max(attempts.values(), key=lambda item: (item[0].at, item[0].comment_id or 0))
+        if _intervention_retired(post, record['on'], retirements, declared_owners):
+            continue
         first = by_url.get(origin)
         # A first attempt that was not counted above still happened.
         uncounted = all(p.url != origin for p, _ in attempts.values()) and (
@@ -3384,7 +3446,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         stale_waits = stale.result()
     gaps.extend(comment_gaps)
     # A person's own account posting ``from: owner`` is the owner's, under either name.
-    if spoken := {post.author for post in (*older, *posts) if post.role == 'owner' and not post.bot} - owners:
+    if spoken := {post.author for post in (*older, *posts)
+                  if post.role == 'owner' and not post.bot
+                  and not _void_intervention_body(post, board_codec)} - owners:
         owners |= spoken
 
         def voiced(post):
@@ -3395,8 +3459,10 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         older, posts = list(map(voiced, older)), list(map(voiced, posts))
     # What someone says they are doing about a stall is not the stalled scope
     # speaking, starting a card or keeping a ledger.
-    signals = [post for post in posts if post.type != INTERVENTION_TYPE]
-    history = [post for post in older if post.type != INTERVENTION_TYPE] + signals
+    signals = [post for post in posts if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)]
+    history = [post for post in older if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)] + signals
     if board_codec and board_codec.review_reader:
         board_codec.review_reader(history, whole)
     wakes, heard = _wakes(graph, declared, signals)
@@ -3467,7 +3533,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     if answered and board_codec.intervention:
         interventions = _interventions(graph, posts, older, declared.boards, evidence, since, end,
                                        trusted, owners, board_codec, merged, pulls, points, known,
-                                       starts_unread, gaps, name)
+                                       starts_unread, gaps, name, declared_owners=declared_owners)
     _board_points(graph, declared, signals, index, known, points)
     read_evidence = board_codec and board_codec.evidence
     said = [(post, read_evidence(post.body)) for post in history

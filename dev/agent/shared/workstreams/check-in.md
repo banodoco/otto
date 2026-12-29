@@ -103,6 +103,16 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
 
+**Retire an invalid intervention.** If the premise for a recorded intervention was wrong, the original human author in the same role or a human explicitly trusted as the workspace owner can post a separate `DECISION` on the same board and run. Use `to: all` and `reply_to: none`. Give the exact comment URL and the original set of scopes. The body has three lines.
+
+```text
+void-intervention: <full URL of the current intervention comment>
+on: <original scopes>
+reason: <why the premise was wrong>
+```
+
+Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
+
 ### Act on a bottleneck
 
 Movement can hide the one thing everything queues behind, so the read carries a
@@ -198,7 +208,7 @@ resolved: <repo#N>
 
 - **Write the ref exactly as the `LOOP:` line carried it.** A loop opened against a topic keeps the topic: `resolved: my-org/app#41:deploy` closes `LOOP: my-org/app#41:deploy | …`, while `resolved: my-org/app#41` closes nothing, because the two refs canonicalise to different keys.
 - **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).
-- **Put the ref first and alone on the line.** The pattern takes the first run of non-space characters, so trailing prose is ignored rather than parsed.
+- **Keep the full ref, including spaces.** The first `|` ends the ref, just as on a `LOOP:` line. For `LOOP: my-org/app#41:ship today | …`, write `resolved: my-org/app#41:ship today | verified`. A final receipt URL separated by whitespace is also allowed. Other prose before the first `|` becomes part of the ref and can leave the loop open.
 
 Any sender may close any ref — `resolved:` clears it for every ledger, not only yours — and a loop closed this way stops being an ask and is no longer reported when a later ledger omits it. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. Write `resolved:` whenever you drop a line whose artifact has arrived.
 

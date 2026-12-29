@@ -16,7 +16,7 @@ Preserve previous projects and recorded verdicts. The [initial review project](h
 
 ## Coordination and approval
 
-The owner authorized development and verification of all three tracks on 29 December 2026. The accountable Codex session `reliability-20261229` coordinates the [recovery start](inputs.md#owner-decisions), [performance start](../pulse-read-performance/inputs.md#owner-decisions) and [Plan 154](https://github.com/banodoco/astrid-dev/pull/6619). Each project has one independent RS1 and one final R. Preserve the dormant general test framework and existing policy. A planning review never substitutes for the implementation stops.
+The owner authorized development and verification of all three tracks on 29 December 2026. The [reliability lane](../../releases/reliability/briefs/reliability.md) has one starter. The accountable Codex session `reliability-20261229` coordinates the [recovery start](inputs.md#owner-decisions), [performance start](../pulse-read-performance/inputs.md#owner-decisions) and [Plan 154](https://github.com/banodoco/astrid-dev/pull/6630). Each project has one independent RS1 and one final R. Preserve the dormant general test framework and existing policy. A planning review never substitutes for the implementation stops.
 
 After authorization, DH-1 source inventory, PRC-1 fixture design and PRP-1 profiling can begin independently. Resolve the fixture identity before DH-5 consumes it. Use one writer per shared symbol. Serialize PRC-3 and PRP-2 for the source collector, PRC-4 and PRC-5 for the writer, PRC-5 then PRC-6 with PRP-6 for CLI integration, and PRP-2 and PRP-5 for the board reader. Work behind isolated fixtures can continue in parallel.
 

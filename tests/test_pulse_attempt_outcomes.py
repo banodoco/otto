@@ -9,10 +9,15 @@ import tempfile
 import threading
 import unittest
 
+from otto.config import load_workspace
 from otto.hosts import attempt_observation as attempts, worker_checkpoint, worker_recovery as recovery
 from otto.pulse_expected import ExpectedDispatch, ExpectedDispatchSnapshot, reduce_expected_dispatches
 from otto.pulse_reviews import (
     ATTEMPT_OUTCOME_CONDITION, ReviewSpec, reconcile_reviews, review_attempt_evidence,
+)
+from test_pulse_events import ago, stamp
+from test_pulse_interventions import (
+    Case as InterventionCase, Github, envelope, intervention, linked, url,
 )
 
 
@@ -332,6 +337,126 @@ class AttemptOutcomeTests(unittest.TestCase):
             ledger.record_result(replacement.operation_id, attempt=winner["authorized_attempt"],
                                  holder=winner["holder"], generation=winner["generation"] - 1,
                                  result_id="late-result")
+
+
+class VoidInterventionRetirements(InterventionCase):
+    def setUp(self):
+        super().setUp()
+        config = self.root / "otto.toml"
+        with config.open("a", encoding="utf-8") as file:
+            file.write('\n[bindings.owner]\nrole = "owner"\ntrusted = ["workspace-owner"]\n')
+        self.workspace = load_workspace(self.root)
+        self.closed = {"/repos/org/app/pulls/5": {
+            "state": "closed", "merged_at": None, "closed_at": stamp(ago(7)),
+        }}
+
+    def authored(self, comment, *, author="member", author_id=101, bot=False):
+        result = {**comment, "updated_at": comment["created_at"],
+                  "user": {"id": author_id, "login": author, "type": "Bot" if bot else "User"}}
+        if bot:
+            result["author_association"] = "NONE"
+            result["performed_via_github_app"] = {"slug": "agent-bot"}
+        return result
+
+    def marker(self, *, number=3, hours=2, target=None, on="lane:alpha",
+               author="member", author_id=101, bot=False, sender="otto-lead", board=10,
+               run="fixture", reply_to="none", extra=""):
+        body = (f"void-intervention: {target or url(1)}\non: {on}\n"
+                "reason: The pull request closed unmerged and the premise no longer holds." + extra)
+        message = envelope(sender, "DECISION", body, message_id=f"void-{number}",
+                           run=run, reply_to=reply_to)
+        return self.authored(linked(number, hours, message, board=board),
+                             author=author, author_id=author_id, bot=bot)
+
+    def test_exact_author_retirement_preserves_other_interventions_and_open_work(self):
+        original = self.authored(intervention(1, 9))
+        other = self.authored(intervention(2, 8))
+        request = linked(4, 4, envelope("alpha-orchestrator", "REQUEST",
+                                       "Continue work on the separate delivery.",
+                                       to="otto-lead", message_id="request-4"))
+        ledger = linked(5, 3, envelope("alpha-orchestrator", "STATUS",
+                                      "LOOP: org/app#6:ship | PENDING | owner=otto-lead | expect=ship",
+                                      message_id="ledger-5"))
+        controls = [original, other, request, ledger]
+        baseline = self.collect(Github({10: controls}, single=self.closed))
+        self.assertEqual([(item.receipt, item.state) for item in baseline.interventions],
+                         [(url(1), "MISSED"), (url(2), "MISSED")])
+        self.assertIn(url(4), {ask.receipt for ask in baseline.asks})
+        self.assertIn("org/app#6", {ask.ref for ask in baseline.asks})
+
+        result = self.collect(Github({10: [*controls, self.marker()]}, single=self.closed))
+
+        self.assertEqual(result.interventions, baseline.interventions[1:])
+        self.assertEqual(result.asks, baseline.asks)
+        self.assertEqual(result.cards, baseline.cards)
+
+    def test_only_declared_human_workspace_owner_can_retire_a_shared_bot_record(self):
+        original = self.authored(intervention(1, 9), author="agent-bot[bot]", bot=True)
+        for marker in (
+            self.marker(author="agent-bot[bot]", bot=True),
+            self.marker(sender="owner", author="member"),
+            self.marker(sender="owner", author="boss"),
+            self.marker(sender="owner", author="workspace-owner", author_id=None),
+        ):
+            with self.subTest(user=marker["user"]):
+                result = self.collect(Github({10: [original, marker]}, single=self.closed))
+                self.assertEqual([item.receipt for item in result.interventions], [url(1)])
+                self.assertNotIn("member", result.owner_logins)
+
+        owner = self.marker(sender="owner", author="workspace-owner", author_id=201)
+        result = self.collect(Github({10: [original, owner]}, single=self.closed))
+        self.assertEqual(result.interventions, ())
+
+    def test_invalid_or_ambiguous_marker_preserves_the_original_and_its_asks(self):
+        original = self.authored(intervention(1, 9))
+        request = linked(5, 4, envelope("alpha-orchestrator", "REQUEST",
+                                       "Continue work on the separate delivery.",
+                                       to="otto-lead", message_id="request-5"))
+        cases = {
+            "wrong exact reference": self.marker(target=url(11)),
+            "wrong run": self.marker(run="different-run"),
+            "wrong scope": self.marker(on="lane:beta"),
+            "wrong role": self.marker(sender="beta-orchestrator"),
+            "different human": self.marker(author_id=102),
+            "earlier": self.marker(hours=10),
+            "edited": {**self.marker(), "updated_at": stamp(ago(1))},
+            "wrong native board": {**self.marker(), "html_url": url(3, board=20)},
+            "wrong read board": self.marker(board=20),
+            "ambiguous": self.marker(extra=f"\nvoid-intervention: {url(2)}"),
+            "includes a resolution": self.marker(reply_to="request-5", extra="\nresolved: request-5"),
+        }
+        for scenario, marker in cases.items():
+            with self.subTest(scenario=scenario):
+                board = 20 if scenario == "wrong read board" else 10
+                boards = {10: [original, request], 20: []}
+                boards[board].append(marker)
+                result = self.collect(Github(boards, single=self.closed))
+                self.assertEqual([item.receipt for item in result.interventions], [url(1)])
+                self.assertIn(url(5), {ask.receipt for ask in result.asks})
+
+    def test_retiring_the_original_keeps_a_newer_replacement(self):
+        original = self.authored(intervention(1, 9))
+        replacement = self.authored(intervention(6, 1, origin=url(1)))
+
+        result = self.collect(Github({10: [original, self.marker(), replacement]},
+                                    single=self.closed))
+
+        self.assertEqual([(item.receipt, item.origin, item.attempt) for item in result.interventions],
+                         [(url(6), url(1), 2)])
+
+    def test_existing_comment_carry_reads_a_retirement_outside_the_window(self):
+        original = self.authored(intervention(1, 40))
+        retirement = self.marker(hours=30)
+        carrier = linked(6, 1, envelope("alpha-orchestrator", "STATUS",
+                                       f"intervention: {url(1)}\nintervention: {url(3)}",
+                                       message_id="carrier-6"))
+        single = {**self.closed, "/repos/org/app/issues/comments/1": original,
+                  "/repos/org/app/issues/comments/3": retirement}
+
+        result = self.collect(Github({10: [carrier]}, single=single))
+
+        self.assertEqual(result.interventions, ())
+        self.assertFalse(any(gap.startswith("interventions unread") for gap in result.gaps))
 
 
 if __name__ == "__main__":

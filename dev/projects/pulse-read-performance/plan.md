@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-pulse-read-performance; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Reliability](../../releases/reliability.md) (active) → [Reliability](../../releases/reliability/briefs/reliability.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** Fast Pulse and shared GitHub reads
@@ -15,7 +15,7 @@
 
 **Estimate:** Eight delivery cards and two independent review stops. Size cross-host work from measured overlap after PRP-1.
 
-**Waiting on:** Baseline and cold-read work underway. The first independent review examines access and freshness before shared collection. A broker operator must verify any wider rollout.
+**Waiting on:** Verify the RS1 corrections and compare authorized incremental reads against complete reads at the same cutoff.
 
 **Start:** [Programme](../pulse-recovery/programme.md) · [Task cards](tasks.md) · [Inputs](inputs.md)
 

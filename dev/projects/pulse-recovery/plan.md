@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-pulse-recovery; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Reliability](../../releases/reliability.md) (active) → [Reliability](../../releases/reliability/briefs/reliability.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** Pulse recovery and verified outcomes
@@ -15,7 +15,7 @@
 
 **Estimate:** Eight delivery cards and two independent review stops. Re-estimate after the first contract fixture.
 
-**Waiting on:** Implementation underway. The first independent review examines the attempt contract. Verified cross-host attribution and operational readback remain release conditions.
+**Waiting on:** Verify the RS1 corrections, carry outstanding findings and prove cross-host attribution before the joined recovery test.
 
 **Start:** [Project map and release tests](programme.md) · [Inputs](inputs.md) · [Tasks](tasks.md)
 
