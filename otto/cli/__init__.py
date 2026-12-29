@@ -1296,7 +1296,9 @@ def _comms_command(args) -> int:
     if args.comms_command == "dive-record":
         return _comms_dive_record(args, workspace, config)
     if args.comms_command == "check-in":
-        return _comms_check_in(args, workspace, config)
+        from ..pulse_review_cli import checkin_sender
+        with checkin_sender(args, workspace):
+            return _comms_check_in(args, workspace, config)
 
     binding = binding_for_session(config, args.actor_session)
     if binding is None:
@@ -2372,8 +2374,13 @@ def main(argv: list[str] | None = None) -> int:
             return run_command(workspace, args,
                                composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
         if args.command == "board":
+            if args.board_command == "sender":
+                from ..pulse_review_cli import sender_command
+                return sender_command(args, load_workspace(args.root), emitter.out)
             if args.board_command == "post":
-                return _board_post(args)
+                from ..bootstrap.board_watch import post_as
+                with post_as(args.actor, args.actor_session):
+                    return _board_post(args)
             if args.board_command == "ensure":
                 return _board_ensure(args)
             if args.board_command == "repair-root":
