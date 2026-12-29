@@ -59,7 +59,8 @@ class ManagedReviewTests(unittest.TestCase):
         (self.root / "otto.toml").write_text(CONFIG)
         self.workspace = load_workspace(self.root)
         env = patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"),
-                                     "OTTO_BOARD_POSTER": "holder-bot"})
+                                     "OTTO_BOARD_POSTER": "holder-bot",
+                                     "OTTO_BOARD_SEND_STORE": str(self.root / "send.sqlite")})
         env.start()
         self.addCleanup(env.stop)
         self.routes = _routes(self.workspace)
@@ -299,6 +300,103 @@ hold_authors = ["lead-bot"]
         self.assertFalse(writer.frozen_slot(self.root, binding))
         self.post()
         self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
+
+    def test_missing_sender_is_visible_before_respond_and_rolls_over_once(self):
+        for key in ("OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE"):
+            os.environ.pop(key)
+        with patch("otto.effects.board_credentials") as probe:
+            summary = self.invoke("pulse", *self.holder, "--full")
+            self.assertIn("PUBLICATION BLOCKED", summary)
+            probe.assert_not_called()
+        view = json.loads(self.invoke("pulse", *self.holder, "--full", "--json"))["reviews"]
+        self.assertEqual(view["sender"]["state"], "blocked")
+        for key in ("OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE"):
+            self.assertIn(key, view["sender"]["reason"])
+        self.invoke("pulse", "respond", "A", "fixed", *self.holder,
+                    "--did", "Restored placement", "--proof", "acme/team#42")
+        with patch("otto.cli._comms_records", return_value=[]), \
+                patch("otto.effects.logical_board_comment") as post:
+            self.assertIn("OTTO_BOARD_SEND_STORE", self.invoke(*self.checkin, error=True))
+            post.assert_not_called()
+        self.assertFalse(self.inspect()["reports"][0]["last_run"])
+        os.environ.update(OTTO_BOARD_POSTER="holder-bot",
+                          OTTO_BOARD_SEND_STORE=str(self.root / "send.sqlite"))
+        self.holder[-1] = "S2"
+        self.checkin[self.checkin.index("S1")] = "S2"
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        decoded = writer.decode_reviews(self.posts[0].body)
+        self.assertEqual(len(decoded["responses"]), 1)
+        self.assertEqual(decoded["receipt"]["prior"][0]["binding"]["slot"], "S1")
+        self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
+        self.assertEqual(len(self.posts), 1)
+
+    def test_fallback_is_one_publication_fault_until_a_checked_status(self):
+        from otto.packs.boards.checkin import render_checkin
+        def add(at, i, suffix, author="holder-bot"):
+            msg = BoardMessage("r1", f"checkin:sample:holder:X{i}", "holder", "supervisor",
+                               "STATUS", None, render_checkin(slot=f"X{i}", state="ok")
+                               + "\n" + suffix, "h2", "l1")
+            self.posts.append(_Post("acme/team#11", i, f"https://example.test/{i}", at,
+                              "holder", "supervisor", "STATUS", "", msg.message_id,
+                              "", format_message(msg), author, False, "r1", True))
+        add(self.now(), 1, "pulse-sender: blocked", "other")
+        self.assertFalse(self.inspect()["exceptions"])
+        add(self.now(), 2, "WRONG: comms check-in pre-send blocked (OTTO_BOARD_POSTER)")
+        fault = self.inspect()["exceptions"][0]
+        self.assertEqual(fault["reason"], "publication-blocked")
+        add(self.now(), 3, "pulse-sender: blocked")
+        add(self.now(), 4, "ordinary status")
+        view = self.inspect()
+        self.assertEqual([x["id"] for x in view["exceptions"]], [fault["id"]])
+        self.assertFalse(view["reports"][0]["last_run"])
+        self.invoke("pulse", *self.holder, "--full")
+        self.invoke("pulse", "respond", "A", "fixed", *self.holder,
+                    "--did", "Restored placement", "--proof", "acme/team#42")
+        self.post()
+        self.assertIsNone(self.inspect()["reports"][0]["sender_fault"])
+
+    def test_deployment_enrollment_and_fresh_role_shell_without_exports(self):
+        from otto.engine import board_sender
+        from otto.effects import board_binding
+        from otto.send import SendError
+        host = self.root / "home"
+        host.mkdir()
+        (self.root / "otto.toml").write_text(CONFIG.replace("holder-bot", "worker[bot]"))
+        cmd = ["board", "sender", "--for", "holder", "--actor-session", "h2", "--json"]
+        with patch.dict(os.environ, {"HOME": str(host)}, clear=True), \
+                patch("otto.effects.board_credentials") as auth:
+            journal = host / ".local/state/otto/board-send.sqlite3"
+            profile = host / ".config/otto/board-senders/holder.toml"
+            self.invoke(*cmd, error=True)
+            auth.assert_not_called()
+            self.assertFalse(journal.exists())
+            auth.side_effect = SendError("credentials")
+            self.invoke(*cmd, "--initialize", error=True)
+            self.assertFalse(journal.exists())
+            auth.side_effect = None
+            self.assertEqual(json.loads(self.invoke(*cmd, "--initialize"))["state"], "ready")
+            self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+            self.invoke(*cmd, "--initialize", error=True)
+            self.assertEqual(json.loads(self.invoke(*cmd))["state"], "ready")
+            with board_sender.assignment("holder", "h2"):
+                self.assertEqual(board_binding("acme/team"), (journal, "worker[bot]"))
+                with self.assertRaises(ValueError):
+                    board_binding("elsewhere/repo")
+            with board_sender.assignment("holder", "new"):
+                with self.assertRaises(ValueError):
+                    board_binding("acme/team")
+            with self.assertRaises(ValueError):
+                board_binding("acme/team")
+            with patch.dict(os.environ, {"OTTO_BOARD_POSTER": "worker"}):
+                self.invoke(*cmd, error=True)
+            self.assertNotIn("OTTO_BOARD_POSTER", os.environ)
+            self.assertNotIn("OTTO_BOARD_SEND_STORE", os.environ)
+            self.assertEqual(json.loads(self.invoke("pulse", *self.holder, "--json"))["reviews"]["sender"]["state"], "ready")
+            journal.rename(journal.with_suffix(".offline"))
+            self.invoke(*cmd, error=True)
+            self.assertFalse(journal.exists())
 
     def test_quiet_verification_is_presented_once_and_posts_once(self):
         from otto.pulse_reviews import ReviewSpec, ReviewEvidence

@@ -186,7 +186,7 @@ Start each on its own line, with no bullet or label before it, or the pulse cann
 resolved: <repo#N>
 ```
 
-`otto/pulse_events.py` reads that line with `^\W{0,4}resolved:\s*(\S+)`, case-insensitively, and canonicalises the ref it captures exactly as it canonicalises a `LOOP:` ref, so the spelling matters:
+`otto/pulse_events.py` reads that line with `^\W{0,4}resolved:\s*(.+)$`, case-insensitively, taking the ref up to the first `|` exactly as it does on a `LOOP:` line, and canonicalises the ref it captures exactly as it canonicalises a `LOOP:` ref, so the spelling matters:
 
 - **Write the ref exactly as the `LOOP:` line carried it.** A loop opened against a topic keeps the topic: `resolved: my-org/app#41:deploy` closes `LOOP: my-org/app#41:deploy | …`, while `resolved: my-org/app#41` closes nothing, because the two refs canonicalise to different keys.
 - **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).

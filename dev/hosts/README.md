@@ -179,11 +179,13 @@ otto --root dev host observe --adapter omp-controller --state-dir "$STATE_DIR" \
 
 Post the authorized proof message with the actual sender's exact envelope
 and the disposable recipient's exact session UUID. Use the same stable
-message ID on reconciliation. The shared authoritative
-`OTTO_BOARD_SEND_STORE` and permitted `OTTO_BOARD_POSTER` must be set on
-the host; they are not workspace files. Set `OTTO_BOARD_POSTER` to the
-GitHub App's canonical `<slug>[bot]` login: a bare slug never matches the
-posted author, so the send is refused.
+message ID on reconciliation. Check the
+[deployment sender](../../docs/pulse.md#sender-readiness-and-recovery)
+from a fresh role session before enabling checked publication. Use the same
+authoritative send journal across writers and clones. Provisioned roles
+load their binding without shell exports. Legacy hosts supply
+`OTTO_BOARD_SEND_STORE` and `OTTO_BOARD_POSTER` directly. A GitHub App
+requires its canonical `<slug>[bot]` login.
 
 ```sh
 otto --root dev board post --repo banodoco/otto --issue "$ISSUE" --run "$RUN" \

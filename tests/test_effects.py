@@ -1077,6 +1077,46 @@ class GhCliTransportTests(unittest.TestCase):
         return self.effects.logical_board_comment(REPO, 7, body, "message_id: " + identity,
                                                  run="run-1", logical_board=board)
 
+    def test_lead_broker_receipt_requires_verified_readback_and_replay(self):
+        from otto.engine import board_sender
+        from otto.send import SQLiteStore
+        self.board_issue()
+        self.gh.author = "worker[bot]"
+        SQLiteStore(self.store_path).initialize()
+        ordinary = self.gh.issue
+
+        def broker(command):
+            result = ordinary(command)
+            item = self.load()["comments"][-1]
+            return FakeGhResult(result.returncode, json.dumps({
+                "ok": True, "operation": "post_board_comment", "repo": REPO,
+                "issue_number": 7, "comment_id": item["id"], "comment_url": item["html_url"]}))
+
+        self.gh.issue = broker
+        with patch.dict(os.environ, {"HOME": str(self.root)}, clear=True):
+            board_sender.provision("lead", "host", REPO, self.store_path, self.gh.author)
+            for _ in range(2):
+                with board_sender.assignment("lead", "host"):
+                    receipt = self.run_effects(self.routed_post())
+                    self.assertTrue(receipt.ok, receipt.errors)
+            self.assertIn(ISSUES + "/comments/5000", self.api_paths())
+            self.assertEqual(len(self.load()["comments"]), 1)
+            self.gh.author = "other[bot]"
+            with board_sender.assignment("lead", "host"):
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+            self.assertEqual(len(self.load()["comments"]), 2)
+
+    def test_refuse_misaddressed_broker_receipts(self):
+        url = f"https://github.com/{REPO}/issues/7#issuecomment-99"
+        receipt = dict(ok=True, operation="post_board_comment", repo=REPO, issue_number=7,
+                       comment_id=99, comment_url=url)
+        for key, value in [("ok", False), ("repo", "other/repo"), ("issue_number", 9),
+                           ("operation", "comment_pr"), ("comment_id", 8), ("comment_url", url + "1")]:
+            with self.subTest(key=key):
+                self.assertEqual(self.effects._comment_receipt(
+                    json.dumps({**receipt, key: value}), REPO, "7"), "")
+
     def test_fresh_logical_board_post_inspects_and_posts_through_gh(self):
         self.board_issue()
         effect = self.routed_post()
@@ -1257,6 +1297,34 @@ class GhCliTransportTests(unittest.TestCase):
         os.environ["OTTO_BOARD_POSTER"] = "other-worker[bot]"
         with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
             self.effects.repair_board_root_run(REPO, 7, run="release-19")
+
+    def test_routed_post_canonicalises_bare_root_poster_to_bot(self):
+        # An existing root row pins the bare app slug (e.g. persisted before the
+        # host moved to the canonical OTTO_BOARD_POSTER), so the router must
+        # accept and canonicalise it in place instead of refusing opaquely.
+        self.board_issue()
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "astrid-worker-c954b8f9",
+                                   "run": "run-1"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        receipt = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "canonical claim", "message_id: canonical-bare-1", run="run-1"))
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"],
+                         "astrid-worker-c954b8f9[bot]")
+
+        # A genuinely foreign stored poster is still refused, naming its code.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "other-worker",
+                                             "run": "run-1"}))
+        refused = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "foreign claim", "message_id: foreign-poster-1", run="run-1"))
+        self.assertFalse(refused.ok)
+        self.assertIn("poster-mismatch", " ".join(refused.errors))
 
     def test_repair_board_root_unblocks_attempted_bare_poster_reconcile(self):
         from otto.send import Confirmation, Destination, SQLiteStore, SendSpec, content_digest

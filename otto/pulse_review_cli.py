@@ -10,6 +10,7 @@ from dataclasses import asdict, dataclass
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from .engine import board_sender
 from .packs.boards import reviews as writer
 from .packs.boards.boards import BoardFormatError, parse_message
 from .packs.boards.checkin import parse_checkin
@@ -113,6 +114,56 @@ def _destination(route, routes, to, session):
             session == parents[0].session)
 
 
+def checkin_sender(args, workspace):
+    """Select a private assignment profile only for its actual check-in."""
+    route = _routes(workspace).get(args.role)
+    if (route and args.actor == route.assignment and args.actor_session == route.session
+            and args.repo == route.repo and args.issue == route.issue and args.run == route.run):
+        return board_sender.assignment(route.assignment, route.session, route.trusted)
+    return board_sender.assignment(args.actor, args.actor_session)
+
+
+def _probe_sender(route, install=None, initialize=False):
+    """Read-only unless explicitly enrolling. Never claims GitHub accepted a write."""
+    from . import effects
+    from .send import Destination
+    with board_sender.assignment(route.assignment, route.session, route.trusted):
+        path, poster = board_sender.resolve(
+            route.repo, installing=install, initialize=initialize)
+        if not initialize:
+            board_sender.verify_store(path)
+        target = f"/repos/{route.repo}/issues/{route.issue}"
+        effects.board_credentials(Destination("github", target, poster, poster))
+        if initialize:
+            board_sender.initialize_store(path, route.assignment)
+        if install is not None or initialize:
+            board_sender.provision(route.assignment, route.session, route.repo, path, poster)
+            if effects.board_binding(route.repo) != (path, poster):
+                raise ValueError("Board sender changed during enrollment")
+
+
+def _sender_status(route, install=None, initialize=False):
+    try:
+        _probe_sender(route, install, initialize)
+    except ValueError as exc:
+        # The resolver and credential boundary provide fixed, non-secret errors.
+        return dict(state="blocked", reason=str(exc))
+    except OSError:
+        return dict(state="blocked", reason="Board sender state unavailable")
+    return dict(state="ready", reason="Journal and repository access checked. Publication unverified.")
+
+
+def sender_command(args, workspace, emit):
+    route = _routes(workspace).get(args.assignment)
+    if not route or not route.trusted:
+        raise ValueError("Use a current board assignment with a trusted sender")
+    _check_session(route, args.actor_session)
+    status = _sender_status(route, args.install, args.initialize)
+    emit(json.dumps(status, sort_keys=True) if args.json else
+         f"Board sender {status['state']} · {status['reason']}")
+    return 0 if status["state"] == "ready" else 1
+
+
 def review_binding(args, workspace, config):
     """Only attach staged entries on the exact authorized check-in path."""
     if os.getenv("OTTO_PULSE_REVIEWS") == "off":
@@ -126,9 +177,10 @@ def review_binding(args, workspace, config):
     if not receipt:
         return None
     _slot(route, args.slot, args.actor_session, datetime.now(timezone.utc))
-    if route.trusted and login(os.environ.get("OTTO_BOARD_POSTER")) not in {
-            login(author) for author in route.trusted}:
-        raise ValueError("Check OTTO_BOARD_POSTER against the review assignment before sending")
+    # Resolve the deployment pair again. Read-side login aliases are unsafe
+    # here: a bare slug can publish as [bot] but cannot confirm the write.
+    from .effects import board_binding
+    board_binding(route.repo)
     session = getattr(args, "to_session", None) or (
         route.session if args.to in ("self", route.assignment) else "all")
     if not _destination(route, routes, args.to, session):
@@ -247,6 +299,7 @@ class Observations:
         self.contacts = routes
         self.directory = _routes(workspace)
         self.reported = {}
+        self.sender_faults = {}
         self.records = []
         self.posts = []
         self.whole = set()
@@ -263,6 +316,12 @@ class Observations:
             self.last[post.role] = {"at": post.at.isoformat(), "url": post.url,
                                     "recipients": [msg.to_role, msg.to_session]}
             if "pulse-reviews-v1:" not in msg.body:
+                # A fallback STATUS reports a fault, never a completed review.
+                if ("pulse-sender: blocked" in msg.body.splitlines() or
+                        any(line.startswith("WRONG:") and "comms check-in" in line
+                            and "blocked" in line and "pre-send" in line and "OTTO_BOARD_" in line
+                            for line in msg.body.splitlines())):
+                    self.sender_faults[post.role] = post.url
                 continue
             data = writer.decode_reviews(msg.body)
             checkin = parse_checkin(msg.body)
@@ -278,6 +337,7 @@ class Observations:
                 self.reported[post.role] = dict(url=post.url, at=post.at.isoformat(),
                                                 responses=len(data["responses"]))
                 continue
+            self.sender_faults.pop(post.role, None)
             self.records.append(dict(data, url=post.url, completed=checkin["state"] != "failed",
                                      completed_at=post.at.isoformat()))
 
@@ -402,6 +462,7 @@ def _supervision(routes, observations, passes, responses, findings):
             delivered_at=max((p.at for p in runs), key=instant, default=""),
             posted_at=sent.get("at", ""), url=sent.get("url", ""),
             reported=observations.reported.get(name),
+            sender_fault=observations.sender_faults.get(name),
             last_action=(last.did or last.because) if last else "",
             verified_at=max((f.verified_at for f in owned if f.verified_at), key=instant, default=""),
             counts=dict(Counter(f.state for f in owned))))
@@ -502,10 +563,20 @@ def _view(args, workspace, document, route, routes, observations, read_source):
         if board not in observations.whole:
             gaps.append(f"{board} coverage incomplete")
     reports = _supervision(observations.contacts, observations, passes, responses, findings)
+    # A transport exception is scoped to the direct report. It must not be
+    # counted as a review omission or used as evidence that work was performed.
+    routed = [asdict(ex) for ex in exceptions]
+    for contact in observations.contacts.values():
+        if contact.assignment == name or contact.assignment not in observations.sender_faults:
+            continue
+        key = f"sender:{contact.run}:{contact.assignment}:{contact.generation}"
+        routed.append(dict(id=key, finding_id=key, occurrence=key, owner=contact.assignment,
+                           recipient=name, reason="publication-blocked",
+                           detail=observations.sender_faults[contact.assignment]))
     return dict(assignment=name, mode=mode, slot=args.managed, managed=bool(args.managed),
                 comparison=sorted(comparison),
                 rows=rows, total=total, targets=targets, folded=total - len(rows), reports=reports,
-                exceptions=[asdict(ex) for ex in exceptions], gaps=gaps, groups=groups)
+                exceptions=routed, gaps=gaps, groups=groups)
 
 
 def _receipt(binding, document, view):
@@ -580,6 +651,7 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
         emit(json.dumps({"staged": answer["id"], "slot": args.managed}) if args.json else
              f"{args.handle} staged for STATUS · {args.decision} · verification pending")
         return 0
+    sender = _sender_status(route) if args.managed else None
     scope = None if route.scope == binding["workspace"] else route.scope
     if args.scope and args.scope != route.scope:
         raise ValueError("Read reviews in the assignment's bound scope")
@@ -616,6 +688,7 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
         emit(json.dumps(view, indent=2, sort_keys=True) if args.json else
              render_reviews(view, full=args.full))
         return 0
+    view["sender"] = sender
     receipt = _receipt(binding, document, view)
     if claim is not None:
         receipt.update(claim=claim, recipients=observed.last.get(route.assignment, {}).get("recipients"))
