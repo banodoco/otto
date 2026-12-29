@@ -983,6 +983,18 @@ def _route_parent(route, current, scope):
     return candidates
 
 
+def review_comms_bindings(workspace):
+    """A trusted owner login by itself names a viewer, not a check-in deployment."""
+    bindings = getattr(getattr(getattr(workspace, "config", None), "comms", None), "bindings", {})
+    if set(bindings or {}) == {"owner"}:
+        owner = bindings["owner"]
+        if (_get(owner, "role") == "owner" and not any(
+                _get(owner, key) is not None for key in ("board", "run", "scope", "session",
+                                                        "binding_id", "generation", "wake", "reports_to"))):
+            return {}
+    return bindings or {}
+
+
 def review_parent(routes: Iterable[ReviewRoute], *, workspace: str, run: str, assignment: str,
                   scope: str = '') -> tuple[ReviewRoute | None, str]:
     """Resolve one parent within the current reporting graph, with cycle checks."""

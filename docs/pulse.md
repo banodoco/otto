@@ -5,6 +5,9 @@ and why" at every zoom of a workspace **for one viewer**. It reads output, flow,
 causes and effort over one or more windows and prints one verdict per scope. It
 writes nothing: no claim, resume, wake, close or publication follows from it.
 
+If a pin has [instructions for your role](pin-instructions.md), Pulse prints them
+on stderr before it reads GitHub. The report on stdout keeps its usual format.
+
 ```sh
 otto pulse                              # the workspace, the viewer's windows (1h, 3h, 24h)
 otto pulse --for chairman               # the same read from the Chairman's seat
@@ -190,11 +193,29 @@ hypothesis sends no message. Route confirmed faults through the existing
 fault path. Use a separate issue only for a distinct deliverable.
 
 The actor comes from a complete workspace comms binding. Where none exist,
+or the only binding identifies the owner by login without any route,
 the optional `pulse-reviews.toml` pilot uses a current host, a trusted existing
 claim and a pinned assignment. It never schedules a wake. Rotate the binding
 when the holder changes. Missing credentials or an unavailable binding mean
 use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
 managed writes without deleting receipts. No automatic notices are sent.
+
+For a lane carried into a new release, use the same `run` as its current lead
+for review routing. If the lane's own issue retains its original run, set
+`board_run` on that pilot binding to the exact run declared on the issue.
+Use that value for `comms check-in --run`. Both values are bound to the review
+receipt. The board, host, trusted claim and recipient checks still apply.
+
+To include worker handoffs, a lane pilot can list up to 32 same-repository
+`worker_boards` such as `["org/workspace#25"]` and set `worker_since` to the
+UTC start of its responsibility, for example `"2026-12-29T08:00:00Z"`.
+Managed passes and their supervisor's reviews share the normal Pulse board
+reader. An unread board makes coverage incomplete. A trusted worker's
+`BLOCKED` addressed to this assignment calls for a documented answer.
+On the original board, reply to that comment or message ID, address the
+worker session and link the evidence. The review verifies that the reply
+exists. Confirm the underlying result separately. No spend, retry or new
+worker is authorized by a finding or a reply.
 
 ### Sender readiness and recovery
 

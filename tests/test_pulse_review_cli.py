@@ -247,6 +247,91 @@ class ManagedReviewTests(unittest.TestCase):
         self.posts[0] = self.posts[0]._replace(run="other")
         self.assertFalse(self.inspect()["exceptions"])
 
+    def test_carried_lane_keeps_original_mailbox_and_current_parent(self):
+        from otto.pulse_review_cli import _message
+        (self.root / "otto.toml").write_text(CONFIG.split("[role.lead]")[0] + """
+[role.owner]
+lines = []
+[bindings.owner]
+role = "owner"
+trusted = ["human"]
+""")
+        bindings = CONFIG[CONFIG.index("[bindings.holder]"):].replace(
+            '[bindings.holder]', '[bindings.holder]\nboard_run = "old-lane"')
+        pilot = self.root / "pulse-reviews.toml"
+        pilot.write_text('workspace = "sample"\n' + bindings)
+        self.workspace = load_workspace(self.root)
+        route = _routes(self.workspace)["holder"]
+        self.assertTrue(route.host_bound)
+        self.assertEqual(self.workspace.config.comms.bindings["owner"].trusted, ("human",))
+        self.assertEqual(route.mailbox_run, "old-lane")
+        self.assertEqual(route.run, "r1")
+        slot = "slot:holder@" + self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.holder[-1] = self.checkin[self.checkin.index("S1")] = slot
+        with patch("otto.pulse_review_cli._check_session"), \
+                patch("otto.pulse_review_cli._confirm_claim", return_value=33), \
+                patch("otto.pulse_review_cli._recheck_claim"):
+            self.invoke("pulse", *self.holder, "--json", "--full")
+            binding = route.binding(self.workspace, slot)
+            self.assertTrue(writer.active_pass(self.root, binding))
+            self.assertIsNone(writer.active_pass(self.root, dict(binding, board_run="other")))
+            with patch("otto.cli._comms_records", return_value=[]):
+                self.assertIn("destination differ", self.invoke(*self.checkin, error=True))
+            self.checkin[self.checkin.index("r1")] = "old-lane"
+            self.post()
+        post = self.posts[0]
+        self.assertEqual(parse_message(post.body).run, "old-lane")
+        self.assertIsNone(_message(post, route))
+        self.posts[0] = post._replace(run="old-lane")
+        self.assertEqual([x["reason"] for x in self.inspect()["exceptions"]], ["missed"])
+        self.posts[0] = self.posts[0]._replace(body=post.body.replace("run: old-lane", "run: r1"))
+        self.assertFalse(self.inspect()["exceptions"])
+        pilot.write_text(pilot.read_text().replace("old-lane", "bad run"))
+        with self.assertRaisesRegex(ValueError, "board_run"):
+            _routes(self.workspace)
+        pilot.write_text('workspace = "sample"\n[bindings.owner]\nrole = "owner"\n')
+        with self.assertRaisesRegex(ValueError, "cannot replace"):
+            _routes(self.workspace)
+
+    def test_worker_board_requires_direct_trusted_block_and_exact_documented_reply(self):
+        from dataclasses import replace
+        from otto.pulse_review_sources import worker_replies
+        end = self.now()
+        route = replace(self.routes["holder"], board_run="old", worker_boards=("acme/team#18",),
+                        trusted=("holder-bot[bot]",), worker_since=end - timedelta(hours=2))
+        document = {"workspace": "workspace:sample", "generated_at": end.isoformat()}
+
+        def post(number, role, session, to, target, kind, body, reply=None):
+            message = BoardMessage("old", f"m{number}", role, to, kind, reply, body,
+                                   from_session=session, to_session=target)
+            url = f"https://github.com/acme/team/issues/18#issuecomment-{number}"
+            return _Post("acme/team#18", number, url, end - timedelta(minutes=100-number),
+                         role, to, kind, reply or "", message.message_id, "", format_message(message),
+                         "holder-bot", False, "old", True)
+
+        block = post(10, "worker", "attempt", "orchestrator", "holder", "BLOCKED", "Charge uncertain")
+        status = post(11, "holder", "h2", "worker", "attempt", "STATUS", "blocked=0")
+        answer = post(12, "holder", "h2", "worker", "attempt", "STATUS", "Preserved " + block.url, "10")
+        def observe(*posts, whole=route.worker_boards):
+            return list(worker_replies(document, route, posts, whole))
+
+        for bad in (block._replace(edited=True), block._replace(author="unknown"), block._replace(bot=False),
+                    block._replace(at=end - timedelta(hours=3)),
+                    block._replace(board="acme/team#17"), block._replace(run="r1"),
+                    block._replace(body=block.body.replace("to_session: holder", "to_session: elsewhere"))):
+            self.assertEqual(observe(bad), [])
+        self.assertEqual(observe(block, whole=[]), [])
+        for other in (status, answer._replace(edited=True), answer._replace(author="stranger"),
+                      answer._replace(body=answer.body.replace("to_session: attempt", "to_session: other"))):
+            (spec, fact), = observe(block, other)
+            self.assertEqual(spec.assignment, "holder")
+            self.assertEqual(spec.run, "r1")
+            self.assertFalse(fact.met)
+        (spec, fact), = observe(block, answer)
+        self.assertTrue(fact.met)
+        self.assertEqual(fact.outcome, "documented-reply")
+        self.assertEqual(fact.source, answer.url)
+
     def test_trusted_hold_survives_fresh_unread_start_and_lifts_on_independent_ruling(self):
         base = datetime(2026, 12, 29, tzinfo=timezone.utc)
 

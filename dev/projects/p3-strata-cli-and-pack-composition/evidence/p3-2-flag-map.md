@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records 166 verb paths including the root, the `board repair-root`, `board reset-reserved` and `board sender` additions, UP-5's `task-events sync|emit|show`, and project CI.
+This table records 167 verb paths including the root, the `board repair-root`, `board reset-reserved` and `board sender` additions, UP-5's `task-events sync|emit|show`, and project CI.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
@@ -20,6 +20,7 @@ The mechanical allowlist checks the full current parser.
 | `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state |
 | `setup` | — | `--apply`, `--candidate`, `--ci`, `--context`, `--intake`, `--owner`, `--protect-path`, `--repo-root` | role/actor, path/state |
 | `settings` | — | — | — |
+| `pin-instructions` | — | `--ack`, `--actor-session`, `--for`, `--json` | role/actor, output, local acknowledgement |
 | `upgrade` | — | `--apply`, `--authority`, `--intake`, `--owner`, `--pin-commit`, `--pin-tag`, `--preview`, `--previous-package`, `--protect-path`, `--repo-root`, `--template-version` | role/actor, path/state |
 | `list` | — | — | — |
 | `guidance` | — | — | — |

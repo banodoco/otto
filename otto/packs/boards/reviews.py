@@ -81,7 +81,9 @@ def _ledger(root):
 
 
 def _identity(binding):
-    return {key: binding.get(key) for key in _KEYS}
+    # Keep historical slot keys byte-identical unless a separate board run is bound.
+    keys = _KEYS + ('board_run',) if 'board_run' in binding else _KEYS
+    return {key: binding.get(key) for key in keys}
 
 
 def _slot(binding):

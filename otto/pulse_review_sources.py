@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import quote
 from collections.abc import Mapping
 
-from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs,
+from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs, review_comms_bindings,
                             review_evidence, review_proof_ref)
 from .surfaces import instant
 from .gh import GitHubUnavailable
@@ -423,8 +423,12 @@ def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
     for post in posts:
         at = _get(post, 'at')
         at = at.isoformat() if hasattr(at, 'isoformat') else at
+        binding = bindings.get(_get(post, 'role'), {})
+        mailbox_run = spec.run
+        if isinstance(binding, dict) and binding.get('run') == spec.run and binding.get('board') == _get(post, 'board'):
+            mailbox_run = binding.get('board_run', spec.run)
         if (not _time(at) or _time(at) < _time(spec.issued_at) or _get(post, 'edited')
-                or _get(post, 'run') != spec.run or _get(post, 'board') != config.get('hold_board')
+                or _get(post, 'run') != mailbox_run or _get(post, 'board') != config.get('hold_board')
                 or _login(_get(post, 'role')) not in {_login(role) for role in roles}
                 or not _login(_get(post, 'author', ''))
                 or _login(_get(post, 'author', '')) not in {_login(a) for a in authors}):
@@ -441,7 +445,7 @@ def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
                                     extra_types={'RULING': 'Owner ruling'} if owner_ruling else None)
         except BoardFormatError:
             continue
-        if message.run != spec.run:
+        if message.run != mailbox_run:
             continue
         if owner_ruling:
             if message.message_type != 'RULING' or _login(message.from_role) not in (author, 'owner'):
@@ -492,6 +496,49 @@ def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
     return holds
 
 
+def worker_replies(document, route, posts, whole):
+    """Observe whether a targeted worker block got a documented response, never a repair or spend grant."""
+    boards = set(route.worker_boards) & set(whole)
+    # Pulse normalizes the login spelling. Keep the provider's Bot bit separate
+    # so a human account with the bare App slug cannot stand in for the App.
+    trusted = {(_login(name).removeprefix('app/').removesuffix('[bot]'),
+                _login(name).endswith('[bot]') or _login(name).startswith('app/')) for name in route.trusted}
+    blocks, replies = [], {}
+    for post in posts:
+        if (post.board not in boards or post.run != route.mailbox_run or post.edited
+                or route.worker_since is None or post.at < route.worker_since
+                or not post.url or (_login(post.author), post.bot) not in trusted
+                or post.type not in ('BLOCKED', 'ANSWER', 'UNBLOCK', 'RELEASE', 'STATUS')):
+            continue
+        try:
+            msg = parse_message(post.body, extra_types={k: k for k in ('ANSWER', 'UNBLOCK', 'RELEASE')})
+        except BoardFormatError:
+            continue
+        if msg.run != route.mailbox_run or msg.message_type != post.type or msg.from_role != post.role:
+            continue
+        if post.type == 'BLOCKED':
+            if (post.role == 'worker' and msg.from_session and msg.to_role in (route.role, route.assignment)
+                    and msg.to_session in (route.session, route.assignment)):
+                blocks.append((post, msg))
+        elif (post.role == route.assignment and msg.from_session == route.session
+              and msg.reply_to and 'https://github.com/' in msg.body):
+            replies[post.board, msg.reply_to, msg.to_session] = post
+    for post, msg in blocks:
+        reply = next((p for key in (str(post.comment_id), msg.message_id)
+                      if (p := replies.get((post.board, key, msg.from_session))) and p.at > post.at), None)
+        first = ' '.join(msg.body.partition('\n')[0].split())[:160]
+        spec = ReviewSpec(document['workspace'], route.run, 'worker-block', post.url,
+                          route.scope, 'documented-reply', route.assignment, post.url, post.at.isoformat(),
+                          action=f'Check and answer the worker with evidence or escalate. Worker report: {first}',
+                          success_test='A linked reply to the exact worker on the original thread',
+                          lane=route.scope, role=route.assignment, instruction=post.url)
+        source = reply or post
+        yield spec, ReviewEvidence(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                                   document['generated_at'], source.url, bool(reply),
+                                   revision=_hash((source.url, source.body)), authoritative=True,
+                                   complete=True, condition=spec.condition)
+
+
 def collect_sources(workspace, document, *, run, assignments, records, posts, responses, read=None):
     """Rebuild facts without writes. ``read`` is the authenticated GitHub reader."""
     name = _get(document, 'workspace', '')
@@ -505,7 +552,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
             bindings = tomllib.load(stream).get('bindings', {})
     else:
         bindings = {}
-    comms = getattr(getattr(getattr(workspace, 'config', None), 'comms', None), 'bindings', {})
+    comms = review_comms_bindings(workspace)
     if comms:
         bindings = {name: asdict(value) if is_dataclass(value) else dict(value)
                     for name, value in comms.items()}

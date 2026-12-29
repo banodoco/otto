@@ -29,6 +29,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from otto.bootstrap import pin_instructions  # noqa: E402
 from otto.config import set_declaration_value  # noqa: E402
 from otto.core.declaration_text import parse_declaration  # noqa: E402
 
@@ -333,7 +334,7 @@ print(json.dumps([selection.version, selection.sha256]))
 
 def run_prove(command: str, cwd: Path, venv: Path) -> tuple[int, str]:
     env = {key: value for key, value in os.environ.items()
-           if not _SECRET_ENV.search(key) and key not in ("PYTHONPATH", "PYTHONHOME")}
+           if not _SECRET_ENV.search(key) and key not in ("PYTHONPATH", "PYTHONHOME", "PIN_INSTRUCTIONS")}
     env["PATH"] = f"{venv / 'bin'}{os.pathsep}{env.get('PATH', '')}"
     env["VIRTUAL_ENV"] = str(venv)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
@@ -398,6 +399,38 @@ class Request:
     bot_login: str = "github-actions[bot]"
     actor: str = ""
     dispatch: str = ""
+    instructions: str = ""
+
+
+def _update_instructions(request: Request, root: Path, target: str) -> str:
+    """Bind the selected green commit's guidance and optional workspace note to the new pin."""
+    name = "pin-instructions.md"
+    source = f"{target}:{name}"
+    path = root / pin_instructions.RELATIVE
+    shared = ""
+    entry = git(request.otto, "ls-tree", target, "--", name).stdout
+    try:
+        if entry:
+            if not entry.startswith("100644 blob "):
+                raise PinBumpError(f"{name} must be a regular text file")
+            if int(git(request.otto, "cat-file", "-s", source).stdout) > pin_instructions.MAX_BYTES:
+                raise PinBumpError(f"{name} exceeds {pin_instructions.MAX_BYTES} bytes")
+            shared = git(request.otto, "show", source).stdout
+        parts = (pin_instructions.validate(s.replace("\r\n", "\n")) for s in (shared, request.instructions))
+        text = pin_instructions.validate("\n\n".join(filter(None, parts)))
+        # Check the prior record while otto.toml still names its original commit.
+        old = pin_instructions.read(root)
+    except (ValueError, OSError) as exc:
+        raise PinBumpError(f"invalid pin instructions: {exc}") from exc
+    if text:
+        if path.parent.is_symlink():
+            raise PinBumpError("refusing a linked pin instruction directory")
+        path.parent.mkdir(exist_ok=True)
+        record = {"commit": target, "instructions": text}
+        path.write_text(json.dumps(record, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    elif old:
+        path.unlink()
+    return text
 
 
 def prepare(request: Request, github, *, install=install_target,
@@ -470,6 +503,8 @@ def prepare(request: Request, github, *, install=install_target,
     else:
         target = select_target(github, request.otto, current, main)
     plan["target"] = target
+    if target == current and request.instructions.strip():
+        raise PinBumpError("instructions require a change of Otto pin")
 
     resume = commit == "latest" and hold_path.exists()
     already_held = hold_path.exists() and f'commit = "{commit}"' in hold_path.read_text("utf-8")
@@ -514,6 +549,7 @@ def prepare(request: Request, github, *, install=install_target,
                 changes[("organisation", "sha256")] = digest
             except ValueError as exc:
                 code, output = 1, str(exc)
+        instructions = _update_instructions(request, root, target) if current != target else ""
         toml_path.write_text(edit_declaration(text, changes), encoding="utf-8")
         if explicit:
             moment = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -538,6 +574,8 @@ def prepare(request: Request, github, *, install=install_target,
         subject = f"Otto pin: hold at {new8}" if explicit else f"Otto pin: resume from {new8}"
     context = [f"Compare: https://github.com/{OTTO_REPO}/compare/{current}...{target}", "",
                *guidance_report(request.otto, current, target)]
+    if instructions:
+        context += ["", "### Instructions for active roles", "", _fenced(instructions)]
     if explicit:
         context += ["", f"Writes `{hold_relative}`: scheduled bumps stop until a run "
                         "with `commit=latest`."]
@@ -560,6 +598,9 @@ def prepare(request: Request, github, *, install=install_target,
     lines += ["", f"<!-- otto-pin-bump {json.dumps(state)} -->"]
 
     git(workspace, "add", "--all")
+    if instructions:
+        path = (root / pin_instructions.RELATIVE).relative_to(workspace).as_posix()
+        git(workspace, "add", "--force", "--", path)
     if hold_path.exists():
         git(workspace, "add", "--force", "--", hold_relative)
     request.out.mkdir(parents=True, exist_ok=True)
@@ -647,7 +688,7 @@ def main(argv: list[str] | None = None) -> int:
             otto=Path(args.otto).resolve(), repository=args.repository,
             default_branch=args.default_branch, commit=args.commit, prove=args.prove,
             checks=parse_checks(args.checks), out=out, bot_login=args.bot_login,
-            actor=args.actor, dispatch=args.dispatch)
+            actor=args.actor, dispatch=args.dispatch, instructions=os.environ.get("PIN_INSTRUCTIONS", ""))
         plan = prepare(request, GitHub(os.environ.get("GH_TOKEN")))
     except PinBumpError as error:
         print(f"::error::bump_workspace_pin: {error}", file=sys.stderr)

@@ -1695,6 +1695,14 @@ def _declarations(workspace, graph, records, repository: str, codec) -> _Declare
         for key in ('Orchestrator', 'Dispatcher'):
             if role := _ROLE_NAME.search(record.fields.get(key) or ''):
                 roles[role[1]].add(ref)
+    # Opt-in review sources share the same bounded, prefetched read as the
+    # primary board. Ordinary Pulse never fans out to every project board.
+    reader = getattr(codec, 'review_reader', None)
+    worker_boards = getattr(reader, 'worker_boards', {})
+    if isinstance(worker_boards, dict):
+        for board, scope in worker_boards.items():
+            if scope in graph.lane_projects:
+                boards[board].add(scope)
     # ``[bindings.<assignment>] board`` declares a board for a workspace without lane briefs.
     for binding in workspace.config.comms.bindings.values():
         link = binding.board and (_BOARD_REF.fullmatch(binding.board)
