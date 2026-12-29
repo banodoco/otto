@@ -30,7 +30,7 @@ from typing import Mapping
 
 from ...core.calendar_text import STATUSES as STATUSES
 from ...ids import LocatedError, RecordRef
-from .lifecycle import CATEGORIES
+from ...core.lifecycle import CATEGORIES
 from ...markdown import read_text
 from ...tables import LocatedRow, resolve_document, select_table
 from ...views import View, chronological_key

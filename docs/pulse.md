@@ -93,6 +93,45 @@ before a single network read is spent. Grouping coarser than the scope is refuse
 and a leaf scope returns itself. A workspace with no declared deliverable
 repository reads `UNKNOWN`, never a fabricated verdict.
 
+## Accountability and concerns
+
+**ACCOUNTABILITY** covers every active project in scope. The workspace includes
+unplaced projects. If a plan names a lane holder whose brief omits that project,
+the lane also sees the discrepancy. Delivery totals and permissions stay unchanged.
+Use `--full` to see the project, holder, evidence and next step where known.
+A missing source gives `unknown` when the conclusion would require that source.
+
+**MAYBE CONCERNING** can appear even on a moving scope. Check each highlighted
+claim against its receipts. Does the owner hold actually prevent the next card?
+Can another task proceed? Correct stale requests at their source. A past merge
+alone cannot establish deployment or qualification. Check the precise step.
+
+- A missing holder, conflicting placement or finished ledger on an active project
+  calls for reconciliation. A direct assignment can be intentional.
+- A live gate naming completed work, or a resolved loop carried again, needs a
+  check against the latest delivery and the exact obligation.
+- Two idle check-ins without a declared gate alongside ready work, an aged
+  review without a handoff, or an unticked landing can warrant follow-up.
+  An open concern does not create an owner ask.
+
+For an intentional wait, put one line in the responsible role's next `STATUS`.
+Copy the ID from `--full`. Use a reason specific to the next step.
+
+```text
+EXPLAINED: handoff:project:checkout | reason=Second host reserved for the two-host test | receipt=https://github.com/acme/app/issues/9#issuecomment-42 | recheck=2027-01-05T18:00Z
+```
+
+The check must fall within 24 hours of the post. Cite an independent, earlier
+decision, ruling, block or request naming the project on a relevant board, or
+an open product review for that project. Pulse checks the link against evidence
+already read. The Lead checks its meaning. Unverified evidence, an elapsed check,
+a newer task event or extending a deadline on the same receipt calls for review.
+Contradictions require a correction. For actions, keep using the [loop ledger and
+interventions](#stalls-and-what-is-being-done-about-them).
+
+The optional `accountability`, `accountability_evidence` and `concerns` fields
+share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
+
 ## Stalls and what is being done about them
 
 A stalled row, an open block and a stale wait each show what is recorded about
@@ -388,7 +427,7 @@ zero.
 | `CARD` | one head holds **7 or more** open cards, spread **1.5 or more abreast** per step behind it | staff or split it |
 | `SERIAL` | a chain **7 or more** steps long, thinner than 1.5 abreast | reorder or overlap |
 | `READY` | **10 or more** ready cards, and ready is at least **10×** what was taken in the last 24h | add takers or find the gate |
-| `REVIEW` | **5 or more** live pull requests wait on one login, and they are at least half the scope's live pull requests | review or delegate |
+| `REVIEW` | **5 or more** live pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
 | `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
 | `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | one fix frees N lanes |
 
@@ -434,10 +473,11 @@ unrelated fan-out or another kind. It is a `plan.md` header field beside
 
 ### `gate:` keys — one shared prerequisite, read across lanes
 
-A `GATE` is built from what roles already publish. Core reads each role's latest
-check-in and takes the `gate:` line's key — the text before the first ` | ` or
-` — `, normalised as an identity — and two or more lanes naming one key is a
-`GATE`:
+A `GATE` is built from what roles already publish. Core takes each role's latest
+check-in (a `check-in:` line in the declared grammar, from the last 24 hours, and
+only for a role serving one active lane) and reads the key of each `gate:` line —
+the text before the first ` | ` or ` — `, normalised as an identity. Two or more
+lanes naming one key is a `GATE`:
 
 ```text
 gate: native-consumer | owner=astrid-lead | receipt=<url> | expect=<url>

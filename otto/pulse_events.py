@@ -114,6 +114,7 @@ from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, Activ
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
+from .pulse_claims import BoardClaim, Explanation, extract_board_claims
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
                           project_task_states, workspace_remote)
@@ -190,7 +191,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
                    'attribution_basis')
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
-                          'tool_faults_24h')
+                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns')
 
 
 @dataclass(frozen=True)
@@ -602,6 +603,29 @@ class PulseEventsBundle:
     owner_logins: frozenset[str] = frozenset()
     dropped: tuple[DroppedRow, ...] = ()
     absent: tuple[tuple[str, str], ...] = ()
+    #: ``(card, started|landed|ticked, instant)`` of every transition seen, not
+    #: only the earliest a checkpoint keeps.
+    transitions: tuple[tuple[str, str, str], ...] = ()
+    #: ``(lane, key, named since, receipt)`` of each lane's latest ``gate:`` keys.
+    gates: tuple[tuple[str, str, str, str], ...] = ()
+    tool_faults_24h: int = 0
+    board_claims: tuple[BoardClaim, ...] = ()
+    explanations: tuple[Explanation, ...] = ()
+
+
+@dataclass(frozen=True)
+class Concern:
+    id: str
+    scope: str
+    reason: str
+    action: str
+    owner: str = ''
+    refs: tuple[str, ...] = ()
+    state: str = 'open'
+    explanation: str = ''
+    receipt: str = ''
+    recheck: str = ''
+    source: str = ''
 
 
 @dataclass(frozen=True)
@@ -643,6 +667,11 @@ class PulseV2:
     unowned: tuple[UnownedScope, ...] = ()
     #: ``TOOL-FAULT`` posts in the 24 hours to ``generated_at``, never merged across hosts.
     tool_faults_24h: int = 0
+
+    #: Project scope to accountability state. Empty on pre-accountability reads.
+    accountability: dict[str, str] = field(default_factory=dict)
+    accountability_evidence: dict[str, dict] = field(default_factory=dict)
+    concerns: tuple[Concern, ...] = ()
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -987,7 +1016,8 @@ _DROPPABLE_STATES = frozenset({'QUIET', 'IDLE', 'DRY', 'UNKNOWN'})
 def _drop_quiet_rows(document):
     kept = tuple(row for row in document.children
                  if row.active or row.state not in _DROPPABLE_STATES or row.open_prs or row.card_ids
-                 or row.action or row.action_ids or row.bottleneck_ids or row.kind == 'release')
+                 or row.action not in ('', ACTION_UNKNOWN) or row.action_ids or row.bottleneck_ids
+                 or row.kind == 'release')
     if len(kept) == len(document.children):
         return document
     return replace(document, children=kept,
@@ -1103,19 +1133,36 @@ def _fold_bottlenecks(document, keep):
     return _keep_bottlenecks(document, tuple(ranked[:keep]))
 
 
+#: How long a gap line stays in a trimmed copy.
+_GAP_KEPT = 240
+
+
+def _shorten_gaps(document):
+    """A long gap keeps its leading clause; the count of what it named stays."""
+    long = sum(len(gap) > _GAP_KEPT for gap in document.gaps)
+    if not long:
+        return document
+    return replace(document, omitted=_omitted(document, 'gap_text', long),
+                   gaps=tuple(short(gap, _GAP_KEPT) for gap in document.gaps))
+
+
 def _trim_lists(document):
-    """A bottleneck, base or open pull request names its first few ids and checks."""
+    """A bottleneck, base, open pull request or dropped ledger names its first few
+    ids and checks; a dropped row's ``summary`` still counts every loop."""
     ids = sum(_over(b.frees_now) + _over(b.refs) for b in document.bottlenecks)
     names = (sum(_over(check.failing) for check in document.base_checks)
              + sum(_over(row.get('failing_contexts', ())) for row in document.open_prs))
-    if not ids and not names:
+    loops = sum(_over(row.refs) for row in document.dropped)
+    if not ids and not names and not loops:
         return document
     omitted = dict(document.omitted)
-    for table, dropped in (('bottleneck_refs', ids), ('failing_checks', names)):
+    for table, dropped in (('bottleneck_refs', ids), ('failing_checks', names),
+                           ('dropped_refs', loops)):
         if dropped:
             omitted[table] = omitted.get(table, 0) + dropped
     return replace(
         document, omitted=omitted,
+        dropped=tuple(replace(row, refs=row.refs[:_LIST_KEPT]) for row in document.dropped),
         bottlenecks=tuple(replace(b, frees_now=b.frees_now[:_LIST_KEPT], refs=b.refs[:_LIST_KEPT])
                           for b in document.bottlenecks),
         base_checks=tuple(replace(c, failing=c.failing[:_LIST_KEPT]) for c in document.base_checks),
@@ -1123,35 +1170,52 @@ def _trim_lists(document):
                        if _over(row.get('failing_contexts', ())) else row for row in document.open_prs))
 
 
-def _drop_flow(document):
-    held = sum(r.flow is not None for r in (document.summary, *document.children))
+def _drop_accountability_detail(document):
+    rows = document.accountability_evidence
+    if not rows:
+        return document
+    return replace(document, accountability_evidence={},
+                   omitted=_omitted(document, 'accountability_evidence', len(rows)))
+
+
+def _drop_child_flow(document):
+    """Child rows lose their card counts; the summary keeps the document's."""
+    held = sum(r.flow is not None for r in document.children)
     if not held:
         return document
-    return replace(document, summary=replace(document.summary, flow=None),
-                   children=tuple(replace(r, flow=None) for r in document.children),
+    return replace(document, children=tuple(replace(r, flow=None) for r in document.children),
                    omitted=_omitted(document, 'flow', held))
+
+
+def _drop_summary_flow(document):
+    if document.summary.flow is None:
+        return document
+    return replace(document, summary=replace(document.summary, flow=None),
+                   omitted=_omitted(document, 'flow', 1))
 
 
 #: How an emitted copy shrinks, in order: record merges and inactive pull requests
 #: lose their text, then resolved blocks, check contexts and quiet bottlenecks go,
 #: then other reader text, then those rows, quiet cards and the counts of rows
-#: nothing moved, then long id lists and all but the leading bottlenecks, joins,
-#: unowned scopes and bases, then ask text, the quiet scope rows and card
-#: evidence; the least urgent interventions and the oldest product merges go
-#: next, and card flow and the new tables last.
+#: nothing moved, then long id lists, ask text, the quiet scope rows and child
+#: rows' card flow, and only then all but the leading bottlenecks, joins, unowned
+#: scopes and bases; card evidence, the least urgent interventions and the oldest
+#: product merges go next, then the new tables, and the summary's flow last.
 _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compact_checks,
-           _drop_quiet_bottlenecks, _shorten_reader_text,
+           _drop_quiet_bottlenecks, _shorten_gaps, _shorten_reader_text,
            _drop_merge_detail, _drop_merge_titles, _shorten_action_text, _compact_jams, _drop_records,
            _drop_inactive, _drop_quiet_cards, _strip_row_workspace, _fold_still_rows, _trim_lists,
+           _shorten_ask_text, _drop_quiet_rows, _drop_child_flow,
            lambda d: _fold_bottlenecks(d, _BOTTLENECKS_KEPT),
            lambda d: _drop_rows(d, 'joins', 40), lambda d: _drop_rows(d, 'unowned', 20),
-           lambda d: _drop_rows(d, 'base_checks', 20),
-           _shorten_ask_text, _drop_quiet_rows, _drop_card_evidence,
+           lambda d: _drop_rows(d, 'base_checks', 20), _drop_accountability_detail, _drop_card_evidence,
            *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
            *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 20, 10, 0)),
-           _drop_flow, lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
+           lambda d: _drop_rows(d, 'base_checks', 6), lambda d: _fold_bottlenecks(d, 3),
+           lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
            lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
-           lambda d: _fold_interventions(d, 0))
+           lambda d: _fold_interventions(d, 0), lambda d: _drop_rows(d, 'concerns', 20),
+           lambda d: _drop_rows(d, 'concerns', 0), _drop_summary_flow)
 
 
 @dataclass(frozen=True)
@@ -1163,12 +1227,15 @@ class PostEvidence:
     correlation keys: the text before the first ``" | "`` or ``" — "``,
     normalised as ``checkin.normalize_identity`` does. A key only correlates
     posts; it is never a gate a provider can verify. ``tool_faults`` counts the
-    post's ``TOOL-FAULT`` reports.
+    post's ``TOOL-FAULT`` reports and ``fault_key`` names the fault one is about.
+    ``did_refs`` are its ``did-ref:`` values as written.
     """
 
     check_in: bool = False
     gates: tuple[str, ...] = ()
     tool_faults: int = 0
+    fault_key: str = ''
+    did_refs: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -1195,6 +1262,7 @@ class BoardCodec:
     intervention: Callable[..., dict] | None = None
     waiting: Callable[..., dict] | None = None
     evidence: Callable[[str], PostEvidence] | None = None
+    checkin: Callable[[str], dict | None] | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -1377,6 +1445,11 @@ _TASK_REF = re.compile(r'\btask:([\w.-]+)/([\w.-]*\w)')
 _TASK_FIELD = re.compile(r'^\W{0,4}tasks?:\s*(.+)$', re.MULTILINE)
 _START_TYPES = frozenset({'GO', 'RESERVE', 'RESERVED', 'STARTED'})
 _START_LINE = re.compile(r'^\W{0,4}(?:GO|RESERVED|STARTED)\b')
+#: The ``did-ref:`` stages that say work on a card began; none says it landed.
+_START_STAGES = frozenset({'started', 'implemented', 'tested'})
+#: A pull request or commit a ``did-ref:`` offers as its receipt.
+_RECEIPT = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|commit)/(\w+)'
+                      r'|(?<![\w/.-])([\w.-]+/[\w.-]+)(?:#([1-9]\d*)|@([0-9a-f]{7,40}))\b')
 _PR_SUBJECT = re.compile(r'\(#(\d+)\)\s*$|^Merge pull request #(\d+)\b')
 #: Words before or after a pull request that make its mention a wait on it.
 _WAITS_BEFORE = re.compile(r'\b(?:merg(?:e|ing)(?: of)?|review of|waits? (?:on|for)|waiting (?:on|for)|blocked (?:on|by)|'
@@ -1462,7 +1535,8 @@ _IDLE_CATEGORIES = frozenset({'waiting', 'done', 'cancelled'})
 _IDLE_STATUSES = frozenset({'queued', 'draft', 'proposed', 'prepared', 'paused'})
 
 
-def _not_worked(workspace, record) -> bool:
+def not_worked(workspace, record) -> bool:
+    """Whether ``record``'s status says nobody is working it: queued, paused or finished."""
     if category := record_category(workspace, record):
         return category in _IDLE_CATEGORIES
     return str(record.status or '').casefold() in _FINISHED | _IDLE_STATUSES
@@ -1947,7 +2021,7 @@ def _record_waits(workspace, graph, records, declared, owners, moving, end) -> l
         project = str(record.ref)
         source = Path(record.source.path)
         if (record.ref.kind != 'project' or project not in graph.project_tasks or source.name != 'plan.md'
-                or project in moving or _not_worked(workspace, record)):
+                or project in moving or not_worked(workspace, record)):
             continue
         if hit := _wait_line(workspace.root, source):
             found.append((project, record, *hit))
@@ -2407,30 +2481,51 @@ def _event_heads(workspace, gaps) -> dict[str, str]:
     return heads
 
 
-def _task_events(workspace, plans, end, points, gaps):
-    """Card states from the event refs, and the projects whose ref was read."""
+@dataclass(frozen=True)
+class TaskLogs:
+    """The one fold of the task event refs a read uses: per plan, its events
+    before ``end`` and their states. ``gaps`` names what could not be read."""
+
+    events: dict
+    states: dict
+    gaps: tuple[str, ...] = ()
+
+
+def read_task_logs(workspace, plans, end) -> TaskLogs:
+    """Read the published event ref of each of ``plans``, once."""
+    gaps: list[str] = []
     heads = _event_heads(workspace, gaps)
-    states, read_projects = {}, set()
+    events, states = {}, {}
     for plan in sorted(heads.keys() & plans):
         try:
-            events = [e for e in TaskEventStore(workspace.root, plan).read(heads[plan])
-                      if instant(e.ts) < end]
+            found = [e for e in TaskEventStore(workspace.root, plan).read(heads[plan])
+                     if instant(e.ts) < end]
         except (TaskEventError, ValueError) as exc:
             gaps.append(f'{REF_PREFIX}{plan}: unread: {exc}')
             continue
+        events[plan], states[plan] = found, project_task_states(found)
+    return TaskLogs(events, states, tuple(gaps))
+
+
+def _task_events(logs: TaskLogs, plans, points):
+    """``(card states, projects read, card -> last release)`` from the event logs."""
+    states, read_projects, released = {}, set(), {}
+    for plan in sorted(logs.events.keys() & plans):
         read_projects.add('project:' + plan)
-        folded = project_task_states(events)
+        folded = logs.states[plan]
         states.update((f'task:{plan}/{task}', state) for task, state in folded.items())
-        for event in events:
+        for event in logs.events[plan]:
             card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
             if event.kind == 'claim':
                 points.add(card, 'started', at, 'task event')
+            elif event.kind == 'release':
+                released[card] = max(at, released.get(card, at))
             elif event.kind == 'tick' and folded[event.task_id].done:
                 points.add(card, 'ticked', at, 'task event')
             if verdict := (event.meta or {}).get('verdict'):
                 points.add(card, 'reviewed', at, 'task event',
                            verdict='ACCEPT' if verdict == 'ACCEPT' else 'HOLD')
-    return states, read_projects
+    return states, read_projects, released
 
 
 def _task_tables(workspace, graph, records):
@@ -2563,6 +2658,62 @@ def _board_points(graph, declared, posts, index, known, points):
                            verdict=verdict[1] or verdict[2])
 
 
+def _did_ref_points(graph, declared, said, index, known, points):
+    """Card starts that a strict ``did-ref: <task> <stage> <https URL>`` reports."""
+    for post, evidence in said:
+        for value in evidence.did_refs:
+            parts = value.split()
+            if len(parts) != 3 or parts[1] not in _START_STAGES or not parts[2].startswith('https://'):
+                continue
+            home = declared.scope_of(graph, post.role)
+            scopes = (home,) if home else declared.boards.get(post.board, ())
+            projects = set().union(*(graph.descendants(s) for s in scopes if s in graph.scopes), set())
+            cards = _cards_in(parts[0], projects, index, known, explicit=True)
+            if len(cards) == 1:
+                points.add(cards.pop(), 'started', post.at,
+                           f'did-ref {parts[1]} on #{_number(post.board)}')
+
+
+def _gate_reports(graph, declared, said, inactive, end) -> list[tuple[str, str, str, str]]:
+    """``(lane, key, named since, receipt)`` of each active lane's latest ``gate:``
+    keys. A role's newer check-in replaces its keys, so one naming none clears them;
+    a role serving no one lane, or silent for :data:`LEDGER_AGE`, reports none."""
+    streaks: dict = {}
+    latest: dict = {}
+    for post, evidence in said:
+        if not evidence.check_in or not post.role:
+            continue
+        prior = streaks.get(post.role, {})
+        streaks[post.role] = {key: (prior[key][0] if key in prior else post.at, post.url)
+                              for key in evidence.gates}
+        latest[post.role] = post.at
+    reports = []
+    for role, keys in streaks.items():
+        if not keys or end - latest[role] > LEDGER_AGE:
+            continue
+        lanes = graph.lane_projects.keys() & set(declared.scopes_of(graph, role)) - inactive
+        if len(lanes) == 1:
+            lane, = lanes
+            reports.extend((lane, key, since.isoformat(), receipt)
+                           for key, (since, receipt) in keys.items())
+    return reports
+
+
+def _undeclared_receipts(said, declared_repositories, since) -> list[str]:
+    """One gap per repository that receipts name and the workspace does not declare."""
+    found = defaultdict(set)
+    for post, evidence in said:
+        if post.at < since:
+            continue
+        for value in evidence.did_refs:
+            for match in _RECEIPT.finditer(value):
+                repo = match[1] or match[3]
+                if repo.casefold() not in declared_repositories:
+                    found[repo].add(match[2] or match[4] or match[5])
+    return [f'undeclared repository {repo}: {len(refs)} receipts not counted'
+            for repo, refs in sorted(found.items())]
+
+
 def _change_points(changes, known, opened, points):
     """Starts, landings and review reports the repositories show; ``opened`` are
     the pull requests still open."""
@@ -2587,9 +2738,10 @@ def _change_points(changes, known, opened, points):
                            stands=stands)
 
 
-def _card_rows(graph, rows, event_states, points, changes, reviewing, floor):
+def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, released):
     """Where every card stands now, from evidence since ``floor``, its task events and
-    its live open pull requests: ``reviewing`` maps a card to ``(draft, change id)`` of each."""
+    its live open pull requests: ``reviewing`` maps a card to ``(draft, change id)`` of
+    each. A start or push before a card's last ``released`` is history, not custody."""
     seen = defaultdict(dict)
     for card, state, at, _, stands in points.every:
         if stands and at >= floor:
@@ -2606,7 +2758,8 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor):
             if events and events.done is not None:
                 done = events.done
             landed, reviewed = held.get('landed'), held.get('reviewed')
-            stopped = max(filter(None, (landed, reviewed)), default=None)
+            dropped = released.get(card)
+            stopped = max(filter(None, (landed, reviewed, dropped)), default=None)
             open_now = reviewing.get(card, ())
             # An open pull request is not landed, whatever the table says.
             if any(not draft for draft, _ in open_now):
@@ -2621,7 +2774,9 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor):
             elif reviewed:
                 state = 'reviewed'
             else:
-                state = 'in_progress' if 'started' in held else 'todo'
+                started = held.get('started')
+                state = ('in_progress' if started and (dropped is None or started > dropped)
+                         else 'todo')
             title = short(row.outcome, 72) if row else ''
             cards.append(CardRow(id=card, project=project, state=state, ticked=done, title=title))
     return cards
@@ -2955,12 +3110,13 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
 def _inactive_lanes(workspace, graph, records) -> frozenset[str]:
     """The lanes retired, closed or yet to start."""
     return frozenset(str(record.ref) for record in records
-                     if str(record.ref) in graph.lane_projects and _not_worked(workspace, record))
+                     if str(record.ref) in graph.lane_projects and not_worked(workspace, record))
 
 
 def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: datetime,
                          read, records, board_codec: BoardCodec | None = None,
-                         historical: bool = False, fetched: dict | None = None) -> PulseEventsBundle:
+                         historical: bool = False, fetched: dict | None = None,
+                         task_logs: TaskLogs | None = None) -> PulseEventsBundle:
     """Signals between ``since`` and ``end`` for the scopes of ``graph``.
 
     ``changes`` are the repository changes already read, so nothing is fetched
@@ -2969,7 +3125,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     Each board's newest page is read however old, so a wait posted before
     ``since`` is still seen. ``historical`` skips what only the present can
     answer: which open pull requests are green and awaiting review. ``fetched``
-    is what :func:`prefetch_boards` started reading.
+    is what :func:`prefetch_boards` started reading and ``task_logs`` what
+    :func:`read_task_logs` read.
     """
     name = graph.workspace
     entries = workspace.repositories.entries
@@ -3064,8 +3221,10 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
             known.add(card)
     points = _Points()
     carded = {project for project, tasks in graph.project_tasks.items() if tasks}
-    event_states, event_projects = _task_events(
-        workspace, {project.partition(':')[2] for project in carded}, end, points, gaps)
+    plans = {project.partition(':')[2] for project in carded}
+    logs = task_logs or read_task_logs(workspace, plans, end)
+    gaps.extend(logs.gaps)
+    event_states, event_projects, released = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
     if starts_unread and not event_projects:
         gaps.append('task-event refs not on remote: card starts are unread')
@@ -3084,12 +3243,28 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
                                        trusted, owners, board_codec, merged, pulls, points, known,
                                        starts_unread, gaps, name)
     _board_points(graph, declared, signals, index, known, points)
+    read_evidence = board_codec and board_codec.evidence
+    said = [(post, read_evidence(post.body)) for post in history
+            if 'check-in:' in post.body or 'did-ref:' in post.body
+            or 'TOOL-FAULT' in post.body] if read_evidence else []
+    _did_ref_points(graph, declared, said, index, known, points)
+    day = end - LEDGER_AGE
+    tool_faults = {evidence.fault_key or (post.board, post.comment_id)
+                   for post, evidence in said if evidence.tool_faults and post.at >= day}
+    declared_repositories = {repo.ref.casefold() for repo in entries}
+    gaps.extend(_undeclared_receipts(said, declared_repositories, since))
 
     reviewing = defaultdict(list)
     for key, pull in pulls.items():
         if pull['card'] in known and key not in superseded and notes.get(key) != BACKLOG_NOTE:
             reviewing[pull['card']].append((pull['draft'], key))
-    cards = _card_rows(graph, rows, event_states, points, changes, reviewing, end - STATE_LOOKBACK)
+    cards = _card_rows(graph, rows, event_states, points, changes, reviewing, end - STATE_LOOKBACK,
+                       released)
+    repositories = [repo.ref for repo in entries]
+    board_claims, explanations = extract_board_claims(
+        graph, declared, history, whole, cards, changes, end,
+        lambda ref, repo: _canonical_ref(ref, repo, repositories),
+        checkin=board_codec.checkin if board_codec else None)
     running = {card.id for card in cards if card.state in ('in_progress', 'in_review')}
     by_id = {*merged, *pulls}
 
@@ -3138,4 +3313,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         boards=tuple((board, frozenset(scopes), board in whole)
                      for board, scopes in declared.boards.items()),
         owner_logins=frozenset(owners), absent=absent,
-        dropped=tuple(_dropped_rows(dropped, merged, superseded)))
+        board_claims=board_claims, explanations=explanations,
+        dropped=tuple(_dropped_rows(dropped, merged, superseded)),
+        transitions=tuple((card, state, at.isoformat()) for card, state, at, _, _ in points.every
+                          if state != 'reviewed' and card in known and at < end),
+        gates=tuple(_gate_reports(graph, declared, said, inactive, end)),
+        tool_faults_24h=len(tool_faults))

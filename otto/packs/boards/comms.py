@@ -37,8 +37,8 @@ from datetime import datetime, timedelta, timezone
 
 from .boards import parse_message
 from .checkin import (DEEP_FIELDS, DEEP_MAX_LINES, INTERVENTION_DEADLINE_MAX, is_unchanged,
-                      lint_checkin, lint_flow_lines, lint_intervention, parse_evidence,
-                      parse_intervention, parse_pulse, render_checkin,
+                      lint_checkin, lint_flow_lines, lint_intervention, normalize_identity,
+                      parse_checkin, parse_evidence, parse_intervention, parse_pulse, render_checkin,
                       render_dive_brief as render_dive_brief)
 from .correspondence import CorrespondenceError as CorrespondenceError
 from .correspondence import resolve_declared_line
@@ -571,6 +571,28 @@ def lint_authored_intervention(message, *, now, prior=()) -> tuple[list[str], li
     if message.message_type != INTERVENTION_TYPE:
         return [], []
     return lint_intervention(parse_field_block(message.body), now=now, prior=prior)
+
+
+#: Where a ``gate:`` line's correlation key ends and its own fields begin.
+_GATE_DETAIL = re.compile(r" \| | \u2014 ")
+
+
+def post_evidence(body: str) -> dict:
+    """What one board post says beyond its header, as ``PostEvidence`` fields.
+
+    ``gates`` are the ``gate:`` correlation keys, the text before the first
+    ``" | "`` or ``" \u2014 "``, normalised as blocker identities are. A
+    ``TOOL-FAULT`` post counts once, under its ``fault_key`` (host and error).
+    """
+    fields = parse_field_block((body or "").lstrip("\n"))
+    evidence = parse_evidence(body)
+    fault = fields.get("type") == "TOOL-FAULT"
+    return dict(
+        check_in=parse_checkin(body) is not None,
+        gates=tuple(dict.fromkeys(filter(None, (normalize_identity(_GATE_DETAIL.split(value, 1)[0])
+                                                 for value in evidence["gate"])))),
+        did_refs=tuple(evidence["did-ref"]),
+        tool_faults=int(fault), fault_key=fields.get("fault_key", "") if fault else "")
 
 
 def lint_authored_checkin(body: str) -> list[str]:
