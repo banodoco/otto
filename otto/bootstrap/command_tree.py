@@ -517,7 +517,9 @@ def _parser() -> argparse.ArgumentParser:
     board_repair_root.add_argument("--repo", required=True, help="owner/name of the board repository")
     board_repair_root.add_argument("--issue", type=int, required=True, help="root board issue number")
     board_repair_root.add_argument("--run",
-                                   help="optional expected canonical run to verify against the root issue")
+                                   help="explicit canonical run to write, proved against the root issue when it names one")
+    board_repair_root.add_argument("--poster",
+                                   help="explicit canonical poster login to write in place of the bound sender")
     board_repair_root.add_argument("--dry-run", action="store_true",
                                    help="inspect and report the planned repair without modifying SQLite")
     board_repair_root.add_argument("--json", action="store_true")

@@ -1245,6 +1245,96 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "continuation link"):
             self.effects.repair_board_root_run(REPO, 7)
 
+    def test_repair_board_root_run_reconciles_headerless_and_multi_run_roots(self):
+        # A headerless root names no run of its own, so the stored row's run is
+        # the one repair proves: nothing to change, and the root still reads.
+        self.board_issue()  # body "board" has no run: header
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                   "run": "r19-steerable-motion"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        reconcilable = self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(reconcilable["status"], "ok")
+        self.assertFalse(reconcilable["changed"])
+        self.assertEqual(reconcilable["declared_run"], "r19-steerable-motion")
+
+        # An explicit --run is never refused on a headerless root; it is the run
+        # the repair writes, previewed first and then landed with history intact.
+        preview = self.effects.repair_board_root_run(REPO, 7, run="r18-steerable-motion", dry_run=True)
+        self.assertEqual(preview["status"], "would-repair")
+        self.assertEqual(preview["after"]["run"], "r18-steerable-motion")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+        repaired = self.effects.repair_board_root_run(REPO, 7, run="r18-steerable-motion")
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertTrue(repaired["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r18-steerable-motion")
+        self.assertEqual(store.metadata("segment", f"{REPO}#7"), prior_seg)
+
+        # A multi-run root (two run: headers) still reconciles from the stored
+        # row when it names one of them, and an explicit --run picks the other.
+        multi = (
+            "run: r19-steerable-motion\n"
+            "run: r18-steerable-motion\n"
+            "message_id: root-board-4076\n"
+            "from: release-19-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Multi-run board root.\n"
+        )
+        self.board_issue(body=multi)
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                             "run": "r18-steerable-motion"}))
+        ok = self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(ok["status"], "ok")
+        self.assertFalse(ok["changed"])
+        self.assertEqual(ok["declared_run"], "r18-steerable-motion")
+        picked = self.effects.repair_board_root_run(REPO, 7, run="r19-steerable-motion")
+        self.assertEqual(picked["status"], "repaired")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+
+        # A genuine conflict still refuses: a run the header does not declare is
+        # refused, and a multi-run root whose stored row names none of its runs
+        # names nothing it can prove.
+        with self.assertRaisesRegex(ValueError, "disagrees with board root"):
+            self.effects.repair_board_root_run(REPO, 7, run="r20-steerable-motion")
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                             "run": "r20-steerable-motion"}))
+        with self.assertRaisesRegex(ValueError, "declares several runs"):
+            self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r20-steerable-motion")
+
+    def test_repair_board_root_run_explicit_poster_canonicalises_in_place(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main as otto_main
+
+        self.board_issue()  # headerless root
+        store = self.effects._BoardRoutingStore(self.store_path)
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7",
+                                             "poster": "astrid-worker-c954b8f9",
+                                             "run": "r19-steerable-motion"}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main(["board", "repair-root", "--repo", REPO, "--issue", "7",
+                            "--run", "r19-steerable-motion",
+                            "--poster", "astrid-worker-c954b8f9[bot]", "--json"])
+        self.assertEqual(rc, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["status"], "repaired")
+        self.assertTrue(result["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"], "astrid-worker-c954b8f9[bot]")
+        # A poster that does not canonicalise the stored one is still refused.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7",
+                                             "poster": "astrid-worker-c954b8f9[bot]",
+                                             "run": "r19-steerable-motion"}))
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            self.effects.repair_board_root_run(REPO, 7, run="r19-steerable-motion",
+                                               poster="other-worker[bot]")
+
     def test_repair_board_root_run_canonicalises_bare_app_poster_to_bot(self):
         header_body = (
             "run: release-19\n"

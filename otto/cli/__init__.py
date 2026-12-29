@@ -1000,7 +1000,8 @@ def _board_repair_root(args) -> int:
     """Reconcile a conflicting local `board_routing` `root` row against the root issue body."""
     from ..packs.boards.boards import repair_board_root_run
 
-    result = repair_board_root_run(args.repo, args.issue, run=args.run, dry_run=args.dry_run)
+    result = repair_board_root_run(args.repo, args.issue, run=args.run, poster=args.poster,
+                                   dry_run=args.dry_run)
     if args.json:
         emitter.out(json.dumps(result, sort_keys=True))
     else:
