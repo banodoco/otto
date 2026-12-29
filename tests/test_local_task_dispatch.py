@@ -42,7 +42,7 @@ else:
     assert 'forced_login_method="chatgpt"' in args
     assert 'model_provider="openai"' in args
     assert 'model_reasoning_effort="high"' in args
-    assert "private-fixture-instruction" in sys.stdin.read()
+    assert "fixture-approval-question" in sys.stdin.read()
     assert Path("src/policy.txt").read_text() == "approval requires one reviewer\n"
     print(json.dumps({"type": "item.completed", "item": {
         "type": "agent_message", "phase": "final_answer",
@@ -71,7 +71,8 @@ class LocalTaskDispatchTest(unittest.TestCase):
         self.home.mkdir(mode=0o700)
         auth = self.home / ".codex"
         auth.mkdir(mode=0o700)
-        self.write(auth / "auth.json", "private-fixture-secret")
+        # The offline process only checks metadata. Never write credential data.
+        (auth / "auth.json").touch(mode=0o600, exist_ok=False)
         self.calls = self.home / "calls"
         binary = base / "codex"
         self.write(binary, "#!" + sys.executable + "\n" + WORKER)
@@ -92,7 +93,7 @@ class LocalTaskDispatchTest(unittest.TestCase):
             "schema": "otto-local-task/1", "task": "example/project/CARD-1",
             "checkout": str(self.checkout), "commit": self.git("rev-parse", "HEAD").strip(),
             "source": "src/policy.txt", "source_sha256": cli.digest(source.read_bytes()),
-            "instruction": "Inspect the approval rule. private-fixture-instruction",
+            "instruction": "Inspect the approval rule. fixture-approval-question",
             "profile": str(self.profile), "profile_sha256": cli.digest(self.profile.read_bytes()),
             "provider": "openai", "model": "test-model", "effort": "high",
             "scope": cli.SCOPE, "billing": cli.BILLING, "owner_decision": "fixture/1",
@@ -108,8 +109,10 @@ class LocalTaskDispatchTest(unittest.TestCase):
 
     @staticmethod
     def write(path, text):
-        path.write_text(text, encoding="utf-8")
-        path.chmod(0o600)
+        # Restrict the fixture from creation, including during setup.
+        with os.fdopen(os.open(path, os.O_CREAT | os.O_WRONLY | os.O_TRUNC, 0o600),
+                       "w", encoding="utf-8") as stream:
+            stream.write(text)
 
     @staticmethod
     def toml(fields):
@@ -123,12 +126,14 @@ class LocalTaskDispatchTest(unittest.TestCase):
         with contextlib.redirect_stdout(output):
             code = cli.main([mode, "--grant", str(grant or self.grant)])
         self.assertNotIn("private-fixture", output.getvalue())
+        self.assertNotIn("fixture-approval-question", output.getvalue())
         return code, json.loads(output.getvalue())["status"]
 
     def receipt(self):
         path = self.attempt / "receipt.json"
         value = path.read_text(encoding="utf-8")
         self.assertNotIn("private-fixture", value)
+        self.assertNotIn("fixture-approval-question", value)
         return json.loads(value)
 
     def test_inspect_skips_all_cli_processes_then_real_run_claims_once(self):
