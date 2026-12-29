@@ -11,8 +11,9 @@ import tomllib
 import unittest
 
 from otto.config import load_workspace
-from otto.templates import organisation_selection, workspace_packs
+from otto.templates import organisation_selection, previous_organisation_bundle, workspace_packs
 from scripts.ci_dev_workspace import rehearse
+from tests.dev_candidate import prepare_candidate_dev
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -24,22 +25,40 @@ def git(repo, *args):
 
 
 class DevUpgradeTests(unittest.TestCase):
+    def previous(self, checkout, *, installed=False):
+        package = checkout / "otto"
+        assets = package / "_assets" if installed else checkout
+        for folder in ("guidance", "templates"):
+            shutil.copytree(REPO / folder, assets / folder)
+        shutil.copytree(REPO / "otto/starter", package / "starter")
+        for manifest in (REPO / "otto/packs").glob("*/pack.toml"):
+            target = package / "packs" / manifest.parent.name / "pack.toml"
+            target.parent.mkdir(parents=True)
+            shutil.copyfile(manifest, target)
+        return package, assets
+
+    def workspace(self, outer):
+        root = outer / "candidate/dev"
+        shutil.copytree(REPO / "dev", root, ignore=shutil.ignore_patterns(".generated", "__pycache__"))
+        git(root.parent, "init", "-q")
+        return root
+
     def test_exact_pins_required_before_rehearsing_a_changed_procedure(self):
         outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
         previous = outer / "previous"
-        for folder in ("guidance", "templates", "otto/starter"):
-            shutil.copytree(REPO / folder, previous / folder)
+        package, assets = self.previous(previous)
         procedure = "guidance/workstreams/plan.md"
-        with (previous / procedure).open("a") as doc:
+        with (assets / procedure).open("a") as doc:
             doc.write("\nEarlier planning procedure.\n")
+        manifest = package / "packs/delivery/pack.toml"
+        template = '[contributes.organisation_templates.software]\nversion = "1"'
+        manifest.write_text(manifest.read_text().replace(template, template.replace('"1"', '"0"')))
         git(previous, "init", "-q")
         git(previous, "add", ".")
         git(previous, "commit", "-qm", "previous package")
         commit = git(previous, "rev-parse", "HEAD")
 
-        root = outer / "candidate/dev"
-        shutil.copytree(REPO / "dev", root, ignore=shutil.ignore_patterns(".generated", "__pycache__"))
-        git(root.parent, "init", "-q")
+        root = self.workspace(outer)
         path = root / "otto.toml"
         original = path.read_text()
         data = tomllib.loads(original)
@@ -49,17 +68,19 @@ class DevUpgradeTests(unittest.TestCase):
                          [("delivery", "wheel"), ("desloppify", "local")])
         self.assertFalse((root / ".otto/packs/delivery").exists())
         current = organisation_selection("software", packs=selected)
-        old = organisation_selection("software", package_root=previous,
-                                     starter_root=previous / "otto/starter", packs=selected)
+        old = previous_organisation_bundle(root, "software", "0", package=package, assets=assets).selection
+        self.assertEqual(old.version, "0")
         self.assertNotEqual(old.sha256, current.sha256)
         with self.assertRaisesRegex(ValueError, "not the dev pin"):
             rehearse(root, previous)
         # Even a digest that would be correct *after* upgrade cannot stand in
         # for the verified package that this checkout actually pins.
-        wrong = original.replace(data["otto"]["commit"], commit).replace(
-            data["organisation"]["sha256"], current.sha256)
+        wrong = original.replace(data["otto"]["commit"], commit)
+        wrong = wrong.replace('[organisation]\nname = "software"\nversion = "1"',
+                              '[organisation]\nname = "software"\nversion = "0"')
+        wrong = wrong.replace(data["organisation"]["sha256"], current.sha256)
         path.write_text(wrong)
-        with self.assertRaisesRegex(ValueError, "pinned catalogue"):
+        with self.assertRaisesRegex(ValueError, "cannot resolve pinned resources"):
             rehearse(root, previous)
         self.assertEqual(path.read_text(), wrong)
 
@@ -75,6 +96,39 @@ class DevUpgradeTests(unittest.TestCase):
         self.assertEqual(preview["before"], asdict(old))
         self.assertEqual(preview["after"], asdict(current))
         self.assertIn(procedure, {change["key"] for change in preview["changes"]})
-        self.assertEqual(path.read_text(), wrong)
+        self.assertEqual(tomllib.loads(path.read_text())["organisation"], asdict(current))
         self.assertEqual(load_workspace(root).config.organisation, current)
         self.assertEqual((REPO / "dev/otto.toml").read_text(), original)
+
+    def test_candidate_match_still_requires_the_previous_wheel_pack(self):
+        outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        previous = outer / "previous"
+        package, _ = self.previous(previous, installed=True)
+        root = self.workspace(outer)
+        # This control deliberately gives both packages the same selection.
+        # The real fallback can legitimately predate the candidate catalogue.
+        prepare_candidate_dev(root)
+        path = root / "otto.toml"
+        original = path.read_text()
+        data = tomllib.loads(original)
+        self.assertEqual(asdict(organisation_selection("software", packs=workspace_packs(root))),
+                         data["organisation"])
+
+        git(previous, "init", "-q")
+        git(previous, "add", ".")
+        git(previous, "commit", "-qm", "complete previous package")
+        commit = git(previous, "rev-parse", "HEAD")
+        path.write_text(original.replace(data["otto"]["commit"], commit))
+        with redirect_stdout(StringIO()) as output:
+            rehearse(root, previous)
+        self.assertEqual(json.loads(output.getvalue())["changes"], [])
+
+        shutil.rmtree(package / "packs/delivery")
+        git(previous, "add", "-A")
+        git(previous, "commit", "-qm", "incomplete previous package")
+        commit = git(previous, "rev-parse", "HEAD")
+        pinned = original.replace(data["otto"]["commit"], commit)
+        path.write_text(pinned)
+        with self.assertRaisesRegex(ValueError, "cannot resolve pinned resources.*no pack.toml"):
+            rehearse(root, previous)
+        self.assertEqual(path.read_text(), pinned)
