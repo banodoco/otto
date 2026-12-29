@@ -26,6 +26,10 @@ ref = "banodoco/otto"
 control = ["dev/**"]
 
 # Publish Otto development roles and procedures under the workspace namespace.
+[guidance.overlays.otto-development]
+target = "otto:workstreams/improve"
+source = "overlays/improve.md"
+
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"
 "otto:roles/manager" = "workspace:otto-dev:roles/manager"
@@ -34,7 +38,6 @@ control = ["dev/**"]
 "otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
 "otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
 "otto:workstreams/hand-over" = "workspace:otto-dev:shared/workstreams/hand-over"
-"otto:workstreams/improve" = "workspace:otto-dev:shared/workstreams/improve"
 "otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
 "otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
 "otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
