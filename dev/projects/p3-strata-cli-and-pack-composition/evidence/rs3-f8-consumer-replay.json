@@ -618,7 +618,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -638,25 +637,21 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "4addc00c38413c9a8dc5d1660cd5fd9e1b575b9aba707c18ab7c158f54c8e22c"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "cf923e27d2597384ea1d300f4f1799b952061e7d4452868c2ecb21650209d14e"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "60689fedca8d6616d62c1834b96d5e07a6184234c1a84c1e4bd605e6c963d894"
       },
       "scripts/workspace.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "3b20d1262cacaeeb68e617c8c8a78ecbf3f042748d6e27affad9b57870ae7d2c"
       }
      },
@@ -935,7 +930,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -980,25 +974,21 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "c8f4dcaf991c3830413d2ae4dbd4a3a387a51cc940c928cc02b37f41ca997a98"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "cf923e27d2597384ea1d300f4f1799b952061e7d4452868c2ecb21650209d14e"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "60689fedca8d6616d62c1834b96d5e07a6184234c1a84c1e4bd605e6c963d894"
       },
       "scripts/workspace.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "3b20d1262cacaeeb68e617c8c8a78ecbf3f042748d6e27affad9b57870ae7d2c"
       }
      },
@@ -2288,7 +2278,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -2302,14 +2291,12 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "8feda1cf331e9e6e193e492c9e1127ce07c003d487f554eefb04be1ff66dca9b"
        },
        "authority": "inputs.md#D1",
        "before": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "c9689249eb8942d866789bbec12bbe2904833d7058151aa7e8b3ca2d669fabcd"
        },
        "owner": "projects/into-the-minkhole/README.md",
@@ -2317,7 +2304,6 @@
        "reviewed_before": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "c9689249eb8942d866789bbec12bbe2904833d7058151aa7e8b3ca2d669fabcd"
        },
        "state": "update"
@@ -2619,19 +2605,16 @@
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "cf923e27d2597384ea1d300f4f1799b952061e7d4452868c2ecb21650209d14e"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "60689fedca8d6616d62c1834b96d5e07a6184234c1a84c1e4bd605e6c963d894"
       },
       "scripts/workspace.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "3b20d1262cacaeeb68e617c8c8a78ecbf3f042748d6e27affad9b57870ae7d2c"
       }
      },
@@ -3274,7 +3257,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -3294,25 +3276,21 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "3650c576061d1fb762666af4b7d96b30929caf5f409a0e2bb50d126560ef71cc"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "262b7c49112727b4691052ca3850ab3505931ad48807b89bcf55cb32dda90627"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "f79a42b8c4f25fc1ac172ada647a565afd517c9ea6f9b41dd449366bc02204c3"
       },
       "scripts/candidate_adapter.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "79fa06ba1dee9466e32a74e896d36579b966b73f8835b29197c2dc00bc080d32"
       }
      },
@@ -3591,7 +3569,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -3636,25 +3613,21 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "4f6e9914fd70e80ad1e2c308ad0dc99545a42b413fea5243582f7307814df631"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "262b7c49112727b4691052ca3850ab3505931ad48807b89bcf55cb32dda90627"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "f79a42b8c4f25fc1ac172ada647a565afd517c9ea6f9b41dd449366bc02204c3"
       },
       "scripts/candidate_adapter.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "79fa06ba1dee9466e32a74e896d36579b966b73f8835b29197c2dc00bc080d32"
       }
      },
@@ -4944,7 +4917,6 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 420,
         "sha256": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7"
        },
        "authority": null,
@@ -4958,14 +4930,12 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "cfb08f4b2e654be8c0a4adcb1514b60f04a73ba1759b726cbaed3c7baf4456fb"
        },
        "authority": "inputs.md#D1",
        "before": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "a134ab9729be24e4994d46c2ed1400bcf2067e0e0425ecc3df7c8301eae27fcd"
        },
        "owner": "projects/into-the-minkhole/README.md",
@@ -4973,7 +4943,6 @@
        "reviewed_before": {
         "executable": false,
         "kind": "file",
-        "mode": 384,
         "sha256": "a134ab9729be24e4994d46c2ed1400bcf2067e0e0425ecc3df7c8301eae27fcd"
        },
        "state": "update"
@@ -5275,19 +5244,16 @@
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "262b7c49112727b4691052ca3850ab3505931ad48807b89bcf55cb32dda90627"
       },
       "projects/into-the-minkhole/README.md": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "f79a42b8c4f25fc1ac172ada647a565afd517c9ea6f9b41dd449366bc02204c3"
       },
       "scripts/candidate_adapter.py": {
        "executable": false,
        "kind": "file",
-       "mode": 384,
        "sha256": "79fa06ba1dee9466e32a74e896d36579b966b73f8835b29197c2dc00bc080d32"
       }
      },

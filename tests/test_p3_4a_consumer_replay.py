@@ -314,6 +314,37 @@ def shared_inventory(inventory: dict | None) -> dict | None:
     return inventory
 
 
+#: The identity fields of a regular file that are stable across hosts. `mode` is
+#: deliberately absent: CORE-F2 rules regular-file identity is
+#: `(kind, executable, sha256)`, so a host `umask` never reads as a difference.
+FILE_IDENTITY_FIELDS = ("kind", "executable", "sha256")
+
+
+def file_identity(entry):
+    """One path identity with any host-dependent regular-file `mode` dropped."""
+    if isinstance(entry, dict) and entry.get("kind") == "file":
+        return {key: entry[key] for key in FILE_IDENTITY_FIELDS if key in entry}
+    return entry
+
+
+def effect_facts(effect):
+    """One effect with the `mode` dropped from each recorded path identity."""
+    effect = dict(effect)
+    for field in ("before", "after", "reviewed_before"):
+        if field in effect:
+            effect[field] = file_identity(effect[field])
+    return effect
+
+
+def preserved_facts(preserved):
+    """One ``preserved`` map with each recorded path identity normalised."""
+    if isinstance(preserved, dict):
+        return {path: file_identity(entry) for path, entry in preserved.items()}
+    if isinstance(preserved, list):
+        return [file_identity(entry) for entry in preserved]
+    return preserved
+
+
 def preview_facts(outcome: workspace_setup.SetupOutcome) -> dict:
     """The decision-relevant half of one ``otto upgrade --preview`` payload.
 
@@ -342,9 +373,9 @@ def preview_facts(outcome: workspace_setup.SetupOutcome) -> dict:
         "preserved_generated_targets": context["preserved_generated_targets"],
         "retained_replacements": context["retained_replacements"],
         "proof_after_apply": context["proof_after_apply"],
-        "effects": payload["effects"],
+        "effects": [effect_facts(effect) for effect in payload["effects"]],
         "planned_directories": payload["planned_directories"],
-        "preserved": payload["preserved"],
+        "preserved": preserved_facts(payload["preserved"]),
         "refusals": payload["refusals"],
     }))
 
