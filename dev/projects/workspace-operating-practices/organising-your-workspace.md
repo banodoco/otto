@@ -134,9 +134,20 @@ Keep one workspace Start. See the [entry and naming rules](documents.md#start-an
 
 Write local preferences in the workspace first. Put a default that belongs in every new workspace of this kind in its template. Offer a reusable, independently selectable capability through a pack. Keep shared fixes at their source. A local rule or example can stay local through an upgrade. Only the owner of the source edits the shared definition.
 
+## Choose a project structure
+
+Start with the outcome. A note can stay a note. If work requires a plan, decisions and several tasks, use the workspace's project creator. Inspect the selected provider and preview the files first when available. Start with Standard for a bounded change. Choose Loop when you have a baseline, repeated trials and a stop rule. A project that must land across several repositories together may need Release Train. A studio can keep its own choices.
+
+Open `plan.md` first. Give it a short map to decisions, tasks, the method and the template's extra documents. Include one useful example or evidence index when needed. Leave additional links in your own prose outside any generated block. Link the original source. Completed evidence stays a record even when the procedure that produced it changes.
+
+A one-off experiment belongs in this project. A repeated experiment format might deserve a named project template. A change to how the whole team plans belongs in its common starter. A method, project template and tool that travel together can live in one selectable pack. For example, two teams can share an interview study while keeping their own project roots and approval rules. Share the blank structure. Keep answers, permissions and actual findings in the receiving workspace.
+
+Give the pack a tool when a repeatable operation benefits from code. Declare its operations in `pack.toml`, keep the executable and supporting files together under `tools/` and document inputs, outputs, effects and a fallback in the workstream. A review page generator can ship with its Python CLI. The generated page and draft stay with their owner. Installing a pack does not grant permission to execute its tools.
+
 ## Check the result
 
 1. Ask a new reader to find the right action from Start and say where to stop.
 2. Open the same procedure directly, from a role and from any published skill. Confirm that the applicable rules agree and the reader sees one authoritative procedure.
 3. Search by the specific type and the underlying kind. Check that unregistered notes stay out of both results. Confirm that a role shortcut grants no authority.
 4. Explain what happens to local edits after an upgrade. For an existing workspace, follow [Migrate a workspace guide](migrate-guide.md) before moving anything.
+5. Run the normal workspace check. Review navigation advice for lost routes or crowded choices. Fix broken destinations at their source. Test a new project and a real existing one where projects are used. A reader should be able to find both the method and the evidence without guessing which files to open.
