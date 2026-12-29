@@ -105,6 +105,19 @@ class FakeJobs:
         return self.default_state
 
 
+class _JobsByRoute:
+    """A job observer that answers per thread identity, never one run-level row."""
+
+    def __init__(self, running):
+        self.running = dict(running)
+
+    def running_job(self, route):
+        return self.running.get(route.session)
+
+    def job_state(self, job_id):
+        return wake.JOB_RUNNING
+
+
 class FakeBackend:
     def __init__(self):
         self.real = launch_runtime.AwsEc2Backend({"instance_id": "i-0123456789abcdef0"})
@@ -201,6 +214,29 @@ class TwoSameTitleThreadsTests(unittest.TestCase):
         authority.claim(first.identity, "worker-a", "op-1", expected_generation=0)
         self.assertEqual(authority.generation(first.identity), 1)
         self.assertEqual(authority.generation(second.identity), 0)
+
+    def test_two_same_title_threads_never_share_one_job(self):
+        # One run hosts both threads; the live holder each one queues on must be
+        # *its own*, keyed by thread identity, never the sibling's job.
+        with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
+            projection = routes_projection(
+                route_row(11, role="quick-chat", session="quick-chat-11"),
+                route_row(12, role="quick-chat", session="quick-chat-12"))
+            first = resolve_binding(projection, repo_id=REPO_ID, issue=11)
+            second = resolve_binding(projection, repo_id=REPO_ID, issue=12)
+            jobs = _JobsByRoute({"quick-chat-11": "job-11", "quick-chat-12": "job-12"})
+            backend = FakeBackend()
+            queued_first = wake_for(one, first, jobs=jobs,
+                                    backend=backend).deliver_one(
+                comment(logical_id="req-11", to_session="quick-chat-11"))
+            queued_second = wake_for(two, second, jobs=jobs,
+                                     backend=backend).deliver_one(
+                comment(logical_id="req-12", to_session="quick-chat-12"))
+            self.assertEqual((queued_first.status, queued_first.receipt),
+                             ("queued", "job-11"))
+            self.assertEqual((queued_second.status, queued_second.receipt),
+                             ("queued", "job-12"))
+            self.assertEqual(backend.submitted, [])
 
 
 # --------------------------------------------------------------------------- #

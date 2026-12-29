@@ -32,12 +32,23 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from otto.hosts.worker_checkpoint import Assignment, CheckpointStore, Redactor  # noqa: E402
+from otto.packs.boards import comms  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
     COORDINATOR,
     VERSION,
     GitHubBackedAuthority,
     lease_key,
     parse_coordination,
+)
+from otto.runtime.quick_chat import (  # noqa: E402
+    IssueComment,
+    QuickChatRefused,
+    adopt_issue,
+    idle_stop,
+    normalize_owner_comment,
+    read_next,
+    resolve_binding,
 )
 from otto.runtime.store import (  # noqa: E402
     SQLiteRuntimeCache,
@@ -264,6 +275,122 @@ class RefusalTests(unittest.TestCase):
         self.assertEqual(lease_key(4242, 590), "repo:4242#issue:590")
         with self.assertRaises(StoreRefused):
             lease_key(0, 590)
+
+
+# --------------------------------------------------------------------------- #
+# HC-4c.4 offline rehearsal -- adoption, one worker, plain owner reply, idle
+# stop and a later reply that re-wakes (the relay-adoption contract, offline)
+# --------------------------------------------------------------------------- #
+REPO = "peteromallet/otto-hub"
+REPO_ID = 100200300
+OWNER = "peteromallet"
+OWNER_ID = 4242
+RUN = "quick-chat-run"
+
+
+def _route_row(issue=11, *, session="quick-chat-11"):
+    """One ``derive_routes`` row naming a Quick-chat thread by immutable identity."""
+    return {"role": "quick-chat", "run": RUN, "binding_id": f"chat:{REPO_ID}/{issue}",
+            "generation": 1, "session": session, "board": f"{REPO}#{issue}",
+            "trusted": [OWNER], "repo_id": REPO_ID}
+
+
+def _binding(issue=11):
+    return resolve_binding({"version": 1, "routes": [_route_row(issue)]},
+                           repo_id=REPO_ID, issue=issue)
+
+
+class _ThreadReader:
+    """A reader scoped to one thread, oldest first -- as GitHub pages comments."""
+
+    def __init__(self, rows):
+        self.rows = rows
+
+    def comments_after(self, *, repository, issue, after_id):
+        return [dict(row, repository=repository, issue=issue) for row in self.rows
+                if row["comment_id"] > after_id]
+
+
+def _owner_row(comment_id, body, *, author_id=OWNER_ID, author=OWNER):
+    return {"comment_id": comment_id, "author_id": author_id, "author_login": author,
+            "body": body}
+
+
+class RelayAdoptionRehearsalTests(unittest.TestCase):
+    """The HC-4c.4 journey, offline, over the one durable authority.
+
+    An existing issue is adopted by one verified owner ``/otto``; one worker takes
+    the seat; a **plain** owner follow-up (no ``to:``) normalises into the envelope
+    and is picked up; a confirmed idle stop releases the lease; and a later owner
+    reply re-wakes the (freed) thread at the next generation.
+    """
+
+    def test_adopt_worker_plain_reply_idle_stop_then_a_later_reply_rewakes(self):
+        # 1. An existing issue becomes a thread from one verified owner ``/otto``.
+        adoption = adopt_issue(
+            IssueComment(comment_id=1, author_id=OWNER_ID, author_login=OWNER,
+                         body="/otto", repo_id=REPO_ID, repository=REPO, issue=11),
+            owner_id=OWNER_ID, authorized_repositories=[REPO])
+        self.assertEqual((adoption.thread.repo_id, adoption.thread.issue), (REPO_ID, 11))
+        # A non-owner comment never adopts: an identity is proved by numeric id.
+        with self.assertRaises(QuickChatRefused):
+            adopt_issue(IssueComment(comment_id=1, author_id=OWNER_ID + 1,
+                                     author_login=OWNER, body="/otto", repo_id=REPO_ID,
+                                     repository=REPO, issue=11),
+                        owner_id=OWNER_ID, authorized_repositories=[REPO])
+
+        bound = _binding(11)
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+
+        # 2. One worker holds the thread's worker seat.
+        lease = authority.claim(bound.identity, "worker-a", "op-1", expected_generation=0)
+        self.assertEqual(lease.generation, 1)
+
+        # 3. A plain owner follow-up (no ``to:``) normalises into the canonical
+        #    envelope and is picked up as this thread's instruction.
+        plain = "please also check the second host"
+        envelope = normalize_owner_comment(
+            IssueComment(comment_id=2, author_id=OWNER_ID, author_login=OWNER,
+                         body=plain, repo_id=REPO_ID, repository=REPO, issue=11),
+            owner_id=OWNER_ID, binding=bound, run=RUN, message_id="m-2")
+        self.assertNotIn("to:", plain)
+        self.assertIn(f"to: {bound.route.role}", envelope)
+        self.assertIn(f"from: {comms.OWNER_ROLE}", envelope)
+        self.assertIn(plain, envelope)
+        event = read_next(_ThreadReader([_owner_row(2, envelope)]), binding=bound,
+                          owner_id=OWNER_ID, cursor=1)
+        self.assertEqual((event.comment_id, event.kind, event.actionable),
+                         (2, "owner-instruction", True))
+
+        # 4. A confirmed idle stop releases the lease only after the stop is proved.
+        with tempfile.TemporaryDirectory() as tmp:
+            store = CheckpointStore(Path(tmp) / "cp", redactor=Redactor())
+            receipt = idle_stop(
+                binding=bound, authority=authority, checkpoint_store=store,
+                assignment=Assignment(attempt_id="att-1", run=RUN, task="chat-11",
+                                      repo=REPO, issue=11),
+                progress=b"diff --git a/x b/x\n", base_revision="abc1234",
+                next_step="wait for the owner", uploaded_at="2026-12-22T00:00:00Z",
+                operation_id="op-1", holder="worker-a",
+                stop=lambda operation_id, reason: {"stopped": True, "detail": "job gone"})
+        self.assertTrue(receipt.stopped)
+        self.assertEqual(receipt.released_generation, 1)
+        self.assertIsNotNone(authority.current(bound.identity).released_at)
+
+        # 5. A later owner reply re-wakes the thread: it is actionable, and a fresh
+        #    worker takes the now-free seat at the next generation.
+        later = "one more thing before you stop"
+        later_envelope = normalize_owner_comment(
+            IssueComment(comment_id=3, author_id=OWNER_ID, author_login=OWNER,
+                         body=later, repo_id=REPO_ID, repository=REPO, issue=11),
+            owner_id=OWNER_ID, binding=bound, run=RUN, message_id="m-3")
+        again = read_next(_ThreadReader([_owner_row(3, later_envelope)]), binding=bound,
+                          owner_id=OWNER_ID, cursor=2)
+        self.assertEqual((again.comment_id, again.kind, again.actionable),
+                         (3, "owner-instruction", True))
+        woken = authority.claim(bound.identity, "worker-b", "op-2",
+                                expected_generation=authority.generation(bound.identity))
+        self.assertEqual((woken.generation, woken.predecessor), (2, "worker-a"))
 
 
 if __name__ == "__main__":

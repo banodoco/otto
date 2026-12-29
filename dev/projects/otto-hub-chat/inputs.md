@@ -60,6 +60,23 @@ Slice 1 of the runtime-and-allocation parallel-work request (`banodoco/otto#590`
 
 Both fixes are offline-only: no new dependency, no second coordination store, no live fleet or network call in tests. Card row kept open; receipt in [tasks.md](tasks.md). [PR #1198](https://github.com/banodoco/otto/pull/1198).
 
+## Bounded parallel work (HC-4c.5 slice 2)
+
+Slice 2 of the runtime-and-allocation parallel-work request (`banodoco/otto#590` → `HC-4c.5`, evidence `#issuecomment-8189550994`) lands the **recoverable first send** offline, in the new `otto/runtime/quick_chat_open.py`, over an **injected** `CoordinationRef`/`GitCoordinationRef` seam. It closes the B2 finding (`otto chat open` cannot recover from issue creation alone) with a durable creation protocol:
+
+- **Caller-stable operation id.** The same logical request maps to one id across retries and crashes; an edited draft or another caller nonce is a different logical request.
+- **Durable creation intent written before the POST.** It is a third **named sub-document** (`quick_chat_open.json`) at the one coordination ref the runtime authority already writes (`refs/otto/coordination/document`), moved by the **same** `GitCoordinationRef`/`GitTreeCas` compare-and-swap — no second CAS implementation and no second coordination store. Its state (`reserved` → `posting` → `bound`) is what tells a safe retry from a blind one.
+- **Operation marker in the initial issue body.** Recovery **enumerates the authorized repository's issues**, verifies the **marker and the creator**, persists `(repo_id, issue)` on the one authority and **reconstructs the route before claiming a seat**; **never recover by title**.
+- **A lost POST response resolves to `unknown`** — not permission to POST again; zero matches where a POST was attempted **holds**, more than one **quarantines**, and unreadable state **fails closed**.
+
+Proof (offline; every remote read is a real `git ls-remote`/`fetch`/`push` against a disposable local bare repository):
+
+- `tests/test_quick_chat_open_b2.py` — the **B2 crash matrix**: a crash **before** the POST, **after** GitHub acceptance but before binding, **after** binding and **after** claim each recover to exactly **one logical request** (one issue, one seat); lost-POST → `unknown` (landing and non-landing); quarantine; never-by-title; fail-closed. Plus the **HC-4c.2** proof: two independent hosts with **empty local state** both recover the same coordination document through `GitCoordinationRef` over a **local bare Git remote** — one winning seat, no cross-talk, both named sub-documents on the one ref.
+- `tests/test_github_authority.py` — the **HC-4c.4** offline rehearsal: verified owner `/otto` adoption → one worker → a plain owner follow-up (no `to:`) → a confirmed idle stop → a later reply **re-wakes**.
+- `tests/test_quick_chat_wake.py` — two same-title threads in one run never share one job.
+
+`python3 -B -m unittest tests.test_quick_chat_open_b2 tests.test_quick_chat_wake tests.test_unified_thread_contract tests.test_github_authority tests.test_fleet_observer` → `Ran 139 tests … OK`; on the base tip the same command is `FAILED (errors=1)` (`.test_quick_chat_open_b2` cannot import `otto.runtime.quick_chat_open`). Offline only: no live launch, network, spend or production cutover. **No completion ticks:** `HC-4c.2`, `HC-4c.4`, `HC-4c.5`, `HC-4a-R` and `HC-4c.6` stay open; receipt in [tasks.md](tasks.md). [PR #1224](https://github.com/banodoco/otto/pull/1224).
+
 ## Stream B reconciliation (B1–B5, #850, P4-2 adapter)
 
 **B1 — a separate Git ref is permissible; an independent custody implementation is not.** A distinct Git ref behind `CoordinationRef` respects Stream A's freeze **provided it is the canonical backing for that resource namespace**, not another source of truth. `otto/cli.py:983–987` currently wires `FileCoordinationRef` (independent machines cannot fence each other); `otto/coordination.py:255–271` already supplies Git CAS transport, and its document differs from `otto/runtime/github_authority.py:549–557`. **P4-2 owns the production adapter, schema migration and authority cutover; `HC-4c.2` consumes it and proves chat integration — it must not independently implement `GitHubCoordinationRef`.** No dual writable fallback; local files remain fixtures or disposable projections; thread, seat and lane namespaces are preserved.
