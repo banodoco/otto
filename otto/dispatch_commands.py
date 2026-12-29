@@ -55,7 +55,6 @@ from otto.packs.delivery.dispatch_commands import (  # noqa: F401
     binding_for,
     board_binding,
     board_move,
-    boards,
     by_binding,
     canonical_task,
     card_admission,

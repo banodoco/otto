@@ -684,9 +684,7 @@ hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health packs.boards.boards
 impact -> packs.guidance.agent_tests
 packs.delivery.delivery_guards -> packs.boards.boards
-packs.delivery.dispatch_commands -> packs.boards.boards
 packs.delivery.dispatch_ports -> packs.boards.boards
-packs.delivery.dispatch_state -> packs.boards.boards
 ready -> packs.boards.boards
 records -> checks
 runtime.brief -> packs.boards.comms_inbox
@@ -728,8 +726,6 @@ gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
 packs.boards.correspondence -> hosts.session_index
-packs.delivery.dispatch_admission -> packs.boards.boards
-packs.delivery.dispatch_capacity -> packs.boards.boards
 packs.delivery.dispatch_ports -> hosts.schedule
 packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
