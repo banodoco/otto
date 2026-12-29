@@ -2,12 +2,16 @@
 import json
 from pathlib import Path
 import re
+import runpy
 import subprocess
 import unittest
 
-from deploy.aws.github_lead_broker.identity_stack import invocation_guard, render
-
 ROOT = Path(__file__).resolve().parents[2]
+# Exercise the standalone renderer without importing the optional deploy
+# package into the test process shared with wheel-only command tests.
+_renderer = runpy.run_path(str(ROOT / "deploy/aws/github_lead_broker/identity_stack.py"))
+invocation_guard = _renderer["invocation_guard"]
+render = _renderer["render"]
 
 
 class IdentityStackTests(unittest.TestCase):

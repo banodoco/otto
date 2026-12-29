@@ -13,6 +13,8 @@ import re
 from typing import Any
 from urllib.parse import quote
 
+from ... import exits
+
 
 SCHEMA = "otto.github-identity-setup.v1"
 SCENARIOS = (
@@ -200,10 +202,10 @@ def main(argv: list[str] | None = None) -> int:
         manifest = json.loads(args.manifest.read_text(encoding="utf-8"))
         result = preview_manifest(manifest)
     except (OSError, json.JSONDecodeError, SetupRefusal) as exc:
-        parser.exit(2, f"Refused: {exc}\n")
+        exits.refuse(f"Refused: {exc}")
     print(json.dumps(result, indent=2, sort_keys=True))
-    return 0
+    return exits.OK
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    exits.run(main)

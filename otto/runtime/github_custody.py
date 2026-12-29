@@ -13,10 +13,11 @@ import os
 from pathlib import Path
 import re
 import subprocess
-import sys
 import urllib.error
 import urllib.request
 from typing import Any
+
+from .. import exits
 
 
 MAX_BUNDLE = 2 * 1024 * 1024
@@ -276,10 +277,10 @@ def main(argv: list[str] | None = None) -> int:
         result = invoke(url, request)
     except CustodyError as exc:
         print(json.dumps({"schema": 1, "ok": False, "error": "refused", "message": str(exc)}))
-        return 2
+        return exits.USAGE
     print(json.dumps(result, sort_keys=True))
-    return 0 if result.get("ok") else 1
+    return exits.OK if result.get("ok") else exits.FAILURE
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    exits.run(main)
