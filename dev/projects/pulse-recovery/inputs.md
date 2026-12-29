@@ -22,7 +22,7 @@
 
 ## Owner decisions
 
-The owner directly assigned the coordinating Codex session to take this programme through implementation, independent review and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
+The owner directly assigned the coordinating Codex session to take this programme through implementation, the registered reviews and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
 
 The owner asked to cover both supervision and GitHub efficiency. Keep distinct delivery tracks, shared acceptance evidence and one operational outcome. Reuse existing comments and tools. Only independent evidence of the intended result settles recovery. Changes to live host identity, permissions and fleet state remain with the designated operator.
 

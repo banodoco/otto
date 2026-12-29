@@ -220,16 +220,24 @@ class _SharedReads:
         self._lock = threading.Lock()
         reader = read.func if isinstance(read, partial) else read
         self.batched = getattr_static(reader, 'batched', None)
+        walk = getattr_static(reader, 'board_pages', None)
+        if walk and not getattr_static(reader, '__wrapped__', None):
+            options = read.keywords if isinstance(read, partial) else {}
+            self.board_pages = lambda endpoint, cap: self._get(
+                ('board_pages', endpoint, cap), lambda: walk(endpoint, cap, **options))
 
     def get(self, path: str):
+        return self._get(path, lambda: self.read(path))
+
+    def _get(self, key, fetch):
         with self._lock:
-            future = self._memo.get(path)
+            future = self._memo.get(key)
             owner = future is None
             if owner:
-                future = self._memo[path] = Future()
+                future = self._memo[key] = Future()
         if owner:
             try:
-                future.set_result(self.read(path))
+                future.set_result(fetch())
             except BaseException as exc:
                 future.set_exception(exc)
         return future.result()
@@ -291,6 +299,8 @@ class _MemberRead:
         self.shared, self.owned = shared, owned
         self.failed: dict = {}
         self.batched = self._source
+        if hasattr(shared, 'board_pages'):
+            self.board_pages = shared.board_pages
 
     def __call__(self, path: str):
         return self.shared.get(path)

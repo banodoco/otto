@@ -605,23 +605,32 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
         return min((s for s in specs if s.id == spec.id and s.instruction == spec.instruction
                     and s.assignment == spec.assignment and s.role == spec.role),
                    key=lambda s: _time(s.issued_at), default=spec)
+    # Build these indexes once for this observation, preserving every candidate.
+    response_proofs = {}
+    for response in responses:
+        if _get(response, 'kind') == 'fixed':
+            response_proofs.setdefault(_get(response, 'finding_id'), []).append(
+                _get(response, 'proof', ''))
+    scope_proofs = {}
+    for row in (*(_get(document, 'open_prs', ()) or ()),
+                *(_get(document, 'changes', ()) or ())):
+        scope_proofs.setdefault(_get(row, 'scope'), []).append(_get(row, 'id', ''))
+    posts_by_board = {}
+    for post in posts:
+        posts_by_board.setdefault(_get(post, 'board'), []).append(post)
     for spec, config in configured:
         candidates = set()
         configured_proof = config.get('proof', '')
         if isinstance(configured_proof, str):
             candidates.add(configured_proof)
-        candidates.update(_get(response, 'proof', '') for response in responses
-                          if _get(response, 'finding_id') == spec.id
-                          and _get(response, 'kind') == 'fixed')
-        for row in (*(_get(document, 'open_prs', ()) or ()),
-                    *(_get(document, 'changes', ()) or ())):
-            if _get(row, 'scope') == spec.target:
-                candidates.add(_get(row, 'id', ''))
+        candidates.update(response_proofs.get(spec.id, ()))
+        candidates.update(scope_proofs.get(spec.target, ()))
         for ref in sorted(x for x in candidates if isinstance(x, str) and x):
             item = _proof(spec, config, ref, at, read)
             if item:
                 evidence.append(item)
-        holds.extend(_holds(earliest(spec), config, responses, posts, bindings, allow_owner=True))
+        holds.extend(_holds(earliest(spec), config, responses, posts_by_board.get(config.get('hold_board'), ()),
+                            bindings, allow_owner=True))
     configured_ids = {spec.id for spec, _ in configured}
     for spec in specs:
         if spec.id in configured_ids or spec.condition == EXPECTED_DISPATCH_CONDITION:
@@ -631,5 +640,5 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
                 continue
             config = dict(hold_roles=[role], hold_authors=binding.get('trusted', []),
                           hold_board=binding.get('board'))
-            holds.extend(_holds(earliest(spec), config, responses, posts, bindings))
+            holds.extend(_holds(earliest(spec), config, responses, posts_by_board.get(config.get('hold_board'), ()), bindings))
     return tuple(specs), tuple(dict.fromkeys(evidence)), tuple(dict.fromkeys(holds)), ()

@@ -22,7 +22,7 @@
 
 ## Owner decisions
 
-The owner directly assigned the coordinating Codex session to take this programme through implementation, independent review and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
+The owner directly assigned the coordinating Codex session to take this programme through implementation, the registered reviews and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
 
 The owner asked for a plan covering both performance problems. Three seconds is a proposed warm target. The reported timeouts were [300 seconds](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8190157448) and later [180 seconds](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8193724823). Use the existing trust domain. A new cross-host service, change to credential lifetime or access grant requires an explicit operating decision.
 
