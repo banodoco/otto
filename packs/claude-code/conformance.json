@@ -15,6 +15,7 @@
     "--effort",
     "high",
     "--tools=",
+    "--disable-slash-commands",
     "--strict-mcp-config",
     "--setting-sources=",
     "--permission-mode",
@@ -142,6 +143,24 @@
       {
         "type": "result",
         "subtype": "error_max_turns",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "system",
+        "subtype": "init",
+        "model": "model-b"
+      },
+      {
+        "type": "result",
+        "subtype": "success",
         "is_error": false,
         "terminal_reason": "completed",
         "result": "RECEIVED",

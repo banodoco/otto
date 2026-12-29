@@ -1,10 +1,3 @@
----
-description: Add a local CLI to Otto using a data-only recipe, two offline transport checks and a separately reviewed host installation.
-skill: true
-parent: otto:workstreams/improve
-applies_to: leader, orchestrator, manager, worker
----
-
 # Add a CLI executor
 
 ## When to use
@@ -16,6 +9,8 @@ Use this when a new executable can accept one prompt, finish a bounded turn and 
 Produce two reviewable files in one directory. `executor.toml.in` maps an authorized request to the CLI. `conformance.json` describes what a correct invocation and a failure look like. The contributor can rehearse both offline. The installation stays disabled until an operator approves the exact executable and manifest.
 
 ## Inputs
+
+Read this guide from the installed package with `python3 -m otto.executor_conformance guide`. Use `guide --host` to see the operator steps.
 
 Use Linux with Python 3.11 or newer and an Otto build containing `otto.executor_conformance`. Collect the vendor’s headless invocation, exact version output, provider and effort rules, exit codes, and sanitized success and failure output. Keep account data, transcripts and credentials out of the pack.
 
@@ -37,7 +32,7 @@ python3 -m otto.executor_conformance init my-cli --binary mytool
 python3 -m otto.executor_conformance check my-cli
 ```
 
-The folder name becomes the executor ID. The binary name can differ. A blank starter uses a synthetic provider and install source. Replace both before preparing an installation.
+The folder name becomes the executor ID. The binary name can differ. The default starter uses a synthetic provider and install source. Replace both before preparing an installation.
 
 ### 2. Edit the recipe and its example together
 
@@ -69,7 +64,15 @@ python3 -m otto.executor_conformance render my-cli \
 
 Verify the release independently. Review the two digests, flags, account, tool permissions and billing before enrolling a host. Never set metered to false to work around an unknown charge. For Claude Code, confirm the dedicated account cannot incur unapproved extra usage. A tool restriction in argv does not establish OS isolation.
 
-Use `docs/local-cli-executors.md` for the private profile. Match the ID in the allocation, select a qualified provider/model and explicit effort, inspect `otto routing status --target local`, then use the intended launch’s `--dry-run`. Expect the pinned executor. Stop on fallback or drift. A live test requires separate authority and an isolated workspace. Verify one bounded turn and its redacted receipt before scheduling real work.
+Use [local executor profiles](../../docs/local-cli-executors.md) for the private profile. Match the ID in the allocation, select a qualified provider/model and explicit effort. Set the same absolute profile path for routing status and launch.
+
+```sh
+OTTO_HOST_PROFILE="$PROFILE" otto routing status \
+  --routing "$ROUTING" --allocation "$ALLOCATION" \
+  --workspace "$WORKSPACE" --target local --json
+```
+
+Check the route’s selected executor. Add `--backend local --profile "$PROFILE" --dry-run` to the intended launch. Expect the pinned executor. Stop on fallback or drift. A live test requires separate authority and an isolated workspace. Verify one bounded turn and its redacted receipt before scheduling real work.
 
 ## Completion
 

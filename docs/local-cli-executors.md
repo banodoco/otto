@@ -9,7 +9,7 @@ python3 -m otto.executor_conformance init claude-code --from claude-code
 python3 -m otto.executor_conformance check claude-code
 ```
 
-This copies the [Claude Code recipe](../packs/claude-code/executor.toml.in) and its [test cases](../packs/claude-code/conformance.json). No real CLI runs. Use `--from codex` to see separate final and completion events, or omit `--from` and pass `--binary mytool` to start a new pack. Follow [Add a CLI executor](../guidance/workstreams/add-cli-executor.md) or the generated `otto-add-cli-executor` skill for the fixture format, negative controls and offline rendering. The workstream is available where the inherited procedure is selected.
+This copies the [Claude Code recipe](../packs/claude-code/executor.toml.in) and its [test cases](../packs/claude-code/conformance.json). No real CLI runs. Use `--from codex` to see separate final and completion events, or omit `--from` and pass `--binary mytool` to start a new pack. Follow [Add a CLI executor](../packs/cli-starter/README.md) for the fixture format, negative controls and offline rendering. To read the same instructions from the installed package, run `python3 -m otto.executor_conformance guide`.
 
 ## Enroll a reviewed local installation
 
@@ -62,6 +62,54 @@ before dispatch and after completion. If execution may have started and its
 outcome is uncertain, Otto stops instead of replaying on another backend.
 The offline example in `tests/test_executor_host.py` builds and runs a toy
 CLI from a temporary directory, without contacting any provider.
+
+## A read-only route for Claude Code
+
+In a disposable workspace, use these entries in `model-routing.yaml`. Choose a
+model ID and effort the actual account supports. The example uses a placeholder
+model. Set the host table name to `[backends.local.executors.claude-code]`,
+the binary basename to `claude`, and the scope to `read-only`.
+
+```yaml
+default_route: review
+defaults_by_role:
+  worker: review
+routes:
+  review:
+    model: anthropic/REPLACE-ME
+    effort: high
+    read_only: true
+```
+
+Use the same qualified model in `model-allocation.yaml`. The billing label
+identifies the operator's reviewed account. It cannot enforce a spend limit.
+
+```yaml
+rails:
+  external:
+    model: anthropic/REPLACE-ME
+    transport: cli
+    executor: claude-code
+    billing: claude-subscription
+preferences:
+  review: external
+```
+
+Verify the active profile before any turn. Match the configuration files that
+the workspace will actually use. The operator sets both absolute paths below.
+
+```sh
+OTTO_HOST_PROFILE="$PROFILE" otto routing status \
+  --routing "$WORKSPACE/model-routing.yaml" \
+  --allocation "$WORKSPACE/model-allocation.yaml" \
+  --workspace "$WORKSPACE" --target local --json
+```
+
+Require `routes.review.selection.executor` to be `claude-code`. Use the same
+profile for `otto launch` with `--backend local --profile "$PROFILE" --dry-run`.
+Expect `would run pinned CLI executor`. This preview may create appointment
+state. Use an isolated test state directory. A read-only reply alone cannot
+claim a role that requires a write.
 
 ## Claude Code compatibility
 

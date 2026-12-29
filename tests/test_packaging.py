@@ -93,6 +93,7 @@ class PackagingTests(unittest.TestCase):
                     for p in (SOURCE / folder).rglob("*") if p.is_file()}
         for name in ("executor.toml.in", "conformance.json"):
             expected.update(p.relative_to(SOURCE) for p in (SOURCE / "packs").glob(f"*/{name}"))
+        expected.add(Path("packs/cli-starter/README.md"))
         expected.add(Path("docs/local-cli-executors.md"))
         expected.add(Path("docs/contract.md"))
         expected.add(Path("docs/pulse.md"))

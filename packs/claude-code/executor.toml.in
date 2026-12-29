@@ -8,7 +8,7 @@ version_argv = ["--version"]
 argv = [
     "-p", "--output-format", "stream-json", "--verbose",
     "--model", "{model}", "--effort", "{effort}",
-    "--tools=", "--strict-mcp-config", "--setting-sources=",
+    "--tools=", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources=",
     "--permission-mode", "dontAsk", "--no-session-persistence"
 ]
 prompt = "stdin"

@@ -92,6 +92,7 @@ def init(folder, example, binary):
     for name, data in zip(FILES, (recipe, fixture)):
         (folder / name).write_bytes(data.encode())
     print(f"Created {folder}. Edit both files, then run python3 -m otto.executor_conformance check {folder}")
+    print("For instructions run python3 -m otto.executor_conformance guide")
 
 
 def _output(fmt, data):
@@ -192,9 +193,12 @@ def render(folder, binary, version, output):
 def main(argv=None):
     cli = argparse.ArgumentParser(description=__doc__)
     commands = cli.add_subparsers(dest="action", required=True)
+    guide = commands.add_parser("guide", help="read the contributor guide from this installation")
+    guide.add_argument("--host", action="store_true", help="show operator setup and routing instead")
     create = commands.add_parser("init", help="copy a bundled example into a new directory")
     create.add_argument("folder", type=Path)
-    create.add_argument("--from", dest="example", default="cli-starter")
+    create.add_argument("--from", dest="example", default="cli-starter",
+                        help="bundled pack, e.g. cli-starter (default), codex or claude-code")
     create.add_argument("--binary")
     test = commands.add_parser("check", help="exercise the recipe offline with a temporary executable")
     test.add_argument("folder", type=Path)
@@ -205,7 +209,10 @@ def main(argv=None):
     prepare.add_argument("--out", type=Path, required=True)
     args = cli.parse_args(argv)
     try:
-        if args.action == "init":
+        if args.action == "guide":
+            article = "docs/local-cli-executors.md" if args.host else "packs/cli-starter/README.md"
+            print(_read(PACKAGE_ROOT / article), end="")
+        elif args.action == "init":
             init(args.folder, args.example, args.binary)
         elif args.action == "check":
             check(args.folder)
