@@ -138,11 +138,13 @@ Write local preferences in the workspace first. Put a default that belongs in ev
 
 Start with the outcome. A note can stay a note. If work requires a plan, decisions and several tasks, use the workspace's project creator. Inspect the selected provider and preview the files first when available. Start with Standard for a bounded change. Choose Loop when you have a baseline, repeated trials and a stop rule. A project that must land across several repositories together may need Release Train. A studio can keep its own choices.
 
-Open `plan.md` first. Give it a short map to decisions, tasks, the method and the template's extra documents. Include one useful example or evidence index when needed. Leave additional links in your own prose outside any generated block. Link the original source. Completed evidence stays a record even when the procedure that produced it changes.
+Use `plan.md` for the project record. If the team usually starts in a direction brief or production README, feature it and make the way back clear. Give the plan a short map to decisions, tasks, the method and the template's extra documents. Include one useful example or evidence index when needed. Leave additional links in your own prose outside any generated block. Link the original source. Completed evidence stays a record even when the procedure that produced it changes.
 
 A one-off experiment belongs in this project. A repeated experiment format might deserve a named project template. A change to how the whole team plans belongs in its common starter. A method, project template and tool that travel together can live in one selectable pack. For example, two teams can share an interview study while keeping their own project roots and approval rules. Share the blank structure. Keep answers, permissions and actual findings in the receiving workspace.
 
 Give the pack a tool when a repeatable operation benefits from code. Declare its operations in `pack.toml`, keep the executable and supporting files together under `tools/` and document inputs, outputs, effects and a fallback in the workstream. A review page generator can ship with its Python CLI. The generated page and draft stay with their owner. Installing a pack does not grant permission to execute its tools.
+
+**Keep one source.** Put a pack's workstream where readers would expect it in the guide, by reference. Change the placement or add a local rule in your workspace. Edit the pack to change the method for every adopter. When a blank form becomes this project's draft, edit that draft. Supporting notes and sketches need no registration. Keep links to useful evidence near the decision that relies on it.
 
 ## Check the result
 

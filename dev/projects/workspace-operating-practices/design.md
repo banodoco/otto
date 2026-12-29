@@ -175,6 +175,20 @@ Include the two distinct Live loop procedures and both Sense-check entries in th
 
 **Upgrade and removal.** Compare verified previous, candidate and local sources using [manual reconciliation](../interoperable-packs/reconcile-workspace.md). Show source changes behind replacements, altered ancestor rules, role effects, moved children and the final difference the reader sees. Distinguish rules from a cosmetic index edit. Keep a pinned run's approved context until explicitly reconciled. Preserve local prose, regenerate owned blocks only, test rollback with a skipped version and stale approval. If removing a pack strands a local child, name it and offer an explicit move, preserve or remove decision. Never orphan it silently. Prove a clean add/remove round trip even with a local overlay.
 
+### Where the files live
+
+**Keep the reusable definition with its publisher. Integrate it where people look.** A pack remains in its installed package or verified vendor directory. The receiver chooses where the contribution appears. A person working under Review can open the same method as someone arriving from a role, project or search. They need no knowledge of the vendor path.
+
+| Thing | Authoritative file | How a workspace uses or changes it |
+| --- | --- | --- |
+| Workstream, role, guide reference, rule or reusable example | Selected source in package, pack or local guide | Place by qualified identity. Show a link or owned summary. Inspection shows the provider, pin, effective changes and where to edit. Add a local child, supported overlay or explicit replacement without editing a vendor file. |
+| Python tool, renderer, assets and tool documentation | Verified pack tree, or a separately owned native tool | Link its declared operation from the applicable method. Resolve executable and dependencies inside the approved source. Keep bindings and grants local. A change to code needs its own trusted revision. A substituted Markdown page cannot replace an executable. |
+| Workspace starter, project template and blank companions | Versioned template files in the provider | Materialise only the accepted initial files at creation. The filled-in project or workspace file belongs to the receiver. Reconcile future suggestions explicitly. |
+| Evidence, scripts for one project, drafts, media, decisions and generated review pages | Owner's project, record or local run folder | Link or index relevant material. Preserve access controls and source identity. Put a reusable method upstream only after proving reuse. |
+| Generated views, skills and convenience links | Derived from the selected inputs | Rebuild only owned outputs. Removing the view or skill never deletes its source. |
+
+Test the same named method under two different section trees. Moving it in one host must leave the pack digest and other host unchanged. Change the upstream description, verify every opted-in listing refreshes, keep the local rule, and identify any affected direct caller. An explicit citation to the original stays there. A link to what to do now follows the effective replacement. Show both by source. If a team wants full ownership, make a deliberate local copy with provenance or fork, transfer callers explicitly and reconcile or sever the upstream relationship. Never maintain two active silent copies.
+
 ### Prove a pack can span the guide
 
 Use one optional **test pack** with a transcript specialist, an extraction procedure labelled `runbook`, its mapping to workstream and a shared reference. It declares contributions once. The software template binds them under Roles, Digest and Shared. A studio template binds the same procedure under Brief. Use the existing selection machinery and bind each selected contribution by qualified identity. Never put the host folder name in the pack.
