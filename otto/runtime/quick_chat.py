@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from ..packs.boards import boards, comms
@@ -103,6 +104,7 @@ __all__ = [
     "render_general_purpose_brief",
     "render_worker_prompt",
     "resolve_binding",
+    "resolve_cursor",
     "scope_comments",
     "take_over",
 ]
@@ -1224,6 +1226,23 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
             kind, actionable = "context", False
     return ThreadEvent(comment_id=comment_id, kind=kind, actionable=actionable,
                        author=login, author_id=author_id, body=body)
+
+
+def resolve_cursor(cursor: int | None, cursor_file: Path | None) -> int:
+    """The read's starting cursor: the explicit ``--cursor``, else the persisted one.
+
+    A terminal passes the cursor it persisted last, so a restart resumes after the
+    last comment it handled rather than re-reading the thread; with neither, the
+    read starts at the beginning of the thread.  This lives beside the reader -- not
+    in the CLI entry point -- because the cursor is reader state, never a status.
+    """
+    if cursor:
+        return int(cursor)
+    if cursor_file is not None and cursor_file.exists():
+        text = cursor_file.read_text(encoding="utf-8").strip()
+        if text:
+            return int(text)
+    return 0
 
 
 def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: int = 0,

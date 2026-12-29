@@ -120,21 +120,6 @@ def _file_reader(path):
     return _FileReader()
 
 
-def _chat_cursor(cursor, cursor_file):
-    """The read's starting cursor: ``--cursor`` when given, else the persisted one.
-
-    A terminal always passes the cursor it persisted last, so a restart resumes
-    after the last comment it handled rather than re-reading the thread.
-    """
-    if cursor:
-        return int(cursor)
-    if cursor_file is not None and cursor_file.exists():
-        text = cursor_file.read_text(encoding="utf-8").strip()
-        if text:
-            return int(text)
-    return 0
-
-
 def _chat_command(args) -> int:
     """Dispatch one ``otto chat`` verb over the one thread contract."""
     from ..runtime import directory as directory_mod
@@ -161,13 +146,13 @@ def _chat_command(args) -> int:
             return exits.OK
 
         if args.chat_command == "next":
-            from ..runtime.quick_chat import GitHubThreadReader, read_next
+            from ..runtime.quick_chat import GitHubThreadReader, read_next, resolve_cursor
 
             if args.owner_id is None:
                 raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
             binding = _chat_binding(args)
             cursor_file = Path(args.cursor_file) if args.cursor_file is not None else None
-            cursor = _chat_cursor(args.cursor, cursor_file)
+            cursor = resolve_cursor(args.cursor, cursor_file)
             # A local projection when one is given (offline proof), else the live
             # paginated GitHub read: one contract, one reader shape, two bindings.
             reader = (_file_reader(args.comments) if args.comments is not None
