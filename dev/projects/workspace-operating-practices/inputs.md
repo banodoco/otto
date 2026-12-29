@@ -16,6 +16,19 @@
 
 **Planning challenge.** A second look at the broader draft identified a missing Hub upgrade, an unnecessary dependency on early private evidence and an ambiguous Start opt-out. The [publisher rehearsal](migration.md#adoption-sequence) now covers the forward path for every affected selection. A local delay holds only that adoption and closure. A hand-written Start stays hand-written when the skill is rebuilt. The decisions remain subject to the design and closing stops.
 
+### Project and tool review
+
+**29 December 2026 · Independent Astra Max readback · ACCEPT for planning** on the [revised proposal](https://github.com/banodoco/otto/commit/8301e2197f340190086eb83c8c4100837b0ef223). The first pass recommended HOLD. The same reviewer checked the fixes and found no remaining material planning issue. This was an advisory design exercise. The implementation and adoption reviews remain outstanding.
+
+| Question | What changed and what must be proved |
+| --- | --- |
+| Can it generalise? | [One mixed pack](project-templates.md#offer-a-whole-starting-workspace-too) can propose a whole starting workspace or selected contributions. Exercise different providers, coupled revisions, a retained old subset and the [project-free tool case](tools.md). |
+| Does development fit? | Keep five activities, independent release policy, direct assignments and editable project starters. Require native creation in Astrid and protect approved plan bytes even during a description refresh. |
+| Is the migration complete in scope? | [Each owner](migration.md#project-and-template-migration) accounts for implicit and historical records, local adapters and copied starters as well as guides. Check newly found roots. WOP-2d waits for PK-25's shared script. WOP-PT2 owns pack lifecycle checks. |
+| Is it economical? | Use one selection, one renderer and one receipt per receiver. No new template hierarchy, HTML document type or duplicate task tracker. A workspace can keep a native tool and publish its operating instructions. |
+
+### Prior design decisions
+
 **Sections and Start.** The owner wants higher-level choices such as Vision, Philosophy, Digest and Action described once and displayed on Start. Use one [section list](design.md#workspace-sections) with title and description resolved from each destination or supplied for a missing field. Start has a special navigation role, with the behaviour of a reference. A separate document kind or a repeated list of summaries would add a second writer. Preserve the [current naming rules](documents.md#start-and-skill-names). An isolated reader check at `83ec43f9` accepted two `start.md` paths with one skill, rejected both published as `demo-start` and accepted `demo-start-review` for the second file.
 
 **Layout refinement.** The owner asked for the same authoring pattern across Start, direction, roles, activities, shared material and references, with a guide that can live below any suitable named folder. Reuse the existing `[paths].agent` setting. Retain the current folder in each receiver by default and prove [safe moves](migration.md#move-the-guide-safely) separately. The [two-workspace experiment](evidence/layout-probe.md) found unchanged document identities but broken callers. The [multi-branch pack trial](design.md#prove-a-pack-can-span-the-guide) covers composition, manual edits and removal. The [independent follow-up](evidence/sense-check-2026-12-29-astra-max.md#configurable-guide-follow-up) accepted the updated creation path, file handoffs and recovery plan at `f903743a`.
