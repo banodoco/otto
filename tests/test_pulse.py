@@ -490,11 +490,20 @@ class ReaderRegressions(unittest.TestCase):
         rows = scope_pull_requests([dict(opened=[card])], project='alpha', policies=policies)
         self.assertEqual(rows[0]['opened'], [card])
 
-    def test_workspace_graph_reads_the_third_project_without_expanding_authority(self):
+    def test_workspace_graph_derives_dispatch_authority_from_the_declared_records(self):
         workspace = load_workspace(Path(__file__).resolve().parents[1] / 'dev')
         module = workspace._module
         graph = module._dispatch_cards(workspace).scope
         third = 'project:momentum-and-stall-visibility'
         self.assertIn(third, graph.descendants('lane:transitions-and-dispatch'))
         self.assertTrue(graph.tasks_for(third))
-        self.assertFalse(any(third in actor.scopes for actor in module._dispatch_actors(workspace)))
+        # A dispatcher's authority is exactly what the records place under the
+        # scopes its boards are rooted at -- read from the workspace graph, never
+        # a second hand-kept list. A project the records place under a served
+        # scope is covered; one they place elsewhere is not. (This assertion used
+        # to read the other way: the scopes stayed the four declared roots, so a
+        # newly placed project's cards read CHECK -- RM#22 comment 8170412407.)
+        scopes = {scope for actor in module._dispatch_actors(workspace) for scope in actor.scopes}
+        self.assertIn(third, scopes)
+        self.assertIn('project:declared-transitions', scopes)
+        self.assertNotIn('project:p1-read-model-and-document-spine', scopes)
