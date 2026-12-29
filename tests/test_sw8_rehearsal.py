@@ -20,7 +20,7 @@ from otto.packs.delivery import delivery
 from otto.config import load_workspace
 from otto.declarations import StateRead
 from otto.hosts.schedule import plan_schedule
-from otto.skills.documents import read_document
+from otto.skills.documents import discover_documents, qualified_source_target, read_document
 from otto.task_events import TaskEventStore
 from otto.transitions import invoke
 from otto.views import load_views
@@ -158,22 +158,41 @@ class AdoptionTests(unittest.TestCase):
         procedures = {
             "bugfix", "create-an-agent-test", "create-or-update-role",
             "create-or-update-workstream", "gap", "gpu-validate", "green",
-            "iterate", "land", "merge", "plan",
+            "land", "merge",
             "prepare-a-development-environment", "release", "scope-release",
             "sense-check", "start-session", "take-a-role", "triage",
         }
         for name in roles | procedures | {"start", "stand-up"}:
             with self.subTest(skill=name):
                 self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
-        inherited = "otto:workstreams/improve"
-        self.assertFalse((self.skills / "otto-dev-improve").exists())
-        self.assertFalse((self.root / "agent/shared/workstreams/improve.md").exists())
-        rendered = (self.skills / "otto-improve/SKILL.md").read_text()
-        overlay = (self.root / "overlays/improve.md").read_text().strip()
-        for text in (rendered, self.otto("guidance", "show", inherited)):
-            self.assertIn("Which layer", text)
-            self.assertEqual(text.count(overlay), 1)
-            self.assertNotIn("Whole-document replacement", text)
+        inherited_markers = {
+            "improve": "Which layer",
+            "iterate": "Prove and hand off",
+            "plan": "Define the project",
+            "hand-over": "Freeze the boundary",
+            "release-qualification": "Collect the actual join",
+        }
+        config = load_workspace(self.root).skill_config
+        inventory = discover_documents(self.root, config, include_replaced=True)
+        for name, marker in inherited_markers.items():
+            with self.subTest(inherited=name):
+                identity = "otto:workstreams/" + name
+                self.assertFalse((self.root / "agent/shared/workstreams" / (name + ".md")).exists())
+                overlay = (self.root / "overlays" / (name + ".md")).read_text().strip()
+                texts = [self.otto("guidance", "show", identity)]
+                if name in {"improve", "iterate", "plan"}:
+                    self.assertFalse((self.skills / ("otto-dev-" + name)).exists())
+                    texts.append((self.skills / ("otto-" + name) / "SKILL.md").read_text())
+                for text in texts:
+                    self.assertIn(marker, text)
+                    self.assertEqual(text.count(overlay), 1)
+                    self.assertNotIn("Whole-document replacement", text)
+                for target in re.findall(r"\]\(((?:otto|workspace):[^)#]+)(?:#[^)]*)?\)", overlay):
+                    qualified_source_target(inventory, target,
+                                            workspace=("workspace:otto-dev", self.root))
+        self.assertEqual(qualified_source_target(
+            inventory, "workspace:otto-dev:resource/otto.toml",
+            workspace=("workspace:otto-dev", self.root)), self.root / "otto.toml")
         self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
         shared = "workspace:otto-dev:shared/workstreams/"
         for role in roles | {"dispatcher"}:
@@ -181,8 +200,8 @@ class AdoptionTests(unittest.TestCase):
                 rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
                 found = {row["canonical_id"] for row in rows}
                 self.assertTrue({shared + name for name in procedures} <= found)
-                self.assertIn(inherited, found)
-                self.assertNotIn(shared + "improve", found)
+                self.assertTrue({"otto:workstreams/" + name for name in inherited_markers} <= found)
+                self.assertFalse({shared + name for name in inherited_markers} & found)
                 self.assertEqual({row["owner"] for row in rows}, {None, role})
                 for source in (self.root / "agent/roles" / role).glob("*.md"):
                     self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
