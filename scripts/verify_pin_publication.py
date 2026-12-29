@@ -26,7 +26,7 @@ APP_TOKEN = re.compile(r"ghs_[a-zA-Z0-9_]{20,}")
 BUILT_IN = "github-actions[bot]"
 PERMISSIONS = {
     "publish": {"metadata": "read", "contents": "write", "pull_requests": "write"},
-    "dispatch": {"metadata": "read", "actions": "write"},
+    "dispatch": {"metadata": "read", "contents": "read", "actions": "write"},
     "report": {"metadata": "read", "pull_requests": "write"},
     "cleanup": {"metadata": "read", "contents": "write"},
 }
@@ -63,12 +63,15 @@ def app_config(env):
     require(isinstance(selection, list) and all(positive(item) for item in selection)
             and len(selection) == len(set(selection)) and repo_id in selection,
             "App mode needs exact reviewed selected repository IDs")
+    owner = numeric(env.get("PIN_EXPECTED_APP_OWNER_ID", ""))
+    account = numeric(env.get("PIN_REPOSITORY_OWNER_ID", ""))
+    require(owner == account, "The private Author App and caller repository must share a reviewed owner")
     return {
         "app": app, "slug": login[1], "login": login[0], "repo": repo, "repo_id": repo_id,
-        "app_owner": numeric(env.get("PIN_EXPECTED_APP_OWNER_ID", "")),
+        "app_owner": owner,
         "bot": numeric(env.get("PIN_EXPECTED_BOT_ID", "")),
         "installation": numeric(env.get("PIN_EXPECTED_INSTALLATION_ID", "")),
-        "account": numeric(env.get("PIN_REPOSITORY_OWNER_ID", "")),
+        "account": account,
         "selection": set(selection),
     }
 
