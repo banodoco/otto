@@ -9,7 +9,7 @@ applies_to: leader, orchestrator, manager, worker
 
 ## When to use
 
-When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); choosing the layer is [Build on Otto](building-on-otto.md).
+When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); reconciling the workspace's own edits against an incoming update is [Reconcile a workspace](reconcile-workspace.md); choosing the layer is [Build on Otto](building-on-otto.md).
 
 ## Outcome
 
@@ -50,7 +50,7 @@ A pin alone is never execution authority. Execution needs a **named authority pl
 1. Run `otto packs status`. It recomputes the durable queue from the trusted tree (the triggers are select, update, base, fact, binding, remove, drift and missing-history), routes each due obligation to exactly one owner as the generic `adaptation-due` obligation, and lists the declines that stay visible. The queue is recomputed from the tree, never a second ledger.
 2. Execute each pass on its declared route; a pass records its inputs and lands its tracked provenance shard. A binding re-opens only when an input it recorded changed, so unchanged inputs mean no work.
 3. Record the one legal skip with `otto packs decline <id> <pass> --authority <ref>` — a visible `declined` shard whose authority is named — and return it with `otto packs reopen <id> <pass>`. A declined pass stays visible until it is reopened.
-4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review.
+4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review. An edit the workspace owns rather than the pack — its own Markdown, answers, settings or scripts, with no local pack at all — is reconciled by hand through [Reconcile a workspace](reconcile-workspace.md) and needs no provenance record.
 
 ### Remove
 
