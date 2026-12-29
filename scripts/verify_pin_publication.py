@@ -271,7 +271,7 @@ def read_blob(repo, revision, path):
     header, _, name = listing[:-1].partition(b"\t")
     mode = header.split()[0]
     require(name == path.encode() and mode in REGULAR_MODES, f"{path} must be a regular Git file")
-    return git(repo, "show", f"{revision}:{path}")
+    return git(repo, "show", f"{revision or ''}:{path}")
 
 
 def verify_paths(repo, base, head, declaration, hold, generated):
