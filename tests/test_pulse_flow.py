@@ -193,6 +193,10 @@ class Workspace(unittest.TestCase):
         head = self.heads(result)['H-0']
         self.assertEqual((head.loud, head.quiet_reason), (False, 'explained'))
         self.assertFalse([ask for ask in result.asks if ask.scope == 'project:a'])
+        # The same wait never hides that a landed head only needs its tick.
+        landed = self.heads(self.read(**self.LANDED,
+                                      header='**Waiting on:** the resolver design review\n'))['H-0']
+        self.assertEqual((landed.head_state, landed.loud), ('to_tick', True))
 
     def test_cycles_unknown_dependencies_and_shared_prerequisites(self):
         deps = {

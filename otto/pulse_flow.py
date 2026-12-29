@@ -159,7 +159,7 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
                       times: Mapping[str, Mapping[str, datetime]],
                       reviews: Mapping[str, tuple[tuple[str, datetime], ...]],
                       landings: Iterable[tuple[str, str]], incomplete: frozenset[str],
-                      explained: Callable[[str, frozenset[str]], bool],
+                      explained: Callable[..., bool],
                       end: datetime) -> list[Bottleneck]:
     """``card`` and ``serial`` bottlenecks of every observed project.
 
@@ -231,7 +231,7 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
             elif (state != 'to_tick' and info.serial
                   and info.serial[0] == head.partition('/')[2]):
                 quiet = 'serial'
-            elif explained(project, path):
+            elif explained(project, path, staffing=state != 'to_tick'):
                 quiet = 'explained'
             else:
                 quiet = ''
