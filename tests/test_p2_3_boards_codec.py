@@ -22,6 +22,7 @@ from unittest import mock
 
 import otto
 from otto import effects, send
+from otto.core import board_codec, board_reader
 from otto.packs.boards import boards
 from otto.packs.delivery import contribution, contribution_auto_merge
 from otto.application import Authority, AuthorityMap, ResourceKey, apply
@@ -103,10 +104,16 @@ class BoardCodecIsTheOnlyGrammarTests(unittest.TestCase):
                                               "reconcile": False})
 
     def test_the_send_path_redeclares_none_of_the_board_grammar(self):
-        # Each literal has one home: the codec. send.py and effects.py consume
-        # the grammar rather than re-deriving it.
-        for literal in ("otto-board-continuation:", "otto-board-successor:", "message_id:"):
-            self.assertIn(literal, Path(boards.__file__).read_text())
+        # Each literal has one home: the core codec for the message marker, the
+        # core reader for the continuation grammar. send.py and effects.py
+        # consume the grammar rather than re-deriving it.
+        homes = {
+            "otto-board-continuation:": board_reader,
+            "otto-board-successor:": board_reader,
+            "message_id:": board_codec,
+        }
+        for literal, home in homes.items():
+            self.assertIn(literal, Path(home.__file__).read_text())
             self.assertNotIn(literal, Path(effects.__file__).read_text())
             self.assertNotIn(literal, Path(send.__file__).read_text())
 

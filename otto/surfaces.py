@@ -13,7 +13,7 @@ from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
-from functools import partial
+from functools import cache, partial
 from inspect import getattr_static, signature, unwrap
 from math import inf
 from pathlib import PurePosixPath
@@ -506,7 +506,8 @@ def _narrowing(graph, scope):
 def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None,
                        source=None, zoom=None, on_progress: Callable[[str], None] | None = None,
                        scope=None, local_files=None, joins: list[JoinRecord] | None = None,
-                       inspections: Inspections | None = None, historical: bool = False):
+                       inspections: Inspections | None = None, historical: bool = False,
+                       closed_pulls: dict | None = None):
     """Read both comparison windows and standing reviews in one pass per repo.
 
     ``dates(repository, shas)`` returns ``{sha: commit time}`` in bulk; only
@@ -565,6 +566,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     on_trunk = frozenset(graph.project_tasks) - dedicated if dedicated else None
     card_pattern, cards = _card_index(graph.project_tasks)
 
+    @cache
     def integrates(branch):
         return bool(policies and policies.integrates(branch))
 
@@ -717,7 +719,10 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     merged_heads, merge_commits = set(), {}
     needs_paths = repository.role != 'control' and repository.control
     report(f'{repo}: reading pull requests and branches')
-    source.prefetch(since, PAGE_CAP, BRANCH_PAGE_CAP)
+    if repository.role != 'control' and _takes(source.prefetch, 'activity'):
+        source.prefetch(since, PAGE_CAP, BRANCH_PAGE_CAP, activity=True)
+    else:
+        source.prefetch(since, PAGE_CAP, BRANCH_PAGE_CAP)
     listed_pulls = True
     try:
         pulls, status = source.pulls(since, PAGE_CAP)
@@ -738,6 +743,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             if not all_open:
                 errors.append(f'{repo}: pulls?state=open truncated at {PAGE_CAP} pages')
     kept = []
+    encountered = set()
     for pr in pulls:
         try:
             branch, head = pr['head']['ref'], pr['head']['sha']
@@ -746,6 +752,16 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             created = instant(pr['created_at'])
             closed = instant(pr['closed_at']) if pr.get('closed_at') else None
             accepted = instant(pr['merged_at']) if pr.get('merged_at') else None
+            # A closed, unmerged PR is no output but can prove an intervention.
+            # Trust only explicit REST facts, never conflicting paginated rows.
+            if closed_pulls is not None:
+                path = f'/repos/{repo}/pulls/{number}'
+                if number in encountered:
+                    closed_pulls.pop(path, None)
+                elif (pr.get('state') == 'closed' and 'merged_at' in pr
+                      and pr['merged_at'] is None and closed and created <= closed < end):
+                    closed_pulls[path] = pr
+                encountered.add(number)
             # A fork's branch name binds nothing here; a deleted fork reads as ``repo: null``.
             local = 'repo' not in pr['head'] or (
                 (pr['head']['repo'] or {}).get('full_name', '').casefold() == repo.casefold())
@@ -788,12 +804,14 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     local = {}
     if local_files is not None:
         # A merged pull request's commit is in the workspace's own checkout already.
-        for row in kept:
-            if row[0] not in chosen or row[5] is None or not row[8]:
-                continue
-            found = local_files(row[8])
+        commits = [(row[0], row[8]) for row in kept
+                   if row[0] in chosen and row[5] is not None and row[8]]
+        many = getattr_static(local_files, 'many', None)
+        paths_by_commit = many(sha for _, sha in commits) if many else {}
+        for number, sha in commits:
+            found = paths_by_commit[sha] if sha in paths_by_commit else local_files(sha)
             if found is not None:
-                local[row[0]] = ([{'filename': path} for path in found], True)
+                local[number] = ([{'filename': path} for path in found], True)
     pending = [number for number in wanted if number not in local]
     if pending:
         report(f'{repo}: reading the changed files of {len(pending)} of {len(kept)} pull requests')

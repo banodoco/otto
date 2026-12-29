@@ -31,7 +31,6 @@ from otto.packs.delivery.dispatch_state import (  # noqa: F401
     ScopeSignal,
     TaskState,
     actor_predicate,
-    boards,
     canonical_task,
     capacity_predicate,
     condition_confirmation,

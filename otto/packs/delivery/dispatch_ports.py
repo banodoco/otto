@@ -11,7 +11,13 @@ from hashlib import sha256
 from pathlib import Path
 from typing import Protocol
 
-from ..boards import boards
+from ...core.board_codec import (BoardFormatError, BoardMessage, board_types,
+                                 body_form_registry, format_message, parse_message,
+                                 validate_body_form)
+from ...core.board_reader import (BoardRead, BoardReadError, ConditionalBoardReader,
+                                  default_board_reader, read_board)
+from ...core.board_vocabulary import EDIT_CONFLICT, LOGICAL_CONFLICT, UNVERIFIED_ORIGINAL
+from ... import effects
 from ...declarations import RuleRegistry, RuleEntry, StateRead, DecisionEvidence, MissingDecision
 from .dispatch_config import load_manifest
 from .dispatch_events import FormError, parse_payload
@@ -490,7 +496,7 @@ class DispatchPorts:
         if isinstance(current_hb, HBPort):
             reader = current_hb.reader
             if (isinstance(prior_hb, HBPort) and reader is prior_hb.reader
-                    or isinstance(reader, boards.ConditionalBoardReader) and reader.stats["requests"]):
+                    or isinstance(reader, ConditionalBoardReader) and reader.stats["requests"]):
                 raise ValueError("fresh dispatch ports reused a board reader")
         return fresh
 
@@ -504,7 +510,7 @@ class HBPort:
         validate_board_forms(forms, extra_types)
 
     def observe(self, binding):
-        return boards.read_board(
+        return read_board(
             self.reader, repository=binding.repository, root_issue=binding.root_issue,
             run=binding.run, logical_board=binding.logical_board,
             recipient_role=binding.recipient_role, recipient_session=binding.recipient_session,
@@ -513,15 +519,15 @@ class HBPort:
         )
 
     def prepare(self, binding, message, sender):
-        return boards.post_message(binding.repository, binding.root_issue, message,
-                                   run=binding.run, actor=sender.header_role,
-                                   actor_session=sender.header_session,
-                                   extra_types=self.extra_types)
+        return effects.post_message(binding.repository, binding.root_issue, message,
+                                    run=binding.run, actor=sender.header_role,
+                                    actor_session=sender.header_session,
+                                    extra_types=self.extra_types)
 
 
 def validate_board_forms(forms, extra_types):
-    registered = boards.board_types(extra_types)
-    presence = boards.body_form_registry(extra_types)
+    registered = board_types(extra_types)
+    presence = body_form_registry(extra_types)
     for name in forms.board_types:
         if name not in registered:
             raise FormError("/forms/board_type", f"HB board type {name!r} is not registered")
@@ -554,7 +560,7 @@ def resolve_addressee(bindings, message, role, scope):
 def read_wire_payload(forms, message, extra_types):
     # HB's last presence gate runs unchanged. A type without an authored
     # presence form uses the direct JSON object (the E13 native wire).
-    fields = boards.validate_body_form(message, extra_types=extra_types)
+    fields = validate_body_form(message, extra_types=extra_types)
     if fields is not None:
         if set(fields) != {"payload"}:
             raise FormError("/payload", "expected only the canonical payload field")
@@ -582,7 +588,7 @@ def render_dispatch_body(ports, message_type, payload, *, note=""):
     body = ports.manifest.forms.render(message_type, payload)
     if not isinstance(note, str) or (note and payload["kind"] != "reserved"):
         raise FormError("/note", "only reservations may append opaque note text")
-    if message_type in boards.body_form_registry(ports.extra_types):
+    if message_type in body_form_registry(ports.extra_types):
         body = "payload: " + body
     return body + ("\n\n" + note if note else "")
 
@@ -607,26 +613,26 @@ def prepare_dispatch_post(ports, binding, message_type, payload, sender, *,
         scope = "project:" + payload["task"].split("/", 1)[0][5:]
     if scope not in (binding.scope, *binding.allowed_descendants) or scope not in sender.scopes:
         raise FormError("/scope" if "scope" in payload else "/task", "outside board or actor authority scope")
-    message = boards.BoardMessage(
+    message = BoardMessage(
         run=binding.run, message_id=payload["event_id"], from_role=sender.header_role,
         from_session=sender.header_session, to_role=to_role, to_session=to_session,
         message_type=message_type, reply_to=reply_to, body=body,
     )
     # Validate envelope before the port; the real HB port still validates
     # independently as the final gate.
-    boards.format_message(message, extra_types=ports.extra_types)
+    format_message(message, extra_types=ports.extra_types)
     return ports.prepare_board_post(binding, message, sender)
 
 
 def observe_board(ports, binding):
     try:
         result = ports.observe_board(binding)
-        if not isinstance(result, boards.BoardRead):
+        if not isinstance(result, BoardRead):
             raise ValueError("HB did not return BoardRead")
         coverage = BoardCoverage(binding.logical_board, result.segments,
                                  result.proposed_scan, result.complete, result.coverage)
         return result.messages, coverage, None
-    except (boards.BoardReadError, OSError, ValueError) as exc:
+    except (BoardReadError, OSError, ValueError) as exc:
         return (), BoardCoverage(binding.logical_board, (), {}, False, {"error": str(exc)}), str(exc)
 
 
@@ -641,7 +647,7 @@ def original_evidence(binding, comment):
     msg, p = comment.message, comment.provenance
     if msg is None or p is None or p.status != "verified_original":
         return None
-    if comment.classification in {boards.EDIT_CONFLICT, boards.UNVERIFIED_ORIGINAL, boards.LOGICAL_CONFLICT}:
+    if comment.classification in {EDIT_CONFLICT, UNVERIFIED_ORIGINAL, LOGICAL_CONFLICT}:
         return None
     actual = sha256(comment.body.encode("utf-8")).hexdigest()
     if (p.repository != binding.repository or p.segment_issue != comment.segment_issue
@@ -669,8 +675,8 @@ def read_retained_evidence(binding, evidence, extra_types):
             or sha256(evidence.body.encode("utf-8")).hexdigest() != evidence.digest):
         return None
     try:
-        msg = boards.parse_message(evidence.body, extra_types=extra_types)
-    except boards.BoardFormatError:
+        msg = parse_message(evidence.body, extra_types=extra_types)
+    except BoardFormatError:
         return None
     if msg.run != binding.run or msg.message_id != evidence.ref.event_id or msg.reply_to != evidence.reply_to:
         return None
@@ -734,7 +740,7 @@ def bind_dispatch_rules(workspace, registry, *, hb_reader=None, read_retained=la
         # HB memoization is invocation-local, never retained by the registry.
         # A caller injecting HB must supply an invocation-local reader factory.
         hb = HBPort(hb_reader() if hb_reader is not None
-                    else boards.default_board_reader(cwd=getattr(invocation, "root", None)),
+                    else default_board_reader(cwd=getattr(invocation, "root", None)),
                     extra_types, manifest.forms)
         capacity_name = manifest.bindings.get("capacity_observer")
         observer = lookup(capacity_name, "bindings.capacity_observer")(invocation) if capacity_name else None

@@ -94,6 +94,40 @@ class LocatedTableTests(unittest.TestCase):
         self.assertEqual(located.matched_headers,
                          (SourceLocation(OWNER_PATH, 3), SourceLocation(OWNER_PATH, 7)))
 
+    def test_identical_headers_resolve_to_the_one_table_holding_the_key(self):
+        text = ("## Tasks\n"
+                "\n"
+                "| Task | Holder | State |\n"
+                "| --- | --- | --- |\n"
+                "| A-1 | POM | open |\n"
+                "\n"
+                "| Task | Holder | State |\n"
+                "| --- | --- | --- |\n"
+                "| A-2 | KIM | open |\n")
+        located = select(text, heading="Tasks", key_column="Task", key_value="A-2")
+        self.assertEqual([row.key for row in located.rows], ["A-2"])
+        self.assertEqual(located.matched_headers, (SourceLocation(OWNER_PATH, 7),))
+        self.assertEqual(located.omitted_headers, ())
+        with self.assertRaises(LocatedError) as caught:
+            select(text, heading="Tasks", key_column="Task", key_value="A-9")
+        self.assertIn("no row with key 'A-9'", str(caught.exception))
+
+    def test_identical_headers_with_a_duplicated_key_still_refuse(self):
+        text = ("## Tasks\n"
+                "\n"
+                "| Task | Holder | State |\n"
+                "| --- | --- | --- |\n"
+                "| A-1 | POM | open |\n"
+                "\n"
+                "| Task | Holder | State |\n"
+                "| --- | --- | --- |\n"
+                "| A-1 | KIM | open |\n")
+        with self.assertRaises(LocatedError) as caught:
+            select(text, heading="Tasks", key_column="Task", key_value="A-1")
+        self.assertIn("ambiguous key 'A-1'", str(caught.exception))
+        self.assertIn("plans/107-example/plan.md:3", str(caught.exception))
+        self.assertIn("plans/107-example/plan.md:7", str(caught.exception))
+
     def test_duplicate_keys_across_tables_name_both_rows_and_headers(self):
         text = ("## Tasks\n"
                 "\n"

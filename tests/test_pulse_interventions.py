@@ -110,6 +110,21 @@ class Case(unittest.TestCase):
 
 
 class Stalls(Case):
+    def test_closed_proof_reuses_the_listing_inside_this_read_only(self):
+        boards = {10: [intervention(1, 2, expect='closed:org/app#5')]}
+        path = '/repos/org/app/pulls/5'
+        closed = {'state': 'closed', 'closed_at': stamp(ago(1)), 'merged_at': None}
+        reader = Github(boards, single={path: ValueError('unread')})
+        scope_graph, records, _ = workspace_scope_graph(self.workspace)
+        result = collect_pulse_events(
+            self.workspace, graph=scope_graph, changes=[], since=SINCE, end=END,
+            read=reader, records=records, board_codec=_board_codec(self.workspace),
+            closed_pulls={path: closed})
+        self.assertTrue(self.only(result).proofs[0].met)
+        self.assertNotIn(path, reader.paths)
+        self.assertIsNone(self.only(self.collect(reader)).proofs[0].met)
+        self.assertIn(path, reader.paths)
+
     def test_an_intervention_never_makes_a_silent_lane_look_heard(self):
         boards = {10: [intervention(1, 0.5, sender='alpha-orchestrator')]}
         result = self.pulse(Github(boards, single=merged_pull(5, 30)))
