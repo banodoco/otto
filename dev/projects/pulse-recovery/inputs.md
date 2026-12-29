@@ -4,7 +4,7 @@
 
 ## Planning evidence
 
-**Scope decision:** Pending — the owner requested complete project records and one holistic Astra Max planning check on 29 December 2026. Next: review the registered scope and name the implementation manager. The planning request includes the cross-project test and leaves the general agentic regression runner deferred.
+**Scope decision:** Accepted — on 29 December 2026 the owner requested execution of the three reliability projects under one orchestrator. The [decision](#owner-decisions) covers development, review and verification.
 
 **Prior art:** At [Otto a158415d](https://github.com/banodoco/otto/commit/a158415d8c011aa0d09846fdb6545f272f4a03a9), [worker recovery](../../../otto/hosts/worker_recovery.py) separates a same-attempt restart and fresh admitted replacement. The [review collector](../../../otto/pulse_review_sources.py) rebuilds delivered specs but returns no custody rows. [Review reconciliation](../../../otto/pulse_reviews.py) evaluates misses against current evidence. [The checked writer](../../../otto/packs/boards/reviews.py) can confirm locally. The [GI-4 project](../github-identity-consolidation/tasks.md) owns portable identity. [#1175](https://github.com/banodoco/otto/pull/1175) proposes a default-off broker. Its deployment and use by this reader need independent proof.
 
@@ -16,13 +16,13 @@
 
 **Review rounds:** One independent RS1 on the contract and one independent R on the integrated candidate. Record findings with bounded remediation and evidence per the [review policy](../../../scripts/review-stops.toml). The design critique is separate.
 
-**Run start:** Pending — no implementation or live trial started by these records. Next: Otto Lead names one accountable manager, baseline, proof environment and review authority.
+**Run start:** Started 29 December 2026. Manager and session `reliability-20261229` own direct development on `codex/reliability-20261229` from `4069a08d6576d69288ea1a786a6686b78f3a3899` under the [recorded start](https://github.com/banodoco/otto/commit/d53096348e2749f7e48bf349aeb1ce8032491394). Use [lane board #1243](https://github.com/banodoco/otto/issues/1243) and isolated fixtures with GitHub CI for the paired Astrid candidate. The same coordinator assigns helpers and integrates the results.
 
 **Check-ins:** Use the assigned board, session and slot. Record the loaded candidate, adapter version, observation coverage, remaining gate and next decision. Never invent a sender, owner or operational authority.
 
 ## Owner decisions
 
-[Approved project references](../../strategy.md#approved-project-references) currently cover other projects. The owner or a specifically authorized delegate must confirm this scope, review limits, manager and run start before execution. [#1215](https://github.com/banodoco/otto/pull/1215) proposes the trusted review registration and requires human approval. A merged policy only establishes limits.
+The owner directly assigned the coordinating Codex session to take this programme through implementation, the registered reviews and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. The [reliability brief](../../releases/reliability/briefs/reliability.md) records the manual assignment. Live dispatch requires its own transfer and proof.
 
 The owner asked to cover both supervision and GitHub efficiency. Keep distinct delivery tracks, shared acceptance evidence and one operational outcome. Reuse existing comments and tools. Only independent evidence of the intended result settles recovery. Changes to live host identity, permissions and fleet state remain with the designated operator.
 

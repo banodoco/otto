@@ -2,20 +2,20 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-pulse-read-performance; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Reliability](../../releases/reliability.md) (active) → [Reliability](../../releases/reliability/briefs/reliability.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** Fast Pulse and shared GitHub reads
 
 **Goal:** A supervisor gets an accurate pending view quickly across workspaces. Workers with identical authorized reads share collection cost. Each recipient retains independent delivery and review history.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** Codex orchestrator `reliability-20261229` ([bounded start](inputs.md#owner-decisions))
 
 **Estimate:** Eight delivery cards and two independent review stops. Size cross-host work from measured overlap after PRP-1.
 
-**Waiting on:** Trusted registration and a named Otto manager for offline work. Shared service rollout requires the broker operator, verified access boundaries and a bounded trial. Cold-path improvements can proceed independently.
+**Waiting on:** Verify the RS1 corrections and compare authorized incremental reads against complete reads at the same cutoff.
 
 **Start:** [Programme](../pulse-recovery/programme.md) · [Task cards](tasks.md) · [Inputs](inputs.md)
 
