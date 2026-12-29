@@ -2165,12 +2165,16 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
     expected_dispatches = read_expected_dispatches(workspace, end, historical)
-    return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
-                       expected_dispatches=expected_dispatches,
-                       records=declared, waits=seen.waits, task_holds=task_holds,
-                       viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
-                       slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
-                       historical=historical, elapsed_s=round(monotonic() - started, 1))
+    document = build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                           expected_dispatches=expected_dispatches,
+                           records=declared, waits=seen.waits, task_holds=task_holds,
+                           viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
+                           slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
+                           historical=historical, elapsed_s=round(monotonic() - started, 1))
+    # The workspace's own pin, not a source of this scope: every scope shows it, first.
+    if skew := workspace.config.catalogue_skew:
+        document = replace(document, gaps=(skew, *document.gaps))
+    return document
 
 
 def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,
