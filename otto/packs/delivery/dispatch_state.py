@@ -9,7 +9,8 @@ from dataclasses import replace
 from hashlib import sha256
 import re
 
-from ..boards import boards
+from ...core.board_codec import BoardFormatError, parse_message
+from ...core.board_vocabulary import FILTERED_MALFORMED
 from ...declarations import DecisionEvidence, MissingDecision, Gate
 from .dispatch_events import FormError, SCOPE_KINDS, validate_condition_stamp
 from .dispatch_ports import (
@@ -100,7 +101,7 @@ def _collect_candidates(ports, graph, identity, observations, retained, findings
             if msg is None:
                 if prior_msg is not None and prior_msg.message_type in ports.manifest.forms.board_types:
                     msg = prior_msg  # only to identify the disputed original, never the edited bytes
-                elif comment.author in binding.trusted_authors and comment.classification == boards.FILTERED_MALFORMED:
+                elif comment.author in binding.trusted_authors and comment.classification == FILTERED_MALFORMED:
                     findings.append(_finding("event-form-mismatch", comment.reason, binding))
                     continue
                 else:
@@ -114,8 +115,8 @@ def _collect_candidates(ports, graph, identity, observations, retained, findings
             ev = original_evidence(binding, comment)
             if ev is not None:
                 try:
-                    parsed = boards.parse_message(ev.body, extra_types=ports.extra_types)
-                except boards.BoardFormatError:
+                    parsed = parse_message(ev.body, extra_types=ports.extra_types)
+                except BoardFormatError:
                     ev = None
                 else:
                     if parsed != msg or ev.native.issue not in coverage.segments:
@@ -162,7 +163,7 @@ def _collect_candidates(ports, graph, identity, observations, retained, findings
                 payload = read_wire_payload(ports.manifest.forms, msg, ports.extra_types)
                 if payload["event_id"] != msg.message_id or payload["run"] != msg.run:
                     raise FormError("/event_id", "typed identity/run must match the HB envelope")
-            except (FormError, boards.BoardFormatError) as exc:
+            except (FormError, BoardFormatError) as exc:
                 findings.append(_finding("event-form-mismatch", exc, binding, ev.ref.event_id))
                 continue
             retained_map[ev.native] = ev

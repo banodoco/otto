@@ -534,11 +534,11 @@ class TaskGuard:
                  "custody-identity", "non-worker intent does not bind the exact checked event")
         # Validate the body through the existing HB form reader, not a local
         # wire parser. The exact immutable request is the one TD-3 will send.
-        from ..boards import boards
+        from ...core.board_codec import parse_message
         from .dispatch_ports import read_wire_payload, render_dispatch_body
         from .dispatch_admission import reservation_note
         from types import SimpleNamespace
-        msg = boards.parse_message(body, extra_types=self._store.extra_types)
+        msg = parse_message(body, extra_types=self._store.extra_types)
         expected_body = render_dispatch_body(
             SimpleNamespace(manifest=self._store.manifest, extra_types=self._store.extra_types),
             msg.message_type, event, note=reservation_note(snapshot.tasks[task].card))
@@ -885,7 +885,7 @@ class CapacityStore:
         typed JSON or invent recipient/reply routing. The two existing
         digests and safe-send's exact content identity all still bind it.
         """
-        from ..boards import boards
+        from ...core.board_codec import format_message, parse_message
         from .dispatch_ports import read_wire_payload
         from ...send import Destination
 
@@ -899,9 +899,9 @@ class CapacityStore:
         fields = dict(request["spec"])
         fields["destination"] = Destination(**fields["destination"])
         spec = SendSpec(**fields)
-        msg = boards.parse_message(body, extra_types=self.extra_types)
+        msg = parse_message(body, extra_types=self.extra_types)
         payload = read_wire_payload(self.manifest.forms, msg, self.extra_types)
-        _require(boards.format_message(msg, extra_types=self.extra_types) == body
+        _require(format_message(msg, extra_types=self.extra_types) == body
                  and sha256(body.encode("utf-8")).hexdigest() == record["body_digest"]
                  and spec.binding_digest == record["spec_digest"]
                  and spec.operation_id == spec.record == spec.approval_id == marker
@@ -1363,7 +1363,7 @@ class CapacityStore:
         The prospective event is not a board observation, and the reducer's
         result is only a validation of the declared lifecycle move.
         """
-        from ..boards import boards
+        from ...core.board_codec import parse_message
         from .dispatch_ports import read_wire_payload
         from .dispatch_state import _event, _task_event
         from .dispatch_types import EventEvidence, EventRef, NativeRef
@@ -1377,7 +1377,7 @@ class CapacityStore:
             ports, b = current_ports, fresh.identity
 
             typed = validate_payload(payload)
-            msg = boards.parse_message(body, extra_types=ports.extra_types)
+            msg = parse_message(body, extra_types=ports.extra_types)
             marker = "message_id: " + typed["event_id"]
             _require(typed["kind"] == "released" and typed["task"] == task
                      and typed["attempt"] == attempt and typed["run"] == fresh.identity.run
@@ -1625,7 +1625,7 @@ class CapacityStore:
     def _verify_acceptance(self, task, expected, relevant_pools, *, holder, attempt,
                            payload, spec, body, board, sender, invocation, ports,
                            promotions, readback, promote, close):
-        from ..boards import boards
+        from ...core.board_codec import format_message, parse_message
         from .dispatch_events import validate_payload
         from .dispatch_ports import read_wire_payload, resolve_actor
         from .dispatch_state import _event, _task_event
@@ -1663,7 +1663,7 @@ class CapacityStore:
             _require(primary in by_repo, "custody-identity", "primary repository has no selected head")
 
             typed = validate_payload(payload)
-            msg = boards.parse_message(body, extra_types=current_ports.extra_types)
+            msg = parse_message(body, extra_types=current_ports.extra_types)
             data = typed["data"]
             _require(typed["kind"] == "merged" and typed["task"] == task
                      and typed["attempt"] == attempt and typed["run"] == fresh.identity.run
@@ -1672,7 +1672,7 @@ class CapacityStore:
                      and read_wire_payload(self.manifest.forms, msg, current_ports.extra_types) == typed
                      # HB's checked preparation serializes a canonical header.
                      # Its original message body is retained without rerendering.
-                     and boards.format_message(msg, extra_types=current_ports.extra_types) == body
+                     and format_message(msg, extra_types=current_ports.extra_types) == body
                      and data["head"] == by_repo[primary].head
                      and resolve_actor(fresh.actors, typed["subject"], fresh.scope.project_of(task)) == holder
                      and board.run == typed["run"] and sender in fresh.actors
