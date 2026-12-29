@@ -7,17 +7,21 @@
 
 **Project:** workspace-operating-practices
 
-**Goal:** Let a team put its operating guide in a folder it chooses, organise it around its own activities, drill down as far as the work requires and reach the same guidance from any role or assignment. Ship the five-activity software template and adopt it in Otto Dev and Astrid Dev.
+**Goal:** Let a team put its operating guide in a folder it chooses, organise it around its own activities, drill down as far as the work requires and reach the same guidance from any role or assignment. Publish the authoring rubric and migration procedure in Otto. Adopt the guide model in every existing workspace, using the five-activity software template for Otto Dev and Astrid Dev.
 
 **Status:** queued
 
 **Owner:** Unassigned
 
-**Estimate:** Three delivery stages after the contract review. Size the work against the verified movement inventory in WOP-1.
+**Estimate:** Develop and rehearse the shared reader and author guidance, then run independent receiver migrations. Size each against the WOP-1 survey.
 
-**Waiting on:** [A holder and review allowance](inputs.md#owner-decisions), the applicable [Packs handoffs](tasks.md#file-custody) and an explicit run start. Astrid controls its own adoption.
+**Waiting on:** [A holder and review allowance](inputs.md#owner-decisions), the applicable [Packs handoffs](tasks.md#file-custody) and an explicit run start. Each receiver controls its own cutover.
 
 ## Outcome and scope
+
+**Start with the guidance.** Use [Organising your workspace](organising-your-workspace.md) to design the starter and classify existing material. Use [Migrate a workspace guide](migrate-guide.md) for every adoption. Ship both through Otto's pinned guidance and use the same examples to test the result.
+
+**Start is a map of [workspace sections](design.md#workspace-sections).** Vision can open an existing direction record, Philosophy a collection of ideas and Digest a parent workstream. Each gets one line. Define their order and destinations once in `guidance.sections`. The [Start block](documents.md#generated-start-block) reuses the resolved descriptions. Keep the opening and return route human-written. A published Start skill opens that same map.
 
 Say “just digest this” about a voice note with a bug report and a new idea. Find the evidence on the existing issue and the idea in the team's inbox, or an explicit indication of what could not be filed. No priorities, projects or assignments change. Later, ask to ingest the batch. Compare it with existing commitments, recommend an amendment to the export project and defer the unrelated idea with a reason. The receiving owner can act on that decision within the current grant.
 
@@ -43,15 +47,15 @@ The [design](design.md) defines the general primitives, authoring experience, bo
 
 ## Existing work and decision
 
-Build on [the landed software foundation](../software-development-template/plan.md), [P3](../p3-strata-cli-and-pack-composition/plan.md) and [Interoperable Packs](../interoperable-packs/contract.md#11-templates-are-named-pack-selections-plus-starter-values). Both consumers already select `software` v1. Upgrade them in place. Keep Otto as publisher and consumer of the same base. Retain justified local differences, including Astrid's independent release policy.
+Build on [the landed software foundation](../software-development-template/plan.md), [P3](../p3-strata-cli-and-pack-composition/plan.md) and [Interoperable Packs](../interoperable-packs/contract.md#11-templates-are-named-pack-selections-plus-starter-values). Both development workspaces already select `software` v1. Upgrade them in place. Keep Otto as publisher and consumer of the same base. Retain justified local differences, including Astrid's independent release policy.
 
 Generalise the existing Markdown documents, composition, generated views and skill publication. A different template can have a single idea-to-post branch, unrelated single actions or a role-first structure. No core vocabulary of five activities, compulsory sequence, new workflow language, general scheduler, reporting hierarchy or parallel project ledger. This project covers routing guidance and verified handoffs through existing mechanisms. Voice transcription and new unattended automation are outside scope.
 
 ## Sequence and readiness
 
-[Tasks and acceptance tests](tasks.md) separate the contract, implementation, publication candidate and two consumer cutovers. Once launched, start WOP-1 alongside Packs. Use the existing [Templates lane](../../releases/organisations/briefs/templates.md#projects-and-order) for delivery and [Packs](https://github.com/banodoco/otto/issues/863) for shared interfaces. Prepare the inventory, layout fixtures and contract without competing for files. Neither a full Packs close nor SW-11 is a prerequisite. Confirm the named handoffs before writing to those interfaces. Preserve old package resources **before the first change to digested content**.
+[Tasks and acceptance tests](tasks.md) separate the contract, implementation, publication candidate and [all receiving workspaces](migration.md#workspace-adoption-roster). Once launched, start WOP-1 alongside Packs. Use the existing [Templates lane](../../releases/organisations/briefs/templates.md#projects-and-order) for delivery and [Packs](https://github.com/banodoco/otto/issues/863) for shared interfaces. Prepare the inventory, layout fixtures and contract without competing for files. Neither a full Packs close nor SW-11 is a prerequisite. Confirm the named handoffs before writing to those interfaces. Preserve old package resources **before the first change to digested content**.
 
-After the independent design stop, develop resolution and presentation against the same fixtures, then integrate them together. Ship the software selection through the existing composer. Rehearse on disposable roots before landing compatible support on Otto main. Only then change consumer pins. The two leads can schedule their own adoptions independently. Closing requires both and the compatibility matrix.
+After the independent design stop, develop resolution and presentation against the same fixtures, then integrate them together. Ship the software selection through the existing composer. Rehearse on disposable roots before landing compatible support on Otto main. Only then change consumer pins. Prepare all inventories in parallel. Use the two development rehearsals as the software examples. Each receiver can then land independently on a compatible revision. A held receiver leaves its own work open and blocks project closure. It need not delay any other adoption.
 
 ## Interfaces and handoff
 
@@ -59,13 +63,14 @@ The publisher supplies a built package, verified prior revisions, template ident
 
 ## Completion
 
+- A fresh reader uses the published rubric to classify a new page and the installed migration workstream to preview, adopt and reverse an existing guide. Start shows the chosen sections in order, including a real existing view. Editing a source description refreshes the right entries without changing authored prose. Check [naming and collision cases](documents.md#start-and-skill-names).
 - A workspace, a selected template and an optional pack can each supply their own [types](documents.md#defining-your-own-types) without changing Core. Family and exact searches agree with role, skill and workstream readers. Unknown or conflicting mappings cannot silently change behaviour. A pack update or removal preserves local pages and their meaning.
 - The [mixed folder](documents.md#one-folder-can-contain-several-types) returns identical types and skill choices under three different names. Queries find the active, effective documents in scope. Deep mixed branches preserve direct-child navigation, logical names and applicable rules across naming conventions. The [personal workspace cases](documents.md#acceptance-examples) retain their authored order, direct role links and unpublished children.
 - A fresh reader reaches the guide from the workspace README in default, renamed and nested layouts. [Relocation](migration.md#move-the-guide-safely) preserves effective guidance and coverage. Grouping the activities below an overview changes navigation only. No duplicate Start, role index or direction record.
 - A fresh software workspace has all five working file and folder pairs, populated branches and correct shortcuts. All eligible guidance is accounted for. A changed child description updates its immediate index where enabled. Removing an optional list preserves discovery and rules. An applicable rule change reaches deep entry points. Two renders agree.
 - A reader can file without planning, ingest without dispatching, resume an existing held assignment, follow a failed review back to the right owner and demonstrate whether a process change helped. No lost permission boundary, swallowed failure or duplicated work.
 - A non-software template can use a completely different tree. Legacy workspaces retain their existing behaviour. A [single optional pack](design.md#prove-a-pack-can-span-the-guide) contributes across branches, upgrades with local edits and leaves cleanly. Manual edits, historical versions and necessary compatibility links survive a tested upgrade and rollback.
-- Otto Dev and Astrid Dev each supply a reviewed adoption, a before/after inventory and evidence of real use against the selected revision. A held external adoption remains outstanding. The final reviewer checks the actual results and records any residual risk. This plan grants no execution, release or publication permission.
+- Each [receiving workspace](migration.md#workspace-adoption-roster) supplies a reviewed, landed adoption, a before/after inventory and evidence of real use against its loaded revision. This includes Second Renaissance Man, Astrid Marketing and both hubs. Compatibility checks alone cannot close adoption. A held external adoption remains outstanding. The final reviewer checks the actual results and records any residual risk. This plan grants no execution, release or publication permission.
 
 ## Relationships
 
