@@ -15,7 +15,7 @@
 
 **Estimate:** Three delivery stages after the contract review. Size the work against the verified movement inventory in WOP-1.
 
-**Waiting on:** [Placement, implementation decisions and review allowance](inputs.md#owner-decisions), the applicable [Packs handoffs](tasks.md#file-custody) and an explicit run start. Astrid controls its own adoption.
+**Waiting on:** [Placement and review allowance](inputs.md#owner-decisions), the applicable [Packs handoffs](tasks.md#file-custody) and an explicit run start. Astrid controls its own adoption.
 
 ## Outcome and scope
 

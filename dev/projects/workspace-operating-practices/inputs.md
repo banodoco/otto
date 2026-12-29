@@ -10,7 +10,7 @@
 
 **Approach:** A paired Markdown file and directory can grow from a single action to a tree. Use one selected inventory and one direct-child index. Preserve owner, audience, provenance, scope and identity separately from path. Keep relevant role projections and direct leaf entry. Put the vocabulary in software. A compact index alone cannot propagate a rule to the right descendants. A mandatory sequence, an additional physical software pack or a new type system for each activity would constrain other templates and duplicate existing interfaces.
 
-**Challenge:** The [27 December planning review](evidence/sense-check-2026-12-27.md) and [28 December practical review](evidence/sense-check-2026-12-28-astra.md) returned HOLD on earlier proposals. Retain them verbatim. See [the historical dispositions](https://github.com/banodoco/otto/blob/9c97555dc8e8a56825eda13ee9b0543ef483d746/dev/projects/workspace-operating-practices/inputs.md#planning-evidence) and the carry-forward below. The new planning critique checks the complete proposal against this owner's direction. It does not consume an implementation review.
+**Challenge:** The [27 December planning review](evidence/sense-check-2026-12-27.md) and [28 December practical review](evidence/sense-check-2026-12-28-astra.md) returned HOLD on earlier proposals. Retain them verbatim. See [the historical dispositions](https://github.com/banodoco/otto/blob/9c97555dc8e8a56825eda13ee9b0543ef483d746/dev/projects/workspace-operating-practices/inputs.md#planning-evidence) and the carry-forward below. The 29 December Astra Max planning pass flagged selection isolation, changed holds, overlapping names, role nesting, wheel coverage and task custody. The revised design and tasks address these below. This planning pass consumes no implementation review.
 
 **Proof and limits:** The [measured migration baseline](migration.md#measured-baseline) and [inventory](evidence/inventory.csv) distinguish what currently exists from proposed placements. A disposable reader probe on an Otto 0.8.0 wheel built at `7f55efbd` resolved two levels and refused a third with “only one level is allowed”. A same-named pair outside the recognised procedure shapes was classified as references. Explicit `owner` was refused. A separate offline design example traversed 128 levels, rendered only direct children and reached a fifth-level leaf from its role with identical rules. These observations motivate acceptance tests. The example is not product code, upgrade evidence or a production rollout.
 
@@ -20,16 +20,19 @@
 
 **Phase:** planning
 
+## Decisions inherited from Packs
+
+- **WOP-D2 · Version.** The [template contract](../interoperable-packs/contract.md#11-templates-are-named-pack-selections-plus-starter-values) requires a new version for breaking defaults and ownership changes. Plan `software@2` with exact v1 replay and explicit adoption. Confirm the next available version at handoff if another revision lands first.
+- **WOP-D6 · Publisher.** The same contract establishes a named software selection over existing first-party packs. Retain delivery and guidance. Other templates choose their own structure. Reopen this decision only for a specific incompatible requirement.
+
 ## Owner decisions
 
-The five development activities, deep nesting, directly summarised children, actual physical homes and both target consumers are settled direction. The recommendations below identify remaining execution choices. The original decision IDs remain traceable.
+The five development activities, deep nesting, directly summarised children, actual physical homes and both target consumers are settled direction. Only placement and review policy block authorising a run. The two receiving decisions apply separately to their adoption cards. D2 and D6 follow the existing contract.
 
-- [ ] **WOP-D1** — Choose the delivery owner and slot. Recommend one named Otto template owner following the active Packs work, with contract preparation allowed alongside it once authorised. Alternatively wait for the full Packs close. Verify lane capacity and file ownership.
-- [ ] **WOP-D2** — Approve `software@2` for changed starter and ownership semantics with exact v1 replay, or require an explicit compatible migration under the old identity. Recommend v2 and a separately reviewed adoption.
-- [ ] **WOP-D3** — Register the proposed design and closing allowances after the records land, or select a different stop budget. Recommend one round each and the advisory T read.
-- [ ] **WOP-D4** — Astrid's owner chooses its receiving lead, compatible revision and cutover window. Recommend one rehearsed, coherent adoption on its own schedule. Split into compatible steps if the receiver requires it. This is separate from optional Packs adoption PK-16.
-- [ ] **WOP-D5** — Otto's owner chooses the matching consumer pin window once support is reachable on main. Recommend adoption in the next reviewed compatible update, or stay pinned until a coordinated window. A source-only rehearsal cannot substitute for adoption.
-- [ ] **WOP-D6** — Confirm the existing named software selection over delivery and guidance. Recommend retaining it, with other templates free to use different structures. A separately published software pack would require a change to the agreed Packs contract.
+- [ ] WOP-D1 — Choose the delivery owner and slot. Recommend one named Otto template owner following the active Packs work, with contract preparation allowed alongside it once authorised. Alternatively wait for the full Packs close. Verify lane capacity and file ownership.
+- [ ] WOP-D3 — Register the proposed design and closing allowances after the records land, or select a different stop budget. Recommend one round each and the advisory T read.
+- [ ] WOP-D4 — Astrid's owner chooses its receiving lead, compatible revision and cutover window. Recommend one rehearsed, coherent adoption on its own schedule. Split into compatible steps if the receiver requires it. This is separate from optional Packs adoption PK-16.
+- [ ] WOP-D5 — Otto's owner chooses the matching consumer pin window once support is reachable on main. Recommend adoption in the next reviewed compatible update, or stay pinned until a coordinated window. A source-only rehearsal cannot substitute for adoption.
 
 ## Source identities
 
