@@ -1,0 +1,61 @@
+# Disabled example for a separately verified non-metered account only.
+# Requires a current Claude Code CLI with stream-json and terminal_reason.
+schema = "otto-cli-executor/1"
+id = "claude-code"
+binary = "claude"
+fixed_provider = "anthropic"
+version_argv = ["--version"]
+argv = [
+    "-p", "--output-format", "stream-json", "--verbose",
+    "--model", "{model}", "--effort", "{effort}",
+    "--tools=", "--disable-slash-commands", "--strict-mcp-config", "--setting-sources=",
+    "--permission-mode", "dontAsk", "--no-session-persistence"
+]
+prompt = "stdin"
+
+[models]
+anthropic = "anthropic"
+[effort]
+low = "low"
+medium = "medium"
+high = "high"
+[capabilities]
+supports_resume = false
+supports_subagents = false
+
+[process]
+grace_seconds = 2
+[process.exit]
+"0" = "success"
+[process.signal]
+SIGINT = "interrupted"
+SIGTERM = "interrupted"
+
+[output]
+format = "jsonl"
+[output.complete_when]
+"/type" = "result"
+[output.final_when]
+"/type" = "result"
+"/subtype" = "success"
+"/is_error" = false
+"/terminal_reason" = "completed"
+[output.pointers]
+final = "/result"
+model = "/model"
+session = "/session_id"
+usage = "/usage"
+[output.usage_keys]
+input = "input_tokens"
+output = "output_tokens"
+cache_read = "cache_read_input_tokens"
+cache_write = "cache_creation_input_tokens"
+
+[install]
+source = "https://code.claude.com/docs/en/setup"
+version = @VERSION@
+artifact_sha256 = "@ARTIFACT_SHA256@"
+
+[billing]
+metered = false
+basis = "none"

@@ -171,7 +171,7 @@ install.artifact_sha256 = "@ARTIFACT_SHA256@"
 
     def test_output_rules_are_data(self):
         for bad in ('[output.final_when]\n"type" = "bad"\n',
-                    '[output.complete_when]\n"/type" = true\n',
+                    '[output.complete_when]\n"/type" = 1\n',
                     '[output.usage_keys]\nwrong = "in"\n'):
             self.manifest.write_text('schema="otto-cli-executor/1"\nid="test"\nbinary="test"\n'
                                      'argv=["go"]\nprompt="stdin"\noutput.format="jsonl"\n'
