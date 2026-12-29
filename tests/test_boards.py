@@ -137,9 +137,27 @@ class BoardTests(unittest.TestCase):
         message = parse_message(MESSAGE)
         self.assertIsNone(message.generation)
         self.assertIsNone(message.seen_through)
+        # Each header is optional on its own: one may be present without the other.
         seen = parse_message(MESSAGE.replace(
-            "reply_to: none\n", "reply_to: none\nseen_through: cursor-9\n"))
-        self.assertEqual((seen.generation, seen.seen_through), (None, "cursor-9"))
+            "reply_to: none\n", "reply_to: none\nseen_through: 7\n"))
+        self.assertEqual((seen.generation, seen.seen_through), (None, "7"))
+        # Both trim to the canonical decimal: ``0`` means never claimed and
+        # round-trips byte for byte.
+        zero = parse_message(MESSAGE.replace(
+            "reply_to: none\n", "reply_to: none\ngeneration: 0\nseen_through: 0\n"))
+        self.assertEqual((zero.generation, zero.seen_through), ("0", "0"))
+        self.assertEqual(format_message(zero).count("generation: 0"), 1)
+        self.assertEqual(parse_message(format_message(zero)), zero)
+        # The one wire contract: canonical decimal only -- no leading zeros, no
+        # ``none``, no opaque routing labels (HC-4c.1).
+        for bad in ("seen_through: cursor-9", "generation: 01",
+                    "seen_through: 01", "generation: none",
+                    "seen_through: none"):
+            with self.subTest(bad=bad):
+                field = bad.split(":")[0]
+                with self.assertRaisesRegex(BoardFormatError, field):
+                    parse_message(MESSAGE.replace(
+                        "reply_to: none\n", f"reply_to: none\n{bad}\n"))
 
     def test_generation_must_be_a_nonnegative_integer(self):
         for bad in ("generation: -1", "generation: 1.0", "generation: three",

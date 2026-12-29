@@ -36,7 +36,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from otto.packs.boards import boards  # noqa: E402
+from otto.packs.boards import boards, comms  # noqa: E402
 from otto.hosts.worker_checkpoint import REDACTED, Assignment, CheckpointStore, Redactor  # noqa: E402
 from otto.runtime import directory as directory_mod  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
@@ -285,6 +285,14 @@ class AdoptionTests(unittest.TestCase):
         self.assertIn(bound.route.role, text)
         self.assertIn("to: quick-chat", text)
         self.assertIn("please ship the fix", text)
+        # The normalised comment is the canonical envelope the ordinary
+        # addressing filters read: the witness precedes a board message whose
+        # recipient is this thread's seat and whose author is the owner.
+        envelope = boards.parse_message(comms.strip_sender_markers(text))
+        self.assertEqual(envelope.to_role, bound.route.role)
+        self.assertEqual(envelope.from_role, "owner")
+        self.assertEqual(envelope.body, "please ship the fix")
+        self.assertEqual(boards.parse_message(boards.format_message(envelope)), envelope)
         with self.assertRaises(QuickChatRefused):
             normalize_owner_comment(other, owner_id=OWNER_ID, binding=bound, run=RUN,
                                     message_id="m-2")
@@ -407,6 +415,10 @@ class PromptTests(unittest.TestCase):
         for phrase in ("progress", "coordinator", "owner-only", "to: owner",
                        "never wake", "verified owner"):
             self.assertIn(phrase, text)
+        # Progress is STATUS only: the prompt no longer advertises ACK as a
+        # second progress type (HC-4c.1).
+        self.assertIn("STATUS", text)
+        self.assertNotIn("STATUS or ACK", text)
         self.assertEqual(text.endswith(WORKER_PROMPT), True)
 
     def test_the_coordinator_prompt_names_subscribe_seen_through_and_takeover(self):
