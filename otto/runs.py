@@ -5,10 +5,10 @@ trusted repository and ref, and ``run check-start`` re-observes that source
 and compares a supplied run record before dispatch. Neither command launches
 anything, updates a pin, repairs a record or creates an approval.
 
-Both commands delegate the source and selection inspection to delivery's
-``inspect_current_delivery`` rather than re-implementing it, so an advertised
-ref that moved, drifted selected records and uncheckable evidence refuse in
-the same way here as in the delivery guard.
+Both commands delegate the source and selection inspection to the engine's
+``inspect_current_delivery`` (``otto.transitions``) rather than re-implementing
+it, so an advertised ref that moved, drifted selected records and uncheckable
+evidence refuse in the same way here as in the delivery guard.
 
 Findings stay in two separate lists. Blockers are mismatches, missing or
 stale required identity and unverifiable evidence. Owner decisions are
@@ -22,7 +22,8 @@ from pathlib import Path
 import json
 
 from .config import read_declaration
-from .packs.delivery.delivery_guards import RUN_CONTEXT, SELECTION, inspect_current_delivery, validate_planning_trust
+from .core.delivery import RUN_CONTEXT, SELECTION, validate_planning_trust
+from .transitions import inspect_current_delivery
 
 
 IDENTITY_FIELDS = ("repository", "ref", "source")

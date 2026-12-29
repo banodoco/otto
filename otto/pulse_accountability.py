@@ -307,7 +307,14 @@ def assess_projects(graph, *, projects, records, events, tasks, observed, opened
         stopped = [point for point in last.values() if point.state in ('landed', 'reviewed')
                    and instant(point.at) <= overdue
                    and f"task:{project.partition(':')[2]}/{point.card}" in open_tasks]
-        unticked = [point for point in stopped if point.state == 'landed']
+        # Later work or a later hold on the card is what stands, not its landing.
+        unticked = []
+        for point in stopped:
+            key = f"task:{project.partition(':')[2]}/{point.card}"
+            card = own_cards.get(key)
+            if point.state == 'landed' and key not in events.reheld \
+                    and (card is None or card.state == 'landed'):
+                unticked.append(point)
         if known and unticked:
             return result('record-drift', 'Landed work is still open in the task ledger', kind='drift',
                           action='Verify the landing and update the task record',

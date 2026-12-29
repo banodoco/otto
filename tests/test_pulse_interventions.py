@@ -580,8 +580,12 @@ class Bottlenecked(Case):
             cards = {f'task:a/R-{n}': pulse_flow.CardFact('READY') for n in range(count)}
             return pulse_flow.Inventory(cards, observed=frozenset({'project:a'}))
 
-        held = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes,
-                          inventory=ready(12))
+        def judged(count, **facts):
+            events = self.collect(Github(boards, single=merged_pull(5, 1)), changes=changes)
+            return build_pulse(self.graph, end=END, changes=changes, inventory=ready(count),
+                               events=replace(events, **{'starts_unread': frozenset(), **facts}))
+
+        held = judged(12)
         item, lane = self.only(held), rows(held)['lane:alpha']
         self.assertEqual((lane.state, item.state, item.still), ('MOVING', 'MISSED', 'bottleneck'))
         self.assertIn(item.id, lane.action_ids)
@@ -589,11 +593,36 @@ class Bottlenecked(Case):
         entry = next(n for n, line in enumerate(text) if line.lstrip().startswith('READY'))
         self.assertIn('try 1 \u00b7 fix landed', text[entry + 1])
         self.assertEqual(sum('try 1' in line for line in text), 1)
-        cleared = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes,
-                             inventory=ready(2))
-        self.assertEqual(self.only(cleared).state, 'WORKED')
+        self.assertEqual(self.only(judged(2)).state, 'WORKED')
         unread = self.pulse(Github(boards, single=merged_pull(5, 1)), changes=changes)
         self.assertEqual(self.only(unread).state, 'UNKNOWN')
+        takers = judged(2, starts_unread=frozenset({'project:a'}))
+        self.assertEqual(self.only(takers).state, 'UNKNOWN')
+
+    def test_an_unread_review_queue_never_reads_cleared(self):
+        boards = {10: [intervention(1, 2, stall='bottleneck review:lane:alpha@bob')]}
+        reader = Github(boards, single=merged_pull(5, 1))
+
+        def state(changes=(), **inputs):
+            return self.only(self.pulse(reader, changes=changes, **inputs)).state
+
+        self.assertEqual(state(), 'WORKED')
+        self.assertEqual(state(errors=['org/app: open review state unread: denied']), 'UNKNOWN')
+        # Over REST mergeability and checks are unread: the five may still wait on bob.
+        rest = [review(n, 1, requested_reviewers=('bob',), reviewers_complete=True)
+                for n in range(20, 25)]
+        self.assertEqual(state(rest), 'UNKNOWN')
+
+    def test_a_gate_reads_cleared_only_when_gate_evidence_was_read(self):
+        boards = {10: [intervention(1, 2, stall='bottleneck gate:release:r|native-consumer')]}
+        reader = Github(boards, single=merged_pull(5, 1))
+        self.assertEqual(self.only(self.pulse(reader)).state, 'WORKED')
+        scope_graph, records, _ = workspace_scope_graph(self.workspace)
+        events = collect_pulse_events(
+            self.workspace, graph=self.graph, changes=[], since=SINCE, end=END, read=reader,
+            records=records, board_codec=replace(_board_codec(self.workspace), evidence=None))
+        self.assertEqual(self.only(build_pulse(self.graph, end=END, events=events)).state,
+                         'UNKNOWN')
 
 
 class Authority(Case):

@@ -91,6 +91,7 @@ __all__ = [
     "is_consumed_hold",
     "review_round",
     "releases",
+    "is_fix_row",
     "project_task_states",
     "live_task_states",
     "overlay_progress",
@@ -228,11 +229,11 @@ def releases(cells: Mapping[str, str], card: str, task: str = "") -> bool:
     cell = cells[card]
     if not is_consumed_hold(cell):
         return is_complete(cell)
-    fixes = [status for other, status in cells.items() if _is_fix_row(other, card)]
-    return _is_fix_row(task, card) or bool(fixes) and all(map(is_complete, fixes))
+    fixes = [status for other, status in cells.items() if is_fix_row(other, card)]
+    return is_fix_row(task, card) or bool(fixes) and all(map(is_complete, fixes))
 
 
-def _is_fix_row(task_id: str, stop: str) -> bool:
+def is_fix_row(task_id: str, stop: str) -> bool:
     """Whether ``task_id`` names a fix row of review ``stop`` (``R1.2``, ``RS1.1``)."""
     if "." in stop or task_id == stop or not task_id.startswith(stop):
         return False
