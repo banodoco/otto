@@ -25,6 +25,12 @@ A reader finds the right procedure from Start, a role, a direct link or a publis
 5. **Rehearse.** In a disposable checkout, first preserve meaning while translating existing metadata. Then review editorial changes separately. Rebuild skills over the previous output, check the installed names and links, generate views twice and run the receiver's checks. Compare by identity. Test Start, returning to a held assignment, a deeply linked procedure, an unpublished child and one representative local exception. If a case is absent, use a fixture. Confirm that a plain note remains passive. Rehearse restoring the previous revision, pins, local changes and owned outputs.
 6. **Adopt in the receiving workspace.** For an authorised cutover, update the reviewed files through its normal change process, check the exact accepted revision, then verify the version an agent really loads. Run the same examples again. On a regression stop, restore the verified state and report the specific failure. Leave unrelated workspaces and live records alone.
 
+### Include existing projects
+
+During capture, list the configured project roots, templates, copied starters, methods, local exceptions and every instance, including historical records. Account for other record kinds sharing the same path. Record an explicit empty result if appropriate. Classify each change before applying it. Compare a fresh preview with a real current plan and retain its original decisions, IDs, extra files and execution history. Preserve frozen records through tested links or compatible readers. Check old and new callers, generated plan links, required companions and task references. Include project results in the same recovery test and adoption receipt.
+
+Use the ordinary check for broken contracts and the advisory report to identify confusing choices. Ask a reader to follow a real route. Leave an intentional hand-written introduction alone. Never infer permission to run a pack tool from an installed example.
+
 ## Completion
 
 For a proposal return the map, preview, unresolved decisions and who owns them. For an adoption record the accepted revision, loaded version, changes and exceptions, proof of real use and tested recovery. Reconcile all additions since the inventory. Missing evidence or a blocked owner leaves the adoption open. Use the same rubric for the next local addition.
