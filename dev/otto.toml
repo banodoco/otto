@@ -5,12 +5,12 @@ version = 1
 # this declaration unchanged against the pin and rehearses a source upgrade
 # in a disposable checkout before another commit becomes the fallback.
 [otto]
-commit = "9d1a9e3249d114690f8a421f03f1b1a2a2b05903"
+commit = "fb38a210786d5c8293cb13bed00c1dfb4333950e"
 
 [organisation]
 name = "software"
 version = "1"
-sha256 = "d116a9f548a692be84c713f3010554aa1c861e1677b1f08519814d3e5f84c85f"
+sha256 = "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
