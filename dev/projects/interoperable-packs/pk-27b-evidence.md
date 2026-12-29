@@ -8,7 +8,7 @@ change: every test runs offline (the pack tool runs and the Git fetches are
 wrapped in `tests.pk27a_consumer_fixtures.offline`, which raises on any socket).
 
 This is the five-disposable-root rehearsal for [PK-27b](tasks.md) and the
-[Additional Stage B evidence](plan.md#additional-stage-b-evidence) row. It is
+[Additional Stage B evidence](plan.md#completion) row. It is
 not the independent `R` review and does not close `R`. The task-table row stays
 unticked here; the orchestrator ticks it after merge.
 
@@ -94,7 +94,7 @@ control went red (observed: `exit 0`, ~6.6s).
 1. **Fixtures, not live migrations.** The five roots materialise the committed
    PK-27a fixtures in temp directories with local Git repos; they are not five
    live migrations, which the plan explicitly places outside this release
-   ([Additional Stage B evidence](plan.md#additional-stage-b-evidence): "Five
+   ([Additional Stage B evidence](plan.md#completion): "Five
    live migrations … are outside this release").
 2. **"Base pack" means the workspace's own base contribution pack.** The bump
    proof moves `interop-demo` (a Git pack the workspace pins) as the base and
