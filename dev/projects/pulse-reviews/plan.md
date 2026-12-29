@@ -9,13 +9,15 @@
 
 **Goal:** Let a holder answer a Pulse finding once and let their supervisor see whether the intended outcome happened, including when a repair exposes work that can now proceed.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** Codex, appointed directly by the owner for this project on 29 December 2026.
 
 **Estimate:** Seven delivery cards including a bounded Otto dev trial, one taste task and two independent Astra Max reviews.
 
-**Waiting on:** Appointment and run start. Verify effective bindings before trial writes.
+**Waiting on:** Independent assessment of the integrated build before trial writes.
+
+**Next action:** Finish the source implementation on `feature/pulse-reviews`, run the controlled cases and submit the exact candidate to RS1.
 
 ## Outcome and scope
 

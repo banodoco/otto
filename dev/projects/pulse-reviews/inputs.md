@@ -18,13 +18,13 @@
 
 **Review rounds:** Two independent Astra Max rounds, within the owner’s requested allowance of one or two on 29 December 2026. RS1 assesses the finished build before the trial. R assesses the final candidate and observed behavior before wider use. Each gets one round. The earlier PV-T design task consumes neither.
 
-**Run start:** Pending. No deployment, live message, worker launch, model change or budget authorized by these records.
+**Run start:** The owner appointed Codex on 29 December 2026 to run the project, complete reviews and fixes, ship to main and activate on the Otto Lead. Use Luna for normal work, Terra for extra hard work, Sol for super hard work and Astra Max for design and the two independent reviews. Leave fleet defaults unchanged. After the reviewed rollout, observe the Lead passively every three hours for one day.
 
-**Phase:** planning
+**Phase:** implementation
 
 ## Owner decisions
 
-None for queueing. Before activation record the assigned lane, effective local and parent bindings, permitted trial scopes, writable destinations and fallback. The dev checkout alone lacked a complete reporting graph and Deep Dive log at the planning baseline.
+The owner commissioned this as a directly managed project. Do not silently add it to an existing lane. The adoption message goes to the Otto Lead on #174. Read #590 for comparison. Only the current holders publish their own check-ins. If binding or evidence is incomplete, preserve the normal workflow. The dev checkout alone lacked a complete reporting graph and Deep Dive log at the planning baseline.
 
 ## Source identities
 
