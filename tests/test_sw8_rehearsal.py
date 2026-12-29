@@ -34,11 +34,11 @@ import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
 PROJECTS = ("organisation-templates", "software-development-template",
-            "structured-sense-checks", "lead-work-supply")
-# The queued third project's one-round allowance is still an open owner
-# decision (SC-D4 in its inputs.md), so its budget is not yet the canonical
-# declaration scripts/check_review_limits.py parses. The review-budget
-# assertion below therefore reads the two launched projects only.
+            "structured-sense-checks", "lead-work-supply",
+            "workspace-operating-practices")
+# Setup checks the whole lane, including queued projects. The budget assertions
+# below exercise only the two original template projects. SC-D4 and WOP-D3
+# remain separate owner decisions.
 REVIEWED_PROJECTS = ("organisation-templates", "software-development-template")
 SIBLING = "task:beta/B-1"
 
