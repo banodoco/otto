@@ -137,6 +137,38 @@ class ManagedReviewTests(unittest.TestCase):
         self.posts[0] = self.posts[0]._replace(edited=True)
         self.assertIsNone(self.inspect()["rows"][0]["response"])
 
+    def test_answer_after_freeze_is_labeled_for_a_later_status_and_rolls_once(self):
+        self.invoke("pulse", *self.holder, "--full")
+        binding = self.routes["holder"].binding(self.workspace, "S1")
+        original = writer.freeze(self.root, binding, "body")
+        answer = ["pulse", "respond", "A", "fixed", *self.holder,
+                  "--did", "Restored placement", "--proof", "acme/team#42"]
+        self.assertIn("later STATUS", self.invoke(*answer))
+        self.assertEqual(writer.freeze(self.root, binding, "body"), original)
+        self.assertEqual(writer.decode_reviews(original["body"])["responses"], [])
+        writer.settle(self.root, binding, "https://example.test/1")
+        retry = json.loads(self.invoke(*answer, "--json"))
+        self.assertTrue(retry["deferred"])
+        self.assertEqual(retry["slot"], "S1")
+        self.invoke("pulse", *self.holder[:-1], "S2", "--full")
+        second = dict(binding, slot="S2")
+        published = writer.decode_reviews(writer.freeze(self.root, second, "body")["body"])
+        carried, = published["responses"]
+        self.assertEqual(carried["id"], retry["staged"])
+        self.assertEqual(carried["pass_id"], published["receipt"]["prior"][0]["id"])
+        writer.settle(self.root, second, "https://example.test/2")
+        self.assertIn("original slot closed", self.invoke(*answer))
+        self.assertIsNone(writer.freeze(self.root, dict(binding, slot="S3"), "body"))
+
+    def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
+        self.invoke("pulse", *self.holder, "--full")
+        answer = ["pulse", "respond", "A", "fixed", *self.holder,
+                  "--did", "Restored placement", "--proof", "acme/team#42", "--json"]
+        staged = json.loads(self.invoke(*answer))
+        self.assertEqual(set(staged), {"staged", "slot"})
+        self.post()
+        self.assertEqual(json.loads(self.invoke(*answer)), staged)
+
     def test_checked_follow_is_quiet_until_due_then_requires_a_new_delivery(self):
         base = datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc)
         minute = 0
