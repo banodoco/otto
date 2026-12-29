@@ -19,4 +19,7 @@ repo = "https://example.invalid/banodoco/interop-demo.git"
 commit = "1111111111111111111111111111111111111111"
 vendor = ".otto/packs/interop-demo"
 sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
-select = ["drafter", "reconcile", "freshness"]
+# The pack contributes `reconcile` under two kinds (workstreams and tools), so
+# each is named explicitly by kind:id; a bare id would be refused rather than
+# silently selecting nothing.
+select = ["drafter", "workstreams:reconcile", "tools:reconcile", "freshness"]

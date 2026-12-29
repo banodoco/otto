@@ -12,7 +12,8 @@ repo = "https://example.invalid/banodoco/interop-demo.git"
 commit = "5555555555555555555555555555555555555555"
 vendor = ".otto/packs/interop-demo"
 sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
-select = ["drafter", "reconcile"]
+# The pack contributes `reconcile` under two kinds, so each is named by kind:id.
+select = ["drafter", "workstreams:reconcile", "tools:reconcile"]
 
 # A stacked workspace-authored pack that requires interop-demo. Removing
 # interop-demo must be blocked by name until this pack is removed first — the

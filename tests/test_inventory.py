@@ -20,7 +20,7 @@ import unittest
 from unittest import mock
 
 from otto.inventory import (Contribution, Inventory, InventoryRefused, PackRef,
-                            PackSelection, compose)
+                            PackSelection, compose, effective_items, select_refusals)
 from otto.pack_manifest import load_pack, pack_digest
 
 
@@ -231,6 +231,115 @@ class DigestTests(ComposerCase):
         self.assertIsInstance(inventory.contributions("views")[0], Contribution)
         self.assertIsInstance(inventory, Inventory)
         self.assertEqual(tuple(inventory.refusals()), ())
+
+
+# ``contributes`` that names one id under two kinds: a role ``auditor`` and an
+# obligation ``auditor`` (contract §11's reproduced case — "adding a new role or
+# a duty whose name equals a selected role's name").
+TWO_KINDS = manifest("mix", contributes="""
+[contributes.roles.auditor]
+description = "role"
+
+[[contributes.obligations]]
+id = "auditor"
+role = "auditor"
+due = "daily"
+clear = "reconciled"
+""")
+
+
+class SelectionIdentityTests(ComposerCase):
+    """A bare ``select`` id is refused when it names two kinds (contract §11)."""
+
+    def test_a_bare_id_naming_two_kinds_is_ambiguous_and_refused(self):
+        inventory = compose([self.selection("mix", TWO_KINDS, select=("auditor",))])
+        self.assertEqual([r.code for r in inventory.refusals()], ["ambiguous-select"])
+        detail = inventory.refusals()[0].detail
+        self.assertIn("obligations", detail)
+        self.assertIn("roles", detail)
+        # Neither kind activates: an ambiguous identity adds nothing silently.
+        self.assertEqual(inventory.contributions("roles"), ())
+        self.assertEqual(inventory.contributions("obligations"), ())
+        with self.assertRaises(InventoryRefused):
+            inventory.require_composable()
+
+    def test_kind_id_selects_exactly_one_contribution(self):
+        inventory = compose([self.selection("mix", TWO_KINDS, select=("roles:auditor",))])
+        self.assertEqual(inventory.refusals(), ())
+        self.assertEqual([c.id for c in inventory.contributions("roles")], ["auditor"])
+        self.assertEqual(inventory.contributions("obligations"), ())
+
+    def test_the_other_kind_can_be_selected_by_kind_id_too(self):
+        inventory = compose([self.selection("mix", TWO_KINDS,
+                                            select=("obligations:auditor",))])
+        self.assertEqual(inventory.refusals(), ())
+        self.assertEqual(inventory.contributions("roles"), ())
+        self.assertEqual([c.id for c in inventory.contributions("obligations")], ["auditor"])
+
+    def test_a_kind_qualified_name_the_pack_never_declares_is_unknown(self):
+        inventory = compose([self.selection("mix", TWO_KINDS, select=("checks:auditor",))])
+        self.assertEqual([r.code for r in inventory.refusals()], ["unknown-select"])
+
+
+class FrozenSelectionTests(ComposerCase):
+    """``effective_items`` is the one frozen set the preview also reads (contract §11)."""
+
+    BINDING = ('[[bindings]]\nid = "drivers"\ninstructions = "views/now.md"\n'
+               'schema = "views/now.md"\nproof = "reconciles"\n')
+
+    def manifest_of(self, select=()):
+        """The parsed manifest and the ``select`` it was declared with."""
+        return self.selection(
+            "cost", manifest("cost", contributes=(
+                '[contributes.roles.accountant]\ndescription = "a"\n'),
+                bindings=self.BINDING), select=select)
+
+    def test_an_empty_selection_freezes_every_item_and_every_binding(self):
+        selection = self.manifest_of()
+        self.assertEqual(effective_items(selection.manifest, selection.select),
+                         (("binding", "drivers"), ("roles", "accountant")))
+
+    def test_a_bare_id_that_names_one_kind_resolves_to_it(self):
+        selection = self.manifest_of(("accountant",))
+        self.assertEqual(effective_items(selection.manifest, selection.select),
+                         (("binding", "drivers"), ("roles", "accountant")))
+
+    def test_a_kind_id_resolves_the_same_thing(self):
+        selection = self.manifest_of(("roles:accountant",))
+        self.assertEqual(effective_items(selection.manifest, selection.select),
+                         (("binding", "drivers"), ("roles", "accountant")))
+
+    def test_an_unknown_or_ambiguous_name_adds_nothing(self):
+        selection = self.manifest_of(("ghost",))
+        self.assertEqual(effective_items(selection.manifest, selection.select),
+                         (("binding", "drivers"),))
+        mixed = self.selection("mix", TWO_KINDS, select=("auditor",))
+        self.assertEqual(effective_items(mixed.manifest, mixed.select), ())
+
+    def test_effective_items_matches_what_the_composer_activates(self):
+        # The frozen set is the composer's own answer read as a total, so the two
+        # readers cannot drift: for every selection shape the composition's
+        # contributions are exactly the non-binding pairs of ``effective_items``.
+        for select in ((), ("accountant",), ("roles:accountant",), ("ghost",)):
+            with self.subTest(select=select):
+                selection = self.selection("cost", manifest(
+                    "cost", contributes='[contributes.roles.accountant]\ndescription = "a"\n',
+                    bindings=self.BINDING), select=select)
+                inventory = compose([selection])
+                activated = {(c.kind, c.id) for c in inventory.contributions("roles")}
+                frozen = {pair for pair in effective_items(selection.manifest, select)
+                          if pair[0] != "binding"}
+                self.assertEqual(activated, frozen)
+
+    def test_select_refusals_names_the_rule_without_composing(self):
+        selection = self.manifest_of(("ghost",))
+        self.assertEqual([r.code for r in select_refusals(selection.manifest, ("ghost",))],
+                         ["unknown-select"])
+        self.assertEqual(select_refusals(self.selection("mix", TWO_KINDS).manifest,
+                                         ("auditor",))[0].code, "ambiguous-select")
+        self.assertEqual(select_refusals(selection.manifest, ("*",))[0].code,
+                         "wildcard-select")
+        self.assertEqual(select_refusals(selection.manifest, ()), ())
 
 
 class PurityTests(ComposerCase):
