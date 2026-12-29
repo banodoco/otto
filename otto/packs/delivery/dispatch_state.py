@@ -48,6 +48,34 @@ def _scope_ok(scope, binding, graph):
             (scope in binding.allowed_descendants and scope in graph.descendants(binding.scope)))
 
 
+def _requested_scope(invocation, graph):
+    """The single scope this invocation asked to observe, when it named one.
+
+    ``task ready <scope>`` reads one scope's cards; every other caller reads the
+    workspace. An unrecognised scope is not a narrowing request: the caller
+    refuses it with its own located error rather than silently observing nothing.
+    """
+    arguments = getattr(invocation, "arguments", None)
+    scope = arguments.get("scope") if isinstance(arguments, Mapping) else None
+    return scope if scope in graph.scopes else None
+
+
+def _binding_relevant(scope, binding, graph):
+    """Whether ``binding`` can carry evidence for ``scope`` or anything under it.
+
+    Membership is the workspace's own declaration (``ScopeGraph``): a binding
+    speaks for the scope it is declared for and for the scopes the record graph
+    places beneath it. This is exactly the comparability ``_scope_ok`` applies
+    per card, so narrowing to ``scope`` drops no binding any card of ``scope``
+    could consume. A binding whose declared scope is not in this graph is kept so
+    ``read_dispatch`` still reports the declaration conflict.
+    """
+    if binding.scope not in graph.scopes:
+        return True
+    return (scope == binding.scope or scope in graph.descendants(binding.scope)
+            or binding.scope in graph.descendants(scope))
+
+
 def _collect_candidates(ports, graph, identity, observations, retained, findings):
     """Retain immutable verified bytes, never authenticate an edit.
 
@@ -820,7 +848,11 @@ def _readiness(ports, invocation, observation, states, actors, authority, findin
 
 
 def read_dispatch(invocation, ports):
-    """Read each registered input once, and return a deeply immutable snapshot."""
+    """Read each registered input once, and return a deeply immutable snapshot.
+
+    A caller that names one scope observes only the boards that can carry that
+    scope's (or its descendants') evidence, never every board in the workspace.
+    """
     observation = ports.read_cards(invocation)
     if not isinstance(observation, CardObservation):
         raise ValueError("card port did not return CardObservation")
@@ -828,7 +860,9 @@ def read_dispatch(invocation, ports):
     if not identity.workspace or graph.workspace != ports.manifest.scope["workspace"]:
         raise ValueError("card observation workspace does not match manifest")
     actors = tuple(ports.read_actors(invocation))
-    bindings = tuple(ports.read_boards(invocation))
+    requested = _requested_scope(invocation, graph)
+    bindings = tuple(binding for binding in ports.read_boards(invocation)
+                     if requested is None or _binding_relevant(requested, binding, graph))
     if any(not isinstance(a, ActorBinding) for a in actors) or any(not isinstance(b, BoardBinding) for b in bindings):
         raise ValueError("invalid actor/board binding observation")
     authority, proofs = ports.read_authority(invocation), ports.read_proofs(invocation)
