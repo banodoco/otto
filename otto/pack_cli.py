@@ -26,8 +26,12 @@ declared tool needs — and ``update --apply --commit <sha>`` (PK-4b-core) lands
 the pin move and the bytes it names as one commit. :func:`pack_inputs` is the
 pack block ``otto settings`` reports.
 ``status``, ``decline`` and ``reopen`` (PK-11b) are the adaptation queue's durable
-surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`) and
-routes the due obligations to one owner each (:mod:`otto.adaptations`),
+surface: ``status`` refreshes the durable clock (:mod:`otto.adaptations`), reports
+each pass's **live review inputs** (:func:`otto.adaptations.review_inputs`, PK-24:
+every recorded input re-read against the trusted tree, so a changed binding, a
+masked target, a sibling pin or a nested ratchet base re-opens only its own
+review) and routes the due obligations to one owner each
+(:mod:`otto.adaptations`),
 ``decline`` writes the one legal skip as a visible provenance shard, and
 ``reopen`` returns a skipped pass to the queue. The verbs live here, not in
 ``otto/cli.py``, so the pack surface grows without touching the shared CLI.
@@ -50,7 +54,8 @@ import tempfile
 
 from . import adaptations, tool_runner
 from .core.resources import PACKAGE_ROOT
-from .inventory import compose_workspace as _compose_workspace, resolve_pack
+from .inventory import (compose_workspace as _compose_workspace, effective_items,
+                        explicit_selection, resolve_pack, select_refusals)
 from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
                             RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
                             contribution_entries, declared_items, diff_pack_trees,
@@ -60,7 +65,7 @@ from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransa
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
-           "update_transaction", "run_pack_transaction"]
+           "update_transaction", "run_pack_transaction", "reviewed_packs"]
 
 
 def compose_workspace(workspace, *, package_root=None, core=()):
@@ -596,6 +601,19 @@ def _update(root: Path, args, config, *, commit_boundary) -> int:
                 if args.apply:
                     if plan["blockers"]:
                         raise PackRefused("blocked", "; ".join(plan["blockers"]))
+                    if plan["silent_additions"]:
+                        # The selection never named these items, so a move would
+                        # activate them the moment the new bytes land (contract
+                        # §11: "Never interpret it as consent to future
+                        # additions"). Refuse here — nothing is written — and
+                        # make the workspace name what it means in ``otto.toml``.
+                        named = ", ".join(f"{row['kind']} {row['id']}"
+                                          for row in plan["silent_additions"])
+                        raise PackRefused(
+                            "selection",
+                            f"{args.id}: the move would newly activate {named}; "
+                            "name them in [[packs]] select (or leave them out) "
+                            "before applying")
                     status, payload = run_pack_transaction(root, workspace, transaction,
                                                           expect=args.expect,
                                                           commit_boundary=commit_boundary)
@@ -651,6 +669,9 @@ def _print_update(plan: dict) -> None:
     for item in plan["unselected_new_items"]:
         print(f"  new, unselected: {item['kind']} {item['id']} ({item['pack']}); "
               "listed, never applied")
+    for item in plan["silent_additions"]:
+        print(f"  selected now, not named: {item['kind']} {item['id']} ({item['pack']}); "
+              "the move would newly activate it - --apply refuses until it is named")
     step = plan["trust_step"]
     if step["required"]:
         for tool in step["tools"]:
@@ -901,6 +922,8 @@ def _queue_status(root: Path, args, config) -> int:
         queue, scope=f"workspace:{workspace.config.name}", line=line, session=session,
         escalation=escalation, lease=lease, wake=wake, now=moment)
     declined = adaptations.declined_passes(root)
+    review = [row.to_dict() for entry in workspace.config.packs
+              for row in _live_review_inputs(root, entry, workspace.config.packs, config)]
     payload = {
         "queue": adaptations.QUEUE_FILE,
         "clock": view.now.isoformat(),
@@ -911,6 +934,7 @@ def _queue_status(root: Path, args, config) -> int:
         "declined": [{"pack": shard.pack, "pass": shard.semantic,
                       "authority": shard.approval, "triggers": list(shard.triggers)}
                      for shard in declined],
+        "review": review,
     }
     if args.json:
         print(json.dumps(payload, indent=2))
@@ -941,6 +965,12 @@ def _print_status(payload: dict) -> None:
         print("declined (visible until reopened):")
     for row in payload["declined"]:
         print(f"  {row['pack']}/{row['pass']} by {row['authority']}")
+    if payload["review"]:
+        print("live review inputs (reopened reviews owe a fresh sign-off):")
+    for row in payload["review"]:
+        state = ("current" if row["current"]
+                 else f"reopened: {', '.join(row['triggers'])}")
+        print(f"  {row['pack']}/{row['pass']}: {state}")
 
 
 def _decline(root: Path, args, config) -> int:
@@ -997,9 +1027,14 @@ def _add(root: Path, args, config) -> int:
     pack_id = args.id
     if any(entry.id == pack_id for entry in selected):
         raise PackRefused("duplicate", f"{pack_id!r} is already in [[packs]]")
+    # ``--select`` names the data to activate. Without it, the pack's own
+    # declared contributions are persisted explicitly (contract §11: "Persist
+    # accepted contributions with unambiguous pack, kind and ID") rather than
+    # left as an empty ``select`` — an empty list is the legacy all-selection, so
+    # a later pin move would activate whatever the pack grows. A pack that
+    # declares nothing keeps an empty selection: there is nothing to freeze.
+    select = [name for name in args.select]
     fields = {"id": pack_id, "origin": args.origin}
-    if args.select:
-        fields["select"] = list(args.select)
     stage = None
     vendor = root / pack_vendor_path(pack_id)
     try:
@@ -1017,11 +1052,20 @@ def _add(root: Path, args, config) -> int:
         elif args.origin == "local":
             if args.repo or args.commit:
                 raise PackRefused("manifest", "a local pack takes no --repo or --commit")
-            if load_pack(vendor).id != pack_id:
+            manifest = load_pack(vendor)
+            if manifest.id != pack_id:
                 raise PackRefused("identity", f"{pack_vendor_path(pack_id)}/pack.toml declares another id")
             fields["path"] = pack_vendor_path(pack_id)
         elif args.repo or args.commit:
             raise PackRefused("manifest", "a wheel pack is pinned by the Otto release: no --repo or --commit")
+        else:
+            # A wheel pack's bytes are pinned by the release and are not re-read
+            # here, so there is nothing to freeze against: today's behaviour.
+            manifest = None
+        if manifest is not None and not select:
+            select = list(explicit_selection(manifest))
+        if select:
+            fields["select"] = select
         path = root / "otto.toml"
         text = path.read_text(encoding="utf-8")
         text += ("" if text.endswith("\n\n") else "\n" if text.endswith("\n") else "\n\n")
@@ -1058,6 +1102,17 @@ def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=Non
     the provenance core (:mod:`otto.adaptations`), and the trust step from the
     trust adapter (:mod:`otto.tool_runner`). ``applies`` is always ``False``:
     the safe update transaction lands with ``PK-4b-core``.
+
+    Two rows keep the preview and the installed inventory from disagreeing
+    (contract §11). ``selected_items`` is the **frozen** ``(kind, id)`` set the
+    composition activates for each pack right now —
+    :func:`otto.inventory.effective_items` over the *installed* bytes, so an
+    empty ``select`` reports every declared contribution *and* every declared
+    binding, exactly as ``compose`` activates them. ``silent_additions`` is the
+    delta the candidate would newly activate — the same set over its bytes minus
+    the frozen one — so a new role or a duty can be named before it lands rather
+    than appearing only after ``--apply`` (the reproduced failure in
+    ``inputs.md``: a new role previewed as inactive appeared after apply).
     """
     bytes_roots, candidate_roots = dict(bytes_roots or {}), dict(candidate_roots or {})
     candidates = dict(candidates or {})
@@ -1065,6 +1120,8 @@ def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=Non
     vendored_diffs: list[dict] = []
     reopened: list[dict] = []
     unselected: list[dict] = []
+    selected: list[dict] = []
+    silent: list[dict] = []
     changes: list[dict] = []
     blockers: list[str] = []
     tools: list[dict] = []
@@ -1089,6 +1146,24 @@ def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=Non
         pack_reopened = _reopened_passes(root, entry, candidates)
         reopened.extend(pack_reopened)
         unselected.extend(_unselected_new_items(entry, old_manifest, new_manifest))
+        if old_manifest is not None:
+            # ``selected_items`` is what the installed bytes compose to *now*, so
+            # a reader comparing the preview with ``compose_workspace`` sees the
+            # same frozen set; ``silent_additions`` is the candidate's own set
+            # minus it, i.e. the items a move would newly activate without the
+            # workspace ever naming them (contract §11).
+            installed = set(effective_items(old_manifest, entry.select))
+            selected.extend({"pack": entry.id, "kind": kind, "id": ident}
+                            for kind, ident in sorted(installed))
+            if new_manifest is not None:
+                would = set(effective_items(new_manifest, entry.select))
+                silent.extend({"pack": entry.id, "kind": kind, "id": ident}
+                              for kind, ident in sorted(would - installed))
+                # An ambiguous or unknown ``select`` is refused at its own line
+                # here rather than composing to nothing: the same rule the
+                # composer applies, surfaced so the preview names it (§11).
+                blockers.extend(f"{entry.id}: {refusal.code} - {refusal.detail}"
+                                for refusal in select_refusals(new_manifest, entry.select))
         if new_manifest is not None:
             # The grant binds the exact bytes ``otto tool`` will hash, so a tool
             # row carries the digest of the tree a run would use (the staged
@@ -1116,6 +1191,8 @@ def plan_update(root: Path, selections, *, bytes_roots=None, candidate_roots=Non
         "vendored_diffs": vendored_diffs,
         "pack_passes_reopened": reopened,
         "unselected_new_items": unselected,
+        "selected_items": selected,
+        "silent_additions": silent,
         "trust_step": _trust_step(root, tools),
         "changes": changes,
         "blockers": blockers,
@@ -1207,6 +1284,83 @@ def _update_workspace(entry, recorded, candidates) -> "adaptations.Workspace":
         facts=by_prefix["fact:"], targets=by_prefix["target:"],
         declarations=by_prefix["binding:"],
         selected=frozenset({entry.id}))
+
+
+def _live_review_inputs(root: Path, entry, selections,
+                        config) -> list["adaptations.ReviewInputs"]:
+    """One selected pack's recorded passes, with their **live** review inputs (PK-24).
+
+    Every recorded input is re-read against the *trusted tree* rather than echoed
+    back from the shard, so a change the shard alone cannot see still re-opens
+    exactly its own review:
+
+    * ``pack:<id>`` for every selected pack, so a **sibling pin** moves;
+    * ``base:<id>`` for the base pack a pass recorded (a **nested ratchet base**);
+    * ``binding:<id>`` from the live ``[[bindings]]`` declaration
+      (:func:`otto.adaptations.declaration_digest`), and a binding the manifest no
+      longer declares resolves to nothing at all;
+    * ``target:<path>`` from the file's current bytes (a **masked target** moves
+      even when the template version does not);
+    * the Facts and chunk digests from the workspace's own Semantic PR document.
+
+    A name no reader resolves falls back to its recorded digest, so only a name a
+    reader owns can move, and the reader that owns it is the one that decides.
+    """
+    revisions = {item.id: _pack_revision(root, item, config) for item in selections}
+    manifest = _safe_manifest(_pack_bytes_root(root, entry, config))
+    declarations = {declaration.id: adaptations.declaration_digest(declaration)
+                    for declaration in getattr(manifest, "bindings", ())}
+    rows: list["adaptations.ReviewInputs"] = []
+    directory = adaptations.shard_path(root, entry.id, "").parent
+    if not directory.is_dir():
+        return rows
+    for path in sorted(directory.glob("*.toml")):
+        shard = adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
+        recorded = _recorded_inputs(shard)
+        document = adaptations.packet_path(root, entry.id, shard.semantic)
+        text = document.read_text(encoding="utf-8") if document.is_file() else None
+        facts: dict[str, str] = {}
+        targets: dict[str, str] = {}
+        for item in recorded:
+            kind, _, key = item.name.partition(":")
+            if kind == "target":
+                targets[key] = file_digest(root / key)
+            elif kind == "fact" and text is not None:
+                if key == adaptations.FACTS_FACT:
+                    facts[key] = adaptations.facts_digest(adaptations.facts_block(text))
+                elif key == adaptations.CHUNK_FACT:
+                    facts[key] = adaptations.tree_chunk(
+                        root, adaptations.parse_facts(text).changed)
+                else:
+                    facts[key] = item.digest
+            elif kind == "fact":
+                facts[key] = item.digest
+        base = next((item.name[len("base:"):] for item in sorted(recorded)
+                     if item.name.startswith("base:")), "")
+        workspace = adaptations.Workspace(
+            base=base, revisions=revisions, facts=facts, targets=targets,
+            declarations=declarations, selected=frozenset(revisions))
+        rows.append(adaptations.review_inputs(
+            adaptations.Pass(shard.pack, shard.semantic, shard.state, recorded),
+            workspace))
+    return rows
+
+
+def reviewed_packs(root: Path, selections, config) -> tuple[str, ...]:
+    """Exactly the selected packs whose live review inputs are all current (PK-24).
+
+    The set ``freeze`` and ``publish`` hold a release against: a pack with any
+    reopened review -- or with no recorded review at all -- is simply absent, so
+    an omitted or stale input can never read as reviewed.
+    """
+    rows = {entry.id: _live_review_inputs(root, entry, selections, config)
+            for entry in selections}
+    # A pack is reviewed only while it has at least one recorded review *and*
+    # every reviewed input still resolves: a pack with no review at all has no
+    # row to be stale, so absence is refused here rather than read as agreement.
+    return tuple(sorted(entry.id for entry in selections
+                        if rows[entry.id]
+                        and all(row.current for row in rows[entry.id])))
 
 
 def _unselected_new_items(entry, old_manifest, new_manifest) -> list[dict]:

@@ -3,6 +3,11 @@
 # its generation before re-enabling. The ordinary Pulse read remains available.
 workspace = "otto-dev"
 
+# The Hub owns the portfolio destination. This pointer grants read-only visibility.
+[hub]
+repository = "peteromallet/otto-hub"
+member = "otto"
+
 [bindings.otto-lead]
 role = "lead"
 run = "otto-organisations-2026-12"
@@ -19,6 +24,46 @@ run = "otto-organisations-2026-12"
 scope = "lane:runtime-and-allocation"
 board = "banodoco/otto#590"
 session = "i-0a04cbb936d0732fe"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
+[bindings.transitions-dispatch-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:transitions-and-dispatch"
+board = "banodoco/otto#175"
+session = "i-01f33dc6a1dc6197b"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
+[bindings.pack-integration-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:pack-integration"
+board = "banodoco/otto#863"
+session = "i-00a3cd7092ab2f65b"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
+[bindings.boards-hosts-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:boards-and-hosts"
+board = "banodoco/otto#176"
+session = "i-0da429b84e36465be"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
+[bindings.fleet-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:fleet-operations"
+board = "banodoco/otto#422"
+session = "i-001311166f9cebf64"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"

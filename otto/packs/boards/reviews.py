@@ -81,7 +81,9 @@ def _ledger(root):
 
 
 def _identity(binding):
-    return {key: binding.get(key) for key in _KEYS}
+    # Keep historical slot keys byte-identical unless a separate board run is bound.
+    keys = _KEYS + ('board_run',) if 'board_run' in binding else _KEYS
+    return {key: binding.get(key) for key in keys}
 
 
 def _slot(binding):
@@ -150,6 +152,31 @@ def existing_response(root, binding, pass_id, finding_id):
                 and value.get('pass_id') == pass_id and value.get('id') == finding_id):
             return value
     return None
+
+
+def _closed_silently(data, key):
+    return any(e['kind'] == 'pass' and e.get('settled') and not e.get('url')
+               and _slot(e['binding']) == key for e in data['entries'])
+
+
+def _latest_settled(data, binding):
+    # Tied completion stamps in one batch still follow the order of the reads.
+    passes = (e for e in reversed(data['entries']) if e['kind'] == 'pass' and e.get('settled')
+              and _identity(e['binding']) == _identity(binding))
+    return max(passes, key=lambda e: e.get('completed_at', ''), default=None)
+
+
+def response_deferred(root, binding, response):
+    """Did the original slot close before this answer was staged?"""
+    data = _read(root)
+    key = _slot(binding)
+    frozen = data['slots'].get(key)
+    if frozen:
+        # A retry of an answer already in the immutable batch is not late.
+        return not any(e['kind'] == 'response' and e['value'].get('pass_id') == response['pass_id']
+                       and e['value'].get('id') == response['id'] and _slot(e['binding']) == key
+                       and e['id'] in frozen['ids'] for e in data['entries'])
+    return _closed_silently(data, key)
 
 
 def history(root, binding):
@@ -222,6 +249,16 @@ def decode_reviews(body):
         return None
 
 
+def _pending(data, binding):
+    """Unreserved answers for this assignment and passes for this slot."""
+    reserved = {entry_id for slot in data['slots'].values() if not slot.get('url')
+                for entry_id in slot['ids']}
+    return [e for e in data['entries'] if not e.get('settled')
+            and e['id'] not in reserved
+            and _identity(e['binding']) == _identity(binding)
+            and (e['kind'] != 'pass' or e['binding'].get('slot') == binding.get('slot'))]
+
+
 def freeze(root, binding, body, *, force=False, preflight=None):
     """Freeze this slot's exact body and pending entries before any send."""
     with _ledger(root) as data:
@@ -231,23 +268,20 @@ def freeze(root, binding, body, *, force=False, preflight=None):
             if frozen.get('base_body') != body:
                 raise ValueError('check-in slot already frozen with different content; use a new slot')
             return frozen
-        reserved = {entry_id for slot in data['slots'].values() if not slot.get('url')
-                    for entry_id in slot['ids']}
-        candidates = [e for e in data['entries'] if not e.get('settled')
-                      and e['id'] not in reserved
-                      and _identity(e['binding']) == _identity(binding)
-                      and (e['kind'] != 'pass' or e['binding'].get('slot') == binding.get('slot'))]
-        published = [e for e in data['entries'] if e['kind'] == 'pass' and e.get('settled')
-                     and _identity(e['binding']) == _identity(binding)]
-        latest_entry = max(published, key=lambda e: e.get('completed_at', '')) if published else None
+        if _closed_silently(data, key):
+            # A quiet replay must never consume a late answer from this or another slot.
+            if force:
+                raise ValueError('check-in slot already closed silently; use the next scheduled slot')
+            return None
+        candidates = _pending(data, binding)
+        latest_entry = _latest_settled(data, binding)
         latest = _fingerprint(latest_entry['value']) if latest_entry else None
         entries = [e for e in candidates if e['kind'] != 'pass' or
                    _fingerprint(e['value']) != latest]
-        if force or any(e['kind'] == 'response' for e in entries):
-            # A post made for an answer can also carry the current pass, even
-            # when its findings alone would have been a quiet repeat.
-            current = [e for e in candidates if e['kind'] == 'pass'
-                       and e['binding'].get('slot') == binding.get('slot')]
+        if force or entries:
+            # An earlier change or an answer can trigger a post even when the
+            # latest read alone would have been a quiet repeat.
+            current = [e for e in candidates if e['kind'] == 'pass']
             if current and current[-1] not in entries:
                 entries.append(current[-1])
         if not entries:
@@ -259,13 +293,15 @@ def freeze(root, binding, body, *, force=False, preflight=None):
         sources = [dict(e['value'], binding=e['binding']) for e in data['entries'] if e['kind'] == 'pass'
                    and _identity(e['binding']) == _identity(binding)
                    and e['value'].get('id') in pass_ids]
-        all_passes = []
-        for p in sources + passes:
-            if not any(q.get('id') == p.get('id') for q in all_passes):
-                all_passes.append(p)
-        receipt = all_passes[-1] if all_passes else {}
-        if len(all_passes) > 1:
-            receipt = dict(receipt, prior=[_compact(p) for p in all_passes[:-1]])
+        # Preserve the source binding for answered passes. Choose the latest
+        # read before deduplication, since it can also appear among sources.
+        all_passes = sources + passes
+        by_id = {}
+        for p in all_passes:
+            by_id.setdefault(p.get('id'), p)
+        receipt = by_id.pop(all_passes[-1].get('id')) if all_passes else {}
+        if by_id:
+            receipt = dict(receipt, prior=[_compact(p) for p in by_id.values()])
         section = encode_reviews(binding, receipt, responses)
         preview = f"Pulse reviews: {len(receipt.get('items', []))} findings, {len(responses)} responses."
         composed = body + '\n\n' + preview + '\n' + section
@@ -296,20 +332,25 @@ def settle(root, binding, url):
 def settle_silent(root, binding):
     """Record a completed local no-op; this is not a board publication."""
     with _ledger(root) as data:
-        candidates = [e for e in data['entries'] if e['kind'] == 'pass'
-                      and not e.get('settled') and _identity(e['binding']) == _identity(binding)
-                      and e['binding'].get('slot') == binding.get('slot')]
-        published = [e for e in data['entries'] if e['kind'] == 'pass' and e.get('settled')
-                     and _identity(e['binding']) == _identity(binding)]
-        if not published:
+        key = _slot(binding)
+        if key in data['slots']:
+            raise ValueError('check-in slot already frozen; reconcile before retrying')
+        if _closed_silently(data, key):
             return
-        latest = max(published, key=lambda e: e.get('completed_at', ''))
-        # Never settle a pass that arrived or changed while the no-op was planned.
+        candidates = _pending(data, binding)
+        if any(e['kind'] == 'response' for e in candidates):
+            raise ValueError('a review answer arrived during check-in; retry this open slot')
+        latest = _latest_settled(data, binding)
+        if not latest:
+            return
+        # Settling even one earlier pass would close the whole slot.
+        expected = _fingerprint(latest['value'])
+        if any(_fingerprint(e['value']) != expected for e in candidates):
+            raise ValueError('review findings changed during check-in; retry this open slot')
         for entry in candidates:
-            if _fingerprint(entry['value']) == _fingerprint(latest['value']):
-                entry['settled'] = True
-                entry['url'] = None
-                entry['completed_at'] = datetime.now(timezone.utc).isoformat()
+            entry['settled'] = True
+            entry['url'] = None
+            entry['completed_at'] = datetime.now(timezone.utc).isoformat()
 
 
 def confirmed(root, binding, body, url):

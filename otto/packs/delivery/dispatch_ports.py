@@ -14,6 +14,10 @@ from typing import Protocol
 from ...core.board_codec import (BoardFormatError, BoardMessage, board_types,
                                  body_form_registry, format_message, parse_message,
                                  validate_body_form)
+#: The board-form validator lives with the ``[dispatch]`` declaration reader in
+#: ``core`` since P3-F1i (that reader is shared with ``otto.config``, which §2
+#: forbids importing this pack); re-exported here and used unchanged below.
+from ...core.dispatch_manifest import validate_board_forms  # noqa: F401
 from ...core.board_reader import (BoardRead, BoardReadError, ConditionalBoardReader,
                                   default_board_reader, read_board)
 from ...core.board_vocabulary import EDIT_CONFLICT, LOGICAL_CONFLICT, UNVERIFIED_ORIGINAL
@@ -525,16 +529,6 @@ class HBPort:
                                     run=binding.run, actor=sender.header_role,
                                     actor_session=sender.header_session,
                                     extra_types=self.extra_types)
-
-
-def validate_board_forms(forms, extra_types):
-    registered = board_types(extra_types)
-    presence = body_form_registry(extra_types)
-    for name in forms.board_types:
-        if name not in registered:
-            raise FormError("/forms/board_type", f"HB board type {name!r} is not registered")
-        if name in presence and presence[name].required_fields != ("payload",):
-            raise FormError("/forms/board_type", f"{name!r}: HB presence form must require payload")
 
 
 def resolve_actor(bindings, label, scope=None):

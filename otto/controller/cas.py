@@ -13,37 +13,54 @@ What is kept is the *contract*, not the module: one document per ref, read with
 ``git ls-remote`` + ``fetch`` into a disposable mirror, written with
 ``git push --force-with-lease=<ref>:<expected>``. A lost push raises
 :class:`FenceConflict` and changes nothing; nothing is ever force-pushed
-unconditionally. Only the standard library is imported here.
+unconditionally.
+
+The transport itself is not written here. It is the shared, standard-library-only
+leaf :class:`otto.core.git_cas.GitTreeCas`, which this module reaches without a
+strata edge (``adapters -> core`` is allowed, and the leaf imports nothing from
+the wider ``otto`` package). :class:`GitCas` keeps only the controller's own
+vocabulary -- the schema, the blob name, the ref namespace and its refusal
+classes -- and hands every Git read and conditional push to the leaf.
 """
 
 from __future__ import annotations
 
 import json
-import os
 import re
-import subprocess
-import tempfile
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Mapping
 
+from ..core.git_cas import (
+    CANONICAL_SLOT_RE,
+    GitCasConflict,
+    GitCasRefused,
+    GitTreeCas,
+    canonical_utc_slot,
+    ref_ancestors,
+    ref_namespace_collisions,
+)
 
-class ControllerRefused(RuntimeError):
-    """A controller operation was refused and nothing was written."""
+__all__ = [
+    "CANONICAL_SLOT_RE",
+    "DEFAULT_BLOB",
+    "FenceConflict",
+    "GitCas",
+    "MIRROR_REF",
+    "REF_ROOT",
+    "SCHEMA",
+    "ControllerRefused",
+    "canonical_utc_slot",
+    "ref_ancestors",
+    "ref_namespace_collisions",
+    "schedule_ref",
+]
 
+#: The controller's refusal vocabulary *is* the leaf's: one spelling of either,
+#: so a caller catching the controller class catches every refusal the same leaf
+#: raises (``otto.coordination`` aliases its own pair to the leaf the same way).
+ControllerRefused = GitCasRefused
+FenceConflict = GitCasConflict
 
-class FenceConflict(ControllerRefused):
-    """A conditional push lost: the ref moved under this writer."""
-
-
-#: A deterministic bot identity for every ref commit, so the ref's history is
-#: reproducible and no operator's global git identity leaks into it.
-_COMMIT_ENV = {
-    "GIT_AUTHOR_NAME": "otto-controller",
-    "GIT_AUTHOR_EMAIL": "controller@otto.invalid",
-    "GIT_COMMITTER_NAME": "otto-controller",
-    "GIT_COMMITTER_EMAIL": "controller@otto.invalid",
-}
 
 #: The schedule document's schema, refused when it is anything else. The relay's
 #: half (``relay/controller_fence.py``) writes the same number, and either side
@@ -53,7 +70,9 @@ SCHEMA = 1
 #: The blob each schedule document is written as, at its ref's root tree.
 DEFAULT_BLOB = "schedule.json"
 
-#: The local ref a mirror fetches a remote ref into.
+#: The local ref a mirror fetches a remote ref into. Owned by the shared leaf
+#: (``otto.core.git_cas.DEFAULT_MIRROR_REF``); kept here as the controller's
+#: historical spelling. It never leaves the disposable mirror.
 MIRROR_REF = "refs/otto/controller/mirror"
 
 #: The ref namespace the controller fences under. One ref per schedule: a single
@@ -61,79 +80,12 @@ MIRROR_REF = "refs/otto/controller/mirror"
 #: refs would make a slot reservation non-atomic with its ownership check.
 REF_ROOT = "refs/otto/coordination/schedules"
 
-#: ``YYYY-MM-DDTHH:MM:SSZ`` — the one spelling of a canonical UTC slot. Fixed
-#: width and zero-padded on purpose: the canonical spelling is also the sort
-#: order, and a slot that is not exactly this shape is refused rather than
-#: normalised into a different instant than the caller meant.
-CANONICAL_SLOT_RE = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
-
-
-def canonical_utc_slot(moment: datetime | str) -> str:
-    """Render ``moment`` as the canonical UTC slot string ``YYYY-MM-DDTHH:MM:SSZ``.
-
-    A naive ``datetime`` is treated as UTC, an aware one is converted to UTC, and
-    a string must already be canonical — parsing a loose string into an instant
-    would let two spellings of one slot slip past the uniqueness key.
-    """
-    if isinstance(moment, str):
-        text = moment.strip()
-        if not CANONICAL_SLOT_RE.match(text):
-            raise ControllerRefused(
-                f"slot {moment!r} is not canonical UTC ISO-8601 (YYYY-MM-DDTHH:MM:SSZ)"
-            )
-        try:
-            datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ")
-        except ValueError as exc:
-            raise ControllerRefused(f"slot {moment!r} is not a real instant: {exc}") from exc
-        return text
-    if not isinstance(moment, datetime):
-        raise ControllerRefused(f"slot {moment!r} is neither a datetime nor a canonical string")
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=timezone.utc)
-    return moment.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-
 
 def schedule_ref(schedule_id: str) -> str:
     """The one ref a schedule's fence lives on."""
     if not re.match(r"^[A-Za-z0-9][A-Za-z0-9._/-]*$", schedule_id or "") or ".." in schedule_id:
         raise ControllerRefused(f"schedule id {schedule_id!r} is not a safe ref component")
     return f"{REF_ROOT}/{schedule_id}"
-
-
-def ref_ancestors(ref: str) -> list[str]:
-    """Every strict prefix path of ``ref``.
-
-    ``refs/otto/coordination/schedules/x`` has the ancestors
-    ``refs/otto/coordination`` and ``refs/otto/coordination/schedules``. On a
-    conventional Git ref store each of those is the *directory* the ref's own
-    file would sit in, so a ref equal to one of them cannot coexist with it.
-    """
-    parts = str(ref).split("/")
-    return ["/".join(parts[:index]) for index in range(1, len(parts))]
-
-
-def ref_namespace_collisions(ref: str, existing: Iterable[str]) -> list[tuple[str, str]]:
-    """The conventional-ref-store collisions between ``ref`` and ``existing``.
-
-    A loose Git ref is a file below ``<gitdir>/refs``. ``refs/otto/coordination``
-    (a file) and ``refs/otto/coordination/schedules/x`` (which needs
-    ``refs/otto/coordination`` to be a directory) therefore cannot both exist:
-    git refuses whichever is written second with ``cannot lock ref ... exists``,
-    *after* the caller believed it had fenced. Either side may be the ancestor —
-    the pair ``(ancestor, descendant)`` is returned for every collision.
-    """
-    ref = str(ref)
-    ancestors = set(ref_ancestors(ref))
-    collisions: list[tuple[str, str]] = []
-    for other in existing:
-        other = str(other)
-        if other == ref:
-            continue
-        if other in ancestors:
-            collisions.append((other, ref))
-        elif ref in ref_ancestors(other):
-            collisions.append((ref, other))
-    return collisions
 
 
 def _validate_document(document: Mapping[str, Any]) -> Mapping[str, Any]:
@@ -154,6 +106,9 @@ class GitCas:
     real ``origin`` in production. ``ref`` defaults to
     ``refs/otto/coordination/schedules/<schedule_id>`` and the document is the
     ``DEFAULT_BLOB`` blob at that ref's root tree.
+
+    The Git work is the shared, dependency-free :class:`otto.core.git_cas.GitTreeCas`;
+    this class binds it to the controller's refusal classes and document shape.
     """
 
     def __init__(self, remote: str, *, ref: str, blob: str = DEFAULT_BLOB,
@@ -163,60 +118,15 @@ class GitCas:
             raise ControllerRefused("a git remote is required")
         self.ref = str(ref)
         self.blob = str(blob)
-        self._owns_tmp: Path | None = None
-        if mirror is None:
-            self._owns_tmp = Path(tempfile.mkdtemp(prefix="otto-controller-mirror-"))
-            mirror = self._owns_tmp
-        self.mirror = Path(mirror)
+        # ``mirror`` is accepted for callers that used to pin the disposable
+        # mirror's directory; the shared leaf owns its own, so it is not needed.
+        self._cas = GitTreeCas(self.remote, ref=self.ref, error=ControllerRefused,
+                               conflict=FenceConflict)
 
-    # -- subprocess ------------------------------------------------------ #
-    def _git(self, args: Sequence[str], *, env: Mapping[str, str] | None = None,
-             text: bool = True) -> subprocess.CompletedProcess:
-        result = subprocess.run(
-            ["git", *args], cwd=self.mirror, capture_output=True, text=text, check=False,
-            input="" if text else b"", env={**os.environ, **(env or {})},
-        )
-        if not text:
-            result.stdout = result.stdout.decode("utf-8", "replace")
-            result.stderr = result.stderr.decode("utf-8", "replace")
-        return result
-
-    def _stdin(self, args: Sequence[str], data: bytes, *,
-               env: Mapping[str, str] | None = None) -> str:
-        result = subprocess.run(["git", *args], cwd=self.mirror, input=data,
-                                capture_output=True, check=False,
-                                env={**os.environ, **(env or {})})
-        if result.returncode != 0:
-            detail = result.stderr.decode("utf-8", "replace").strip() or "git refused"
-            raise ControllerRefused(f"git {' '.join(args)} failed: {detail}")
-        return result.stdout.decode("utf-8", "replace").strip()
-
-    def _ensure_mirror(self) -> None:
-        self.mirror.mkdir(parents=True, exist_ok=True)
-        if not (self.mirror / "HEAD").exists() and not (self.mirror / "objects").exists():
-            init = self._git(["init", "--bare", "--quiet", str(self.mirror)])
-            if init.returncode != 0:
-                raise ControllerRefused(
-                    f"cannot create a mirror for {self.remote}: {init.stderr.strip()}")
-
-    def close(self) -> None:
-        """Drop the disposable mirror. A no-op for a caller-supplied mirror."""
-        if self._owns_tmp is not None:
-            subprocess.run(["rm", "-rf", str(self._owns_tmp)], check=False)
-            self._owns_tmp = None
-
-    # -- read ------------------------------------------------------------ #
+    # -- reads ------------------------------------------------------------ #
     def remote_sha(self) -> str | None:
         """The ref's current sha at the remote, or ``None`` when it does not exist."""
-        result = self._git(["ls-remote", self.remote, self.ref])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise ControllerRefused(f"cannot read {self.ref} from {self.remote}: {detail}")
-        for line in result.stdout.splitlines():
-            sha, _, name = line.partition("\t")
-            if name == self.ref:
-                return sha
-        return None
+        return self._cas.remote_sha()
 
     def list_refs(self) -> list[str]:
         """Every ref name the remote currently advertises, sorted.
@@ -225,16 +135,7 @@ class GitCas:
         because the collision this guards against is between *siblings* and
         their shared ancestor directory, not within one ref's own history.
         """
-        result = self._git(["ls-remote", "--refs", self.remote])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise ControllerRefused(f"cannot list refs at {self.remote}: {detail}")
-        names: list[str] = []
-        for line in result.stdout.splitlines():
-            _sha, _, name = line.partition("\t")
-            if name:
-                names.append(name)
-        return sorted(names)
+        return self._cas.list_refs()
 
     def assert_ref_namespace_free(self, ref: str | None = None) -> None:
         """Refuse when the remote already holds a ref that collides with ``ref``.
@@ -243,14 +144,7 @@ class GitCas:
         with nothing written rather than a first write that silently makes the
         second impossible.
         """
-        target = ref or self.ref
-        collisions = ref_namespace_collisions(target, self.list_refs())
-        if collisions:
-            rendered = ", ".join(f"{a} <-> {b}" for a, b in collisions)
-            raise ControllerRefused(
-                f"{target} collides with an existing ref on a conventional Git ref "
-                f"store ({rendered}); refs/otto/coordination and its children cannot "
-                f"coexist")
+        self._cas.assert_namespace_free(ref)
 
     def read(self) -> tuple[str | None, dict[str, Any]]:
         """Read ``(sha, document)`` together — the base for one CAS write.
@@ -258,29 +152,18 @@ class GitCas:
         An absent ref reads as ``(None, skeleton)``; a concurrent writer between
         the sha read and the fetch is caught by the push lease, not here.
         """
-        sha = self.remote_sha()
+        sha, blobs = self._cas.read_tree()
         if sha is None:
             return None, {"schema": SCHEMA, "generation": 0, "ownership": None, "slots": {},
                           "updated_at": None}
-        self._ensure_mirror()
-        fetched = self._git(["fetch", "--no-tags", "--quiet", self.remote,
-                             f"+{self.ref}:{MIRROR_REF}"])
-        if fetched.returncode != 0:
-            detail = fetched.stderr.strip() or "fetch failed"
-            raise ControllerRefused(f"cannot read objects from {self.remote}: {detail}")
-        tip = self._git(["rev-parse", MIRROR_REF]).stdout.strip()
-        # The base is read at the fetched tip, not at ``sha``: the two are equal
-        # unless another host pushed in between, in which case the lease on
-        # ``sha`` refuses the write and the caller re-reads.
-        shown = self._git(["show", f"{tip}:{self.blob}"])
-        if shown.returncode != 0:
-            raise ControllerRefused(
-                f"{self.ref} does not carry {self.blob}: {shown.stderr.strip() or 'missing blob'}")
+        payload = blobs.get(self.blob)
+        if payload is None:
+            raise ControllerRefused(f"{self.ref} does not carry {self.blob}")
         try:
-            payload = json.loads(shown.stdout)
+            document = json.loads(payload.decode("utf-8"))
         except ValueError as exc:
             raise ControllerRefused(f"the schedule document is not readable JSON: {exc}") from exc
-        return sha, dict(_validate_document(payload))
+        return sha, dict(_validate_document(document))
 
     # -- write ----------------------------------------------------------- #
     def compare_and_swap(self, document: Mapping[str, Any], *, expected: str | None) -> str:
@@ -290,25 +173,11 @@ class GitCas:
         means "the ref must still not exist". A conflict raises
         :class:`FenceConflict` and leaves the remote untouched.
         """
-        self._ensure_mirror()
-        payload = json.dumps(document, sort_keys=True, indent=2).encode("utf-8")
-        blob = self._stdin(["hash-object", "-w", "--stdin"], payload)
-        line = f"100644 blob {blob}\t{self.blob}\n".encode("utf-8")
-        result = subprocess.run(["git", "mktree"], cwd=self.mirror, input=line,
-                                capture_output=True, check=False, env=os.environ.copy())
-        if result.returncode != 0:
-            raise ControllerRefused(
-                f"cannot build the schedule tree: {result.stderr.decode().strip()}")
-        tree = result.stdout.decode().strip()
-        args = ["commit-tree", tree]
-        if expected:
-            args += ["-p", expected]
-        args += ["-m", f"controller: {self.ref} @ {document.get('updated_at')}"]
-        commit = self._stdin(args, b"", env=_COMMIT_ENV)
-        lease = f"--force-with-lease={self.ref}:{expected or ''}"
-        pushed = self._git(["push", "--quiet", self.remote, f"{commit}:{self.ref}", lease])
-        if pushed.returncode != 0:
-            detail = pushed.stderr.strip() or "conditional push refused"
-            raise FenceConflict(
-                f"{self.ref} moved under this writer; nothing was written ({detail})")
-        return commit
+        payload = json.dumps(document, sort_keys=True, indent=2)
+        return self._cas.write_tree(
+            {self.blob: payload}, expected=expected, ref=self.ref,
+            message=f"controller: {self.ref} @ {document.get('updated_at')}")
+
+    def close(self) -> None:
+        """Drop the disposable mirror. A no-op for a caller-supplied mirror."""
+        self._cas.close()

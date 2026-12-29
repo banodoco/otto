@@ -1,0 +1,24 @@
+version = 1
+
+[workspace]
+name = "pk27a-manual-divergence"
+skill_namespace = "pk27a-divergence-"
+
+# Pinned at the PREVIOUS source. The workspace has hand-edited its own answer and
+# version-stamped an override against this exact revision, so a move to the
+# candidate must surface both as reviewable conflicts rather than silent wins.
+[[packs]]
+id = "interop-demo"
+origin = "git"
+repo = "https://example.invalid/banodoco/interop-demo.git"
+commit = "2222222222222222222222222222222222222222"
+vendor = ".otto/packs/interop-demo"
+sha256 = "a7c92a8cd0a88aed13c9f558820fb47f817acafb3190b784706160e34b912bd8"
+# The pack contributes `reconcile` under two kinds, so each is named by kind:id.
+select = ["drafter", "workstreams:reconcile", "tools:reconcile", "freshness"]
+
+# The workspace keeps its own reconciliation procedure, replacing the pack's
+# inherited one. A pack upgrade composes onto the effective procedure and must
+# not silently drop this local edit.
+[guidance.replacements]
+"interop-demo:workstreams/reconcile" = "workspace:pk27a-manual-divergence:workstreams/reconcile"

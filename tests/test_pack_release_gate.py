@@ -103,24 +103,29 @@ class PackGateTests(TrainTestCase):
              "demo: its declared tool is not trusted "
              "(no ref-only .otto/trust.toml grant)"),
         ):
-            problems = packs_adapted_gate({}, {}, packs=[state])
+            problems = packs_adapted_gate({}, {}, packs=[state],
+                                          reviewed=(state.pack,))
             self.assertEqual(problems, [message])
 
     def test_a_semantic_pack_is_refused_rather_than_silently_passed(self):
         # PK-4b-semantic is not shipped, so a retiring pack whose spans are not
         # unwound is refused by name -- never cleared.
-        problems = packs_adapted_gate({}, {}, packs=[PackState("demo", semantic=True)])
+        problems = packs_adapted_gate({}, {}, packs=[PackState("demo", semantic=True)],
+                                      reviewed=("demo",))
         self.assertEqual(len(problems), 1)
         self.assertIn("PK-4b-semantic", problems[0])
         self.assertIn("demo", problems[0])
 
     def test_an_adapted_pack_clears_the_gate(self):
-        self.assertEqual(packs_adapted_gate({}, {}, packs=[PackState("demo")]), [])
+        self.assertEqual(packs_adapted_gate({}, {}, packs=[PackState("demo")],
+                                            reviewed=("demo",)), [])
         self.assertEqual(adapted_packs([PackState("demo")]), ("demo",))
 
     def test_a_plain_mapping_is_accepted_like_the_dataclass(self):
-        self.assertEqual(packs_adapted_gate({}, {}, packs=[{"pack": "demo"}]),
-                         packs_adapted_gate({}, {}, packs=[PackState("demo")]))
+        self.assertEqual(packs_adapted_gate({}, {}, packs=[{"pack": "demo"}],
+                                            reviewed=("demo",)),
+                         packs_adapted_gate({}, {}, packs=[PackState("demo")],
+                                            reviewed=("demo",)))
 
     def test_a_core_only_train_publishes_with_no_default_provider(self):
         # MR-4: the core gates are built here, so a train that declares only
@@ -129,12 +134,12 @@ class PackGateTests(TrainTestCase):
         graph, _ = self.graph()
         text = graph_dumps(graph)
         manifest = self.frozen(graph=graph, gates=CORE_GATES,
-                               packs=[PackState("demo")])[0]
+                               packs=[PackState("demo")], reviewed=("demo",))[0]
         self.assertEqual(manifest["gates"], [GRAPH_GATE, PACK_GATE])
         result = publish(R.dumps(manifest), graph_text=text,
                          approval=self.approval(manifest),
                          done=self.everything_done(),
-                         packs=[PackState("demo")])
+                         packs=[PackState("demo")], reviewed=("demo",))
         self.assertTrue(result["published"], result["problems"])
         self.assertEqual([gate["name"] for gate in result["gates"]],
                          [GRAPH_GATE, PACK_GATE, "owner-approval"])
@@ -142,18 +147,21 @@ class PackGateTests(TrainTestCase):
     def test_publish_refuses_a_due_pack_and_the_override_replaces_the_provider(self):
         graph, _ = self.graph()
         text = graph_dumps(graph)
-        manifest = self.frozen(graph=graph, gates=CORE_GATES, packs=[PackState("demo")])[0]
+        manifest = self.frozen(graph=graph, gates=CORE_GATES,
+                               packs=[PackState("demo")], reviewed=("demo",))[0]
         due = [PackState("demo", due=("base",))]
         refused = publish(R.dumps(manifest), graph_text=text,
                           approval=self.approval(manifest),
-                          done=self.everything_done(), packs=due)
+                          done=self.everything_done(), packs=due,
+                          reviewed=("demo",))
         self.assertFalse(refused["published"])
         self.assertIn(f"{PACK_GATE}: demo: is due (base)", refused["problems"])
         # The `gates=` override may replace the pack gate's provider ...
         overridden = publish(R.dumps(manifest), graph_text=text,
                              gates={PACK_GATE: lambda manifest, graph: []},
                              approval=self.approval(manifest),
-                             done=self.everything_done(), packs=due)
+                             done=self.everything_done(), packs=due,
+                             reviewed=("demo",))
         self.assertTrue(overridden["published"], overridden["problems"])
         # ... but it can never drop a declared gate: the graph gate still ran.
         self.assertEqual([gate["name"] for gate in overridden["gates"]],
@@ -165,14 +173,16 @@ class PackGateTests(TrainTestCase):
         # A caller naming only a provider gate still carries both core gates,
         # and the pack gate covers the released selection.
         manifest = R.freeze("release-2", text, steps=self.steps(), owner=OWNER,
-                            gates=(SCOPE_GATE,), packs=[PackState("demo")])
+                            gates=(SCOPE_GATE,), packs=[PackState("demo")],
+                            reviewed=("demo",))
         self.assertEqual(manifest["gates"], [SCOPE_GATE, GRAPH_GATE, PACK_GATE])
         self.assertTrue(set(CORE_GATES) <= set(manifest["gates"]))
         # Naming *only* the pack gate still retains the graph gate, and vice versa.
         for declared in ((PACK_GATE,), (GRAPH_GATE,)):
             with self.subTest(declared=declared):
                 kept = R.freeze("release-2", text, steps=self.steps(), owner=OWNER,
-                                gates=declared, packs=[PackState("demo")])
+                                gates=declared, packs=[PackState("demo")],
+                                reviewed=("demo",))
                 self.assertTrue(set(CORE_GATES) <= set(kept["gates"]))
                 self.assertEqual(kept["gates"], list(declared) + [
                     gate for gate in CORE_GATES if gate not in declared])
@@ -243,7 +253,7 @@ class PackStateReaderTests(unittest.TestCase):
         self.shard("adapt-one", state="applied", revision="moved")
         moved = self.states()
         self.assertEqual([state.due for state in moved], [("update",)])
-        self.assertEqual(packs_adapted_gate({}, {}, packs=moved),
+        self.assertEqual(packs_adapted_gate({}, {}, packs=moved, reviewed=("one",)),
                          ["one: is due (update)"])
         pack = self.root / ".otto" / "packs" / "one"
         self.shard("adapt-one", state="applied", revision=pack_digest(pack))
@@ -257,7 +267,7 @@ class PackStateReaderTests(unittest.TestCase):
         self.shard("adapt-one", state=RETIRING, revision=pack_digest(pack))
         state = self.states()[0]
         self.assertEqual((state.state, state.semantic, state.due), (RETIRING, True, ()))
-        problems = packs_adapted_gate({}, {}, packs=[state])
+        problems = packs_adapted_gate({}, {}, packs=[state], reviewed=("one",))
         self.assertEqual(len(problems), 1)
         self.assertIn("PK-4b-semantic", problems[0])
 
@@ -265,7 +275,7 @@ class PackStateReaderTests(unittest.TestCase):
         self.workspace(tool=True)
         state = self.states()[0]
         self.assertFalse(state.trusted)
-        self.assertEqual(packs_adapted_gate({}, {}, packs=[state]),
+        self.assertEqual(packs_adapted_gate({}, {}, packs=[state], reviewed=("one",)),
                          ["one: its declared tool is not trusted "
                           "(no ref-only .otto/trust.toml grant)"])
 
@@ -289,7 +299,7 @@ class PackStateReaderTests(unittest.TestCase):
         held = pack_states(self.root, self.selection(), raised=raised,
                            trust=lambda entry: True, lease_store=store)[0]
         self.assertTrue(held.held)
-        self.assertEqual(packs_adapted_gate({}, {}, packs=[held]),
+        self.assertEqual(packs_adapted_gate({}, {}, packs=[held], reviewed=("one",)),
                          ["one: is held by a live runtime lease"])
         # No store reads no hold, and invents none.
         idle = pack_states(self.root, self.selection(), raised=raised,

@@ -308,9 +308,12 @@ def _get(row, name):
     return row.get(name) if isinstance(row, Mapping) else getattr(row, name, None)
 
 
-def _pulse_concerns(document):
+def _pulse_concerns(document, run):
     if _get(document, 'scope') and _get(document, 'workspace'):
         for row in _get(document, 'concerns') or ():
+            ident = _get(row, 'id') or ''
+            if ident.startswith('hold-review:') and not ident.startswith(f'hold-review:{run}:'):
+                continue
             if all(_get(row, key) for key in ('id', 'scope', 'reason')):
                 yield row
 
@@ -332,7 +335,7 @@ def review_specs(document, *, run: str, assignments: Mapping[str, str] | None = 
         return ()
     assignments = assignments or {}
     result = []
-    for row in _pulse_concerns(document):
+    for row in _pulse_concerns(document, run):
         condition, target, outcome = _concern_key(row)
         owner = _get(row, 'owner') or ''
         result.append(ReviewSpec(workspace, run, condition, target, _get(row, 'scope'),
@@ -352,12 +355,18 @@ def review_evidence(document, *, run: str) -> tuple[ReviewEvidence, ...]:
     if not workspace or not run or not _time(at):
         return ()
     result = []
-    for row in _pulse_concerns(document):
+    for row in _pulse_concerns(document, run):
         condition, target, outcome = _concern_key(row)
-        refs = sorted(set(_get(row, 'refs') or ()))
+        sources = _get(row, 'refs') or ()
+        refs = sorted(set(sources))
         revision = _digest((_get(row, 'reason'), refs))
+        source = refs[0] if refs else 'pulse:' + target
+        if condition == 'hold-review' and sources:
+            source = sources[-1]  # the triggering idle report or ruling
+            if basis := _get(row, 'review_basis'):
+                revision = _digest((target, basis))
         result.append(ReviewEvidence(workspace, run, _get(row, 'scope'), target, outcome,
-                                     at, refs[0] if refs else 'pulse:' + target, False,
+                                     at, source, False,
                                      revision=revision, authoritative=True, complete=True,
                                      condition=condition))
     return tuple(sorted(result, key=_record_key))
@@ -524,8 +533,16 @@ def _owner_names(spec, answers):
     return _principal_names(spec.assignment, spec.role, *authors)
 
 
+def _fact_source(row):
+    # The first visible check-in moves as history ages out. A specific ruling
+    # is part of the revision, while a routine replacement receipt is not.
+    if row.condition == 'hold-review' and row.met is False and row.revision:
+        return row.target
+    return row.source
+
+
 def _evidence_material(row: ReviewEvidence) -> tuple:
-    return (row.source, row.revision, row.met, row.actor, row.attempt, row.authoritative,
+    return (_fact_source(row), row.revision, row.met, row.actor, row.attempt, row.authoritative,
             row.complete, row.edited, row.occurred_at, row.condition, row.mechanism)
 
 
@@ -576,7 +593,7 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
         definite = tuple(row for row in retained if not row.edited
                          and (row.met is True or row.met is False and row.complete))
         values = {row.met for row in definite}
-        facts = {(row.source, row.revision, row.met, row.attempt, row.occurred_at) for row in definite}
+        facts = {(_fact_source(row), row.revision, row.met, row.attempt, row.occurred_at) for row in definite}
         if facts and facts != known_facts:
             # A first negative read establishes the baseline for a pending step.
             # Losing coverage and then reading the same facts leaves it intact.
@@ -981,6 +998,18 @@ def _route_parent(route, current, scope):
         if scoped:
             candidates = scoped
     return candidates
+
+
+def review_comms_bindings(workspace):
+    """A trusted owner login by itself names a viewer, not a check-in deployment."""
+    bindings = getattr(getattr(getattr(workspace, "config", None), "comms", None), "bindings", {})
+    if set(bindings or {}) == {"owner"}:
+        owner = bindings["owner"]
+        if (_get(owner, "role") == "owner" and not any(
+                _get(owner, key) is not None for key in ("board", "run", "scope", "session",
+                                                        "binding_id", "generation", "wake", "reports_to"))):
+            return {}
+    return bindings or {}
 
 
 def review_parent(routes: Iterable[ReviewRoute], *, workspace: str, run: str, assignment: str,

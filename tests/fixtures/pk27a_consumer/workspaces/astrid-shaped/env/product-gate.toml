@@ -1,0 +1,9 @@
+# The product gate (synthetic fixture data).
+#
+# Holds a change to a shipped surface until its product evidence is recorded.
+
+[[gate]]
+id = "product-surface"
+owner = "product-gate-owner"
+requires = ["named-surface", "reviewer", "rollback"]
+refuses_when = ["green-check-only", "no-recorded-rollback"]

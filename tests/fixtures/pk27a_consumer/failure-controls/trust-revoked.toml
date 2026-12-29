@@ -1,0 +1,9 @@
+# Revoked trust grant (failure control).
+#
+# The same schema and shape as `workspaces/fresh-software/.otto/trust.toml`, but
+# the grant array is empty. Read ref-only, this trusts nothing and refuses every
+# tool: PK-27b commits this as `.otto/trust.toml` on top of a granted revision to
+# prove revocation is refused after the grant was already in force.
+schema = 1
+
+grant = []

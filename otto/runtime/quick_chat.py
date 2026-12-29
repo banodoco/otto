@@ -1169,7 +1169,9 @@ def _envelope(raw: Mapping[str, Any]) -> Mapping[str, Any]:
     raw GitHub comment carries only its ``body`` -- the canonical Otto envelope.
     Reading the header from the comment's **own text**, never a caller's claim, is
     what keeps routing honest; a body that is not an envelope reads as empty, so
-    the comment can only ever be context.
+    the comment can only ever be context.  The recipient mailbox (``to_session``)
+    and the run are read the same way: they are the envelope's own thread
+    identity, so a request can be held to the thread it actually names.
     """
     if (raw.get("to_role") or raw.get("to") or raw.get("message_type")
             or raw.get("type")):
@@ -1181,25 +1183,32 @@ def _envelope(raw: Mapping[str, Any]) -> Mapping[str, Any]:
         message = boards.parse_message(body)
     except Exception:
         return {}
-    return {"to_role": message.to_role, "message_type": message.message_type}
+    return {"to_role": message.to_role, "message_type": message.message_type,
+            "run": message.run, "to_session": message.to_session}
 
 
 def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
               trusted: Iterable[str] = (), bot_logins: Iterable[str] = (),
               reject_login_only_requests: bool = False,
-              ) -> ThreadEvent:
+              run: str = "", session: str = "") -> ThreadEvent:
     """Classify one raw comment into a :class:`ThreadEvent`, failing closed.
 
     The verified owner's own comment is the only *instruction*.  A ``REQUEST``
     addressed to this thread's literal ``seat`` is actionable **only** when its
     author is one of the thread's trusted workers -- an unknown, untrusted or self
     (bot/echo) author is never actionable, so an arbitrary comment can never
-    present itself as a coordinator request.  A request whose own envelope names
-    the owner is an owner-only ask and is isolated from the seat, so it is never
-    the coordinator's to answer.  Everything else -- including a request from an
+    present itself as a coordinator request.  Because one run hosts many threads
+    and one thread keeps its mailbox across generations, that request must also
+    name *this* thread: its envelope's ``run`` must be ``run`` and its recipient
+    ``to_session`` must be ``session``, so a trusted worker's request for a prior
+    run or a prior mailbox is never invoked here (it reads as ``context``:
+    skipped, never obeyed).  A request whose own envelope names the owner is an
+    owner-only ask and is isolated from the seat, so it is never the
+    coordinator's to answer.  Everything else -- including a request from an
     untrusted author or the app's own echo -- reads as ``context``: read, never
-    obeyed.  The ``to``/``type`` header is read from the comment's own body when
-    the row does not carry it, so a raw wire comment routes on its own text.
+    obeyed.  The ``to``/``type``/``run``/``to_session`` header is read from the
+    comment's own body when the row does not carry it, so a raw wire comment
+    routes on its own text.
     """
     comment_id = int(raw.get("comment_id") or raw.get("id") or 0)
     author_id = int(raw.get("author_id") or 0)
@@ -1211,6 +1220,13 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
         header = _envelope(raw)
         to_role = str(header.get("to_role") or header.get("to") or "").strip()
         is_request = str(header.get("message_type") or header.get("type") or "").upper() == "REQUEST"
+        # The request's own thread identity: the run it was composed in and the
+        # mailbox it was addressed to.  A request that names another run or
+        # another mailbox is not this thread's to act on.
+        env_run = str(header.get("run") or "").strip()
+        env_to_session = str(header.get("to_session") or "").strip()
+        names_this_thread = bool(run) and env_run == run \
+            and bool(session) and env_to_session == session
         # A request is actionable only from a trusted worker: an echo of the
         # app's own login, an unknown login, an empty login or a stray request
         # never invokes the coordinator.
@@ -1222,7 +1238,8 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
             # even when a trusted worker posts it.
             kind, actionable = "context", False
         elif (is_request and to_role == seat and login and not echoed
-              and not reject_login_only_requests and login in trusted_set):
+              and not reject_login_only_requests and login in trusted_set
+              and names_this_thread):
             kind, actionable = "coordinator", True
         else:
             kind, actionable = "context", False
@@ -1285,7 +1302,9 @@ def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: 
             # the route is called, and an owner-only ask never resolves here.
             event = _event_of(raw, owner_id=owner_id, seat=COORDINATOR,
                               trusted=trusted,
-                              reject_login_only_requests=reject_login_only_requests)
+                              reject_login_only_requests=reject_login_only_requests,
+                              run=binding.route.run,
+                              session=binding.route.session)
             if event.comment_id <= cursor:
                 continue
             if event.actionable or not wait:

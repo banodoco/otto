@@ -1,0 +1,47 @@
+# The declared GPU-qualification bundle (PK-26).
+#
+# This is the *synthetic* example bundle the pack ships — no live run, no
+# provider, no credential produced it. It declares the four facts the reader
+# binds together: the candidate under qualification, the required matrix, the
+# baseline it is compared against and the cleanup obligation, plus the
+# collector's own recorded exit. A workspace vendors its own bundle at the same
+# path and answers the `qualification-scope` binding with the facts approved for
+# its own slots.
+schema = 1
+
+# The matrix that must be covered: one result per cell, named once. A required
+# cell with no result row is a `missing-result` refusal, whatever the collector's
+# exit status says. The cells here are illustrative — a real workspace names its
+# own default generation slots and `h3_av`.
+required = [
+    "runpod:default-generation",
+    "runpod:h3_av",
+    "local-managed:default-generation",
+    "attached:default-generation",
+]
+
+# The candidate: the exact build under qualification. Every result must name
+# this build, or the reader refuses it as a `wrong-build`.
+[candidate]
+app = "astrid"
+model = "h3_av"
+build = "b7f2c1a4e9"
+image = "sha256:9f0c0d2ab4b1e35c7a06f8d19c2e4b5a6d7f8091a2b3c4d5e6f708192a3b4c5d"
+
+# The baseline the candidate is compared against — bound, never decorative. A
+# bundle whose candidate and baseline name the same build proves nothing and is
+# refused as a `baseline-conflict`.
+[baseline]
+build = "a1c9e07b31"
+image = "sha256:4d2b1e77c8a90f31e6d5c4b3a2918f7e6d5c4b3a29180f7e6d5c4b3a2918000f"
+
+# The cleanup obligation: every resource the run created must be released.
+[cleanup]
+required = true
+
+# The collector's own record. Its exit is evidence the reader carries into every
+# verdict and never a verdict by itself: a run that exited 0 with a missing
+# result, a wrong build, an invalid generation or a missing cleanup is still
+# refused.
+[collector]
+exit = 0

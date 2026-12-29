@@ -20,7 +20,7 @@ Release, lane brief, board cursor, holder list, dispatch receipts and [host decl
 ## Procedure
 
 1. Freeze new admissions during the transfer. Reconcile each project's live writers and reserved capacity with its task table.
-2. [Transfer the coordinator's work](hand-over.md) with the latest release ruling and outstanding joins. Keep live authors in place.
+2. [Transfer the coordinator's work](otto:workstreams/hand-over) with the latest release ruling and outstanding joins. Keep live authors in place.
 3. Verify the new session can read boards and checkpoints. Reconcile timers and delivery before retiring the old wake path.
 
 ## Completion

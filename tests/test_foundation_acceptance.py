@@ -311,11 +311,12 @@ class FoundationAcceptanceTests(unittest.TestCase):
                             root, "workstreams", "--role", role, "--json").stdout))
                         self.assertTrue(selection["workstreams"])
                     if root == dev:
-                        # The dev workspace replaces Otto's plan workstream with
-                        # its own, so the inherited package is masked and the
-                        # local package links to the authored workspace.
-                        self.assertFalse((root / ".generated/skills/otto-plan").exists())
-                        self.assertEqual((root / ".generated/skills/otto-dev-plan/repo").resolve(), root)
+                        # The inherited plan carries Otto dev's additive rules;
+                        # the skill's repository remains the installed assets.
+                        skill = root / ".generated/skills/otto-plan"
+                        self.assertEqual((skill / "repo").resolve(), assets)
+                        self.assertIn("refs/otto/tasks/<plan>", (skill / "SKILL.md").read_text())
+                        self.assertFalse((root / ".generated/skills/otto-dev-plan").exists())
                     elif root == marketing:
                         # An unmanaged empty-base workspace keeps inherited
                         # guidance available (stand-up) but activates no inherited

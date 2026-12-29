@@ -5,6 +5,9 @@ and why" at every zoom of a workspace **for one viewer**. It reads output, flow,
 causes and effort over one or more windows and prints one verdict per scope. It
 writes nothing: no claim, resume, wake, close or publication follows from it.
 
+If a pin has [instructions for your role](pin-instructions.md), Pulse prints them
+on stderr before it reads GitHub. The report on stdout keeps its usual format.
+
 ```sh
 otto pulse                              # the workspace, the viewer's windows (1h, 3h, 24h)
 otto pulse --for chairman               # the same read from the Chairman's seat
@@ -114,6 +117,28 @@ alone cannot establish deployment or qualification. Check the precise step.
   review without a handoff, or an unticked landing can warrant follow-up.
   An open concern does not create an owner ask.
 
+A **hold review** asks whether the next step still has to wait. It appears on
+the first blocked idle report, when a new ruling names the exact held topic,
+or after 12 hours of continuous reported waiting. This is a review threshold.
+Delivery deadlines and permission to launch remain unchanged. A project
+explicitly parked in the plan stays parked.
+
+Use the existing `gate:` and `LOOP:` lines on the waiting lane's board.
+An exact local card code can also stand alone as a gate. For a dependency
+on another board, name its exact topic in the optional `depends_on` field.
+
+```text
+gate: acme/app#10:t-2 — live adapter needed for integration
+LOOP: acme/app#10:t-2 | PENDING | owner=supplier;lead | receipt=https://github.com/acme/app/issues/12 | expect=adapter@2027-01-05T18:00Z | depends_on=acme/app#12:adapter
+```
+
+Changing the estimate or repeating a status keeps the same review. The waiting
+role owns it unless the named owners include its configured direct supervisor.
+Check the decision and the actual start separately. If a new ruling allows a
+parallel step, use `follow` with the responsible actor, expected artifact and
+due time. A missing gate cannot verify completion. Pulse can confirm a held
+card from its completed record and a matching subsequent landing.
+
 For an intentional wait, put one line in the responsible role's next `STATUS`.
 Copy the ID from `--full`. Use a reason specific to the next step.
 `otto comms check-in` posts a new or changed explanation even when the counts
@@ -133,6 +158,11 @@ interventions](#stalls-and-what-is-being-done-about-them).
 
 The optional `accountability`, `accountability_evidence` and `concerns` fields
 share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
+
+For an ordinary hold review, cite an independent, unedited decision, ruling
+or block on the waiting board naming the exact topic and the continued hold.
+A later ruling or an expired check calls for another look. An ordinary
+`EXPLAINED` line never substitutes for a managed response or proves delivery.
 
 ## Managed review in the normal check-in
 
@@ -156,6 +186,11 @@ Use minute precision for `--next`, for example `2026-12-29T04:00Z`. The usual
 checked sender needs its existing poster and send store. It publishes one
 STATUS with changed answers. An unchanged pass may finish silently. A staged
 answer or a failed post cannot prove publication.
+
+If the STATUS was already frozen or the slot closed silently, `pulse respond`
+labels a late answer as staged for a later STATUS (`"deferred": true` in JSON).
+Do not repost the closed slot. Check the receipt at the next managed check-in
+from the same assignment and checkout.
 
 The compact pass presents at most three findings. Use `--full` before closing
 a folded pass. Handles belong to the delivered revision in that slot. For each
@@ -190,11 +225,59 @@ hypothesis sends no message. Route confirmed faults through the existing
 fault path. Use a separate issue only for a distinct deliverable.
 
 The actor comes from a complete workspace comms binding. Where none exist,
+or the only binding identifies the owner by login without any route,
 the optional `pulse-reviews.toml` pilot uses a current host, a trusted existing
 claim and a pinned assignment. It never schedules a wake. Rotate the binding
 when the holder changes. Missing credentials or an unavailable binding mean
 use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
 managed writes without deleting receipts. No automatic notices are sent.
+
+For a lane carried into a new release, use the same `run` as its current lead
+for review routing. If the lane's own issue retains its original run, set
+`board_run` on that pilot binding to the exact run declared on the issue.
+Use that value for `comms check-in --run`. Both values are bound to the review
+receipt. The board, host, trusted claim and recipient checks still apply.
+
+To include worker handoffs, a lane pilot can list up to 32 same-repository
+`worker_boards` such as `["org/workspace#25"]` and set `worker_since` to the
+UTC start of its responsibility, for example `"2026-12-29T08:00:00Z"`.
+Managed passes and their supervisor's reviews share the normal Pulse board
+reader. An unread board makes coverage incomplete. A trusted worker's
+`BLOCKED` addressed to this assignment calls for a documented answer.
+On the original board, reply to that comment or message ID, address the
+worker session and link the evidence. The review verifies that the reply
+exists. Confirm the underlying result separately. No spend, retry or new
+worker is authorized by a finding or a reply.
+
+### Review a workspace Lead from the Hub
+
+During the Chairman's history comparison, use the trusted member checkout
+and its current workspace root. For Otto, run
+`otto --root dev pulse --for chairman --reviews pending --full`.
+Use `--reviews all` for context. The view shows the Lead's findings,
+last reported action and evidence. A lane appears only when the Lead
+missed its escalated review. Use the usual handoff for a confirmed exception.
+The read sends no notice and cannot act as the Chairman.
+
+The Lead can check the same relationship and outgoing exceptions with
+`otto --root dev pulse --for otto-lead --reviews pending --full`.
+A managed pass shows the declaration without contacting the private Hub.
+A failed Hub read leaves the relationship unverified and keeps the Lead's
+local work available. The Lead remains responsible for its own decisions.
+
+To opt in, the workspace Lead names `reports_to = "chairman"` and the
+member's `pulse-reviews.toml` names the Hub repository and workspace record
+under `[hub]` using `repository` and `member`. The [Otto pilot](../dev/pulse-reviews.toml)
+is an example. The Hub declares a `reports-to` relationship from workspace
+to role with role `review` and at most one target per source. Only an explicit
+`| reports-to | role:chairman | review |` relationship on that member opts it in.
+Removing it revokes the projection at the next read.
+
+Pulse checks the Hub declaration, workspace record and Chairman role at
+one default-branch revision, matches the member repository, root and Lead
+board and checks that the Hub portfolio board is open. The Hub owns the
+destination. No host session, sender permissions or schedules are inherited.
+A locally bound supervisor takes precedence. An explicit root stays a root.
 
 ### Sender readiness and recovery
 
@@ -236,6 +319,9 @@ If the checked sender cannot publish, keep the pending answers. Include
 STATUS when available. A supervisor sees one publication exception per
 affected direct report until a verified check-in returns. This reports a
 transport problem without claiming that the agent missed a finding.
+If a later valid review appears from a shared sender, the same exception
+becomes `publication-unverified` with both links. Verify the holder's receipt
+before closing it. A fresh fallback reports a current block again.
 Without any posting channel, use the existing independent host fault route.
 After a definite pre-send refusal, use the next claimed slot from the same
 assignment and checkout. Answers carry their original receipts. If a send

@@ -13,15 +13,22 @@ asks, and each fails closed on its own:
   now?*  By default it reads the durable
   ``deploy.aws.driver.ledger.OperationLedger`` (one record per operation,
   written before the effect and never deleted) and keeps the rows still
-  ``unresolved`` for the route's ``run`` and fence ``generation``.  No matching
-  row means the slot is unheld (``None``); exactly one means that operation
-  holds it; **two** live rows at one generation are a contradiction, not a
-  choice, so the answer is ``JOB_UNKNOWN`` rather than a pick; and **one**
-  unresolved **lost-reply** row for the route is likewise ``JOB_UNKNOWN`` --
-  that launch may or may not have started, so it is never read as a free slot.
-  When a fleet probe is bound, the fleet is the shared truth: the observer asks
-  it who holds the route's slot and refuses (``unknown``) if the fleet and the
-  local ledger disagree, or if a probe cannot be reached at all.
+  ``unresolved`` for the route's ``run`` and fence ``generation``.  A Quick-chat
+  thread shares its ``run`` with every sibling thread, so a matching row is only
+  attributed to the thread it **positively names** (its ``binding_id``/``session``
+  slot identity, or the driver's ``task_id``/``writer_id`` logical identity); a
+  matching row that names no thread is unscoped, and with no fleet read to settle
+  it -- it can neither be shown to be this thread's holder nor shown not to be it
+  -- the answer is ``JOB_UNKNOWN``, never a pick and never a free slot.  No
+  matching row means the slot is unheld (``None``);
+  exactly one attributed row means that operation holds it; **two** live rows at
+  one generation are a contradiction, not a choice, so the answer is
+  ``JOB_UNKNOWN`` rather than a pick; and **one** unresolved **lost-reply** row
+  for the route is likewise ``JOB_UNKNOWN`` -- that launch may or may not have
+  started, so it is never read as a free slot.  When a fleet probe is bound, the
+  fleet is the shared truth: the observer asks it who holds the route's slot and
+  refuses (``unknown``) if the fleet and the local ledger disagree, or if a probe
+  cannot be reached at all.
 * :meth:`FleetJobObserver.job_state` -- *is this one job running, gone or
   unknown?*  It asks the injected probe first; only a probe that answers settles
   the state, and a probe that raises (the fleet is unreachable) leaves the state
@@ -65,6 +72,38 @@ _LOST_REPLY = "unknown"
 _ENDED = frozenset({"stopped", "refused"})
 
 
+def _thread_identities(route: "WakeRoute") -> frozenset[str]:
+    """The slot identities that name ``route``'s thread, or an empty set.
+
+    A route that names a ``repo_id`` is one Quick-chat thread among the many
+    that share a single run, so only a job that names the thread can be
+    attributed to it; a thread is named by its ``binding_id`` (one assignment is
+    one custody slot, keyed by ``binding_id``) or by its ``session`` mailbox
+    label.  A role route names no ``repo_id`` and is the run's only slot, so it
+    needs no further identity and returns the empty set.
+    """
+    if getattr(route, "repo_id", None) is None:
+        return frozenset()
+    return frozenset(value for name in ("binding_id", "session")
+                     if (value := str(getattr(route, name, "") or "").strip()))
+
+
+def _row_thread_identity(row: object) -> str:
+    """The thread a job row positively names, or "" when it names none.
+
+    A row names its thread through a slot-identity attribute -- its
+    ``binding_id`` or ``session`` mailbox label, or the driver's
+    ``task_id``/``writer_id`` logical identity.  An operation record keeps only
+    the role it ran as in ``task`` (never a thread identity), so a legacy row
+    names no thread and is never attributed to one.
+    """
+    for name in ("binding_id", "session", "task_id", "writer_id"):
+        value = str(getattr(row, name, "") or "").strip()
+        if value:
+            return value
+    return ""
+
+
 @runtime_checkable
 class FleetProbe(Protocol):
     """The live fleet read.  A probe that cannot reach the fleet raises.
@@ -97,12 +136,23 @@ class FleetJobObserver:
 
     # -- JobObservation ----------------------------------------------------
     def running_job(self, route: "WakeRoute") -> str | None:
-        """The job id holding ``route``'s slot, ``None`` if free, or ``unknown``."""
+        """The job id holding ``route``'s slot, ``None`` if free, or ``unknown``.
+
+        A Quick-chat thread (a route naming a ``repo_id``) is one of many
+        threads that share a single ``run``, so a run-and-generation match in
+        the local ledger never identifies *its* holder: the row must name the
+        thread (:meth:`_row_thread_identity`).  A matching row that names no
+        thread is unscoped -- it might be this thread's holder -- so, with no
+        fleet read to settle it, it is never read as a free slot either: the
+        answer is ``JOB_UNKNOWN``.  With a probe bound the fleet is the shared
+        truth for this route's slot, so run-level unscoped noise cannot outvote
+        it (and two sibling threads stay independently launchable).
+        """
         read = self._route_read(route)
         if read is None:
             # The ledger itself could not be read: never read that as idle.
             return JOB_UNKNOWN
-        local, uncertain = read
+        local, unscoped, uncertain = read
         if uncertain:
             # An unresolved lost reply may or may not have started: it is never
             # a live holder, and it is never proof the slot is free, so a second
@@ -113,14 +163,19 @@ class FleetJobObserver:
             # choice: never pick one, because either could be the real holder.
             return JOB_UNKNOWN
         if self.probe is None:
+            # No fleet read: an unscoped row cannot be attributed to this thread
+            # (nor shown not to be it), so the slot is never read as free.
+            if unscoped:
+                return JOB_UNKNOWN
             return local[0] if local else None
         try:
             fleet = self.probe.holder(route)
         except Exception:
             return JOB_UNKNOWN
         if fleet is None:
-            # The fleet sees nobody; the local ledger must agree, or the two
-            # views disagree and the honest answer is ``unknown``.
+            # The fleet sees nobody; the local ledger must agree -- no attributed
+            # holder -- or the two views disagree and the honest answer is
+            # ``unknown``.
             return JOB_UNKNOWN if local else None
         if not isinstance(fleet, str) or not fleet:
             return JOB_UNKNOWN
@@ -145,21 +200,32 @@ class FleetJobObserver:
         """The ledger rows, or an exception the caller turns into ``unknown``."""
         return tuple(getattr(self.ledger, "rows")())
 
-    def _route_read(self, route: "WakeRoute") -> "tuple[list[str], bool] | None":
-        """The live operation ids for this route, and whether a lost reply stands.
+    def _route_read(self, route: "WakeRoute") -> "tuple[list[str], list[str], bool] | None":
+        """The live operation ids for this route, the unscoped ones, and a lost reply.
 
-        Returns ``(operations, uncertain)``, where ``uncertain`` is true when the
-        durable ledger holds an unresolved lost-reply row for this route's run
-        and fence: that launch may or may not have started, so it is never read
-        as a live holder -- and never as proof the slot is free.  ``None`` means
-        the ledger could not be read (a partial or corrupt file, or no ledger at
-        all): the honest answer is ``unknown``, never "idle".
+        Returns ``(operations, unscoped, uncertain)``.
+
+        ``operations`` are the live operation ids the ledger **positively**
+        attributes to this route.  A role route names no ``repo_id`` and is the
+        run's only slot, so a run-and-generation match is its identity; a
+        Quick-chat thread shares its ``run`` with every sibling thread, so a row
+        must name the thread (:meth:`_row_thread_identity`) to be attributed, and
+        a matching row that names no thread is returned in ``unscoped`` instead
+        -- it cannot be shown to be this thread's holder, nor shown not to be it.
+        ``uncertain`` is true when the durable ledger holds an unresolved
+        lost-reply row for this route's run and fence: that launch may or may not
+        have started, so it is never read as a live holder -- and never as proof
+        the slot is free.  ``None`` means the ledger could not be read (a partial
+        or corrupt file, or no ledger at all): the honest answer is ``unknown``,
+        never "idle".
         """
         try:
             rows = self._rows()
         except Exception:
             return None
+        identity = _thread_identities(route)
         operations: list[str] = []
+        unscoped: list[str] = []
         uncertain = False
         for row in rows:
             if str(getattr(row, "run", "") or "") != str(route.run):
@@ -176,9 +242,21 @@ class FleetJobObserver:
                 uncertain = True
                 continue
             operation_id = str(getattr(row, "operation_id", "") or "")
-            if operation_id:
-                operations.append(operation_id)
-        return operations, uncertain
+            if not operation_id:
+                continue
+            if identity:
+                named = _row_thread_identity(row)
+                if not named:
+                    # The row names no thread: it may or may not be this
+                    # thread's holder, so it is never attributed here.
+                    unscoped.append(operation_id)
+                    continue
+                if named not in identity:
+                    # The row positively names another thread: not this route's
+                    # candidate at all.
+                    continue
+            operations.append(operation_id)
+        return operations, unscoped, uncertain
 
     def _ledger_state(self, operation_id: str) -> str:
         """Read one operation's state from the durable ledger (no probe bound)."""

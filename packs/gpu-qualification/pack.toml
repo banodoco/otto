@@ -1,0 +1,92 @@
+# The second example pack (`PK-26`, route `N`): an **offline evidence reader**
+# for GPU qualification runs.
+#
+# GPU qualification is an opt-in **example pack** that turns the evidence a
+# qualification run already produces — the candidate's build, the required
+# cells, the baseline and the cleanup record — into one read-only verdict a
+# check can gate on. It reaches no provider, holds no credential and runs no
+# live job: it reads a bundle of documents and refuses evidence that is not
+# complete enough to be a verdict.
+#
+# The four refusals are the whole contract, and a successful collector exit is
+# never one of them: a **missing result**, a **wrong build**, an
+# **invalid generation** or a **missing cleanup** stops the run even when the
+# collector reported success.
+#
+# Nothing here activates until a workspace names the pack in its own `[[packs]]`
+# selection, and even then every declaration is inert data a reader resolves:
+# no declaration in this file runs code, reads the network or spends money.
+#
+# `applies_to = "*"` — GPU qualification is a **universal** pack (plan:
+# `desloppify`, `hivemind` and `gpu-qualification` may be hosted by any
+# organisation template, `projects`, `software`, `hub` or `marketing`). A
+# universal pack fails closed on a capability its host does not provide rather
+# than switching on a template name.
+#
+# This is a **stacked** pack: it requires the `delivery` base pack, resolved and
+# checked by `otto.pack_manifest.resolve_requires` and never auto-activated.
+# Layer rule is Core -> Packs -> Workspace, never four layers (contract section 11).
+version = 1
+id = "gpu-qualification"
+name = "GPU qualification"
+applies_to = "*"
+
+[requires]
+# Host-template capabilities the pack needs: the declared check registry
+# (`checks`) the qualification verdict is gated on. A host that cannot provide
+# it fails closed at selection time.
+capabilities = ["checks"]
+# The versioned base pack this stacked pack composes onto, resolved and checked
+# but never auto-activated: the workspace names `delivery` in its own `[[packs]]`.
+packs = ["delivery"]
+
+# --------------------------------------------------------------------------- #
+# The declared reader, the declared view.
+# --------------------------------------------------------------------------- #
+# The reader normalises a bundle into read-only records and binds the candidate,
+# the required cells, the baseline and the cleanup evidence to one another. The
+# view is a **projection** of the required matrix and its verdicts, never a
+# writable tracker.
+[contributes.readers.gpu-qualification]
+source = "readers/gpu-qualification.md"
+
+[contributes.views.gpu-qualification]
+source = "views/gpu-qualification.md"
+
+# --------------------------------------------------------------------------- #
+# The declared, not-a-passthrough tool surface.
+# --------------------------------------------------------------------------- #
+# `otto tool` may ask for exactly these operations, and only under a matching
+# ref-only trust grant for a byte-identical pack. The tool is offline by
+# construction: it reads its declared bundle directory and writes its declared
+# outputs, and nothing else.
+[[contributes.tools]]
+id = "gpu-qualification"
+operations = ["verify", "report"]
+
+# --------------------------------------------------------------------------- #
+# The qualification check.
+# --------------------------------------------------------------------------- #
+# `otto check` reads the recorded verdict document offline and never runs the
+# tool itself (PK-8). The floor is 100: a candidate is qualified only when every
+# required cell and the cleanup obligation pass, so a refused or tampered result
+# is below the floor rather than a judgement call.
+[[contributes.checks]]
+id = "qualification-complete"
+kind = "provider_call"
+operation = "verify"
+floor = 100.0
+direction = "raise"
+
+# --------------------------------------------------------------------------- #
+# The one question the pack asks and the workspace answers.
+# --------------------------------------------------------------------------- #
+# The answer is a fact the workspace owns, lives in `bindings/gpu-qualification/`
+# and is never overwritten by a pack upgrade (contract section 9). It names the
+# candidate, the required cells, the baseline and the cleanup obligation the
+# bundle is checked against.
+[[bindings]]
+id = "qualification-scope"
+instructions = "adapt/find-qualification-scope.md"
+schema = "schemas/scope.json"
+proof = "matches-the-evidence-bundle"

@@ -638,6 +638,7 @@ class Concern:
     receipt: str = ''
     recheck: str = ''
     source: str = ''
+    review_basis: str = ''
 
 
 @dataclass(frozen=True)
@@ -688,6 +689,9 @@ class PulseV2:
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
         document = dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+        for row in document['concerns']:
+            if not row['review_basis']:
+                del row['review_basis']
         for row in (document, *document['asks'], *document['blockers'], *document['checkpoints'],
                     *document['interventions'], *document['bottlenecks']):
             if not row['workspace']:
@@ -1348,6 +1352,7 @@ class BoardCodec:
     checkin: Callable[[str], dict | None] | None = None
     review_reader: Callable | None = None
     authenticate: Callable | None = None
+    review_parents: Callable | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -1696,6 +1701,14 @@ def _declarations(workspace, graph, records, repository: str, codec) -> _Declare
         for key in ('Orchestrator', 'Dispatcher'):
             if role := _ROLE_NAME.search(record.fields.get(key) or ''):
                 roles[role[1]].add(ref)
+    # Opt-in review sources share the same bounded, prefetched read as the
+    # primary board. Ordinary Pulse never fans out to every project board.
+    reader = getattr(codec, 'review_reader', None)
+    worker_boards = getattr(reader, 'worker_boards', {})
+    if isinstance(worker_boards, dict):
+        for board, scope in worker_boards.items():
+            if scope in graph.lane_projects:
+                boards[board].add(scope)
     # ``[bindings.<assignment>] board`` declares a board for a workspace without lane briefs.
     for binding in workspace.config.comms.bindings.values():
         link = binding.board and (_BOARD_REF.fullmatch(binding.board)
@@ -3478,7 +3491,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     board_claims, explanations = extract_board_claims(
         graph, declared, history, whole, cards, changes, end,
         lambda ref, repo: _canonical_ref(ref, repo, repositories),
-        checkin=board_codec.checkin if board_codec else None)
+        checkin=board_codec.checkin if board_codec else None,
+        parents=board_codec.review_parents() if board_codec and board_codec.review_parents else {})
     running = {card.id for card in cards if card.state in ('in_progress', 'in_review')}
     by_id = {*merged, *pulls}
 

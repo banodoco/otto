@@ -350,8 +350,12 @@ print(json.dumps({"runtime": runtime, "cli": cli, "otto": otto}))
         seen = json.loads(result.stdout.strip().splitlines()[-1])
         self.assertEqual([], seen["runtime"], "relay_fence must not import otto.runtime.*")
         self.assertEqual([], seen["cli"], "relay_fence must not import otto.cli")
+        # The adapter's own modules, the shared dependency-free CAS leaf the
+        # controller now delegates its Git transport to (``otto.core.git_cas``),
+        # and nothing else.
+        allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.controller")
         outside = [m for m in seen["otto"] if not (
-            m in ("otto", "otto.controller") or m.startswith("otto.controller."))]
+            m in allowed or m.startswith("otto.controller."))]
         self.assertEqual([], outside, f"the adapter reached outside the leaf: {outside}")
 
 

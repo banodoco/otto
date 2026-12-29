@@ -20,7 +20,7 @@ Source and destination releases, current lane, dependency edges, held rows and p
 
 1. Inventory completed and open claims, reservations, review rounds and existing branches. Resolve any cross-release dependency with the responsible Leads.
 2. After the decision update release and lane membership together. Preserve stable project IDs and link the receiving brief. Mark a deferral explicitly when no destination is accepted.
-3. [Transfer custody](hand-over.md) only where it changes. Check both release graphs and verify the receiver can recover the next task.
+3. [Transfer custody](otto:workstreams/hand-over) only where it changes. Check both release graphs and verify the receiver can recover the next task.
 
 ## Completion
 

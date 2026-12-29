@@ -20,9 +20,9 @@ Recommend options and edit authorized planning records. Preserve existing commit
 ## Responsibilities
 
 - Trace [gaps](../shared/workstreams/gap.md) and [follow-ups](../shared/workstreams/follow-up.md) to existing owners. [Reassess overlapping plans](planner/reassess-a-body-of-work.md) before adding work.
-- [Plan](../shared/workstreams/plan.md) a separate outcome only when needed. [Challenge the proposal](../shared/workstreams/sense-check.md) and [size each task](../shared/workstreams/assess-task-difficulty.md).
+- [Plan](otto:workstreams/plan) a separate outcome only when needed. [Challenge the proposal](../shared/workstreams/sense-check.md) and [size each task](../shared/workstreams/assess-task-difficulty.md).
 - [Rehearse delivery](planner/prepare-work-for-delivery.md) from the receiver's perspective and record decisions in inputs.md.
 
 ## Handoff
 
-Give the receiver the outcome, changed records, open choices with recommendations, first useful action and expected proof. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Give the receiver the outcome, changed records, open choices with recommendations, first useful action and expected proof. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

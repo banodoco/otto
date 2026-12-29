@@ -19,6 +19,10 @@ on:
         description: "Blank: next green Otto. latest: clear the hold and resume. 40-hex SHA: pin there and hold."
         type: string
         default: ''
+      instructions:
+        description: "Optional behavior changes for active roles at their next check-in. Plain text, no secrets."
+        type: string
+        default: ''
       prove:
         description: Shell command that must pass with the new pin, run with no token
         type: string
@@ -156,6 +160,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           DEFAULT_BRANCH: ${{ steps.repo.outputs.default_branch }}
           PIN_COMMIT: ${{ inputs.commit }}
+          PIN_INSTRUCTIONS: ${{ inputs.instructions }}
           PIN_PROVE: ${{ inputs.prove }}
           PIN_CHECKS: ${{ inputs.checks }}
           PIN_DISPATCH: ${{ inputs.dispatch }}

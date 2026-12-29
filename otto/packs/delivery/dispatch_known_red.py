@@ -10,29 +10,20 @@ register-steward obligation, both surfaced as findings for their consumers.
 """
 from collections.abc import Mapping
 from dataclasses import dataclass
-import re
+import re  # noqa: F401  (published via otto.dispatch_known_red)
 
 from .dispatch_types import Finding, canonical_task, utc
 
-
-_ACTOR = re.compile(r"actor:[^/\s]+/[^/\s]+/[^/\s]+/g[0-9]+")
-_ROLE = re.compile(r"role:[^/\s]+(?:/[^/\s]+)?")
-_SHA = re.compile(r"[0-9a-f]{4,64}")
-
-
-def _text(value, field):
-    if not isinstance(value, str) or not value.strip() or value != value.strip():
-        raise ValueError(f"known-red entry: expected nonempty string for {field}")
-    return value
-
-
-def _valid_owner(value):
-    return isinstance(value, str) and (_ROLE.fullmatch(value) or _ACTOR.fullmatch(value))
-
-
-def valid_owner_ref(value):
-    """A repair owner or register steward is a canonical role or actor ref."""
-    return _valid_owner(value)
+#: The repair-owner/steward grammar lives in ``core`` since P3-F1i so the
+#: ``[dispatch]`` declaration reader checks the same one this runtime does.
+from ...core.dispatch_vocabulary import (  # noqa: F401
+    _ACTOR,
+    _ROLE,
+    _SHA,
+    _text,
+    _valid_owner,
+    valid_owner_ref,
+)
 
 
 @dataclass(frozen=True)

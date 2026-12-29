@@ -1,0 +1,35 @@
+# The rollback matrix for this monorepo (synthetic fixture data).
+#
+# The SW-9 acceptance and rollback matrix, at the actual installed pin. PK-27b
+# extends this shape with the first-class-consumer criteria; the fixture records
+# the matrix's *shape* only and names no live pin.
+
+[[case]]
+id = "ordinary-task"
+kind = "acceptance"
+exercises = "an ordinary task through the old workflow, then the new one"
+expect = "the same outcome under both workflows"
+
+[[case]]
+id = "carried-task"
+kind = "acceptance"
+exercises = "a release-carried task, and the retained attempt ledger"
+expect = "the carry list and attempts survive the switch"
+
+[[case]]
+id = "refusal"
+kind = "negative"
+exercises = "a command the monorepo has not switched, and a revoked trust grant"
+expect = "refused by name; no partial write"
+
+[[case]]
+id = "rollback"
+kind = "rollback"
+exercises = "restore the pin and revert the guidance replacement"
+expect = "the previous behaviour returns and local edits are preserved"
+
+[[case]]
+id = "thirteen-registrations"
+kind = "boundary"
+exercises = "the transition directory beside the thirteen legacy registrations"
+expect = "no legacy registration is adopted implicitly"

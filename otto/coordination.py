@@ -10,10 +10,38 @@ active job by silence nor lose custody of one.
 
 The rules, in order:
 
-* **One document, one ref.** The ref holds one canonical JSON document. A read is
-  a read-only ``git ls-remote`` + ``fetch`` against the configured remote; a write
-  is ``git push ... --force-with-lease=<ref>:<expected>``, which the remote refuses
-  unless its ref still equals the value this writer based on.
+* **One document, one ref, one CAS.** The ref holds one canonical JSON document.
+  A read is a read-only ``git ls-remote`` + ``fetch`` against the configured
+  remote; a write is ``git push ... --force-with-lease=<ref>:<expected>``, which
+  the remote refuses unless its ref still equals the value this writer based on.
+  The ref's root tree may carry more than one named sub-document -- the WR-2
+  document (:data:`DEFAULT_BLOB`) and the runtime authority's
+  (:data:`RUNTIME_BLOB`) -- and every write rebuilds the tree it just read, so one
+  push moves both and a writer never drops a sibling it did not touch. There is
+  no second ref and no second store: two documents, one compare-and-swap. The
+  ref read and the one conditional push are the dependency-free leaf
+  :class:`otto.core.git_cas.GitTreeCas` -- the same transport
+  :mod:`otto.runtime.github_authority` writes the runtime document through -- so
+  this module keeps its document, its ref and its refusals and no second spelling
+  of the transport.
+* **The ref lives *below* the namespace, never at its root.** The one ref is
+  :data:`DOCUMENT_REF` (``refs/otto/coordination/document``), a child of
+  :data:`REF_ROOT`. A ref equal to ``refs/otto/coordination`` itself is a *file*
+  on a conventional Git ref store, so the P4-5a per-schedule refs
+  (``refs/otto/coordination/schedules/<schedule_id>``) and it cannot coexist:
+  whichever is written second is refused by Git *after* the caller believed it
+  had fenced. :meth:`CoordinationStore.assert_namespace_free` therefore proves the
+  namespace clear read-only, *before* the first write, and
+  :func:`ref_namespace_collisions` names the exact pair -- and
+  :func:`migrate_ref` moves a document off the bare legacy ref, losslessly.
+* **A slot is spent by key, not by generation.** One atomic reservation of a
+  ``(schedule_id, canonical UTC slot)`` -- :class:`DispatchIntent`, carrying the
+  durable ``operation_id`` and marker schema -- precedes dispatch, and the
+  ``generation`` fences *ownership* alone. A takeover moves ownership at the next
+  generation within the same key and never re-opens the slot, so no holder at any
+  generation can launch one slot twice; only ``deferred_no_launch`` carrying
+  ``no_launch_evidence`` may be retried, and ``ambiguous`` fails closed as
+  :data:`REQUIRES_RECONCILIATION`.
 * **A lost push refuses, never overwrites.** A CAS mismatch -- including a lost
   custody take -- raises :class:`CoordinationConflict` and changes nothing; the
   caller re-reads and retries. Nothing is force-pushed unconditionally.
@@ -32,62 +60,221 @@ Focused proof lives in ``tests/test_coordination.py``.
 from __future__ import annotations
 
 import json
-import os
-import subprocess
-import tempfile
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Mapping, Sequence
+from typing import Any, Mapping
 
 from . import wake
+from .core.git_cas import (
+    DEFAULT_MIRROR_REF,
+    GitCasConflict,
+    GitCasRefused,
+    GitTreeCas,
+    canonical_utc_slot,
+    ref_ancestors,
+    ref_namespace_collisions,
+)
 from .hosts import issue_handoff
 
 __all__ = [
     "SCHEMA",
     "DEFAULT_REF",
+    "DOCUMENT_REF",
+    "REF_ROOT",
     "DEFAULT_BLOB",
+    "RUNTIME_BLOB",
     "CUSTODY_ROLE",
     "CUSTODY_TTL_SECONDS",
     "MIRROR_REF",
+    "MARKER_SCHEMA",
+    "RESERVED",
+    "DISPATCHED",
+    "COMPLETED",
+    "FAILED",
+    "DEFERRED_NO_LAUNCH",
+    "AMBIGUOUS",
+    "SPENT_STATES",
+    "DISPATCH_STATES",
+    "REQUIRES_RECONCILIATION",
     "CoordinationRefused",
     "CoordinationConflict",
+    "canonical_utc_slot",
+    "slot_key",
+    "ref_ancestors",
+    "ref_namespace_collisions",
+    "DispatchIntent",
+    "DispatchDecision",
     "CoordinationDocument",
     "CustodyRevert",
     "CoordinationStore",
+    "migrate_ref",
 ]
 
 #: The coordination document's schema, refused when it is anything else.
 SCHEMA = 1
 
-#: The one ref the live coordination state lives on, under ``refs/otto/`` so it
-#: never collides with a branch and is never PR-protected.
+#: The ref namespace the one Git CAS owns, under ``refs/otto/`` so it never
+#: collides with a branch and is never PR-protected. Every coordination ref --
+#: this document and P4-5a's ``schedules/<schedule_id>`` fences -- lives below it.
+REF_ROOT = "refs/otto/coordination"
+#: The ref the coordination document lives on: a *child* of :data:`REF_ROOT`, so
+#: it coexists with the per-schedule refs on a conventional Git ref store.
+DOCUMENT_REF = "refs/otto/coordination/document"
+#: The legacy ref the document lived on before the namespace was nested. A ref
+#: here is a file where :data:`DOCUMENT_REF` needs a directory, so the two can
+#: never both exist; :func:`migrate_ref` moves a document off it, losslessly.
 DEFAULT_REF = "refs/otto/coordination"
-#: The blob the document is written as, at the ref's root tree.
+#: The blob the coordination document is written as, at the ref's root tree.
 DEFAULT_BLOB = "coordination.json"
-#: The local ref the disposable mirror fetches the remote ref into.
-MIRROR_REF = "refs/otto/mirror"
+#: The blob the runtime authority's document is written as, at the *same* ref's
+#: root tree. One ref, one CAS, two named sub-documents -- never two stores.
+RUNTIME_BLOB = "runtime.json"
+#: The local ref the disposable mirror fetches the remote ref into: one spelling
+#: for every ref, owned by the shared CAS leaf.
+MIRROR_REF = DEFAULT_MIRROR_REF
+
+#: The marker schema of the durable creation intent, refused when it is anything
+#: else. The intent is persisted *before* the launch POST, so a crash between the
+#: write and the POST is a slot that may not have run -- never a free slot.
+MARKER_SCHEMA = 1
+
+#: The states one ``(schedule_id, canonical UTC slot)`` moves through. The
+#: durable intent is written ``reserved`` (before the POST), then ``dispatched``
+#: once the POST is known to have been sent, then a terminal outcome.
+RESERVED = "reserved"
+DISPATCHED = "dispatched"
+COMPLETED = "completed"
+#: A run whose launch is known to have failed before any process existed.
+FAILED = "failed"
+#: The one state that carries proof nothing ran; the only state a retry may act on.
+DEFERRED_NO_LAUNCH = "deferred_no_launch"
+#: A crash whose outcome cannot be read back: the slot may or may not have run.
+AMBIGUOUS = "ambiguous"
+
+DISPATCH_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, FAILED, DEFERRED_NO_LAUNCH,
+                             AMBIGUOUS})
+#: The states a slot never leaves *whatever the generation*: uniqueness is the
+#: key, not the fence, so a takeover cannot make any of these launchable again.
+SPENT_STATES = frozenset({RESERVED, DISPATCHED, COMPLETED, FAILED, AMBIGUOUS})
+#: What an ambiguous slot answers a would-be launcher: a reconciliation, never a
+#: relaunch. Nothing in this module ever returns a launch for this state.
+REQUIRES_RECONCILIATION = "REQUIRES_RECONCILIATION"
 
 #: The role the interactive Lead's custody lease is held under.
 CUSTODY_ROLE = "lead-custody"
 #: How long a custody lease is good for when the caller says nothing: 60 minutes.
 CUSTODY_TTL_SECONDS = 60 * 60.0
 
-#: A deterministic bot identity for the ref's own commits, so the ref history is
-#: reproducible and no operator's global git identity leaks into it.
-_COMMIT_ENV = {
-    "GIT_AUTHOR_NAME": "otto-coordination",
-    "GIT_AUTHOR_EMAIL": "coordination@otto.invalid",
-    "GIT_COMMITTER_NAME": "otto-coordination",
-    "GIT_COMMITTER_EMAIL": "coordination@otto.invalid",
-}
+#: The refusal vocabulary is the shared CAS leaf's -- one transport, one set of
+#: refusals, no second spelling of either: :class:`CoordinationRefused` refuses a
+#: write the evidence does not authorise, :class:`CoordinationConflict` is the
+#: compare-and-swap mismatch that moved the ref under this writer.
+CoordinationRefused = GitCasRefused
+CoordinationConflict = GitCasConflict
 
 
-class CoordinationRefused(RuntimeError):
-    """A coordination write the evidence does not authorise. Nothing follows it."""
+def _component(value: Any, name: str) -> str:
+    """One nonempty, whitespace-free component of a document key."""
+    text = wake._text(value, name)
+    if any(character.isspace() for character in text):
+        raise CoordinationRefused(f"{name} must not carry whitespace: {text!r}")
+    return text
 
 
-class CoordinationConflict(CoordinationRefused):
-    """The ref moved under this writer; a CAS mismatch refuses, never overwrites."""
+def slot_key(schedule_id: str, slot: str) -> str:
+    """The one uniqueness key for a ``(schedule_id, canonical UTC slot)`` pair.
+
+    Nothing else is part of it -- not the holder, not the generation. That is the
+    invariant, and it is the reason no takeover can ever launch a spent slot twice.
+    """
+    return f"schedule:{_component(schedule_id, 'schedule_id')}@{canonical_utc_slot(slot)}"
+
+
+@dataclass(frozen=True)
+class DispatchIntent:
+    """The durable creation intent for one ``(schedule_id, canonical UTC slot)``.
+
+    The record *is* the reservation: it is written, atomically, **before** the
+    launch POST, and carries the ``operation_id`` and :data:`MARKER_SCHEMA` that
+    make the intent durable and recognisable. ``generation`` fences *ownership*
+    only -- :meth:`key` fences uniqueness -- so a record at a later generation
+    never re-opens a spent slot.
+    """
+
+    schedule_id: str
+    slot: str
+    operation_id: str
+    holder: str
+    generation: int = 1
+    state: str = RESERVED
+    marker_schema: int = MARKER_SCHEMA
+    created_at: float = 0.0
+    updated_at: float = 0.0
+    no_launch_evidence: str | None = None
+
+    def __post_init__(self) -> None:
+        _component(self.schedule_id, "schedule_id")
+        canonical_utc_slot(self.slot)
+        _component(self.operation_id, "operation_id")
+        _component(self.holder, "holder")
+        if self.marker_schema != MARKER_SCHEMA:
+            raise CoordinationRefused(
+                f"dispatch marker schema {self.marker_schema!r} is not {MARKER_SCHEMA}")
+        if self.state not in DISPATCH_STATES:
+            raise CoordinationRefused(f"unknown dispatch state {self.state!r}")
+        if isinstance(self.generation, bool) or not isinstance(self.generation, int) \
+                or self.generation < 1:
+            raise CoordinationRefused("a dispatch intent needs a generation >= 1")
+
+    @property
+    def key(self) -> str:
+        return slot_key(self.schedule_id, self.slot)
+
+    def spent(self) -> bool:
+        """True when this key may never launch again, at any generation."""
+        return self.state in SPENT_STATES
+
+    def retryable(self) -> bool:
+        """True only for ``deferred_no_launch`` carrying proof nothing ran."""
+        return self.state == DEFERRED_NO_LAUNCH and bool(self.no_launch_evidence)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schedule_id": self.schedule_id,
+            "slot": self.slot,
+            "operation_id": self.operation_id,
+            "holder": self.holder,
+            "generation": self.generation,
+            "state": self.state,
+            "marker_schema": self.marker_schema,
+            "created_at": self.created_at,
+            "updated_at": self.updated_at,
+            "no_launch_evidence": self.no_launch_evidence,
+        }
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "DispatchIntent":
+        if not isinstance(data, Mapping):
+            raise CoordinationRefused("a dispatch intent must be a mapping")
+        extra = sorted(set(data) - set(cls.__dataclass_fields__))
+        if extra:
+            raise CoordinationRefused("a dispatch intent carries unexpected fields: "
+                                      + ", ".join(extra))
+        missing = [name for name in ("schedule_id", "slot", "operation_id", "holder")
+                   if name not in data]
+        if missing:
+            raise CoordinationRefused("a dispatch intent is missing " + ", ".join(missing))
+        return cls(**{name: data[name] for name in cls.__dataclass_fields__})
+
+
+@dataclass(frozen=True)
+class DispatchDecision:
+    """What one slot may do next: the only launch authority this module grants."""
+
+    key: str
+    state: str
+    may_launch: bool
+    reason: str
 
 
 @dataclass(frozen=True)
@@ -96,14 +283,17 @@ class CoordinationDocument:
 
     ``claims`` maps a role to its live :class:`otto.wake.Lease`; ``custody`` is
     the interactive Lead's 60-minute lease (or ``None``); ``receipts`` are the
-    durable spent delivery IDs. ``generation`` is the ref's own monotonic counter,
-    bumped on every accepted push, so two writers can be told apart.
+    durable spent delivery IDs; ``reservations`` maps a
+    :func:`slot_key` to its :class:`DispatchIntent`. ``generation`` is the ref's
+    own monotonic counter, bumped on every accepted push, so two writers can be
+    told apart.
     """
 
     generation: int = 0
     claims: Mapping[str, wake.Lease] = field(default_factory=dict)
     custody: wake.Lease | None = None
     receipts: tuple[str, ...] = ()
+    reservations: Mapping[str, DispatchIntent] = field(default_factory=dict)
     updated_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -113,6 +303,8 @@ class CoordinationDocument:
             "claims": {role: lease.to_dict() for role, lease in sorted(self.claims.items())},
             "custody": None if self.custody is None else self.custody.to_dict(),
             "receipts": list(self.receipts),
+            "reservations": {key: intent.to_dict()
+                             for key, intent in sorted(self.reservations.items())},
             "updated_at": self.updated_at,
         }
 
@@ -148,6 +340,16 @@ class CoordinationDocument:
         if not isinstance(raw_receipts, (list, tuple)) or any(
                 not isinstance(item, str) or not item for item in raw_receipts):
             raise CoordinationRefused("coordination receipts must be nonempty strings")
+        raw_reservations = data.get("reservations") or {}
+        if not isinstance(raw_reservations, Mapping):
+            raise CoordinationRefused("coordination reservations must be a mapping")
+        reservations = {}
+        for key, record in raw_reservations.items():
+            intent = DispatchIntent.from_dict(record)
+            if intent.key != key:
+                raise CoordinationRefused(
+                    f"reservation keyed {key!r} names slot {intent.key!r}")
+            reservations[key] = intent
         generation = data.get("generation", 0)
         if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
             raise CoordinationRefused("coordination generation must be a nonnegative integer")
@@ -155,7 +357,8 @@ class CoordinationDocument:
         if isinstance(updated, bool) or not isinstance(updated, (int, float)):
             raise CoordinationRefused("coordination updated_at must be a number")
         return cls(generation=generation, claims=claims, custody=custody,
-                   receipts=tuple(raw_receipts), updated_at=float(updated))
+                   receipts=tuple(raw_receipts), reservations=reservations,
+                   updated_at=float(updated))
 
 
 @dataclass(frozen=True)
@@ -183,125 +386,102 @@ class CoordinationStore:
         self.ref = wake._text(ref, "ref")
         self.blob = wake._text(blob, "blob")
         self.board = board
-        self._tmp: tempfile.TemporaryDirectory[str] | None = None
-        self._mirror: Path | None = None
+        #: The one shared CAS leaf carries the transport; this store keeps its
+        #: document schema, its ref and its refusals, and nothing else.
+        self._cas = GitTreeCas(self.remote, ref=self.ref, error=CoordinationRefused,
+                               conflict=CoordinationConflict)
+        #: The sibling blobs the last read found at this ref, carried into the
+        #: write that follows so no sub-document is dropped by a write that did
+        #: not touch it.
+        self._siblings: dict[str, bytes] = {}
 
-    # -- subprocess ------------------------------------------------------
-    def _git(self, args: Sequence[str], *, cwd: Path | None = None,
-             env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess[str]:
-        return subprocess.run(["git", *args], cwd=cwd, text=True, capture_output=True,
-                              check=False, env={**os.environ, **(env or {})}, input="")
-
-    def _git_stdin(self, args: Sequence[str], data: bytes, *,
-                   env: Mapping[str, str] | None = None) -> str:
-        result = subprocess.run(["git", *args], cwd=self._mirror, input=data,
-                                capture_output=True, check=False,
-                                env={**os.environ, **(env or {})})
-        if result.returncode != 0:
-            detail = result.stderr.decode("utf-8", "replace").strip() or "git refused"
-            raise CoordinationRefused(f"git {' '.join(args)} failed: {detail}")
-        return result.stdout.decode("utf-8", "replace").strip()
-
-    def _ensure_mirror(self) -> Path:
-        if self._mirror is None:
-            self._tmp = tempfile.TemporaryDirectory()
-            self._mirror = Path(self._tmp.name) / "mirror.git"
-            init = self._git(["init", "--bare", "--quiet", str(self._mirror)])
-            if init.returncode != 0:
-                raise CoordinationRefused(
-                    f"cannot create a mirror for {self.remote}: {init.stderr.strip()}")
-        return self._mirror
+    @property
+    def _mirror(self) -> Path | None:
+        """The disposable mirror this store reads and writes through, once opened."""
+        return self._cas.mirror
 
     def close(self) -> None:
-        if self._tmp is not None:
-            self._tmp.cleanup()
-            self._tmp = None
-            self._mirror = None
+        """Drop the disposable mirror. The store holds no other local state."""
+        self._cas.close()
 
     # -- read ------------------------------------------------------------
-    def _remote_sha(self) -> str | None:
-        result = self._git(["ls-remote", self.remote, self.ref])
-        if result.returncode != 0:
-            detail = result.stderr.strip() or "remote unreachable"
-            raise CoordinationRefused(f"cannot read {self.ref} from {self.remote}: {detail}")
-        for line in result.stdout.splitlines():
-            sha, _, name = line.partition("\t")
-            if name == self.ref:
-                return sha
-        return None
+    def list_refs(self) -> list[str]:
+        """Every ref name the remote advertises, sorted -- read-only, no objects fetched.
+
+        The whole advertisement is read, not just this ref, because the collision
+        this guards against is between *siblings* and their shared ancestor path.
+        """
+        return self._cas.list_refs()
+
+    def assert_namespace_free(self, ref: str | None = None) -> None:
+        """Refuse when the remote already holds a ref that collides with ``ref``.
+
+        A loose Git ref is a file, so ``refs/otto/coordination`` and any child of
+        it cannot both exist. Proved read-only, *before* the first write, so a
+        namespace collision is a refusal with nothing written rather than a first
+        write that silently makes the second impossible.
+        """
+        self._cas.assert_namespace_free(None if ref is None else wake._text(ref, "ref"))
+
+    def read_raw(self, ref: str | None = None) -> tuple[str | None, dict[str, bytes]]:
+        """Read one ref's whole root tree as ``{blob name: bytes}``, read-only.
+
+        The ref sha is the ETag: it moves on every accepted push, so it is the one
+        compare-and-swap token, and the tree is read whole so a writer can rebuild
+        it without dropping a sibling blob it did not touch.
+        """
+        return self._cas.read_tree(ref)
+
+    def _parse(self, blobs: Mapping[str, bytes]) -> CoordinationDocument:
+        payload = blobs.get(self.blob)
+        if payload is None:
+            if blobs:
+                raise CoordinationRefused(f"{self.ref} does not carry {self.blob}")
+            return CoordinationDocument()
+        try:
+            parsed = json.loads(payload.decode("utf-8"))
+        except ValueError as exc:
+            raise CoordinationRefused(f"the coordination document is not readable JSON: {exc}")
+        return CoordinationDocument.from_dict(parsed)
 
     def read(self) -> CoordinationDocument:
         """Read the ref read-only; an absent ref is an empty document."""
-        sha = self._remote_sha()
-        if sha is None:
-            return CoordinationDocument()
-        mirror = self._ensure_mirror()
-        fetched = self._git(["fetch", "--no-tags", "--quiet", self.remote,
-                             f"+{self.ref}:{MIRROR_REF}"], cwd=mirror)
-        if fetched.returncode != 0:
-            detail = fetched.stderr.strip() or "fetch failed"
-            raise CoordinationRefused(f"cannot read objects from {self.remote}: {detail}")
-        shown = self._git(["show", f"{MIRROR_REF}:{self.blob}"], cwd=mirror)
-        if shown.returncode != 0:
-            raise CoordinationRefused(
-                f"{self.ref} does not carry {self.blob}: {shown.stderr.strip() or 'missing blob'}")
-        try:
-            payload = json.loads(shown.stdout)
-        except ValueError as exc:
-            raise CoordinationRefused(f"the coordination document is not readable JSON: {exc}")
-        return CoordinationDocument.from_dict(payload)
+        return self._parse(self.read_raw()[1])
 
     # -- write -----------------------------------------------------------
+    def write_raw(self, blobs: Mapping[str, bytes], *, expected: str | None,
+                  ref: str | None = None, message: str = "coordination: document") -> str:
+        """CAS-push one ref's whole root tree; refuse (never overwrite) if it moved.
+
+        ``expected`` is the sha this writer based its tree on -- ``None`` means
+        "the ref must still not exist". The push leases on it, so a tree that moved
+        under this writer raises :class:`CoordinationConflict` and changes nothing.
+        """
+        return self._cas.write_tree(blobs, expected=expected, ref=ref, message=message)
+
     def _push(self, document: CoordinationDocument, *, expected: str | None) -> str:
-        """CAS-push ``document``; refuse (never overwrite) if the ref moved."""
-        mirror = self._ensure_mirror()
+        """CAS-push ``document`` at this ref, preserving every sibling blob.
+
+        The siblings come from the read that produced ``document`` (kept in
+        ``self._siblings``), so one compare-and-swap moves this document and
+        carries every other sub-document it did not touch -- and the lease on
+        ``expected`` still refuses a write whose ref moved underneath it.
+        """
         payload = json.dumps(document.to_dict(), sort_keys=True, indent=2).encode("utf-8")
-        blob = self._git_stdin(["hash-object", "-w", "--stdin"], payload)
-        line = f"100644 blob {blob}\t{self.blob}\n".encode("utf-8")
-        result = subprocess.run(["git", "mktree"], cwd=mirror, input=line,
-                                capture_output=True, check=False, env=os.environ.copy())
-        if result.returncode != 0:
-            raise CoordinationRefused(f"cannot build the coordination tree: {result.stderr.decode().strip()}")
-        tree = result.stdout.decode().strip()
-        args = ["commit-tree", tree]
-        if expected:
-            args += ["-p", expected]
-        args += ["-m", f"coordination: generation {document.generation}"]
-        commit = self._git_stdin(args, b"", env=_COMMIT_ENV)
-        lease = f"--force-with-lease={self.ref}:{expected or ''}"
-        pushed = self._git(["push", "--quiet", self.remote, f"{commit}:{self.ref}", lease],
-                           cwd=mirror)
-        if pushed.returncode != 0:
-            detail = pushed.stderr.strip() or "conditional push refused"
-            raise CoordinationConflict(
-                f"the coordination ref {self.ref} moved under this writer; nothing was "
-                f"written ({detail})")
-        return commit
+        return self.write_raw({**self._siblings, self.blob: payload}, expected=expected,
+                              message=f"coordination: generation {document.generation}")
 
     def _load(self) -> tuple[str | None, CoordinationDocument]:
-        """Read the ref's current sha and document together, for one CAS write."""
-        return self._remote_sha_and_doc()
+        """Read the ref's sha and document together, for one CAS write.
 
-    def _remote_sha_and_doc(self) -> tuple[str | None, CoordinationDocument]:
-        sha = self._remote_sha()
-        if sha is None:
-            return None, CoordinationDocument()
-        mirror = self._ensure_mirror()
-        fetched = self._git(["fetch", "--no-tags", "--quiet", self.remote,
-                             f"+{self.ref}:{MIRROR_REF}"], cwd=mirror)
-        if fetched.returncode != 0:
-            detail = fetched.stderr.strip() or "fetch failed"
-            raise CoordinationRefused(f"cannot read objects from {self.remote}: {detail}")
-        tip = self._git(["rev-parse", MIRROR_REF], cwd=mirror).stdout.strip()
-        shown = self._git(["show", f"{tip}:{self.blob}"], cwd=mirror)
-        if shown.returncode != 0:
-            raise CoordinationRefused(
-                f"{self.ref} does not carry {self.blob}: {shown.stderr.strip() or 'missing blob'}")
-        try:
-            payload = json.loads(shown.stdout)
-        except ValueError as exc:
-            raise CoordinationRefused(f"the coordination document is not readable JSON: {exc}")
-        return tip, CoordinationDocument.from_dict(payload)
+        The ref's sibling blobs -- the runtime authority's sub-document beside this
+        one -- are kept in ``self._siblings`` for the write that follows, so one
+        write preserves every sub-document it did not touch without a second read.
+        """
+        sha, blobs = self.read_raw()
+        self._siblings = {name: payload for name, payload in blobs.items()
+                          if name != self.blob}
+        return sha, self._parse(blobs)
 
     # -- claims ----------------------------------------------------------
     def acquire_claim(self, role: str, session: str, account: str, wake_id: str, *,
@@ -430,6 +610,140 @@ class CoordinationStore:
         """True iff this delivery ID has already been spent on the ref."""
         return wake._text(delivery_id, "delivery_id") in self.read().receipts
 
+    # -- dispatch ledger -------------------------------------------------
+    def intent_for(self, schedule_id: str, slot: str) -> DispatchIntent | None:
+        """The durable intent for one ``(schedule_id, canonical UTC slot)``, or ``None``."""
+        return self.read().reservations.get(slot_key(schedule_id, slot))
+
+    def reserve_dispatch(self, schedule_id: str, slot: str, *, holder: str,
+                         operation_id: str, now: float,
+                         takeover: bool = False,
+                         expected_generation: int | None = None) -> tuple[DispatchIntent, bool]:
+        """Reserve one ``(schedule_id, canonical UTC slot)`` atomically and return it.
+
+        The intent -- ``operation_id`` and :data:`MARKER_SCHEMA` included -- is
+        written **before** the launch POST, in one compare-and-swap, so a slot is
+        never dispatched without a durable record of the intent that preceded it.
+        The second return value is the launch authority: ``True`` only on the
+        single reservation that created the key. Uniqueness is the key, so a
+        second reservation is refused at *any* generation; ``takeover=True`` moves
+        ownership within the same key (requiring the current ``expected_generation``)
+        and returns ``False`` -- a takeover inspects and reconciles, it never
+        launches the slot again.
+        """
+        key = slot_key(schedule_id, slot)
+        sha, doc = self._load()
+        holder = wake._text(holder, "holder")
+        operation_id = wake._text(operation_id, "operation_id")
+        current = doc.reservations.get(key)
+        if current is not None:
+            if not takeover:
+                raise CoordinationRefused(
+                    f"slot {key} is already spent ({current.state} by {current.holder!r} at "
+                    f"generation {current.generation}); a reserved slot is never re-reserved")
+            if expected_generation is None or current.generation != expected_generation:
+                raise CoordinationRefused(
+                    f"a takeover of {key} names generation {expected_generation!r} but the "
+                    f"reservation is at generation {current.generation}; a stale takeover "
+                    f"never moves ownership")
+            intent = replace(current, holder=holder, operation_id=operation_id,
+                             generation=current.generation + 1, updated_at=now)
+            new = replace(doc, generation=doc.generation + 1,
+                          reservations={**doc.reservations, key: intent}, updated_at=now)
+            self._push(new, expected=sha)
+            return intent, False
+        intent = DispatchIntent(schedule_id=schedule_id, slot=slot, operation_id=operation_id,
+                                holder=holder, generation=1, state=RESERVED,
+                                created_at=now, updated_at=now)
+        new = replace(doc, generation=doc.generation + 1,
+                      reservations={**doc.reservations, key: intent}, updated_at=now)
+        self._push(new, expected=sha)
+        return intent, True
+
+    def transition_intent(self, intent: DispatchIntent, state: str, *, now: float,
+                          no_launch_evidence: str | None = None) -> DispatchIntent:
+        """Move one reserved intent to ``state``, fenced on its holder and generation.
+
+        An ``ambiguous`` outcome is terminal for this module: it is written once and
+        no later call re-opens it, so a crash whose outcome cannot be read back
+        fails closed rather than being auto-relaunched.
+        """
+        if state not in DISPATCH_STATES:
+            raise CoordinationRefused(f"unknown dispatch state {state!r}")
+        sha, doc = self._load()
+        current = doc.reservations.get(intent.key)
+        if current is None or current.generation != intent.generation \
+                or current.holder != intent.holder:
+            held = ("nothing" if current is None
+                    else f"generation {current.generation} held by {current.holder!r}")
+            raise CoordinationRefused(
+                f"intent {intent.key} at generation {intent.generation} for "
+                f"{intent.holder!r} was superseded by {held}; a superseded holder never acts")
+        if current.state == AMBIGUOUS:
+            raise CoordinationRefused(
+                f"intent {intent.key} is ambiguous; it fails closed pending reconciliation "
+                f"and is never moved by a later write")
+        updated = replace(current, state=state, updated_at=now,
+                          no_launch_evidence=(wake._text(no_launch_evidence, "no_launch_evidence")
+                                              if no_launch_evidence else None))
+        new = replace(doc, generation=doc.generation + 1,
+                      reservations={**doc.reservations, intent.key: updated}, updated_at=now)
+        self._push(new, expected=sha)
+        return updated
+
+    def plan_dispatch(self, schedule_id: str, slot: str) -> DispatchDecision:
+        """What one slot may do next: the only launch authority this module grants.
+
+        ``reserved``/``dispatched``/``completed``/``failed`` never launch again;
+        ``ambiguous`` fails closed as :data:`REQUIRES_RECONCILIATION`; a
+        ``deferred_no_launch`` carrying evidence is the one retry, and the same
+        state *without* evidence is refused rather than retried.
+        """
+        key = slot_key(schedule_id, slot)
+        intent = self.read().reservations.get(key)
+        if intent is None:
+            return DispatchDecision(key=key, state="unreserved", may_launch=True,
+                                    reason="the slot is unclaimed; reserve it before dispatch")
+        if intent.state == AMBIGUOUS:
+            return DispatchDecision(
+                key=key, state=intent.state, may_launch=False,
+                reason=f"{REQUIRES_RECONCILIATION}: the launch outcome of generation "
+                       f"{intent.generation} cannot be read back, so it is never relaunched")
+        if intent.retryable():
+            return DispatchDecision(
+                key=key, state=intent.state, may_launch=True,
+                reason=f"the slot never launched ({intent.no_launch_evidence}); a deferred "
+                       f"retry is authorised")
+        if intent.state == DEFERRED_NO_LAUNCH:
+            return DispatchDecision(
+                key=key, state=intent.state, may_launch=False,
+                reason="a deferred retry requires no_launch_evidence; none was recorded")
+        return DispatchDecision(
+            key=key, state=intent.state, may_launch=False,
+            reason=f"the slot is spent ({intent.state} by {intent.holder!r} at generation "
+                   f"{intent.generation}); uniqueness is the key, not the generation")
+
+    # -- the runtime authority's sibling document ------------------------
+    def read_runtime(self) -> tuple[str | None, str]:
+        """Read the runtime authority's sub-document as ``(etag, text)``, or absent."""
+        sha, blobs = self.read_raw()
+        payload = blobs.get(RUNTIME_BLOB)
+        return sha, "" if payload is None else payload.decode("utf-8")
+
+    def write_runtime(self, text: str, *, expected: str | None) -> str:
+        """CAS-write the runtime authority's sub-document, preserving the WR-2 blob.
+
+        Both documents ride one ref, one tree and one compare-and-swap, so a
+        runtime write can neither lose the coordination document beside it nor
+        race a coordination write into a second store.
+        """
+        sha, blobs = self.read_raw()
+        if (sha or "") != (expected or ""):
+            raise CoordinationConflict(
+                f"the coordination ref {self.ref} moved from {expected!r} to {sha!r}")
+        blobs[RUNTIME_BLOB] = text.encode("utf-8")
+        return self.write_raw(blobs, expected=sha, message="coordination: runtime document")
+
     def _plan_acquire(self, current: wake.Lease | None, **kwargs: Any) -> wake.Lease:
         """The one acquire rule, refused through this seam's own vocabulary."""
         try:
@@ -473,3 +787,26 @@ class CoordinationStore:
                              f"{previous.expires_at:.0f}; custody reverts to "
                              f"{reverted.session!r}"))
         return issue_handoff.render_handoff(handoff)
+
+
+def migrate_ref(source: CoordinationStore, target: CoordinationStore) -> CoordinationDocument:
+    """Copy one coordination document onto another ref, losslessly.
+
+    The source's whole root tree is read once and written, byte for byte, to the
+    target ref -- every claim, its generation, every receipt and every reservation
+    survives unchanged, and the runtime authority's sibling sub-document is carried
+    across with it. Two refusals run *before* anything is written: the target's
+    namespace must be collision-free (proved read-only, so a target that would need
+    the source's own ref to become a directory is refused rather than half-written),
+    and the write itself is a compare-and-swap on ``expected=None``, so a target
+    ref that already holds a document is refused rather than overwritten. A
+    migration is never a silent second store, and the source ref is left untouched:
+    an interrupted migration is simply re-run, and the rollback is the source.
+    """
+    sha, blobs = source.read_raw()
+    if sha is None:
+        raise CoordinationRefused(f"{source.ref} carries no document to migrate")
+    target.assert_namespace_free()
+    document = source._parse(blobs)
+    target.write_raw(blobs, expected=None, message=f"coordination: migrate {source.ref}")
+    return document

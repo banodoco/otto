@@ -198,10 +198,12 @@ def _upgrade_obligations(workspace, repo, protected):
             "local_common_pack": common, "generated_refresh": refresh}
 
 
-def _upgrade_bundles(root, template_version, previous_package, text, repo, protected):
+def _upgrade_bundles(root, template_version, previous_package, text, repo, protected, *,
+                     verify_previous=False):
     """Resolve both ends before validating local declarations against each."""
     from ..config import parse_declaration
-    from ..templates import legacy_selection, organisation_bundle, workspace_packs
+    from ..templates import (legacy_selection, organisation_bundle, previous_organisation_bundle,
+                             workspace_packs)
 
     data, source = parse_declaration(text)
     if "organisation" not in data:
@@ -213,30 +215,29 @@ def _upgrade_bundles(root, template_version, previous_package, text, repo, prote
             isinstance(selection.get(k), str) for k in ("name", "version", "sha256")):
         raise source.error(("organisation",), "upgrade needs an exact organisation selection")
     name = selection["name"]
-    # One composition for both ends, read from this workspace's own ``[[packs]]``
-    # through the one loader, so a ``git`` or ``local`` pack's template resolves
-    # here exactly as ``otto check`` resolves it.
+    if verify_previous and previous_package is None:
+        raise Refused("upgrade-refused", "checking the previous catalogue requires --previous-package")
+    # Keep the workspace's pack choices at both ends. Wheel selections must
+    # resolve against the package whose catalogue is being authenticated.
     packs = workspace_packs(root)
     proposed = organisation_bundle(name, packs=packs)
     if template_version is not None and template_version != proposed.selection.version:
         raise Refused("upgrade-refused", f"unavailable organisation {name}@{template_version}")
     matches_installed = all(selection[k] == v for k, v in asdict(proposed.selection).items())
-    if matches_installed and legacy_selection(name, proposed.entry) and not previous_package:
+    legacy = legacy_selection(name, proposed.entry)
+    if matches_installed and legacy and not previous_package:
         # A legacy pin's digest omits its inherited procedures, so matching the
         # installed bundle cannot certify them unchanged. Refuse rather than
         # report a false "no changes"; the previous package is what lets the
         # omitted procedures be diffed.
-        raise Refused("upgrade-refused", 
+        raise Refused("upgrade-refused",
             f"organisation {name}@{proposed.selection.version} predates its inherited "
             "guidance inventory; supply --previous-package to diff it")
-    # A declaration that already names the installed bundle is conclusive only
-    # when its digest covers every resource; a legacy pin falls through to be
-    # diffed against the caller's previous package.
-    if matches_installed and (not previous_package
-                              or not legacy_selection(name, proposed.entry)):
+    # An already-upgraded declaration can replay as a no-op. CI separately
+    # asks to authenticate the previous checkout even when both digests match.
+    if matches_installed and not (legacy or verify_previous):
         return proposed, proposed
 
-    roots = {}
     if previous_package:
         previous = _setup_root(previous_package)
         assets = previous / "_assets"
@@ -244,21 +245,28 @@ def _upgrade_bundles(root, template_version, previous_package, text, repo, prote
             raise Refused("upgrade-refused", "unsafe previous package assets")
         if not assets.exists():
             assets = previous.parent
-        for path in (assets / "templates", assets / "guidance", previous / "starter"):
+        for path in (assets / "templates", assets / "guidance", previous / "starter",
+                     previous / "packs", assets / "packs"):
             if (path.is_symlink() or _setup_protected_input(repo, path, protected)
                     or any((repo / excluded).is_relative_to(path) for excluded in protected)):
                 raise Refused("upgrade-refused", "unsafe or protected previous package")
-        roots = {"package_root": assets, "starter_root": previous / "starter"}
-    current = organisation_bundle(name, version=selection["version"], packs=packs, **roots)
+        try:
+            current = previous_organisation_bundle(
+                root, name, selection["version"], package=previous, assets=assets)
+        except (OSError, ValueError) as exc:
+            raise source.error(("organisation", "sha256"),
+                               f"cannot resolve pinned resources from the previous package: {exc}") from exc
+    else:
+        current = organisation_bundle(name, version=selection["version"], packs=packs)
     if current.selection.sha256 != selection["sha256"]:
         raise source.error(("organisation", "sha256"),
-                           "cannot resolve pinned resources; supply the matching --previous-package")
+                           "cannot resolve pinned resources; supply the matching --previous-package catalogue")
     return current, proposed
 
 
 def upgrade_workspace(*, root: Path, repo_root: Path | None, protect_paths, template_version,
                       previous_package, pin_commit, pin_tag, authority, owner, intake,
-                      apply_id: str | None) -> SetupOutcome:
+                      apply_id: str | None, verify_previous=False) -> SetupOutcome:
     """Preview (or, with ``apply_id``, apply) one workspace upgrade."""
     from ..config import Pin, upgrade_declaration
 
@@ -278,7 +286,7 @@ def upgrade_workspace(*, root: Path, repo_root: Path | None, protect_paths, temp
         raise Refused("upgrade-refused", "workspace declaration changed during upgrade")
     text = raw.decode("utf-8")
     current, proposed = _upgrade_bundles(root, template_version, previous_package, text, repo,
-                                         protected)
+                                         protected, verify_previous=verify_previous)
 
     if pin_tag is not None and pin_commit is None:
         raise Refused("upgrade-refused", "--pin-tag requires --pin-commit")

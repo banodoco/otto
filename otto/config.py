@@ -32,7 +32,17 @@ from .skills import (
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
 from .surfaces import STEPS, Surface
-from .core.declaration_text import DeclarationSourceMap, KeyPath, parse_declaration
+from .core.declaration_text import (
+    DeclarationSourceMap,
+    KeyPath,
+    parse_declaration,
+    read_declaration,
+)
+#: §2 keeps ``workspace`` from importing ``packs``, so the ``[dispatch]``
+#: declaration reader is not a pack import side effect: it lives in ``core``
+#: beneath both this module and the pack's runtime (P3-F1i), and every entry
+#: point that reads a workspace declaration reaches it the same way.
+from .core.dispatch_manifest import load_manifest, validate_board_forms
 from .core.inputs import capture_workspace_inputs
 from .core.workspace import (
     DEFAULT_CHECK_IN, DEFAULT_ISOLATION, DEFAULT_PUBLIC_SUMMARY,
@@ -49,6 +59,11 @@ from .outcomes import Outcome, Refused
 PathLike = Union[str, Path]
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+#: One ``[[packs]].select`` entry: a bare ``id`` or the unambiguous ``kind:id``
+#: pair that disambiguates an id two ``contributes.*`` kinds declare (contract
+#: §11). The kind is a ``contributes`` key (``roles``, ``workstreams``, ...),
+#: the id the composed name, so both keep the kebab-case id shape.
+_SELECT_NAME = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?")
 _NAMESPACE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _DEFAULT_PATHS = {
@@ -156,23 +171,6 @@ def repin_pack_selection(text: str, pack_id: str, *, commit: str, sha256: str,
 
 _DURATION = re.compile(r"^[1-9]\d*[smhd]$")
 _PRIVILEGE = ("sudo", "doas", "su", "pkexec")
-
-
-def read_declaration(path: Path, *, display_path: str | None = None
-                     ) -> tuple[dict, DeclarationSourceMap]:
-    """Parse TOML and map semantic diagnostics to original key/table lines.
-
-    For Python versions without TOMLDecodeError.lineno, its documented
-    message carries the parser line; an EOF error belongs to the EOF line.
-    """
-    path = Path(path)
-    display = display_path if display_path is not None else path.as_posix()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise LocatedError(SourceLocation(display, 1),
-                           f"cannot read {display}: {getattr(exc, 'strerror', None) or exc}") from exc
-    return parse_declaration(text, display)
 
 
 def _setup_command_reason(command: str) -> str | None:
@@ -1807,7 +1805,7 @@ class WorkspaceReader:
             if "select" in body:
                 select = self.strings(body["select"], where + ("select",), nonempty=False)
                 for name in select:
-                    if not _NAME.fullmatch(name):
+                    if not _SELECT_NAME.fullmatch(name):
                         self.fail(where + ("select",),
                                   f"select entry {name!r} must name one contribution; "
                                   "wildcards and implicit activation are refused")
@@ -2207,8 +2205,6 @@ class WorkspaceReader:
             self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
         if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
             self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
-        from .packs.delivery.dispatch_config import load_manifest
-        from .packs.delivery.dispatch_ports import validate_board_forms
         manifest = load_manifest(path, display_path=authored)
         try:
             validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))

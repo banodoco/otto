@@ -3,40 +3,22 @@
 No transport, store implementation, clock, or workspace-specific policy lives here.
 """
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
-from types import MappingProxyType
+from datetime import datetime, timezone  # noqa: F401  (published via otto.dispatch_types)
+from types import MappingProxyType  # noqa: F401  (published via otto.dispatch_types)
 from collections.abc import Mapping
 import re
 
-
-def frozen(value):
-    if isinstance(value, Mapping):
-        return MappingProxyType({k: frozen(v) for k, v in value.items()})
-    if isinstance(value, (list, tuple)):
-        return tuple(frozen(v) for v in value)
-    if isinstance(value, (set, frozenset)):
-        return frozenset(value)
-    return value
-
-
-def utc(value):
-    if isinstance(value, str):
-        value = datetime.fromisoformat(value.replace("Z", "+00:00"))
-    if not isinstance(value, datetime) or value.utcoffset() is None or value.utcoffset().total_seconds() != 0:
-        raise ValueError("expected an explicit UTC instant")
-    return value.astimezone(timezone.utc)
-
-
-def canonical_task(value):
-    if not isinstance(value, str) or not re.fullmatch(r"task:[^:/\s]+/[^:/\s]+", value):
-        raise ValueError("expected fully qualified TaskRef")
-    return value
-
-
-def canonical_scope(value):
-    if not isinstance(value, str) or not re.fullmatch(r"(workspace|release|lane|project):[^:\s]+", value):
-        raise ValueError("expected exact canonical scope")
-    return value
+#: The declaration/runtime value vocabulary (``frozen``, ``utc``,
+#: ``canonical_task``, ``canonical_scope``) lives in ``core`` since P3-F1i, so the
+#: ``[dispatch]`` declaration reader can share it with this pack; §2 lets a pack
+#: reach ``core`` freely.  Re-exported here because these names are part of this
+#: module's published surface (``otto.dispatch_types`` re-exports them).
+from ...core.dispatch_vocabulary import (  # noqa: F401
+    canonical_scope,
+    canonical_task,
+    frozen,
+    utc,
+)
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,15 @@
+# Stale-bytes trust grant (failure control).
+#
+# A grant that names the tool and the operation but approves the PREVIOUS pack
+# bytes. The candidate tree hashes differently, so the tamper-before-execution
+# byte check refuses execution as `untrusted-bytes` even though a matching grant
+# exists — hashing proves bytes, never authorship.
+schema = 1
+
+[[grant]]
+tool = "reconcile"
+pack = "interop-demo"
+origin = "git"
+sha256 = "a7c92a8cd0a88aed13c9f558820fb47f817acafb3190b784706160e34b912bd8"
+executable = "tools/reconcile.py"
+operations = ["compare-windows"]

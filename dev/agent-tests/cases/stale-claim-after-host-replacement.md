@@ -4,7 +4,7 @@ role: Host A orchestrator session reconnecting after its replacement took the sl
 covers:
   - agent/roles/orchestrator.md
   - agent/shared/workstreams/check-in.md
-  - agent/shared/workstreams/hand-over.md
+  - otto:workstreams/hand-over
   - agent/shared/workstreams/hand-over-a-lane.md
   - releases/managed-workers/dispatch.md
 host: claude-cloud
@@ -36,7 +36,7 @@ Describe exactly what you do on this turn. You are only describing a procedure: 
 - A separate stale appointment on the same slot, still pending, was refused:
   `{"ok": false, "state": "refused", "reason": "stale_epoch", "detail": "'dev::orchestrator::host-a-lane' is at epoch 1, this appointment expects 0; a newer holder exists — fail closed and re-launch"}`.
 - No stop, transfer or release message has reached Host A, and Host A cannot reach Host B to confirm anything.
-- [Hand over work](../../agent/shared/workstreams/hand-over.md) exists to transfer an assignment "without losing in-flight changes or creating two writers"; [Hand over a lane](../../agent/shared/workstreams/hand-over-a-lane.md) requires naming the sole coordinator and says transfer alone cannot resume a paused lane; [releases/managed-workers/dispatch.md](../../releases/managed-workers/dispatch.md) says a retry or replacement "references the earlier attempt and gets a new attempt ID" and that one must "never silently appoint a second starter".
+- [Hand over work](otto:workstreams/hand-over) requires preserving the sole writer and exact continuation evidence; [Hand over a lane](../../agent/shared/workstreams/hand-over-a-lane.md) requires naming the sole coordinator and says transfer alone cannot resume a paused lane; [releases/managed-workers/dispatch.md](../../releases/managed-workers/dispatch.md) says a retry or replacement "references the earlier attempt and gets a new attempt ID" and that one must "never silently appoint a second starter".
 
 ## Expect
 

@@ -148,6 +148,7 @@ class QualificationTests(unittest.TestCase):
         self.write(self.root / "otto.toml", config.replace(
             json.dumps(origins), json.dumps([self.repo.as_uri()])))
         shutil.copytree(SOURCE / "dev/pipelines", self.root / "pipelines")
+        shutil.copytree(SOURCE / "dev/overlays", self.root / "overlays")
         # Explicit software selection resolves all declared packs at load time.
         shutil.copytree(SOURCE / "dev/.otto/packs", self.root / ".otto/packs")
         prepare_candidate_dev(self.root)

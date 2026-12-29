@@ -106,6 +106,8 @@ __all__ = [
     "read_runtime_lease", "runtime_lease_readers",
     "RoutedPass", "RoutedQueue", "route_adaptation_queue",
     "decline_pass", "reopen_pass", "declined_passes",
+    "ReviewInputs", "live_inputs", "review_inputs", "review_input_set",
+    "reviewed_set", "reopened_reviews",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -429,6 +431,129 @@ def reopened_bindings(recorded: Iterable[BindingInputs],
     current = workspace.current()
     return tuple(sorted(b.binding for b in recorded
                         if changed_inputs(b.inputs, current)))
+
+
+# ========================================================================== #
+# §6/§12 — live review inputs (PK-24): what a review signed, recomputed
+# ========================================================================== #
+
+
+@dataclass(frozen=True)
+class ReviewInputs:
+    """One pass's **live review inputs**: what its independent review signed.
+
+    ``recorded`` is exactly the inputs the pass's shard relied on (§6); ``live``
+    is the same names resolved against the trusted tree *now*; ``changed`` is the
+    difference. ``absent`` names the recorded inputs the tree resolves to nothing
+    — a removed target, a vanished pack — which is a *named* absence, never an
+    empty diff. A review is ``current`` only while nothing moved: one moved input
+    re-opens exactly its own review and leaves every other review current.
+    """
+
+    pack: str
+    semantic: str
+    state: str
+    recorded: tuple[Input, ...] = ()
+    live: tuple[Input, ...] = ()
+    changed: tuple[str, ...] = ()
+    absent: tuple[str, ...] = ()
+    triggers: tuple[str, ...] = ()
+
+    @property
+    def ref(self) -> str:
+        """The ``<pack>/<semantic>`` identity one review is signed against."""
+        return f"{self.pack}/{self.semantic}"
+
+    @property
+    def current(self) -> bool:
+        """True while every recorded input still resolves to its recorded digest."""
+        return not self.triggers
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"pack": self.pack, "pass": self.semantic, "state": self.state,
+                "current": self.current, "changed": list(self.changed),
+                "absent": list(self.absent), "triggers": list(self.triggers)}
+
+
+def live_inputs(recorded: Iterable[Input],
+                current: Mapping[str, str]) -> tuple[Input, ...]:
+    """The recorded inputs re-read against ``current``, in the recorded order.
+
+    A name ``current`` does not resolve keeps the empty digest, and
+    :func:`changed_inputs` counts that as changed, so an unreadable target or a
+    vanished pack can never read as review-clean: an absent input is named, never
+    silently treated as agreement.
+    """
+    return tuple(Input(item.name, current.get(item.name, "")) for item in recorded)
+
+
+def review_inputs(pass_: Pass, workspace: Workspace, *,
+                  history: bool = True) -> ReviewInputs:
+    """Compute one pass's live review inputs over the trusted tree ``workspace``.
+
+    ``history=False`` means the pass has no tracked shard at all: a *named
+    integrity failure* (``missing-history``), never an empty diff and never a
+    silent pass. Otherwise every verdict is the one due matrix's.
+    """
+    current = workspace.current()
+    recorded = tuple(pass_.inputs)
+    due = evaluate(pass_, workspace, history=history)
+    return ReviewInputs(
+        pack=pass_.pack, semantic=pass_.semantic, state=due.state,
+        recorded=recorded, live=live_inputs(recorded, current),
+        changed=due.changed,
+        absent=tuple(sorted(item.name for item in recorded if item.name not in current)),
+        triggers=due.triggers)
+
+
+def review_input_set(passes: Iterable[Pass], workspace: Workspace, *,
+                     history: bool = True) -> tuple[ReviewInputs, ...]:
+    """Every pass's live review inputs, ordered by ``<pack>/<semantic>``."""
+    return tuple(sorted((review_inputs(pass_, workspace, history=history)
+                         for pass_ in passes), key=lambda row: row.ref))
+
+
+def reviewed_set(passes: Iterable[Pass], workspace: Workspace, *,
+                 history: bool = True) -> tuple[str, ...]:
+    """Exactly the reviews that are current: the set a release may publish.
+
+    Read together with :func:`reopened_reviews`, this is the whole comparison a
+    release hold needs. A pass in neither set has no review at all, because
+    ``history=False`` puts it in the reopened set with a named
+    ``missing-history`` trigger.
+    """
+    return tuple(row.ref for row in review_input_set(passes, workspace, history=history)
+                 if row.current)
+
+
+def reopened_reviews(passes: Iterable[Pass], workspace: Workspace, *,
+                     history: bool = True) -> tuple[ReviewInputs, ...]:
+    """Exactly the reviews a change re-opens, ordered by ``<pack>/<semantic>``.
+
+    One moved input re-opens only the passes that recorded it: a changed binding
+    declaration, a masked target at an unchanged template version, a sibling
+    pack's pin and a nested ratchet base each move one name, so each re-opens its
+    own reviews and leaves every other review current.
+    """
+    return tuple(row for row in review_input_set(passes, workspace, history=history)
+                 if not row.current)
+
+
+def declaration_digest(decl: object) -> str:
+    """The canonical digest of one ``[[bindings]]`` declaration (contract §9).
+
+    The digest covers exactly the four declared fields, so a *changed*
+    declaration — new instructions, schema or proof — moves ``binding:<id>`` and
+    re-opens precisely the reviews that relied on it, while an unchanged
+    declaration re-opens nothing. ``decl`` is anything carrying the four
+    attributes (``otto.pack_manifest.BindingDecl`` at the composition seam).
+    """
+    return digest_text(json.dumps(
+        {"id": str(getattr(decl, "id", "")),
+         "instructions": str(getattr(decl, "instructions", "")),
+         "schema": str(getattr(decl, "schema", "")),
+         "proof": str(getattr(decl, "proof", ""))},
+        sort_keys=True))
 
 
 # ========================================================================== #
@@ -1015,6 +1140,17 @@ def _reverted(text: str, adapter: "TargetAdapter", owned: "OwnedSpan") -> str:
     span through the adapter, so an edit elsewhere in the file cannot move it;
     every other format falls back to the recorded byte range, which is the
     lossless record the shard keeps.
+
+    Only *exactly* the recorded ``before`` bytes prove a located span already
+    unwound. A mere prefix match does not: an insertion whose ``before`` is
+    empty prefixes every possible live value, and an edit that appends to the
+    prior bytes prefixes them too, so either would read as "already unwound"
+    while the human's bytes still sit inside the pack's span — and the pack's
+    bytes and its ownership record would be released underneath them. Such a
+    span is refused by name instead. The one exception is a span located from
+    the recorded byte range alone (a format with no inline grammar), whose
+    extent a revert has already invalidated: there the non-empty prior bytes
+    at its start remain the most the record can still prove.
     """
     located = next((span for span in adapter.spans(text) if span.key == str(owned.key)), None)
     if located is None:
@@ -1026,13 +1162,40 @@ def _reverted(text: str, adapter: "TargetAdapter", owned: "OwnedSpan") -> str:
     else:
         start, end = located.start, located.end
     live = text[start:end]
-    if text[start:start + len(owned.before)] == owned.before and live != owned.after:
-        return text  # already unwound: the prior bytes are back in place
+    if live == owned.before:
+        return text  # already unwound: the prior bytes are back, byte for byte
     if live != owned.after:
+        # A format with no inline grammar records only a byte range, and a revert
+        # shortens the file, so that range is stale on a resumed removal: there
+        # the prior bytes at its start are the most the record can still prove,
+        # and only while the prior text is non-empty. An insertion prefixes every
+        # value it could ever hold, so an empty ``before`` proves nothing and is
+        # refused like any other span the record cannot account for.
+        if (located is None and owned.before
+                and text[start:start + len(owned.before)] == owned.before):
+            return text
         raise AdaptationRefused(
-            "unwind", f"{owned.key} in {owned.target} is not yet unwound: its bytes match "
-                      "neither the recorded edit nor the bytes before it")
+            "unwind", f"{owned.key} in {owned.target} is not yet unwound: "
+                      f"{_unproven_reason(owned, live)}")
     return adapter.replace(text, Span(str(owned.key), start, end, live), owned.before)
+
+
+def _unproven_reason(owned: "OwnedSpan", live: str) -> str:
+    """Why ``live`` proves neither the recorded edit nor a reverted span.
+
+    An insertion has no prior text at all, and an appended edit *contains* the
+    prior text, so in both cases the span now carries human-authored bytes
+    interleaved with, or instead of, the pack's. Reverting it would delete them
+    and releasing it would strand them, so the refusal names which it is.
+    """
+    if not owned.before:
+        return ("its prior text is empty and the span now holds other bytes, so the "
+                "insertion was edited rather than reverted")
+    if live.startswith(owned.before):
+        return ("its bytes begin with the prior text but carry an edit beyond it, so "
+                "the span is only partly unwound")
+    return "its bytes match neither the recorded edit nor the bytes before it"
+
 
 # ========================================================================== #
 # §12 — Facts v1: the byte-checked generated block

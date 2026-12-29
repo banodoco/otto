@@ -27,6 +27,8 @@ What can be retained or reused, and why is this the smallest sound approach? Sum
 
 ## Sequence and readiness
 
+In one sentence, explain which work you can plan now and which fixes, if any, depend on real runs. For each loop, link to its measurements and stop rule.
+
 Describe the shortest path, real dependencies, source or environment constraints, budget limits and unresolved decisions. Link task details to [tasks.md](tasks.md). Recording a plan does not authorize implementation.
 
 ## Interfaces and handoff

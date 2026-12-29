@@ -50,4 +50,4 @@ Before closing a superseded contribution verify the replacement covers the same 
 
 ## Record process friction
 
-Report an unrelated runner or process failure separately from the contribution verdict. Check for an existing issue, then use authorized intake or give its owner the event, impact, source and proposed [improvement](improve.md). Leave unrelated machinery untouched.
+Report an unrelated runner or process failure separately from the contribution verdict. Check for an existing issue, then use authorized intake or give its owner the event, impact, source and proposed [improvement](otto:workstreams/improve). Leave unrelated machinery untouched.

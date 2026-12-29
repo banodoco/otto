@@ -1,0 +1,14 @@
+version = 1
+
+[workspace]
+name = "pk27a-solo-lean"
+skill_namespace = "pk27a-lean-"
+
+# A solo repository that authors the pack itself: the `local` origin is never
+# overwritten by an upgrade, and it needs no remote and no digest. It selects
+# one contribution, so the rest of the pack stays available but inactive.
+[[packs]]
+id = "interop-demo"
+origin = "local"
+path = ".otto/packs/interop-demo"
+select = ["drafter"]

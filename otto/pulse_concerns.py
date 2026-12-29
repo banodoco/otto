@@ -13,11 +13,12 @@ from .pulse_events import Concern
 from .surfaces import instant
 
 
-def _explain(item, graph, events, end):
+def _explain(item, graph, events, end, *, changed_at=None):
     """Only a live, independent receipt can quiet the exact advisory it answers."""
     project = item.scope
     candidates = sorted((e for e in events.explanations if e.id == item.id
-                         and e.scope in graph.scopes and project in graph.descendants(e.scope)),
+                         and e.scope in graph.scopes
+                         and (e.role == item.owner if changed_at else project in graph.descendants(e.scope))),
                         key=lambda e: instant(e.at))
     if not candidates or item.state == 'contradicted':
         return item
@@ -31,6 +32,8 @@ def _explain(item, graph, events, end):
                   for p in events.checkpoints)
     if not last.verified:
         action = 'verify the cited proof'
+    elif changed_at and instant(last.at) < changed_at:
+        action = 'check the changed hold and any independent work'
     elif extended:
         action = 'renewed without new proof — verify the wait'
     elif changed:
@@ -84,6 +87,27 @@ def reconcile(graph, *, selected, records, events, tasks, observed, opened, merg
                   and tasks[c.id].lifecycle == 'open'}
     for claim in events.board_claims:
         if claim.kind == 'idle':  # judged against project readiness above
+            continue
+        if claim.kind == 'hold-review':
+            if (claim.scope not in members or counts.get(claim.scope) == 'parked'
+                    or claim.scope in events.inactive_lanes
+                    or records and not task and claim.scope in graph.project_tasks and claim.scope not in counts):
+                continue
+            topic = claim.ref.rpartition(':')[2]
+            if task and selected.rpartition('/')[2].casefold() != topic:
+                continue
+            if any(card.project == claim.scope and card.ticked and card.id not in unreleased
+                   and card.id.rpartition('/')[2].casefold() == topic for card in events.cards):
+                continue
+            ident = f'{claim.kind}:{claim.ref}'
+            refs = tuple(dict.fromkeys(r for r in (claim.receipt, claim.prior_receipt) if r))
+            action = ('Check what must wait. Start independent work or justify the hold with proof and a recheck'
+                      if claim.review_basis in ('age', 'idle') else
+                      'Check the new ruling. Verify progress or name the next actor and recheck')
+            finding = Concern(ident, claim.scope, f'{topic} · {claim.text}', action,
+                              claim.role, refs, review_basis=claim.review_basis)
+            findings[ident] = _explain(finding, graph, events, end,
+                                        changed_at=instant(claim.prior_at or claim.at))
             continue
         scope = claim.task or claim.scope
         if task and scope != selected:

@@ -37,4 +37,4 @@ Report the change, not the posture, under the [check-in rules](../shared/workstr
 
 ## Handoff
 
-Transfer the reviewed project heads, remaining joins, live reservations and next due actions through [Hand over a lane](../shared/workstreams/hand-over-a-lane.md). Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Transfer the reviewed project heads, remaining joins, live reservations and next due actions through [Hand over a lane](../shared/workstreams/hand-over-a-lane.md). Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

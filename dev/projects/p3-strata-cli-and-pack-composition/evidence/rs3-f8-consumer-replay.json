@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "ebb403e21724fa862a17adc528daddb27a5a6a108570acd63492dd3600ff171a",
+      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+      "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+      "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b",
+      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "342c77ef6e88d231ca4dbf9f0e0368cc7cbe6d159b0676819e75f47558289e4c",
+      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "d4c431ecddeb97a6ac12858e8d3a19cbd6a8c24580a0ba6228192320507816d4",
+      "otto.toml": "1d7a0f1d0207650370741365487d9d2d1446d256f0a2603631e4bc8e42e35099",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "acbf1b8bdec3e5dc5e3cb6dcc1f93d61f133365c9885962f11894b56cd375a95",
+      "otto.toml": "a4a423d08f2340c15417647452773a9ab5907deae2629c28acb162c7e256ac56",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c65c2f0ba3239d064d7d53ce1a25d0c349e23c0fbfce73f1691c1cc4f2ed75d3",
+      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
        "version": "1"
       },
       "otto": {
@@ -762,7 +762,7 @@
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -783,7 +783,7 @@
        "templates/marketing/guidance.md": "9ad13670b89a98154b18aa0f9657493efe93309293eea4b7ce8dfee548e11de8",
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
        "version": "1"
       },
       "otto": {
@@ -891,7 +891,7 @@
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -912,7 +912,7 @@
        "templates/marketing/guidance.md": "9ad13670b89a98154b18aa0f9657493efe93309293eea4b7ce8dfee548e11de8",
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -950,11 +950,11 @@
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
+       "after": "533ba25b0003ec9619f1453fadc61f816e019cf5ea5df6706f7d5ea2aa39c07a",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
+       "after": "ef0468a4f71fa28f77be857d7cb71acf48e312b14bbd7c102cd8765e5b89fbb8",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "a7c5a48bbfec706a58bfa13f8135685d0a822d6c8aba6a71664cb49056491e53"
+       "sha256": "da57e3383d1853fb08b5d7eb90ca787d3033f132126e10a1f1511ec7f5288ef4"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+       "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
        "version": "1"
       },
       "otto": {
@@ -1104,7 +1104,7 @@
        "tag": "v0.3.0"
       },
       "resources": {
-       "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+       "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
@@ -1151,7 +1151,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "guidance/workstreams/check-in.md": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -1179,7 +1179,7 @@
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
        "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
        "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
@@ -1212,7 +1212,7 @@
        "templates/loop/rounds.md": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
        "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -1487,7 +1487,7 @@
      },
      "changes": [
       {
-       "after": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+       "after": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1535,8 +1535,8 @@
        "summary": "declaration manifests.loop changed; resolve it explicitly"
       },
       {
-       "after": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
-       "after_sha256": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+       "after": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
+       "after_sha256": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
        "before": "36cbf53c5581cd8b6d3df5062255e8c03da6ecf600806b3fc82aded4b010cbf1",
        "before_sha256": "36cbf53c5581cd8b6d3df5062255e8c03da6ecf600806b3fc82aded4b010cbf1",
        "diff": [
@@ -1546,13 +1546,13 @@
         " **project:** work with its own owner, priority and completion proof.\n",
         " \n",
         "-**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing loop card, run by the Iterate workstream (Live loops).\n",
-        "+**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing card for each loop, run under [Run a live loop](workstreams/live-loop.md).\n",
+        "+**loop plan:** a plan with a clear end state where real runs reveal what to fix next. Its `tasks.md` has one standing card for each [live loop](workstreams/live-loop.md) and can include ordinary tasks before, between or after loops.\n",
         " \n",
         " **phase:** a part of a plan that delivers value alone.\n"
        ],
        "headings": [
         {
-         "after_sha256": "2bbdb860376751bdc486c0289fa5744f89707ebf12c1edb51753da02a7dc5186",
+         "after_sha256": "db28c9eda0f452e256265f526d47170f0e718464442ce4cce0fccc099584319d",
          "anchor": "records-and-relationships",
          "before_sha256": "eac80b8d7ef2c6bda1ed202705513a5d8398cf4d930a336e5a06030c7af2aefb",
          "heading": "Records and relationships",
@@ -1563,7 +1563,7 @@
        "key": "guidance/glossary.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly"
       },
       {
        "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
@@ -1805,14 +1805,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
-       "after_sha256": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "after": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
+       "after_sha256": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,90 @@\n",
+        "@@ -91,7 +91,92 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -1821,6 +1821,8 @@
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "+\n",
         "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.\n",
         "+\n",
         "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
@@ -1906,21 +1908,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +189,6 @@\n",
+        "@@ -106,4 +191,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +206,5 @@\n",
+        "@@ -121,5 +208,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +263,20 @@\n",
+        "@@ -178,15 +265,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -1947,7 +1949,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +286,18 @@\n",
+        "@@ -196,4 +288,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -1969,7 +1971,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "cd4aee376b595746faffa0ce36a39bd3e0964857fb38ff45cd0b850523c54166",
+         "after_sha256": "0cc352dd25ed4c09abdf026a712bb8bc098d9ce703b54ba8a47dcf406f2e953a",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -1987,7 +1989,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -2293,21 +2295,46 @@
        "summary": "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly"
       },
       {
-       "after": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
-       "after_sha256": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "after": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
+       "after_sha256": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "before": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "before_sha256": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "diff": [
         "--- before/guidance/workstreams/plan.md\n",
         "+++ after/guidance/workstreams/plan.md\n",
+        "@@ -26,5 +26,5 @@\n",
+        " ## Procedure\n",
+        " \n",
+        "-Investigate existing work, challenge consequential choices, define acceptance evidence and write the project plan and task records.\n",
+        "+Investigate existing work, challenge consequential choices and define acceptance evidence. [Choose how to do the work](#choose-how-to-do-the-work) before writing the task cards.\n",
+        " \n",
+        " ## Completion\n",
         "@@ -44,5 +44,5 @@\n",
         " You, the **planner** (an administrator: gather evidence, write the task cards, and send consequential judgment to the advisor), produce an agreed, testable end state and tasks another agent can run. An orchestrator may also plan a project itself before farming it out.\n",
         " \n",
         "-**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](iterate.md#live-loops).\n",
-        "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](live-loop.md).\n",
+        "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan.\n",
         " \n",
         " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n",
-        "@@ -90,7 +90,7 @@\n",
+        "@@ -88,9 +88,25 @@\n",
+        " **Wire the checks when you add the project, not later.** A load-bearing or complex plan — a contract, data model, protocol, security boundary, cross-repository ordering or shared interface, or one above about five days — declares a `plan_judgment` sense-check on the route chosen in the routing file, and its `RS<n>` stop after the load-bearing part plus its final `R` stop as [choose review stops](#choose-review-stops) requires; the later tasks that build on the checked part depend on that stop. A plan with a user-visible or editorial surface declares a `T` taste sense-check instead of leaving taste to a code review. Record both in `inputs.md` on the **Taste / UX check** line beside `Challenge` and `Review rounds`, with the route, the reader and the required outcome, under [sense-check a proposal](sense-check.md#choose-the-check).\n",
+        " \n",
+        "+## Choose how to do the work\n",
+        "+\n",
+        "+**Which tasks can you specify now, and which will you discover only by running the result?** Ask this for each stage. In `plan.md` under **Sequence and readiness**, give one sentence explaining your choice.\n",
+        "+\n",
+        "+| Approach | When to use it |\n",
+        "+| --- | --- |\n",
+        "+| Execution | You can name the tasks and their checks up front. Use the `standard` template. Testing a known requirement is part of the task. |\n",
+        "+| Refinement loop | You know what good looks like, but only a real run will tell you what to fix next. Use the `loop` template. |\n",
+        "+| Hybrid | Some stages are predictable and others need refinement. Use the same `loop` template with ordinary tasks before or after the loop, or both. |\n",
+        "+\n",
+        "+Give each [live loop](live-loop.md) a standing task in `tasks.md`. If you need to build a first version, make the loop depend on that task. Only tasks that need the refined result should depend on the loop. Link the plan to the loop’s rounds file (`rounds.md` for the first loop) for real cases, measurements, success criteria and limits.\n",
+        "+\n",
+        "+**Example.** Adding an MP4 export button is execution. If users must also find it unaided, build it, then watch three new users try to export a clip. Fix what trips them up and retest with fresh users until all three succeed in each of two consecutive rounds. Cap the loop at four rounds. Once it closes, write the walkthrough.\n",
+        "+\n",
+        "+Other stages can use ordinary cards. Use **discovery** to answer an open question with a bounded experiment, a **sweep** for many known fixes with individual checks, or **qualification** to assess an existing result against agreed criteria.\n",
+        "+\n",
         " ## Task cards\n",
         " \n",
         "-In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:\n",
@@ -2320,7 +2347,14 @@
        ],
        "headings": [
         {
-         "after_sha256": "55d051bbd086c76d756d3140c900c837eee91d231e62dd93f5eb9cd4ee35597f",
+         "after_sha256": "b497dbd7aaa46edf55e94c8db8449d0b312886f2e2523bbe9ea57734ba484170",
+         "anchor": "procedure",
+         "before_sha256": "2b9162f885d871c0b1b8a79c38d89fb3dd7908523a2567326a625aa8441a8bac",
+         "heading": "Procedure",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "1a9def4eb10d2944e6f918e0de022926a27240cc67207680995782a8bb64ca0d",
          "anchor": "define-the-project",
          "before_sha256": "52c4f654670263041d3857de2e47c941fb58d3a28730db8aa81e2c4708c80442",
          "heading": "Define the project",
@@ -2332,13 +2366,20 @@
          "before_sha256": "0bcf895a96715f18e78cfdeca7260c041f9ee9817278c9741ca2ed17394635f6",
          "heading": "Task cards",
          "status": "changed"
+        },
+        {
+         "after_sha256": "b2826d9f8eadbeab9e88d591deedc052eb80acf32250e455b132f7852aa5c5b6",
+         "anchor": "choose-how-to-do-the-work",
+         "before_sha256": null,
+         "heading": "Choose how to do the work",
+         "status": "added"
         }
        ],
        "inherited": true,
        "key": "guidance/workstreams/plan.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly"
       },
       {
        "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
@@ -2520,6 +2561,37 @@
        "summary": "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
       },
       {
+       "after": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
+       "after_sha256": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
+       "before": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "before_sha256": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "diff": [
+        "--- before/templates/project/plan.md\n",
+        "+++ after/templates/project/plan.md\n",
+        "@@ -25,4 +25,6 @@\n",
+        " ## Sequence and readiness\n",
+        " \n",
+        "+In one sentence, explain which work you can plan now and which fixes, if any, depend on real runs. For each loop, link to its measurements and stop rule.\n",
+        "+\n",
+        " Describe the shortest path, real dependencies, source or environment constraints, budget limits and unresolved decisions. Link task details to [tasks.md](tasks.md). Recording a plan does not authorize implementation.\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "d9fc69f2fe834c1b17b7e67d0abeb7675c822151f3cd3afa62a3a8cef5d2444a",
+         "anchor": "sequence-and-readiness",
+         "before_sha256": "d700f96455fb7e475ed0abb21ad3560c660abd216644f0fd85bb5937a3a813d8",
+         "heading": "Sequence and readiness",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "templates/project/plan.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure templates/project/plan.md changed (ef74571b928c -> ab54715c9c8b); review the diff and resolve it explicitly"
+      },
+      {
        "after": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "after_sha256": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "before": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
@@ -2559,7 +2631,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "954a6cf0372104f4e3c19baf3221a446e3b3fe530a212757e64b798b26673e7c"
+        "sha256": "d01a705b994ab39bb891326f4c434dd8d9460e34c4a1e7df67b90aca4e85ef99"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -2771,11 +2843,11 @@
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
+       "after": "533ba25b0003ec9619f1453fadc61f816e019cf5ea5df6706f7d5ea2aa39c07a",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
+       "after": "ef0468a4f71fa28f77be857d7cb71acf48e312b14bbd7c102cd8765e5b89fbb8",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
@@ -2853,7 +2925,7 @@
      },
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
-      "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly",
+      "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly",
       "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
@@ -2861,16 +2933,17 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
+      "inherited procedure templates/project/plan.md changed (ef74571b928c -> ab54715c9c8b); review the diff and resolve it explicitly",
       "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
      ],
      "local_common_pack": {},
@@ -3275,22 +3348,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "ebb403e21724fa862a17adc528daddb27a5a6a108570acd63492dd3600ff171a",
+      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+      "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+      "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b",
+      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
       "version": "1"
      }
     },
@@ -3405,7 +3478,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "342c77ef6e88d231ca4dbf9f0e0368cc7cbe6d159b0676819e75f47558289e4c",
+      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -3432,7 +3505,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "d4c431ecddeb97a6ac12858e8d3a19cbd6a8c24580a0ba6228192320507816d4",
+      "otto.toml": "1d7a0f1d0207650370741365487d9d2d1446d256f0a2603631e4bc8e42e35099",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3453,7 +3526,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "acbf1b8bdec3e5dc5e3cb6dcc1f93d61f133365c9885962f11894b56cd375a95",
+      "otto.toml": "a4a423d08f2340c15417647452773a9ab5907deae2629c28acb162c7e256ac56",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3474,7 +3547,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c65c2f0ba3239d064d7d53ce1a25d0c349e23c0fbfce73f1691c1cc4f2ed75d3",
+      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -3664,7 +3737,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
        "version": "1"
       },
       "otto": {
@@ -3676,7 +3749,7 @@
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -3697,7 +3770,7 @@
        "templates/marketing/guidance.md": "9ad13670b89a98154b18aa0f9657493efe93309293eea4b7ce8dfee548e11de8",
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -3793,7 +3866,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
+       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
        "version": "1"
       },
       "otto": {
@@ -3805,7 +3878,7 @@
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -3826,7 +3899,7 @@
        "templates/marketing/guidance.md": "9ad13670b89a98154b18aa0f9657493efe93309293eea4b7ce8dfee548e11de8",
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -3864,11 +3937,11 @@
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
+       "after": "533ba25b0003ec9619f1453fadc61f816e019cf5ea5df6706f7d5ea2aa39c07a",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
+       "after": "ef0468a4f71fa28f77be857d7cb71acf48e312b14bbd7c102cd8765e5b89fbb8",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
@@ -3888,7 +3961,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "f5c37d3a45cf179817899ee7099cd1e2b11322066f4761903b7c8763160e4900"
+       "sha256": "10520e6dadb9f68d41a40bb80bde1667b8090835baad1a02b3bfcdf6839bc904"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -4010,7 +4083,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+       "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
        "version": "1"
       },
       "otto": {
@@ -4018,7 +4091,7 @@
        "tag": "v0.5.0"
       },
       "resources": {
-       "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+       "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
@@ -4065,7 +4138,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "guidance/workstreams/check-in.md": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -4093,7 +4166,7 @@
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
        "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
        "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
-       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
@@ -4126,7 +4199,7 @@
        "templates/loop/rounds.md": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
        "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
-       "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "templates/project/plan.md": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
        "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
@@ -4401,7 +4474,7 @@
      },
      "changes": [
       {
-       "after": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
+       "after": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -4449,8 +4522,8 @@
        "summary": "declaration manifests.loop changed; resolve it explicitly"
       },
       {
-       "after": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
-       "after_sha256": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
+       "after": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
+       "after_sha256": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
        "before": "36cbf53c5581cd8b6d3df5062255e8c03da6ecf600806b3fc82aded4b010cbf1",
        "before_sha256": "36cbf53c5581cd8b6d3df5062255e8c03da6ecf600806b3fc82aded4b010cbf1",
        "diff": [
@@ -4460,13 +4533,13 @@
         " **project:** work with its own owner, priority and completion proof.\n",
         " \n",
         "-**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing loop card, run by the Iterate workstream (Live loops).\n",
-        "+**loop plan:** a plan whose end state is known but whose tasks come from each round's live measurement; its `tasks.md` has a few setup cards and one standing card for each loop, run under [Run a live loop](workstreams/live-loop.md).\n",
+        "+**loop plan:** a plan with a clear end state where real runs reveal what to fix next. Its `tasks.md` has one standing card for each [live loop](workstreams/live-loop.md) and can include ordinary tasks before, between or after loops.\n",
         " \n",
         " **phase:** a part of a plan that delivers value alone.\n"
        ],
        "headings": [
         {
-         "after_sha256": "2bbdb860376751bdc486c0289fa5744f89707ebf12c1edb51753da02a7dc5186",
+         "after_sha256": "db28c9eda0f452e256265f526d47170f0e718464442ce4cce0fccc099584319d",
          "anchor": "records-and-relationships",
          "before_sha256": "eac80b8d7ef2c6bda1ed202705513a5d8398cf4d930a336e5a06030c7af2aefb",
          "heading": "Records and relationships",
@@ -4477,7 +4550,7 @@
        "key": "guidance/glossary.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly"
       },
       {
        "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
@@ -4719,14 +4792,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
-       "after_sha256": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "after": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
+       "after_sha256": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,90 @@\n",
+        "@@ -91,7 +91,92 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -4735,6 +4808,8 @@
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "+\n",
         "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.\n",
         "+\n",
         "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
@@ -4820,21 +4895,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +189,6 @@\n",
+        "@@ -106,4 +191,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +206,5 @@\n",
+        "@@ -121,5 +208,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +263,20 @@\n",
+        "@@ -178,15 +265,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -4861,7 +4936,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +286,18 @@\n",
+        "@@ -196,4 +288,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -4883,7 +4958,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "cd4aee376b595746faffa0ce36a39bd3e0964857fb38ff45cd0b850523c54166",
+         "after_sha256": "0cc352dd25ed4c09abdf026a712bb8bc098d9ce703b54ba8a47dcf406f2e953a",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -4901,7 +4976,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -5207,21 +5282,46 @@
        "summary": "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly"
       },
       {
-       "after": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
-       "after_sha256": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "after": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
+       "after_sha256": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "before": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "before_sha256": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "diff": [
         "--- before/guidance/workstreams/plan.md\n",
         "+++ after/guidance/workstreams/plan.md\n",
+        "@@ -26,5 +26,5 @@\n",
+        " ## Procedure\n",
+        " \n",
+        "-Investigate existing work, challenge consequential choices, define acceptance evidence and write the project plan and task records.\n",
+        "+Investigate existing work, challenge consequential choices and define acceptance evidence. [Choose how to do the work](#choose-how-to-do-the-work) before writing the task cards.\n",
+        " \n",
+        " ## Completion\n",
         "@@ -44,5 +44,5 @@\n",
         " You, the **planner** (an administrator: gather evidence, write the task cards, and send consequential judgment to the advisor), produce an agreed, testable end state and tasks another agent can run. An orchestrator may also plan a project itself before farming it out.\n",
         " \n",
         "-**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](iterate.md#live-loops).\n",
-        "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](live-loop.md).\n",
+        "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan.\n",
         " \n",
         " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n",
-        "@@ -90,7 +90,7 @@\n",
+        "@@ -88,9 +88,25 @@\n",
+        " **Wire the checks when you add the project, not later.** A load-bearing or complex plan — a contract, data model, protocol, security boundary, cross-repository ordering or shared interface, or one above about five days — declares a `plan_judgment` sense-check on the route chosen in the routing file, and its `RS<n>` stop after the load-bearing part plus its final `R` stop as [choose review stops](#choose-review-stops) requires; the later tasks that build on the checked part depend on that stop. A plan with a user-visible or editorial surface declares a `T` taste sense-check instead of leaving taste to a code review. Record both in `inputs.md` on the **Taste / UX check** line beside `Challenge` and `Review rounds`, with the route, the reader and the required outcome, under [sense-check a proposal](sense-check.md#choose-the-check).\n",
+        " \n",
+        "+## Choose how to do the work\n",
+        "+\n",
+        "+**Which tasks can you specify now, and which will you discover only by running the result?** Ask this for each stage. In `plan.md` under **Sequence and readiness**, give one sentence explaining your choice.\n",
+        "+\n",
+        "+| Approach | When to use it |\n",
+        "+| --- | --- |\n",
+        "+| Execution | You can name the tasks and their checks up front. Use the `standard` template. Testing a known requirement is part of the task. |\n",
+        "+| Refinement loop | You know what good looks like, but only a real run will tell you what to fix next. Use the `loop` template. |\n",
+        "+| Hybrid | Some stages are predictable and others need refinement. Use the same `loop` template with ordinary tasks before or after the loop, or both. |\n",
+        "+\n",
+        "+Give each [live loop](live-loop.md) a standing task in `tasks.md`. If you need to build a first version, make the loop depend on that task. Only tasks that need the refined result should depend on the loop. Link the plan to the loop’s rounds file (`rounds.md` for the first loop) for real cases, measurements, success criteria and limits.\n",
+        "+\n",
+        "+**Example.** Adding an MP4 export button is execution. If users must also find it unaided, build it, then watch three new users try to export a clip. Fix what trips them up and retest with fresh users until all three succeed in each of two consecutive rounds. Cap the loop at four rounds. Once it closes, write the walkthrough.\n",
+        "+\n",
+        "+Other stages can use ordinary cards. Use **discovery** to answer an open question with a bounded experiment, a **sweep** for many known fixes with individual checks, or **qualification** to assess an existing result against agreed criteria.\n",
+        "+\n",
         " ## Task cards\n",
         " \n",
         "-In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:\n",
@@ -5234,7 +5334,14 @@
        ],
        "headings": [
         {
-         "after_sha256": "55d051bbd086c76d756d3140c900c837eee91d231e62dd93f5eb9cd4ee35597f",
+         "after_sha256": "b497dbd7aaa46edf55e94c8db8449d0b312886f2e2523bbe9ea57734ba484170",
+         "anchor": "procedure",
+         "before_sha256": "2b9162f885d871c0b1b8a79c38d89fb3dd7908523a2567326a625aa8441a8bac",
+         "heading": "Procedure",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "1a9def4eb10d2944e6f918e0de022926a27240cc67207680995782a8bb64ca0d",
          "anchor": "define-the-project",
          "before_sha256": "52c4f654670263041d3857de2e47c941fb58d3a28730db8aa81e2c4708c80442",
          "heading": "Define the project",
@@ -5246,13 +5353,20 @@
          "before_sha256": "0bcf895a96715f18e78cfdeca7260c041f9ee9817278c9741ca2ed17394635f6",
          "heading": "Task cards",
          "status": "changed"
+        },
+        {
+         "after_sha256": "b2826d9f8eadbeab9e88d591deedc052eb80acf32250e455b132f7852aa5c5b6",
+         "anchor": "choose-how-to-do-the-work",
+         "before_sha256": null,
+         "heading": "Choose how to do the work",
+         "status": "added"
         }
        ],
        "inherited": true,
        "key": "guidance/workstreams/plan.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly"
       },
       {
        "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
@@ -5434,6 +5548,37 @@
        "summary": "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
       },
       {
+       "after": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
+       "after_sha256": "ab54715c9c8bab38769b8c3e9df333ee7d35dff754f0a0bc1de57592bf9f6ba2",
+       "before": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "before_sha256": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
+       "diff": [
+        "--- before/templates/project/plan.md\n",
+        "+++ after/templates/project/plan.md\n",
+        "@@ -25,4 +25,6 @@\n",
+        " ## Sequence and readiness\n",
+        " \n",
+        "+In one sentence, explain which work you can plan now and which fixes, if any, depend on real runs. For each loop, link to its measurements and stop rule.\n",
+        "+\n",
+        " Describe the shortest path, real dependencies, source or environment constraints, budget limits and unresolved decisions. Link task details to [tasks.md](tasks.md). Recording a plan does not authorize implementation.\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "d9fc69f2fe834c1b17b7e67d0abeb7675c822151f3cd3afa62a3a8cef5d2444a",
+         "anchor": "sequence-and-readiness",
+         "before_sha256": "d700f96455fb7e475ed0abb21ad3560c660abd216644f0fd85bb5937a3a813d8",
+         "heading": "Sequence and readiness",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "templates/project/plan.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure templates/project/plan.md changed (ef74571b928c -> ab54715c9c8b); review the diff and resolve it explicitly"
+      },
+      {
        "after": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "after_sha256": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "before": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
@@ -5473,7 +5618,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "cbc35626039915903a73b564a4d2fce5c7219a766082060b98f6801ffc3973fb"
+        "sha256": "e7f70b87a798a201e8c962bfdd56e7b7fa1a8c40ff86443ec8a4f415a6e28a9d"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -5685,11 +5830,11 @@
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
+       "after": "533ba25b0003ec9619f1453fadc61f816e019cf5ea5df6706f7d5ea2aa39c07a",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
+       "after": "ef0468a4f71fa28f77be857d7cb71acf48e312b14bbd7c102cd8765e5b89fbb8",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
@@ -5767,7 +5912,7 @@
      },
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
-      "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly",
+      "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly",
       "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
@@ -5775,16 +5920,17 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
+      "inherited procedure templates/project/plan.md changed (ef74571b928c -> ab54715c9c8b); review the diff and resolve it explicitly",
       "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
      ],
      "local_common_pack": {},
