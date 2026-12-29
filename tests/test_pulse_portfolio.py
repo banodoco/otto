@@ -557,20 +557,49 @@ class BottleneckTests(Fixture):
                  if line.startswith(prefix)]
         return line
 
-    def test_a_bottleneck_two_members_report_is_listed_once_in_order(self):
+    def test_two_workspaces_keep_their_own_facts_and_a_shared_base_is_spoken_once(self):
+        """A workspace-local id is an identity *inside* one workspace, never across two."""
         self.members('alpha', 'beta')
-        shared = card_bottleneck(1, kind='gate', subject='release:1|native-consumer', held=2)
-        mine = card_bottleneck(2, held=9)
-        result = self.read(read_member=reader(
-            bottlenecks=lambda name: (shared, mine) if name in ('alpha', 'beta') else ()))
+        base = card_bottleneck(1, kind='base', subject='acme/beta@main', held=3, head_age_s=7200)
+        gate = card_bottleneck(2, kind='gate', subject='release:1|native-consumer', held=2)
+        card = card_bottleneck(3, held=9)
+        table = lambda name: (base, gate, card) if name in ('alpha', 'beta') else ()  # noqa: E731
+        result = self.read(read_member=reader(bottlenecks=table))
 
         listed = result.document.bottlenecks
-        self.assertEqual([row['id'] for row in listed],
-                         ['gate:release:1|native-consumer', 'card:task:alpha/C-2'])
-        self.assertEqual([row['workspace'] for row in listed], ['alpha', 'alpha'])
+        # The ``base`` names one repository one member reads, so both workspaces' copy is
+        # one fact, spoken for by its owner; the ``gate`` and ``card`` are workspace-local,
+        # so the two workspaces' identically named entries both survive, never collapsed.
+        self.assertEqual([(row['workspace'], row['id']) for row in listed],
+                         [('beta', 'base:acme/beta@main'),
+                          ('alpha', 'gate:release:1|native-consumer'),
+                          ('beta', 'gate:release:1|native-consumer'),
+                          ('alpha', 'card:task:alpha/C-3'),
+                          ('beta', 'card:task:alpha/C-3')])
         self.assertEqual(self.line(result, 'Bottlenecks'),
-                         'Bottlenecks  2 total \u00b7 alpha 2 \u00b7 worst: alpha '
-                         'release:1|native-consumer, 2 lanes')
+                         'Bottlenecks  5 total \u00b7 alpha 2 \u00b7 beta 3 '
+                         '\u00b7 worst: beta acme/beta@main, 3 live PRs')
+
+    def test_no_child_names_a_bottleneck_its_own_workspace_does_not_show(self):
+        """Two workspaces' identically named facts both resolve for their own stalls."""
+        self.members('alpha', 'beta')
+        gate = card_bottleneck(1, kind='gate', subject='release:1|native-consumer', held=2)
+        card = card_bottleneck(3, held=9)
+        ids = (gate.id, card.id)
+        result = self.read(read_member=reader(
+            bottlenecks=lambda name: (gate, card) if name in ('alpha', 'beta') else (),
+            children=lambda name: [child('lane:x', 'SILENT', NO_ACTION, ids)]
+            if name in ('alpha', 'beta') else ()))
+
+        emitted = json.loads(portfolio.portfolio_json(result.document))
+        listed = {(row['workspace'], row['id']) for row in emitted['bottlenecks']}
+        self.assertEqual([row['workspace'] for row in emitted['stalls']], ['alpha', 'beta'])
+        for stall in emitted['stalls']:
+            named = {(stall['workspace'], ident) for ident in stall.get('bottleneck_ids', ())}
+            # Each stall names its own workspace's facts, and every id resolves.
+            self.assertEqual(named, {(stall['workspace'], gate.id),
+                                     (stall['workspace'], card.id)})
+            self.assertLessEqual(named, listed)
 
     def test_a_base_one_member_reads_speaks_under_its_own_workspace(self):
         self.members('alpha', 'beta')

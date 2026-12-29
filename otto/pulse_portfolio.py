@@ -359,19 +359,26 @@ def _names_repo(row: dict) -> str:
 def _bottlenecks(members, documents, owners) -> tuple[dict, ...]:
     """Every member's bottlenecks as one list: each stamped with its workspace, listed once.
 
-    One fact two members report is one bottleneck, not two: the member that reads the
-    repository it names speaks for it, else the first to report it, which is the Hub's
-    own order. The result is in :func:`bottleneck_order`, ready to render or emit.
+    A ``base`` names a repository one member reads — the ``read.owned`` rule the port
+    hands each of them — so a base two members report is one fact, spoken for by that
+    member and never counted beside itself. Every other kind is local to the workspace
+    that computed it: a ``card``, ``serial``, ``ready``, ``review`` or ``gate`` id is an
+    identity *inside* one workspace, and two workspaces may name the same one for wholly
+    unrelated work, so those are keyed per ``(workspace, id)`` and neither collapses into
+    the other. The result is in :func:`bottleneck_order`, ready to render or emit.
     """
-    kept: dict[str, dict] = {}
+    kept: dict[tuple, dict] = {}
     for member in members:
         document = documents.get(member.name)
         for row in (_shown_bottlenecks(document) if document else ()):
             row = {**asdict(row), 'workspace': member.name}
-            held = kept.get(row['id'])
-            if held is None or (owners.get(_names_repo(row)) == member.name
+            repo = _names_repo(row)
+            # A base is one repository's fact; any other kind is local to its workspace.
+            key = (repo, row['subject'].casefold()) if repo else (member.name, row['id'])
+            held = kept.get(key)
+            if held is None or (repo and owners.get(repo) == member.name
                                 and held['workspace'] != member.name):
-                kept[row['id']] = row
+                kept[key] = row
     return tuple(sorted(kept.values(), key=bottleneck_order))
 
 
