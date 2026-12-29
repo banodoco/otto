@@ -60,6 +60,23 @@ These are reader destinations. Seed the five real local pairs, Roles and Shared 
 
 **The pages need not be peers.** A template can group the five pairs under `work/` with a `work.md` overview and keep `roles.md` and `shared.md` beside it. Another can have one branch, or several unrelated actions. For a sibling introduction, match the file stem to the adjacent folder. For an inside introduction use a folder README or declare `introduces: .` on a custom page. Skip unpaired grouping folders when choosing a parent. An overview organises links without introducing a workstream parent. Require an unambiguous placement for external contributions. Support existing declared direction and record paths through links and their existing readers. This design needs neither multiple discovery roots nor a repository-wide Markdown importer.
 
+### Workspace sections
+
+A **section** is a named way into a subject or activity. Its **anchor** is the existing page or view a reader opens. Its **description** is one line explaining when to choose it. Reuse the same navigation shape for a section under Start and a subsection under another page. The underlying document or record keeps its own behaviour. Do not introduce a `section` document type, require equal physical depths or make every section a procedure.
+
+| Section on Start | Actual destination | What can appear below it |
+| --- | --- | --- |
+| Vision | Otto's `vision.md` or Astrid's generated `vision/README.md` | Goals and subjects from the existing vision reader. |
+| Philosophy | A curated overview or an opted-in reference | The author's groups of essays and decision principles, in their own order. |
+| Digest or Action | A parent workstream | Direct procedures, with only explicitly scoped workstream rules applying to descendants. |
+| Roles or Shared | An introduction or existing index | Role charters, reusable procedures and resources. |
+
+Start is the map of chosen sections. The [generated region](documents.md#generated-start-block) uses the same direct-child renderer as a section page. A section remains useful without a generated region of its own. Use the [authoring rubric](organising-your-workspace.md#choose-the-main-sections) to decide what to feature. A new task, pack, skill, role or record never grants itself a place on Start.
+
+**One source for top-level sections.** Use the [rubric's TOML example](organising-your-workspace.md#define-the-sections-once). `guidance.sections` is one ordered array in the workspace's existing `otto.toml`. The chosen template seeds the array once. Subsequent template changes enter the ordinary three-way starter comparison. Preserve local additions, removals, ordering and descriptions. Never combine a second list from the template, packs or Start front matter at read time. Other pages can still be found without being listed on Start.
+
+Each entry names exactly one target. Resolve `guide` by logical path in the selected guide. Resolve `path` through the existing record reader or a verified workspace-relative Markdown link to a page or view outside the guide. Enforce containment, readership and link checks. Require `guide` for guide destinations so a raw path cannot resurrect a masked original. Take the title and description from the target where available. Fill missing values on the entry itself. Reject duplicate sources of the same value. The resolved list feeds Markdown, inspection and published Start in the same order. No separate catalogue, duplicated prose or write into a generated Vision file.
+
 ### One index, different responsibilities
 
 | Page | What the author supplies | What Otto shows |
@@ -70,7 +87,7 @@ These are reader destinations. Seed the five real local pairs, Roles and Shared 
 | Shared, group introductions and references | Common material and how to use it | Immediate resources, procedures or subgroups. Reading one creates no task. |
 | Activity or workstream | Trigger, outcome, steps, completion and any explicitly scoped rules | Direct choices and applicable context when opening a descendant. |
 
-An anchor is a way to present an existing document. Use one direct-child index and the same summary renderer for declared entries. Start lists the selected entry points. Existing writers of direction pages can use the same index. When the role listing moves to the Roles page, replace the old listing in the guide README with a link and preserve old callers. A document without children needs no generated block. Never infer a procedure, skill, rule, reporting line or permission from an index. A passive page needs no workstream headings. Keep declaration, record kind, role, action, ownership and permission checks distinct. A reference can introduce a deeper branch, but only explicit workstream ancestry carries branch rules. Navigation links never change that ancestry.
+An anchor is a way to present an existing document. Use one direct-child index and the same summary renderer for declared entries. Start lists the selected sections. Existing writers of direction pages can use the same index. When the role listing moves to the Roles page, replace the old listing in the guide README with a link and preserve old callers. A document without children needs no generated block. Never infer a procedure, skill, rule, reporting line or permission from an index. A passive page needs no workstream headings. Keep declaration, record kind, role, action, ownership and permission checks distinct. A reference can introduce a deeper branch, but only explicit workstream ancestry carries branch rules. Navigation links never change that ancestry.
 
 ### What the author writes and what the reader sees
 

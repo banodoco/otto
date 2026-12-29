@@ -4,6 +4,8 @@
 
 **Proposed authoring contract for WOP-1.** The current reader accepts `skill` and infers the kind. The next reader will recognise `otto_type` in sources that adopt typed guidance. Existing workspaces can stay on their current format.
 
+For everyday decisions, use [Organising your workspace](organising-your-workspace.md). For an existing workspace, start with [Migrate a workspace guide](migrate-guide.md).
+
 ## Four independent choices
 
 | Question | Author's choice | What changes |
@@ -113,6 +115,40 @@ runbook = "workstream"
 - **Keep meaning through updates.** Include mappings in versioned input and upgrade comparisons. Show changed names, kinds, providers and affected pages before writing. If the last provider disappears, offer to retain the mapping locally for local pages or migrate them deliberately. Keep published dependencies intact. An unresolved name, changed kind or missing dependency blocks application until reconciled. A relabel within one kind preserves identity, links and skill settings. Recheck saved filters. A change of kind requires the full caller and coverage review below.
 - **Teach the choice.** In [Author guidance](../../../guidance/stand-up.md#author-guidance), show how to choose a page, locate it, link to it and publish it if useful. Give one short example for each local name beside the guide that supplies it. Show the available names, base kinds and sources through existing guidance inspection and in unknown-type diagnostics. Avoid a second hand-maintained catalogue.
 
+## Start and skill names
+
+**Start is a designated entry page.** Use the root `start.md` within the chosen guide. Its job is special. Its type is an ordinary `reference`. Reuse the reader, title, description, links and optional skill publication. Keep the existing Start skill enabled for all six adoptions and the software starter. A workspace can still choose an unpublished or hand-written entry. No second anchor document, mandatory new type, automatic skill invocation or new permission. Never treat another file with that basename, an inherited page or a pack contribution as the workspace entry.
+
+| What the reader sees | Example in Astrid Dev | Uniqueness |
+| --- | --- | --- |
+| Source in the repository | `agent/start.md` | Unique at that path. Another folder can also contain `start.md`. |
+| Human heading | Contribute to Astrid | Titles can repeat where unambiguous. Keep the existing distinct role keys and per-owner workstream title checks. |
+| Document ID | `workspace:astrid-dev:start` | Unique within the composed inventory. It includes the source and logical path. Use this ID for an exact read. |
+| Published skill | `astrid-dev-start` | Unique in the published set and at each installation destination. Generated from the workspace prefix and leaf name. |
+
+**Today** the [reader](../../../otto/skills/documents.py) uses the source path under the declared guide, without `.md`, and the [builder](../../../otto/skills/builder.py) uses the skill namespace plus the filename stem. The prefix comes from `[workspace].skill_namespace`, independent of the workspace name, Git remote or parent directory. Package and pack sources keep their own namespaces. The [installer](../../../otto/skills/installer.py) owns published packages, each with a `SKILL.md`. Edit the source. There is no separate per-document `skill_name` field.
+
+**On adoption** retain those public names. For an introduction use the logical leaf after [normalisation](#the-same-rule-at-every-depth), including a README-backed introduction. Preserve previous names and tested callers across moves. Never derive names from the whole tree or auto-number duplicates. Two `start.md` files in different directories have distinct IDs but would collide if both published with the same prefix. Keep one link-only or use a descriptive source name like `start-review.md` for the other. Check the final 64-character limit, collisions across active sources and existing installation ownership before writing. Retain the protected and legacy name checks. Show both sources on a conflict. Refuse to overwrite another workspace's installation.
+
+### Generated Start block
+
+Use the [Start rubric](organising-your-workspace.md#what-earns-a-place-on-start) to choose [workspace sections](design.md#workspace-sections). Software supplies its five activities, Roles and Shared. Include available direction sections when selected, as in the [example](organising-your-workspace.md#example-of-a-software-start). Keep the introduction, assignment shortcut, safety notes and closing prose outside the generated region. In the proposed output a short selection looks like this.
+
+```markdown
+## Choose where to begin
+
+<!-- block:guide-start:start -->
+- [Digest](digest.md) — File each observation, return a receipt and stop before prioritising.
+- [Ingest](ingest.md) — Compare filed ideas with commitments and propose what should happen next.
+<!-- block:guide-start:end -->
+```
+
+- **Select once.** Use the [ordered section list](organising-your-workspace.md#define-the-sections-once) in `guidance.sections`. Seed software choices on creation and propose them on adoption. Resolve the list once for every reader. A missing list leaves manual Start intact. Require an explicit selection to enable a generated block. An explicitly empty list renders no rows. No pack can insert an entry just by being installed.
+- **Resolve the destination.** A guide entry follows effective selection and [introduction normalisation](#the-same-rule-at-every-depth). A workspace destination follows its existing reader or a verified, workspace-relative link, including a real fragment. Preserve the authoritative writer, audience and path. A folder without a page can use its existing browsable index. Keep a pack-only folder without a portable link off Start until a real destination is supplied.
+- **Render once.** Use each section's link, title and one-line description. Take the line from the guide page or authoritative view first. If absent, require it on the section choice. Refuse competing descriptions. Reuse the resolved line in parent lists. Never infer a summary from body prose, add front matter to records or require publication. Reject duplicate effective targets, self-links, inaccessible or unsafe paths, missing explicit selections and missing descriptions. Skip absent optional template defaults. Preview changes to a selected destination.
+- **Keep control local.** Reuse the [managed list rules](#optional-introductions-and-summaries). No pair means hand-written Start. Removing the pair and content opts out. Never overwrite edited generated lines or broken markers. On upgrades preserve local order, edits and opt-out. With markers, rebuild the skill from the same resolved entry list with portable links. Without markers, preserve the authored body in both the skill and the ordinary read, adapting links only. Keeping the section list in configuration must never restore a deleted block. Compare README → Start, the installed skill and a direct guidance read. An agent reaching a leaf directly still gets all applicable rules, even if the leaf has no Start link.
+- **Prove it.** Change the description of a featured parent. Only its entry, other direct listings and derived outputs should change. Change a nested grandchild and verify the Start list is unchanged. Check the same Vision route with a canonical file, generated index and absent optional direction. Verify that a curated Philosophy entry gets its line without rewriting any essays. Check a flat guide, a grouped activity, a nested README, an explicitly selected pack item, two Start filenames, an installation collision, a renamed guide, a stale link, a second identical build and a fully hand-written Start. Remove the block while retaining the configured sections, upgrade and rebuild twice. Verify the removed rows stay absent from both page and skill. Copy synthetic data only into fixtures.
+
 ## Reading existing and new documents
 
 1. **Select the source first.** Resolve the contract per origin. Existing workspaces and packs keep the old reader until a versioned template, pack revision or explicit workspace migration selects typed guidance for that source. Resolve the selected vocabulary before validating page bodies. Selecting a typed pack cannot reclassify local files. A new pack that requires typed guidance must declare that compatibility requirement. Reject incompatible selection before writing. Never guess a format from a folder name or one file.
@@ -186,7 +222,7 @@ Hiding a list never hides an eligible document from the underlying index, change
 
 ## Acceptance examples
 
-Use invented subjects, names and prose in the three personal workspace fixtures. WOP-6 checks those patterns against 2nd Renaissance Man privately on an authorised disposable copy. Keep private content and evidence with its owner.
+Use invented subjects, names and prose in the three personal workspace fixtures. WOP-5a rehearses those patterns on an authorised private copy before real adoption. WOP-6 uses a non-sensitive result from the owner. Keep private content and evidence with its owner.
 
 | Case | Expected result |
 | --- | --- |
