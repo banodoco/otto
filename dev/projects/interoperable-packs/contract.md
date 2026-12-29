@@ -29,7 +29,7 @@ and §2 of the [philosophy](../../technical-philosophy.md#2-the-cohesive-one-pac
 | 2 | **Select** — data activates | `[[packs]]` in `otto.toml` | kinds, relations, checks, views, transitions, guidance, bindings, obligations — **data only** |
 | 3 | **Execute** — code runs | a named authority in ref-only `.otto/trust.toml` **and** a tamper-before-execution byte check | the pack's declared tool operations only |
 
-`bootstrap.py` **wires** the selected packs; it **never grants**. Installation MUST
+`otto/bootstrap/` **wires** the selected packs; it **never grants**. Installation MUST
 NOT activate a tool, check, transition, skill or pass. Selection MUST NOT authorize
 executable code. A `wheel` pin alone is never execution authority, for any origin.
 
@@ -134,20 +134,22 @@ select = ["software"]    # data explicitly activated; no wildcards
 [[packs]]
 id = "desloppify"
 origin = "git"
-repo = "https://github.com/peteromallet/desloppify"
+repo = "https://example.org/team/desloppify-pack.git"  # illustrative pack root
 commit = "0f3c…"         # exact commit, never a floating ref
 vendor = ".otto/packs/desloppify"
 sha256 = "…"             # of the vendored tree
+select = ["desloppify-triage", "sweep-coordinator"]
 
 [[packs]]
 id = "astrid-local"
 origin = "local"         # the workspace's own pack; authored and owned here
 path = ".otto/packs/astrid-local"
+select = ["release-notes"]  # declared by this illustrative local pack
 ```
 
 | Origin | Pinned by | Vendored | Overwritten by upgrade |
 | --- | --- | --- | --- |
-| `wheel` | Otto's own release version (`software`, `marketing` base packs) | in-wheel | with the pin, never in place |
+| `wheel` | Otto's own release version (`delivery` and `marketing` packs) | in-wheel | with the pin, never in place |
 | `git` | its own exact commit | `.otto/packs/<name>/`, `sha256`-verified | copied; no in-place edit |
 | `local` | the workspace | the workspace authors it | **never** |
 
@@ -171,11 +173,11 @@ refuse the collision before writing a composed inventory.
 
 ## 4. The `.otto/` namespace
 
-`.otto/` is one reserved namespace, listed in `otto/config.py`'s `_RESERVED_PATHS`
+`.otto/` is one reserved namespace, named by `RESERVED_NAMESPACE` in `otto/config.py`
 so no record kind or declared path may claim it. It has exactly one
 tracked-versus-gitignored split. The workspace's tracked `bindings/<pack>/`
-answers (§9) are **outside** this namespace — a separate repository-root path not
-covered by `_RESERVED_PATHS` — and appear in the table below only to share the
+answers (§9) are **outside** this namespace — a separate workspace-relative path not
+covered by `RESERVED_NAMESPACE` — and appear in the table below only to share the
 same split:
 
 | Path | State | Home | Purpose |
@@ -193,7 +195,7 @@ snapshot cache. The lossless historical material replay needs is **tracked** at
 `.otto/provenance/`, so a pass is provable after a squash, a depth-one fork checkout
 or a missing `--previous-package`.
 
-**Refusal site:** `otto/config.py` `_RESERVED_PATHS`; `otto/adaptations.py` shard read.
+**Refusal site:** `otto/config.py` `RESERVED_NAMESPACE`; `otto/adaptations.py` shard read.
 **Negative example:** a workspace declares a record kind under `.otto/` → refused
 (`path reserved`). A missing provenance shard → named integrity failure, not an empty diff.
 
@@ -385,17 +387,16 @@ Rules:
 
 ## 11. Templates are named pack selections plus starter values
 
-`Template` is **not** a layer. A **Template is a named pack selection plus starter
-values** copied by `otto new --from`. The `software` and `marketing` templates ship
-as **default in-wheel packs** under `otto/packs/`; the `delivery` pack carries the
-software starter values and the `marketing` pack its own. `[organisation] template =
-"software"` lowers to that pack selection. There is no template-specific loader,
-path, registry or Core special case. The workspace stack is **three layers — Core →
-Packs → Workspace**, never four.
+A pack MAY publish several templates. A template proposes a named selection and starter values. Keep `Core → Packs → Workspace`. Use the same manifest and contribution readers for wheel, Git and local sources. Otto ships `software` in `delivery` and `marketing` in its own pack. The current creation command is `otto new TEAM --template software`. The pinned declaration uses `[organisation]` with `name`, `version` and `sha256`.
 
-**Refusal site:** `otto/config.py` (organisation template lowering).
-**Negative example:** a template with no corresponding pack selection → refused,
-not silently defaulted.
+### Upgrade requirements for PK-19 through PK-28
+
+The following extends the acceptance contract. The [reproductions](inputs.md#workspace-upgrades-and-manual-edits) show where current builds still fall short.
+
+- **Identity.** Record the publishing pack and origin, template name, author-declared version, exact source revision and resolved catalogue digest. Keep the existing declaration and pack pins as the source of truth. The manifest schema number, engine commit, template version and optional pack revisions are separate. A local source needs recoverable workspace history and a digest. A template MAY retain its version across compatible fixes. Compare target content and publisher identity even when versions match. The section 5 version stamp alone cannot clear a changed, renamed or masked target. Invalidate outdated approval before applying. Increment the template version for a breaking change to required inputs, defaults or ownership. Require a reviewed migration or stay pinned. Never infer compatibility by sorting Git hashes.
+- **Selection.** Show the preset and companions before creation. Persist accepted contributions with unambiguous pack, kind and ID. Translate old selections against the verified old content. If an omitted or empty selection meant all, preserve exactly that old set, including the empty case. Never interpret it as consent to future additions. An ambiguous bare ID MUST be resolved explicitly or refused. Inventory the previously effective bindings too, including bindings coupled to selected contributions outside the old ID list. Preserve existing answers and review state. Unselected bindings, hooks, tools and obligations MUST stay inactive. A new recommendation is opt-in. Creation, preview and every effective reader MUST agree.
+- **Ownership.** Operational defaults follow the accepted pin. Seed records become editable on creation. Workspace answers, Markdown, code, tests, local packs and historic records stay with the team. Ordinary local edits require no pack manifest or Semantic PR. Apply [manual reconciliation](reconcile-workspace.md) to uncertain ownership, conflicting instructions, hidden changes or detached copies. Protect earlier text and evidence during removal.
+- **Selection and upgrade refusal.** The composer MUST reject missing or incompatible dependencies, capabilities or unavailable sources, conflicting declarations and ambiguous targets before writes. The upgrade planner MUST verify prior content, compare effective results and reject drift since preview. A missing prior digest, a new duty sharing an active role's name, or a stale override cannot advance silently. Recheck executable grants independently under section 4. A changed pin never grants execution.
 
 ## 12. Facts v1 and intent spans
 
@@ -449,7 +450,7 @@ with no entry here is **not** closed and MUST NOT be presented as if it were.
 | Floating ref | `[[packs]]` parse | `branch = "main"` |
 | Bad digest / symlink / escape | vendoring | vendored bytes ≠ recorded `sha256` |
 | Public-name collision | `inventory.py` | two packs declare `roles.accountant` |
-| Reserved `.otto/` path | `config.py` `_RESERVED_PATHS` | a record kind under `.otto/` |
+| Reserved `.otto/` path | `config.py` `RESERVED_NAMESPACE` | a record kind under `.otto/` |
 | Untrusted execution | `tool_runner.py` | `otto tool` with no `.otto/trust.toml` grant |
 | Undeclared tool operation | `tool_runner.py` | `-- pass-through` not in `operations` |
 | Override target moved | `adaptations.py` | `against` version ≠ target shape |
@@ -461,7 +462,7 @@ with no entry here is **not** closed and MUST NOT be presented as if it were.
 | Ambiguous finding match | guarded intake | two cards match one finding |
 | Foreign-span edit | `checks.py` | adaptation edits an unowned span |
 | Wildcard selection | selection resolution | `select = ["*"]` |
-| Template with no pack selection | `config.py` organisation lowering | `template = "made-up"`, no matching pack |
+| Template with no pack selection | `config.py` organisation lowering | `name = "made-up"` under `[organisation]` with no matching contribution |
 | Extension `order` tie | `declarations.py` | two steps both at `order = 500` |
 | Shard transition off an adaptation PR | `checks.py` (`packs-isolation`) | a shard flips on a PR with no adaptation trigger |
 | Edited/forged Facts block | `checks.py` (`adapt-facts`) | `<!-- otto-facts:start -->` bytes ≠ the recorded Facts digest |
