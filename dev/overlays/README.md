@@ -2,7 +2,9 @@
 
 [The workspace declaration](../otto.toml) selects the shipped software template. Its overlays add Markdown to the packaged procedure. Keep each fragment outside [the agent tree](../agent/) so discovery exposes one effective procedure. Use qualified links because fragments are appended after link rewriting.
 
-Inspect a combined procedure from the repository root with `python3 -B -m otto --root dev guidance show otto:workstreams/plan`. Run `python3 -B -m otto --root dev skills build` and `python3 -B -m otto --root dev check` after edits.
+In `dev/`, use the installed fallback named in [the declaration](../otto.toml). Inspect the combined procedure with `otto guidance show otto:workstreams/plan`. Run `otto skills build` and `otto check` after edits.
+
+The source catalogue can advance while this fallback stays fixed. To test that change, follow the [source CI leg](../../.github/workflows/dev-workspace.yml) with the candidate installed and a clean checkout of the exact previous pin. From `dev/`, run `python -I ../scripts/ci_dev_workspace.py /path/to/previous`. It validates the previous selection and rehearses the upgrade on a disposable copy. Keep the revision and catalogue together when adopting a new fallback.
 
 ## Decisions for the thirteen original replacements
 
