@@ -76,7 +76,8 @@ def _instructions(workspace, document, run, assignments):
     """The instruction is authority, not its own independent proof.
 
     Required controls for PR proof: proof_repo, implementation_paths,
-    implementation_authors and implementation_terms (exact Python identifiers). Wait controls: hold_board, hold_roles, hold_authors.
+    implementation_authors and implementation_terms (exact Python identifiers).
+    Optional implementation_blobs maps exact paths to reviewed Git blob SHAs. Wait controls: hold_board, hold_roles, hold_authors.
     Paths are exact repository paths or directory prefixes ending in '/'.
     """
     path = Path(workspace.root) / 'pulse-reviews.toml'
@@ -250,6 +251,36 @@ def _changed_code(before, after, added, terms):
     except (SyntaxError, ValueError):
         return False
 
+    def reference(node):
+        if isinstance(node, ast.Name):
+            return (node.id,)
+        if isinstance(node, ast.Attribute) and (parent := reference(node.value)):
+            return (*parent, node.attr)
+        return ()
+
+    def meaningful(stmt):
+        # Logging and identity assignments do not move the named work forward.
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = reference(stmt.targets[0])
+            if target and target == reference(stmt.value):
+                return False
+        if isinstance(stmt, ast.AnnAssign):
+            target = reference(stmt.target)
+            if target and target == reference(stmt.value):
+                return False
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            func = stmt.value.func
+            if isinstance(func, ast.Name) and func.id == 'print':
+                return False
+            # Conservatively treat these methods as logging regardless of how
+            # the receiver was obtained; ambiguity cannot establish progress.
+            if (isinstance(func, ast.Attribute) and func.attr in
+                    {'debug', 'info', 'warning', 'warn', 'error', 'critical', 'exception', 'log'}):
+                return False
+        if isinstance(stmt, ast.If):
+            return any(meaningful(child) for child in (*stmt.body, *stmt.orelse))
+        return not isinstance(stmt, (ast.Pass, ast.Break, ast.Continue))
+
     def relevant(tree, changed=None):
         rows = set()
         parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
@@ -260,7 +291,7 @@ def _changed_code(before, after, added, terms):
             parent = parents.get(node)
             while parent is not None and not isinstance(parent, ast.stmt):
                 parent = parents.get(parent)
-            if (parent is not None and not (isinstance(parent, ast.Expr)
+            if (parent is not None and meaningful(parent) and not (isinstance(parent, ast.Expr)
                     and isinstance(parent.value, (ast.Name, ast.Attribute, ast.Constant, ast.JoinedStr)))):
                 rows.add(ast.dump(parent, include_attributes=False))
         return rows
@@ -276,12 +307,18 @@ def _proof(spec, config, ref, at, read):
     repo, number = (match[1], match[2]) if match[1] else (match[3], match[4])
     paths, authors = config.get('implementation_paths'), config.get('implementation_authors')
     terms = config.get('implementation_terms')
+    pins = config.get('implementation_blobs')
     if (repo.casefold() != str(config.get('proof_repo', '')).casefold()
             or not isinstance(paths, list) or not paths or any(not isinstance(p, str) or not p for p in paths)
             or not isinstance(authors, list) or not authors
             or any(not _login(x) for x in authors)
             or not isinstance(terms, list) or not terms
-            or any(not isinstance(x, str) or not x.isidentifier() for x in terms)):
+            or any(not isinstance(x, str) or not x.isidentifier() for x in terms)
+            or pins is not None and (not isinstance(pins, Mapping) or not pins
+                or any(not isinstance(path, str) or not path or not isinstance(blobs, list)
+                       or not blobs or any(not isinstance(blob, str)
+                           or not re.fullmatch(r'[0-9a-f]{40}', blob) for blob in blobs)
+                       for path, blobs in pins.items()))):
         return None
     try:
         pr = read(f'/repos/{repo}/pulls/{number}')
@@ -347,7 +384,8 @@ def _proof(spec, config, ref, at, read):
             name = f['filename']
             if (not any(name == p or p.endswith('/') and name.startswith(p) for p in paths)
                     or not name.endswith('.py') or f.get('status') not in ('added', 'modified')
-                    or not f.get('additions')):
+                    or not f.get('additions')
+                    or pins is not None and f.get('sha') not in pins.get(name, ())):
                 continue
             before = '' if f['status'] == 'added' else _source(read, repo, name, base)
             after = _source(read, repo, name, head, f.get('sha', ''))

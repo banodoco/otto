@@ -275,6 +275,13 @@ success_test = "code"
             ('implementation = 1\n', 'implementation = 1\nunrelated = 2\n', False),
             ('value = 1\n', 'value = 1\nimplementation\n', False),
             ('value = 1\n', 'value = 1\nf"{implementation}"\n', False),
+            ('value = 1\n', 'value = 1\nimplementation = implementation\n', False),
+            ('value = 1\n', 'value = 1\ngeneration = generation\n', False),
+            ('value = 1\n', 'value = 1\nlogger.info(generation)\n', False),
+            ('value = 1\n', 'value = 1\nlogger.info(implementation)\n', False),
+            ('value = 1\n', 'value = 1\nlogging.getLogger(__name__).info(implementation)\n', False),
+            ('value = 1\n', 'value = 1\nself.implementation = self.implementation\n', False),
+            ('value = 1\n', 'value = 1\nif implementation:\n    logger.info(implementation)\n', False),
             ('value = 1\n', 'value = 1\nimplementation = 2\n', True),
         ]
         for old, new, expected in variants:
@@ -297,9 +304,15 @@ success_test = "code"
                 if '/contents/' in endpoint:
                     return _blob(path, old if endpoint.endswith(base) else new)
                 raise ValueError(endpoint)
-            with self.subTest(old=old, new=new):
-                _, evidence, _, _ = self.collect(read=read)
-                self.assertEqual(any(e.target == TARGET and e.met for e in evidence), expected)
+            for pinned in (False, True):
+                declaration = (f'\nimplementation_blobs = {{ "{path}" = ["{_blob(path, new)["sha"]}"] }}\n'
+                               if pinned else '')
+                config = CONFIG.replace('implementation_terms = ["implementation"]',
+                                        'implementation_terms = ["generation"]') if 'generation' in new else CONFIG
+                Path(self.tmp.name, 'pulse-reviews.toml').write_text(config + declaration)
+                with self.subTest(old=old, new=new, pinned=pinned):
+                    _, evidence, _, _ = self.collect(read=read)
+                    self.assertEqual(any(e.target == TARGET and e.met for e in evidence), expected)
 
     def test_incomplete_or_unstable_diff_cannot_prove_start(self):
         self.document['open_prs'] = [{'id': 'acme/otto#1154', 'scope': TARGET}]
@@ -408,3 +421,28 @@ success_test = "code"
         self.assertEqual(len(answers), 1)
         self.assertIsNotNone(repeated.hold)
         self.assertEqual(repeated.response_state, 'explained')
+
+    def test_reviewed_blob_pin_checks_path_and_source_bytes(self):
+        path = Path(self.tmp.name, 'pulse-reviews.toml')
+        self.document['open_prs'] = [{'id': 'acme/otto#1154', 'scope': TARGET}]
+        blob = _blob('otto/runtime/chat.py', 'value = 1\nimplementation = 2\n')['sha']
+        variants = [
+            (f'implementation_blobs = {{ "otto/runtime/chat.py" = ["{blob}"] }}', False, True),
+            (f'implementation_blobs = {{ "otto/runtime/chat.py" = ["{blob}"] }}', True, False),
+            (f'implementation_blobs = {{ "otto/runtime/other.py" = ["{blob}"] }}', False, False),
+            (f'implementation_blobs = {{ "otto/runtime/chat.py" = ["{"0" * 40}"] }}', False, False),
+            ('implementation_blobs = {}', False, False),
+            ('implementation_blobs = { "otto/runtime/chat.py" = ["invalid"] }', False, False),
+        ]
+        for declaration, corrupt_source, expected in variants:
+            path.write_text(CONFIG + '\n' + declaration + '\n')
+            upstream = reader()
+            def read(endpoint):
+                result = upstream(endpoint)
+                if corrupt_source and '/contents/' in endpoint and endpoint.endswith('a' * 40):
+                    # Metadata can claim the approved SHA; bytes must still match it.
+                    result['content'] = base64.b64encode(b'unreviewed').decode()
+                return result
+            with self.subTest(declaration=declaration, corrupt_source=corrupt_source):
+                self.assertEqual(any(e.target == TARGET and e.met
+                                     for e in self.collect(read=read)[1]), expected)

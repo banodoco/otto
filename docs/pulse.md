@@ -204,7 +204,11 @@ Unsupported proof stays unverified.
 
 The included implementation-start check compares a named Python source file
 (up to 1 MB) against its base using a pinned GitHub pull request. The instruction
-sets allowed paths, identifiers and authors. This verifies that code work began.
+sets allowed paths, identifiers and authors. For the Lead pilot, the operator
+also pins the Git blob of a reviewed change in `implementation_blobs`. Inspect
+the source against the instruction before adding a pin. A changed file needs
+fresh inspection. A later commit to a different file leaves the pin valid.
+This verifies that code work began.
 It does not establish correctness, merge, CI success or release. Other source
 types need a suitable verifier. See the [pilot bindings](../dev/pulse-reviews.toml).
 
