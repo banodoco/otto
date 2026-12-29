@@ -38,6 +38,10 @@ def register_role_sections(reader) -> None:
 
 def _guidance_readers():
     if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+    if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
         raise RuntimeError("no guidance readers are registered")
     return _DOCUMENT_DISCOVERY, _ROLE_SECTIONS
 
