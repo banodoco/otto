@@ -117,6 +117,28 @@ alone cannot establish deployment or qualification. Check the precise step.
   review without a handoff, or an unticked landing can warrant follow-up.
   An open concern does not create an owner ask.
 
+A **hold review** asks whether the next step still has to wait. It appears on
+the first blocked idle report, when a new ruling names the exact held topic,
+or after 12 hours of continuous reported waiting. This is a review threshold.
+Delivery deadlines and permission to launch remain unchanged. A project
+explicitly parked in the plan stays parked.
+
+Use the existing `gate:` and `LOOP:` lines on the waiting lane's board.
+An exact local card code can also stand alone as a gate. For a dependency
+on another board, name its exact topic in the optional `depends_on` field.
+
+```text
+gate: acme/app#10:t-2 — live adapter needed for integration
+LOOP: acme/app#10:t-2 | PENDING | owner=supplier;lead | receipt=https://github.com/acme/app/issues/12 | expect=adapter@2027-01-05T18:00Z | depends_on=acme/app#12:adapter
+```
+
+Changing the estimate or repeating a status keeps the same review. The waiting
+role owns it unless the named owners include its configured direct supervisor.
+Check the decision and the actual start separately. If a new ruling allows a
+parallel step, use `follow` with the responsible actor, expected artifact and
+due time. A missing gate cannot verify completion. Pulse can confirm a held
+card from its completed record and a matching subsequent landing.
+
 For an intentional wait, put one line in the responsible role's next `STATUS`.
 Copy the ID from `--full`. Use a reason specific to the next step.
 `otto comms check-in` posts a new or changed explanation even when the counts
@@ -136,6 +158,11 @@ interventions](#stalls-and-what-is-being-done-about-them).
 
 The optional `accountability`, `accountability_evidence` and `concerns` fields
 share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
+
+For an ordinary hold review, cite an independent, unedited decision, ruling
+or block on the waiting board naming the exact topic and the continued hold.
+A later ruling or an expired check calls for another look. An ordinary
+`EXPLAINED` line never substitutes for a managed response or proves delivery.
 
 ## Managed review in the normal check-in
 

@@ -45,6 +45,8 @@ A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing
 
 Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.
 
+For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.
+
 The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.
 
 When the workspace has a fully bound review assignment, its holder can run

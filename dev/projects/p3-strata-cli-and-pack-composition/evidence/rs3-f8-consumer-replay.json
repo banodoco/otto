@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "9fb21651a2a4fa026385a1405b87a73f34d6f7e73e4b813260343dc4d60b76a4",
+      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "8bff9df239352986afcc711bad9b8b1ac35b7503dd74168283e0d4c2b2b0e1ea",
+      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "e3662aaec88c6f31cf0e3b78e34fb482988c93ad74fd0b59de0247c85a469f3d",
+      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "511fa9c738d9da8d249e1f4fbe7eea9b75043f0a1a239822dcb0c31c24f0cf92",
+      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1151,7 +1151,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "guidance/workstreams/check-in.md": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -1805,14 +1805,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
-       "after_sha256": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "after": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
+       "after_sha256": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,90 @@\n",
+        "@@ -91,7 +91,92 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -1821,6 +1821,8 @@
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "+\n",
         "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.\n",
         "+\n",
         "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
@@ -1906,21 +1908,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +189,6 @@\n",
+        "@@ -106,4 +191,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +206,5 @@\n",
+        "@@ -121,5 +208,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +263,20 @@\n",
+        "@@ -178,15 +265,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -1947,7 +1949,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +286,18 @@\n",
+        "@@ -196,4 +288,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -1969,7 +1971,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "cd4aee376b595746faffa0ce36a39bd3e0964857fb38ff45cd0b850523c54166",
+         "after_sha256": "0cc352dd25ed4c09abdf026a712bb8bc098d9ce703b54ba8a47dcf406f2e953a",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -1987,7 +1989,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -2931,7 +2933,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
@@ -3346,7 +3348,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "9fb21651a2a4fa026385a1405b87a73f34d6f7e73e4b813260343dc4d60b76a4",
+      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
       "version": "1"
      },
      "marketing": {
@@ -3361,7 +3363,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "8bff9df239352986afcc711bad9b8b1ac35b7503dd74168283e0d4c2b2b0e1ea",
+      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
       "version": "1"
      }
     },
@@ -3476,7 +3478,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "e3662aaec88c6f31cf0e3b78e34fb482988c93ad74fd0b59de0247c85a469f3d",
+      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -3545,7 +3547,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "511fa9c738d9da8d249e1f4fbe7eea9b75043f0a1a239822dcb0c31c24f0cf92",
+      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -4136,7 +4138,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "guidance/workstreams/check-in.md": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -4790,14 +4792,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
-       "after_sha256": "af1390a8c436466c75d7e9fd18427fac7bed2cba5794ef2ea2327b410d6f6bc1",
+       "after": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
+       "after_sha256": "d4fa8e2e0ed9b48806446e36dd4457eb1a55cf3a4257ca5e7e52bb77dac8ec92",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,90 @@\n",
+        "@@ -91,7 +91,92 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -4806,6 +4808,8 @@
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "+\n",
         "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.\n",
         "+\n",
         "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
@@ -4891,21 +4895,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +189,6 @@\n",
+        "@@ -106,4 +191,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +206,5 @@\n",
+        "@@ -121,5 +208,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +263,20 @@\n",
+        "@@ -178,15 +265,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -4932,7 +4936,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +286,18 @@\n",
+        "@@ -196,4 +288,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -4954,7 +4958,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "cd4aee376b595746faffa0ce36a39bd3e0964857fb38ff45cd0b850523c54166",
+         "after_sha256": "0cc352dd25ed4c09abdf026a712bb8bc098d9ce703b54ba8a47dcf406f2e953a",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -4972,7 +4976,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -5916,7 +5920,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> af1390a8c436); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",

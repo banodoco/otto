@@ -128,6 +128,34 @@ def _delivered(records, workspace, run):
                     yield spec
 
 
+def _landed_holds(document, specs, run):
+    """A missing gate is silent. A matching completed card and landing are positive proof."""
+    omitted = _get(document, 'omitted', {}) or {}
+    if any(omitted.get(key) for key in ('cards', 'checkpoints', 'concerns')):
+        return
+    active = {_get(c, 'id') for c in _get(document, 'concerns', ()) or ()}
+    for spec in specs:
+        if (spec.condition != 'hold-review' or spec.outcome != 'review:hold-review'
+                or not spec.target.startswith(f'hold-review:{run}:') or spec.target in active
+                or not spec.scope.startswith('project:')):
+            continue
+        topic = spec.target.rpartition(':')[2]
+        cards = [c for c in _get(document, 'cards', ()) or () if _get(c, 'project') == spec.scope
+                 and _get(c, 'id', '').rpartition('/')[2].casefold() == topic]
+        if len(cards) != 1 or _get(cards[0], 'ticked') is not True or _get(cards[0], 'state') != 'landed':
+            continue
+        at = _get(document, 'generated_at')
+        for point in _get(document, 'checkpoints', ()) or ():
+            landed = _get(point, 'at')
+            if (_get(point, 'project') == spec.scope and _get(point, 'state') == 'landed'
+                    and _get(point, 'card', '').casefold() == topic and _get(point, 'pr')
+                    and _time(landed) and _time(spec.issued_at) <= _time(landed) <= _time(at)):
+                yield ReviewEvidence(spec.workspace, run, spec.scope, spec.target, spec.outcome,
+                                     at, _get(point, 'pr'), True, occurred_at=landed,
+                                     revision=_hash((topic, landed, _get(point, 'pr'))),
+                                     authoritative=True, complete=True, condition=spec.condition)
+
+
 def _resolved(workspace, document, specs, run, bindings):
     """Only a covered assessment can resolve a previous ownership concern."""
     if (_get(document, 'omitted', {}) or {}).get('accountability_evidence'):
@@ -570,6 +598,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
     evidence = [replace(e, mechanism=e.condition)
                 for e in review_evidence(document, run=run)]
     evidence.extend(_resolved(workspace, document, specs, run, bindings))
+    evidence.extend(_landed_holds(document, specs, run))
     holds = []
     def earliest(spec):
         return min((s for s in specs if s.id == spec.id and s.instruction == spec.instruction

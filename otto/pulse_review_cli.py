@@ -417,6 +417,24 @@ def _route_graph(workspace, routes):
                  for name, route in routes.items())
 
 
+def review_parents(workspace):
+    """Direct review routes for ordinary Pulse. Never infer a Lead from a CC."""
+    from .pulse_reviews import review_parent
+    try:
+        routes = _routes(workspace)
+    except (OSError, ValueError, TypeError):
+        # A broken pilot must not prevent ordinary Pulse. Keep responsibility local.
+        return {}
+    graph = _route_graph(workspace, routes)
+    result = {}
+    for name, route in routes.items():
+        parent, _ = review_parent(graph, workspace="workspace:" + workspace.config.name,
+                                  run=route.run, assignment=name, scope=route.scope)
+        result[route.mailbox_run, f"{route.repo}#{route.issue}", name, route.scope] = (
+            route.run, parent.assignment if parent else "")
+    return result
+
+
 def _handle(index):
     prefix, end = divmod(index, 26)
     return (_handle(prefix - 1) if prefix else "") + chr(65 + end)
