@@ -137,6 +137,77 @@ class ManagedReviewTests(unittest.TestCase):
         self.posts[0] = self.posts[0]._replace(edited=True)
         self.assertIsNone(self.inspect()["rows"][0]["response"])
 
+    def test_checked_follow_is_quiet_until_due_then_requires_a_new_delivery(self):
+        base = datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc)
+        minute = 0
+        self.now = lambda: base + timedelta(minutes=minute)
+        args = ["pulse", "respond", "A", "follow", *self.holder, "--proof", "board:17",
+                "--did", "Asked the owner", "--expect", "Placement decision", "--by", "1h"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *self.holder, "--json")
+            self.invoke(*args)
+            minute = 2
+            self.invoke(*args)
+            self.assertIn("Already answered", self.invoke(*args[:-1], "2h", error=True))
+            self.post()
+            minute = 30
+            view = json.loads(self.invoke("pulse", *self.holder[:-1], "S2", "--json"))["reviews"]
+            waiting, = view["rows"]
+            self.assertEqual((waiting["state"], waiting["response_state"]), ("still-failing", "unverified"))
+            self.assertFalse(waiting["handle"] or waiting["required"] or waiting["verified_at"])
+            self.assertEqual(waiting["due"], (base + timedelta(hours=1)).isoformat())
+            self.assertEqual(len(waiting["responses"]), 1)
+            binding = self.routes["holder"].binding(self.workspace, "S2")
+            self.assertIsNone(writer.freeze(self.root, binding, "same"))
+            writer.settle_silent(self.root, binding)
+            self.assertFalse(self.inspect()["exceptions"])
+
+            minute = 60
+            due = json.loads(self.invoke("pulse", *self.holder[:-1], "S3", "--json"))["reviews"]
+            item, = due["rows"]
+            self.assertEqual((item["handle"], item["response_state"]), ("A", "follow-due"))
+            self.assertNotEqual(item["coverage"], "missed")
+            self.invoke("pulse", "respond", "A", "follow", *self.holder[:-1], "S3",
+                        "--proof", "board:21", "--did", "Checked again", "--expect", "Ruling", "--by", "1h")
+            self.checkin[self.checkin.index("S1")] = "S3"
+            self.post()
+            minute = 70
+            renewed = json.loads(self.invoke("pulse", *self.holder[:-1], "S4", "--json"))["reviews"]
+            self.assertFalse(renewed["rows"][0]["required"])
+            binding = self.routes["holder"].binding(self.workspace, "S4")
+            self.assertIsNone(writer.freeze(self.root, binding, "same"))
+
+    def test_old_check_cannot_mask_a_future_source_deadline(self):
+        now = self.now()
+        binding = self.routes["holder"].binding(self.workspace, "S1")
+        writer.stage_pass(self.root, binding, dict(
+            id="current", at=now.isoformat(), complete=True, items=[dict(
+                handle="A", id="one", occurrence="1", revision="r1",
+                due=(now - timedelta(minutes=5)).isoformat(),
+                spec=dict(deadline=(now + timedelta(hours=1)).isoformat()))]))
+        err = self.invoke("pulse", "respond", "A", "follow", *self.holder,
+                          "--did", "Checked", "--expect", "Decision", "--by", "2h",
+                          "--proof", "board:17", error=True)
+        self.assertIn("extend the source deadline", err)
+
+    def test_missing_proof_of_repair_stays_visible_without_repeating_the_assertion(self):
+        from otto.pulse_reviews import ReviewSpec
+        subject = ReviewSpec("workspace:sample", "r1", "resurfaced_loop", "resurfaced_loop:acme/team#11",
+                             "workspace:sample", "review:resurfaced_loop", "holder", "",
+                             "2026-01-01T00:00:00Z")
+        with patch("otto.pulse_review_sources.collect_sources", return_value=([subject], [], [], [])):
+            self.invoke("pulse", *self.holder, "--json")
+            self.invoke("pulse", "respond", "A", "fixed", *self.holder, "--proof", "board:28",
+                        "--did", "Removed the obsolete loop")
+            self.post()
+            view = json.loads(self.invoke("pulse", *self.holder[:-1], "S2", "--json"))["reviews"]
+            row, = view["rows"]
+            self.assertEqual(row["state"], "reported-fixed")
+            self.assertFalse(row["required"] or row["handle"] or row["verified_at"])
+            self.assertEqual(self.inspect("pending")["rows"][0]["response"]["proof"], "board:28")
+            self.assertIsNone(writer.freeze(self.root, self.routes["holder"].binding(self.workspace, "S2"), "same"))
+
     def test_no_answer_without_delivery_and_no_role_or_slot_substitution(self):
         args = ["pulse", "respond", "A", "fixed", "--did", "Restored", "--proof", "p"]
         self.invoke(*args, *self.holder, error=True)
