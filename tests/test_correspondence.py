@@ -25,6 +25,7 @@ from otto.cli import main
 from otto.packs.boards.correspondence import REROUTED, CorrespondenceError, Line, Recipient, guarded_resolutions, held_checkins, message_semantics, outstanding, render_directory, render_outstanding, reroute_chain, rerouted_entries, resolve_line, role_directory
 from otto.packs.boards.health import ObservedMessage, collect_from_board, health_settings
 from otto.ids import SourceLocation
+from tests.dev_candidate import candidate_dev
 
 NOW = datetime(2026, 12, 19, 12, 0, tzinfo=timezone.utc)
 
@@ -749,8 +750,6 @@ class RenderedCommandTests(unittest.TestCase):
     """R finding 1: the run brief's rendered read command must parse and reach the
     reader with the intended assignment, not just the opening link."""
 
-    ROOT = Path(__file__).resolve().parent.parent / "dev"
-
     def test_the_rendered_command_parses_and_reaches_the_reader(self):
         from otto.runtime.brief import _render_layer_envelope
         text = _render_layer_envelope(
@@ -769,11 +768,12 @@ class RenderedCommandTests(unittest.TestCase):
             captured.update(kwargs)
             return observed, {}
 
+        root = candidate_dev(self)
         out = io.StringIO()
         with patch("otto.packs.boards.boards.default_board_reader", lambda **k: object()), \
                 patch("otto.packs.boards.health.collect_from_board", fake_collect), \
                 redirect_stdout(out):
-            code = main(["--root", str(self.ROOT), "board", "outstanding",
+            code = main(["--root", str(root), "board", "outstanding",
                          "banodoco/otto#176", "--to", "lead", "--run", "delivery",
                          "--json"])
         self.assertEqual(captured.get("repository"), "banodoco/otto")

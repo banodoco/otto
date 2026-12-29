@@ -27,6 +27,7 @@ from otto.permissions import parse_source, rule_content_hash
 from otto.skills.documents import (discover_documents, read_document,
                                    validate_documents)
 from otto.packs.delivery.work_supply import ORDER_HEADING, read_order, read_supply, route_flow
+from tests.dev_candidate import candidate_dev
 
 REPO = Path(__file__).resolve().parents[1]
 DEVELOPMENT = REPO / "dev"
@@ -160,7 +161,7 @@ class RealWorkspaceJoinTests(unittest.TestCase):
     """The real dev order joins to records, and its unenrolled ledger is inert."""
 
     def test_the_dev_order_joins_to_scope_lane_prerequisites_and_custody(self):
-        read = read_supply(DEVELOPMENT)
+        read = read_supply(candidate_dev(self))
         self.assertEqual(read.writer.split()[0:2], ["the", "owner"])
         self.assertEqual([ref.project for ref in read.order],
                          ["organisation-templates", "software-development-template",
@@ -177,7 +178,7 @@ class RealWorkspaceJoinTests(unittest.TestCase):
 
         self.assertNotIn("permissions",
                          tomllib.loads((DEVELOPMENT / "otto.toml").read_text(encoding="utf-8")))
-        read = read_supply(DEVELOPMENT)
+        read = read_supply(candidate_dev(self))
         self.assertFalse(read.authorized)
         self.assertIsNone(read.authorized_candidate)
         route = route_flow(FLOW, supply=read)

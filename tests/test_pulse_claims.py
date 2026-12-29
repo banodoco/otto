@@ -3,7 +3,7 @@ import unittest
 from datetime import timedelta
 
 from otto.packs.delivery.dispatch_types import ScopeGraph
-from otto.pulse_claims import extract_board_claims
+from otto.pulse_claims import extract_board_claims, resolved_ref
 from otto.pulse_events import CardRow, _Declared, _Post, _canonical_ref
 from otto.surfaces import Change, instant
 
@@ -33,6 +33,23 @@ def extract(posts, *, whole=(BOARD,), cards=CARDS, changes=CHANGES):
 
 
 class BoardClaimsTests(unittest.TestCase):
+    def test_resolved_ref_preserves_urls_topics_and_space_bearing_refs(self):
+        receipt = 'https://github.com/org/app/pull/177'
+        self.assertEqual(resolved_ref('https://github.com/org/app/issues/176'),
+                         'https://github.com/org/app/issues/176')
+        self.assertEqual(resolved_ref(f'`org/app#176:p3 join rs3` {receipt}'),
+                         'org/app#176:p3 join rs3')
+        self.assertEqual(resolved_ref('org/app#176:p3|note'), 'org/app#176:p3')
+
+    def test_resolved_receipt_url_matches_only_the_exact_spaced_topic(self):
+        receipt = 'https://github.com/org/app/pull/177'
+        old = post(1, f'resolved: `org/app#176:p3 join rs3` {receipt}', hours=3)
+        current = post(2, 'LOOP: org/app#176:p3 join rs3 | PENDING | owner=a | expect=decide\n'
+                          'LOOP: org/app#176:p3 join rs4 | PENDING | owner=a | expect=decide')
+        claims, _ = extract([old, current])
+        assert [(claim.ref, claim.prior_receipt) for claim in claims] == [
+            ('org/app#176:p3 join rs3', old.url)]
+
     def test_completed_gate_and_delivered_loop_match_exact_task(self):
         claims, _ = extract([post(1, 'gate: PK-4b-core — gated on review\n'
                                      'LOOP: org/app#176:oc | PENDING | owner=a | '

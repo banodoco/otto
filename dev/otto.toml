@@ -1,11 +1,16 @@
 # Otto declaration schema version; the installed package version is separate.
 version = 1
 
-# `dev/` runs Otto from `banodoco/otto` main: the required `check (source)` leg.
-# The pin below is only the known-good fallback for `check (pinned)`, bumped
-# when `dev/` adopts a feature the fallback cannot read.
+# Keep the fallback commit and its catalogue selection together. CI tests
+# this declaration unchanged against the pin and rehearses a source upgrade
+# in a disposable checkout before another commit becomes the fallback.
 [otto]
-commit = "18c4375e98ed2b1497e2ebf74ceebf7994f8527a"
+commit = "fb38a210786d5c8293cb13bed00c1dfb4333950e"
+
+[organisation]
+name = "software"
+version = "1"
+sha256 = "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
@@ -270,8 +275,8 @@ planning_ref = "refs/heads/main"
 
 [[packs]]
 id = "delivery"
-origin = "local"
-path = ".otto/packs/delivery"
+origin = "wheel"
+select = ["software"]
 
 [[packs]]
 id = "desloppify"

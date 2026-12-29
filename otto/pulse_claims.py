@@ -64,6 +64,20 @@ def _url(value):
     return bool(re.fullmatch(r'https://github\.com/[\w.-]+/[\w.-]+/[^\s|]+', value))
 
 
+_TRAILING_RECEIPT_URL = re.compile(r'\s+https?://\S+$')
+
+
+def resolved_ref(value):
+    """Return the ref named by a ``resolved:`` line.
+
+    A ref may include a topic with spaces, or be a URL itself. A trailing
+    whitespace-delimited URL is a receipt, while a URL-only value remains the
+    ref. The first pipe ends the ref, matching ``LOOP:`` parsing.
+    """
+    ref = value.split('|', 1)[0].replace('`', '').strip()
+    return _TRAILING_RECEIPT_URL.sub('', ref).strip()
+
+
 def _verified(graph, declared, posts, changes, post, scope, ident, receipt):
     """Match the exact project, not just another item on the same board."""
     project = ident.partition(':')[2]
@@ -140,9 +154,10 @@ def extract_board_claims(graph, declared, posts, whole, cards, changes, end, can
         if post.edited:
             continue
         for line in post.body.replace('`', '').splitlines():
-            if m := re.match(r'^\s*resolved:\s*(\S+)', line, re.I):
-                ref = canonical_ref(m[1], post.board.partition('#')[0])
-                resolved[ref] = post
+            if m := re.match(r'^\s*resolved:\s*(.+?)\s*$', line, re.I):
+                ref = resolved_ref(m[1])
+                if ref:
+                    resolved[canonical_ref(ref, post.board.partition('#')[0])] = post
             if not scope or post.type != 'STATUS' or not line.lstrip().upper().startswith('EXPLAINED:'):
                 continue
             m = re.match(r'^\s*EXPLAINED:\s*([^|]+)\s*\|\s*reason=([^|]+)\|\s*receipt=([^|]+)\|\s*recheck=([^|]+)\s*$', line, re.I)
