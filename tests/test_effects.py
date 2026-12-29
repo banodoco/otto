@@ -432,12 +432,16 @@ class FileEffectsTests(unittest.TestCase):
                + "\n### Phase 2\n\n" + phase2)
         self.path.write_text(doc, encoding="utf-8")
 
-        # Default match="one" still refuses multiple same-header tables.
+        # Default match="one" scopes several same-header tables by the key:
+        # P2-1 lives only in Phase 2, so only Phase 2 changes.
         default_effect = self.effects.update_table_row(
             self.root, "tasks.md", HEADER, "P2-1",
             {"Progress": "[x] done"}, task_id=True)
-        self.assertFalse(self.run_effects(default_effect).ok)
-        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
+        self.assertEqual(self.run_effects(default_effect).status, "applied")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc.replace(
+            "| **P2-1** Second | N | [ ] pending |",
+            "| **P2-1** Second | N | [x] done |"))
+        self.path.write_text(doc, encoding="utf-8")
 
         # match="all" updates the unique row in Phase 2 and replays cleanly.
         all_effect = self.effects.update_table_row(
@@ -491,6 +495,42 @@ class FileEffectsTests(unittest.TestCase):
         self.assertEqual(updated3.count("[x] phase2"), 1)
         self.assertGreater(updated3.index("[x] phase2"),
                            updated3.index("### Phase 2"))
+
+    def test_identical_headers_scope_to_the_table_holding_the_task_row(self):
+        # Five same-header tables split by phase headings: only Phase B holds
+        # AG-B1, so the default match="one" resolves there instead of refusing.
+        phase_a = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **AG-A1** First | N | [ ] pending |\n")
+        phase_b = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **AG-B1** Second | N | [ ] pending |\n")
+        doc = "## Task index\n\n### Phase A\n\n" + phase_a + "\n### Phase B\n\n" + phase_b
+        self.path.write_text(doc, encoding="utf-8")
+        effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-B1", {"Progress": "[x] done"}, task_id=True)
+        self.assertEqual(effect.apply(), "tasks.md")
+        updated = self.path.read_text(encoding="utf-8")
+        self.assertIn("| **AG-B1** Second | N | [x] done |", updated)
+        self.assertEqual(updated.count("[x] done"), 1)
+        self.assertIsNone(effect.apply())
+
+        # A key genuinely present in two candidate tables still refuses with
+        # zero writes, naming the key rather than only the headers.
+        clashing = doc.replace("| **AG-A1** First | N | [ ] pending |",
+                               "| **AG-B1** First | N | [ ] pending |")
+        self.path.write_text(clashing, encoding="utf-8")
+        clash = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-B1", {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(clash).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), clashing)
+
+        # A key no candidate table holds is still refused, never appended.
+        self.path.write_text(doc, encoding="utf-8")
+        missing = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-Z9", {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(missing).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
 
 
 class RestEffectsTests(unittest.TestCase):

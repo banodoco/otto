@@ -346,7 +346,8 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
             header=header, heading=section, heading_level=heading_level,
             match=match, layout="omit",
             key_column=None if compound_form else key_columns[0],
-            leading_token=bool(task_id))
+            leading_token=bool(task_id),
+            key_value=None if compound_form else key)
         selected = (located.row_matching(compound_pairs) if compound_form
                     else located.row(key))
         line_number = selected.source.line
