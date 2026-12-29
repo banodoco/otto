@@ -1466,7 +1466,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                       if key in unread_changes)
         coverage[project] = not (unread or unread_repos or partial or ambiguous
                                  or (not events.boards and unread_boards)
-                                 or project in events.ticks_unread)
+                                 or project in events.ticks_unread
+                                 or (inventory and project in inventory.unread))
 
     accountability, evidence, concerns = reconcile(
         graph, selected=selected, records=records, events=events, tasks=tasks,

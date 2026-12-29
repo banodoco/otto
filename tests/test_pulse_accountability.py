@@ -81,6 +81,7 @@ class ProjectAccountabilityTests(unittest.TestCase):
 
     def test_partial_or_negative_hold_does_not_park_independent_work(self):
         for fields in ({'Hold': 'No'}, {'Parked': 'false'}, {'Hold': 'Only CA-2 is on hold'},
+                       {'Waiting on': 'CA-1 starts **now, in parallel**. CA-2 is blocked.'},
                        {'Waiting on': 'CA-2 is blocked. CA-1 can proceed.'}):
             with self.subTest(fields=fields):
                 row, = self.assess(record=project_record(**fields), row_state='NEEDS YOU')
@@ -135,6 +136,10 @@ class ProjectAccountabilityTests(unittest.TestCase):
         row, = self.assess(events=events)
         self.assertEqual((row.kind, row.refs), ('drift', (PROJECT_RECORD, 'acme/otto#601')))
         self.assertIn('Landed work', row.reason)
+        plan = replace(project_record(**{'Waiting on': 'CA-1 needs review', 'Status': 'Active'}),
+                       status=None, category=None)
+        stale, = self.assess(record=plan, events=events)
+        self.assertEqual(stale, row)
         done = {key: task(key, lifecycle='done', readiness='DONE') for key in (FIRST, LATER)}
         closed, = self.assess(tasks=done, events=events)
         self.assertEqual(closed.kind, 'drift')

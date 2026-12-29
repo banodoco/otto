@@ -78,6 +78,10 @@ def reconcile(graph, *, selected, records, events, tasks, observed, opened, merg
             finding = replace(finding, state='contradicted')
         findings[ident] = _explain(finding, graph, events, end)
 
+    # A consumed review HOLD is ticked, but the ledger keeps it open until
+    # its fixes release it. It is still a valid wait.
+    unreleased = {c.id for c in events.cards if c.ticked and tasks and c.id in tasks
+                  and tasks[c.id].lifecycle == 'open'}
     for claim in events.board_claims:
         if claim.kind == 'idle':  # judged against project readiness above
             continue
@@ -85,7 +89,7 @@ def reconcile(graph, *, selected, records, events, tasks, observed, opened, merg
         if task and scope != selected:
             continue
         if claim.task:
-            if graph.project_of(scope) not in projects:
+            if graph.project_of(scope) not in projects or scope in unreleased:
                 continue
             reason = 'reported waiting on completed work'
             action = 'check the exact remaining step or retire the wait'

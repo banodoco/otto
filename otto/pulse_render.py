@@ -714,7 +714,7 @@ def _accountability_lines(doc, full):
         return lines
     if single:
         return lines
-    words = {'handoff-gap': 'with handoff gaps', 'record-drift': 'with record drift'}
+    words = {'handoff-gap': 'with handoff gaps', 'record-drift': 'record drift'}
     for state, count in sorted(Counter(projects.values()).items()):
         label = f'{count} {words.get(state, state)}'
         if len(lines[-1]) + 3 + len(label) <= WIDTH:
@@ -792,7 +792,7 @@ def _attention_entries(doc, viewer, full):
             for row in explained:
                 entries.extend(_entries(_concern_lines(row, full)))
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
-    entries.extend(_entries(_accountability_lines(doc, full)))
+    entries.extend(_entries(_accountability_lines(doc, full), _ROW, 'accountability'))
     return entries
 
 
@@ -882,7 +882,9 @@ def _fit(entries, full):
     candidates = []
     for indices in groups.values():
         candidates.append((min(items[i][0] for i in indices), max(indices), indices))
-        candidates.extend((items[i][0], i, [i]) for i in indices[1:])
+        # A section's first row belongs to its heading, even when its evidence folds.
+        candidates.extend((items[i][0], i, [i]) for i in indices[1:]
+                          if items[i][2] != 'bottleneck')
     folded: set = set()
     remaining = len(items)
     for rank, _, indices in sorted(candidates, key=lambda item: (-item[0], -item[1])):
@@ -1174,7 +1176,7 @@ def _bottleneck_entries(doc, kind, full, actions):
     tagline = '' if everything else ' \u00b7 still moving, but work queues behind one thing'
     kept = shown if full or kind not in ('workspace', 'release', 'unplaced') \
         else shown[:BOTTLENECK_LIMIT]
-    entries = [(_URGENT, _clip(f'BOTTLENECKS  {counted}{tagline}'), 'bottleneck')]
+    entries = [(_STALL, _clip(f'BOTTLENECKS  {counted}{tagline}'), 'bottleneck', ('bottleneck', 0))]
     for index, row in enumerate(kept):
         group = ('bottleneck', index)
         entries.append((_URGENT, _clip(_bottleneck_line(doc, row, kind)), 'bottleneck', group))
@@ -1244,6 +1246,9 @@ def _bottleneck_body(doc, row) -> str:
     if kind in ('card', 'serial'):
         if str(row.get('head_state') or '') == 'to_tick':
             move = 'tick it'
+            # Keep the action on screen even when the project name is long.
+            if len(facts) + len(waits) + 10 + KIND_W + len('landed, not ticked → tick it') > WIDTH:
+                waits = f'{plural(held, "card")} wait'
         elif row.get('joint_gate') or not frees:
             # Nothing starts on the head alone, so staffing it frees nothing: the gate
             # several cards share is what has to clear.

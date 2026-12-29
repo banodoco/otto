@@ -93,6 +93,20 @@ class ConcernRender(unittest.TestCase):
         for project in doc['accountability']:
             self.assertIn(project, full.partition('ACCOUNTABILITY')[2])
 
+    def test_top_bottleneck_remains_actionable_alongside_concerns(self):
+        subject = 'task:shared-infrastructure-and-operations/T1'
+        bottleneck = dict(id='card:' + subject, kind='card', subject=subject, loud=True,
+                          held=12, frees_now=['T2', 'T3', 'T4'], head_state='to_tick')
+        doc = dict(SAMPLE['workspace'], bottlenecks=[bottleneck],
+                   concerns=list(map(asdict, (MISMATCH, LANDED, RECHECK))),
+                   accountability={MISMATCH.scope: 'unaccounted'})
+        text = render_pulse(doc)
+        self.assertIn('BOTTLENECKS  1', text)
+        self.assertIn('landed, not ticked → tick it', text)
+        self.assertIn('NEEDS YOU  18 asks', text)
+        self.assertIn(MISMATCH.scope, text)
+        self.assertLessEqual(len(text.splitlines()), HEIGHT)
+
     def test_explanation_is_quiet_until_challenged_and_traceable_on_every_read(self):
         quiet = replace(RECHECK, state='explained')
         for zoom in ('workspace', 'release', 'lane', 'project'):

@@ -102,8 +102,8 @@ def _wait_targets(text, frontier):
     """A later sentence about unblocked work is not evidence that it waits."""
     clauses = re.split(r'[.;!?]\s+|\n|,?\s+but\s+', text)
     return {task for clause in clauses
-            if not re.search(r'\b(?:unblocked|can (?:proceed|start)|ready now|no longer|not blocked)\b',
-                             clause, re.I)
+            if not re.search(r'\b(?:unblocked|can (?:proceed|start)|ready now|starts? now|no longer|not blocked)\b',
+                             clause.replace('*', ''), re.I)
             for task in frontier if _mentions(clause, task.rpartition('/')[2])}
 
 
@@ -163,7 +163,8 @@ def _review_mover(change, states, awaiting, requests):
 
 
 def _is_active(record):
-    return (record.category or (record.status or '').casefold()) in _ACTIVE
+    status = record.status or record.fields.get('Status') or ''
+    return (record.category or status.strip().casefold()) in _ACTIVE
 
 
 def assess_projects(graph, *, projects, records, events, tasks, observed, opened, merged,
@@ -296,6 +297,21 @@ def assess_projects(graph, *, projects, records, events, tasks, observed, opened
         if move or recent_points:
             refs = (move.id,) if move else tuple(sorted(recent_points))
             return result('moving', 'Recent product or task movement', refs=refs)
+        # A dated landing that still needs a tick takes precedence over plan prose.
+        last = {}
+        for point in points[project]:
+            if point.at:
+                old = last.get(point.card)
+                if old is None or instant(point.at) >= instant(old.at):
+                    last[point.card] = point
+        stopped = [point for point in last.values() if point.state in ('landed', 'reviewed')
+                   and instant(point.at) <= overdue
+                   and f"task:{project.partition(':')[2]}/{point.card}" in open_tasks]
+        unticked = [point for point in stopped if point.state == 'landed']
+        if known and unticked:
+            return result('record-drift', 'Landed work is still open in the task ledger', kind='drift',
+                          action='Verify the landing and update the task record',
+                          refs=tuple(p.pr or p.evidence or p.card for p in unticked))
         if next_action:
             return result('accounted', 'Next action is recorded', action=short(next_action, 160))
         if waiting:
@@ -317,20 +333,6 @@ def assess_projects(graph, *, projects, records, events, tasks, observed, opened
             return result('record-drift', 'Plan still records a wait on a merged pull request', kind='drift',
                           action='Reconcile the wait and record the next action',
                           refs=tuple(ref for wait in stale[project] for ref in (wait.source, wait.ref)))
-        last = {}
-        for point in points[project]:
-            if point.at:
-                old = last.get(point.card)
-                if old is None or instant(point.at) >= instant(old.at):
-                    last[point.card] = point
-        stopped = [point for point in last.values() if point.state in ('landed', 'reviewed')
-                   and instant(point.at) <= overdue
-                   and f"task:{project.partition(':')[2]}/{point.card}" in open_tasks]
-        unticked = [point for point in stopped if point.state == 'landed']
-        if unticked:
-            return result('record-drift', 'Landed work is still open in the task ledger', kind='drift',
-                          action='Verify the landing and update the task record',
-                          refs=tuple(p.pr or p.evidence or p.card for p in unticked))
         if tracked and not open_tasks:
             return result('record-drift', 'Project is active after its task ledger closed', kind='drift',
                           action='Close the project or record what remains to be done')

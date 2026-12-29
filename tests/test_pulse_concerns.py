@@ -8,7 +8,7 @@ from otto.packs.delivery.dispatch_types import ScopeGraph, TaskState
 from otto.pulse import build_pulse
 from otto.pulse_accountability import AccountabilityRecord
 from otto.pulse_claims import BoardClaim, Explanation
-from otto.pulse_events import CardCheckpoint, PulseEventsBundle
+from otto.pulse_events import CardCheckpoint, CardRow, PulseEventsBundle
 from otto.pulse_render import render_pulse
 from otto.surfaces import Change, instant
 
@@ -81,6 +81,17 @@ class ConcernIntegration(unittest.TestCase):
         self.assertEqual(concern(EXPLANATION, replace(again, receipt='other')).state, 'explained')
         point = CardCheckpoint('T1', 'project:widget', 'reviewed', at='2026-12-29T03:45Z')
         self.assertEqual(concern(EXPLANATION, points=(point,)).state, 'recheck')
+
+    def test_review_hold_is_a_valid_wait_until_fix_rows_release_it(self):
+        key = 'task:widget/T1'
+        gate = BoardClaim('task_wait', key, 'ops-orchestrator', 'post',
+                          END.isoformat(), 'gate: T1', 'lane:ops')
+        card = CardRow(key, 'project:widget', 'reviewed', True)
+        events = PulseEventsBundle(board_claims=(gate,), cards=(card,))
+        for lifecycle, readiness, count in (('open', 'WAITING', 0), ('done', 'DONE', 1)):
+            state = TaskState(key, lifecycle=lifecycle, readiness=readiness)
+            doc = build_pulse(GRAPH, end=END, scope=key, tasks={key: state}, events=events)
+            self.assertEqual(len(doc.concerns), count)
 
     def test_contradiction_cannot_be_muted_or_duplicate_owner_asks(self):
         claim = BoardClaim('task_wait', 'task:widget/T1', 'ops-orchestrator', 'evidence',
