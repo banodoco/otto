@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
+      "sha256": "68bbb02b188150ae55ddc6148cb86243d85cbb6b327026f19e9f80c4c2485c57",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+      "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+      "sha256": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
+      "sha256": "19667dcac19bbadbe2a25f20195731bb48d38d54b08439443dfb44155392459c",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
+      "otto.toml": "66ce82716d1c6aa1067cebc7d42e06263b4b35205448320bb71c5fd32f1ec2c3",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "1d7a0f1d0207650370741365487d9d2d1446d256f0a2603631e4bc8e42e35099",
+      "otto.toml": "41aa6fa1ccff3b155f049474c88d8febc3ba1e273d67e3497b50353cf8debf1b",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "a4a423d08f2340c15417647452773a9ab5907deae2629c28acb162c7e256ac56",
+      "otto.toml": "58139c268b18373db43db3053ce63f08f437ce73e75d0e8b737048138e14e520",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
+      "otto.toml": "2048ad043a9269d2484cb99edc7a1d1fc6793930bc522721537a5164eb73f7d1",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+       "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
        "version": "1"
       },
       "otto": {
@@ -760,7 +760,7 @@
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+       "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
        "version": "1"
       },
       "otto": {
@@ -889,7 +889,7 @@
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
@@ -958,11 +958,11 @@
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
+       "after": "cf52e1ba1d56f73b66071b77ed85d4e760986c2471e9369827be9901991c9e3b",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
+       "after": "55ef86c8dbee94a4f95d24a18b34d4c9f47ce12325b72273b275a5b938fafcd2",
        "before": null
       }
      },
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "da57e3383d1853fb08b5d7eb90ca787d3033f132126e10a1f1511ec7f5288ef4"
+       "sha256": "c45c9fe29b49a0d25ba31c67ffc9982116025ec6d284b3ee63a1ac56659ce955"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+       "sha256": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
        "version": "1"
       },
       "otto": {
@@ -1125,7 +1125,7 @@
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
        "guidance/workstreams/architecture-audit-and-refactor-lane.md": "fe3417fbcf0a4cefe6b7729c24a755bb68be57f8394f9fd3019b30730436d10c",
@@ -1146,7 +1146,7 @@
        "guidance/workstreams/battle-test/probe.md": "ec0c44e54ebd9e4be35d813b5140441aa0f7762a579b3bd5ffef396f9688d6c3",
        "guidance/workstreams/battle-test/trace.md": "45eb7c17aa0873c981f1e8a036bcdf190aa858b36f69334fda86098d174216db",
        "guidance/workstreams/boards.md": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
-       "guidance/workstreams/building-on-otto.md": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "guidance/workstreams/building-on-otto.md": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
        "guidance/workstreams/calibration-capture.md": "7aaa5221163dc5e08d24b73465a24da51ad6a32e449776d37f71f417b6e6ce4a",
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
@@ -1173,7 +1173,7 @@
        "guidance/workstreams/improve/diagnose-role-behaviour.md": "e454093c5fe4fb29e2306c3c5f1ba9217f9a2c3f1340927588bdb38f862fcbe0",
        "guidance/workstreams/iterate.md": "d77606561aab34dc0ca123c97d03a7fc1c9415f4052d0313668dfb21f7502819",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/manage-packs.md": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "guidance/workstreams/manage-packs.md": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
        "guidance/workstreams/merge.md": "0b11282566c02c55d2f87cf46ede12901cd71e79dec60655de2139048f45ba0e",
        "guidance/workstreams/milestones.md": "26402004009a81dcd2f5c0340ffe7e3a696eb545707310c25c40b04f47011dd3",
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
@@ -1182,7 +1182,8 @@
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
-       "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "guidance/workstreams/rebase-pack.md": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -1487,7 +1488,7 @@
      },
      "changes": [
       {
-       "after": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+       "after": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1743,6 +1744,37 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
+       "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
+       "after_sha256": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
+       "before": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "before_sha256": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "diff": [
+        "--- before/guidance/stand-up.md\n",
+        "+++ after/guidance/stand-up.md\n",
+        "@@ -84,5 +84,5 @@\n",
+        " - A universal law belongs in the [operating contract](operating-contract.md); a workspace can add stricter laws, never weaken them. A workspace settings page overrides the same anchor, within accepted authority; move a setting to configuration only when its actual reader needs it. Shared workstreams declare an optional qualified `parent` and `applies_to` audience; the folder owns the procedure, not the audience. A second role calling a role-owned procedure moves it into shared workstreams with all callers retargeted. A reference supplies facts, criteria, examples, record formats or tool mechanics rather than another identity or outcome-driven procedure. Put an owned reference beside its source in that source's sibling folder; give shared references and execution-environment guides a named shared home, outside the workstream discovery directories. A host-specific workstream may select and link its environment guide, without duplicating those mechanics.\n",
+        " - A skill is a publication choice: a document has a plain-text description and title; set `skill: true` only when an agent reasonably starts with that document as its primary intention. Both role-specific and shared workstreams may be linked without being packaged; a mandatory trigger does not require independent skill publication. Preserve explicit launch routes and test discovery when retiring a package. Selecting a workstream never grants authority.\n",
+        "-- Reusable behaviour a second workspace needs — roles, checks, obligations, tools and the questions only a workspace can answer — belongs in a versioned pack, not a copy. Author it per [Author a pack](workstreams/author-pack.md), select, upgrade or remove it per [Manage packs](workstreams/manage-packs.md), and adapt or rebase its prose per [Adapt a pack](workstreams/adapt-pack.md) and [Rebase a pack](workstreams/rebase-pack.md). A pack declares shapes and questions only: it grants no authority and adds no core role.\n",
+        "+- Reusable behaviour a second workspace needs — roles, checks, obligations, tools and the questions only a workspace can answer — belongs in a versioned pack, not a copy. Author it per [Author a pack](workstreams/author-pack.md), select, upgrade or remove it per [Manage packs](workstreams/manage-packs.md), and adapt or rebase its prose per [Adapt a pack](workstreams/adapt-pack.md) and [Rebase a pack](workstreams/rebase-pack.md); an update that lands on the workspace's own edits is reconciled by hand per [Reconcile a workspace](workstreams/reconcile-workspace.md), which needs no pack at all. A pack declares shapes and questions only: it grants no authority and adds no core role.\n",
+        " \n",
+        " The installed role reader and generated skills show **Your workstreams**, **Also binds you**, and **Settings you use** from one selector. For authored local roles opt into the same sections with marker pairs `your-workstreams`, `also-binds-you` and `settings-you-use` (each `<!-- NAME:start -->` and `<!-- NAME:end -->` on separate lines). Run `otto views generate`; never author a competing list or edit generated content as policy. The legacy local workstream index convention remains supported; see [generated navigation](../docs/contract.md#generated-workstream-navigation). `parent` declares a shallow graph edge to a qualified workstream identity. `applies_to` names distinct role IDs in shared workstream front matter or an immediately following heading annotation in the operating contract or settings; it never names \"all\". Unknown roles, missing or cyclic parents, duplicate identities, broken anchors and stale sections fail checks.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "4aa450a24e6fcb43ac9469cd265a27be4601e18aa679949925ee102b01be0fec",
+         "anchor": "author-guidance",
+         "before_sha256": "caccf4ff12930b27f171603da1f13446c617ddfb9f80b742b90dd554320ac890",
+         "heading": "Author guidance",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/stand-up.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
+      },
+      {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
        "after_sha256": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
        "before": "1bc143785afcf774e2e9da303cb438ceb18a3efff4ad20bb95b128fb1256463a",
@@ -1772,6 +1804,36 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
+       "after_sha256": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
+       "before": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "before_sha256": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "diff": [
+        "--- before/guidance/workstreams/building-on-otto.md\n",
+        "+++ after/guidance/workstreams/building-on-otto.md\n",
+        "@@ -46,4 +46,5 @@\n",
+        " | Adapt a selected pack's prose (the Semantic-PR path) | [Adapt a pack](adapt-pack.md) | One pass, one record, one proof of scope; `otto check --base <ref>` green and the chunk and Facts digests signed by the independent route. |\n",
+        " | Take upstream changes onto a customised connected workspace | [Rebase a pack](rebase-pack.md) | Record the 3-way checklist as the pass's shard; advance the override target-version stamps only on an approved checklist. |\n",
+        "+| Reconcile a workspace that owns edits with an incoming update | [Reconcile a workspace](reconcile-workspace.md) | Work by hand with no pack required. Compare both effective versions, keep the pin PR and the adaptation PR separate, and reject a clean merge that changes intent. |\n",
+        " | Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "d53920bc19df8bfb7e7a90e3a3dff140a208cb53c57f5313dba4840a71e1dd4e",
+         "anchor": "procedure",
+         "before_sha256": "d1f13498103c3b30fd999020f882ace9926676f7564da24892fda91bac2eee94",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/building-on-otto.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly"
       },
       {
        "after": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
@@ -2236,6 +2298,51 @@
        "summary": "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly"
       },
       {
+       "after": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
+       "after_sha256": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
+       "before": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "before_sha256": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "diff": [
+        "--- before/guidance/workstreams/manage-packs.md\n",
+        "+++ after/guidance/workstreams/manage-packs.md\n",
+        "@@ -10,5 +10,5 @@\n",
+        " ## When to use\n",
+        " \n",
+        "-When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); choosing the layer is [Build on Otto](building-on-otto.md).\n",
+        "+When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); reconciling the workspace's own edits against an incoming update is [Reconcile a workspace](reconcile-workspace.md); choosing the layer is [Build on Otto](building-on-otto.md).\n",
+        " \n",
+        " ## Outcome\n",
+        "@@ -51,5 +51,5 @@\n",
+        " 2. Execute each pass on its declared route; a pass records its inputs and lands its tracked provenance shard. A binding re-opens only when an input it recorded changed, so unchanged inputs mean no work.\n",
+        " 3. Record the one legal skip with `otto packs decline <id> <pass> --authority <ref>` — a visible `declined` shard whose authority is named — and return it with `otto packs reopen <id> <pass>`. A declined pass stays visible until it is reopened.\n",
+        "-4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review.\n",
+        "+4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review. An edit the workspace owns rather than the pack — its own Markdown, answers, settings or scripts, with no local pack at all — is reconciled by hand through [Reconcile a workspace](reconcile-workspace.md) and needs no provenance record.\n",
+        " \n",
+        " ### Remove\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "0af071ee5ae60498c2de2aa2d6ddd6c49261308db8607944f529a3cfcd80f63b",
+         "anchor": "when-to-use",
+         "before_sha256": "8bfefb79ce1f6ad9cfa96af1293eb99427ee9980ae48ff29ca14cf7967b451ba",
+         "heading": "When to use",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "ab1bf925cdbc3693c58b44ae3ed8491fca8ff57f463604204ebec16abac3c432",
+         "anchor": "procedure",
+         "before_sha256": "22c67aa29e96a042fe9ce698d8b39323d48240204a8a2f12c5618dd84a9999e4",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/manage-packs.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/manage-packs.md changed (53500fcaf0aa -> 8150fe60808b); review the diff and resolve it explicitly"
+      },
+      {
        "after": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
        "after_sha256": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
        "before": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
@@ -2380,6 +2487,212 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "after_sha256": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "before": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "before_sha256": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "diff": [
+        "--- before/guidance/workstreams/rebase-pack.md\n",
+        "+++ after/guidance/workstreams/rebase-pack.md\n",
+        "@@ -10,5 +10,5 @@\n",
+        " ## When to use\n",
+        " \n",
+        "-When a workspace is **staying connected** but has drifted far enough that a base or stacked pack's upgrade would move a target it has overridden — or the workspace is heavily customised and would rather replay upstream onto its own edits than lose either side. The owner names this path per workspace; it is never implicit. A workspace that stays connected *without* overrides never needs the checklist, and one that would rather stop receiving upstream updates takes the hard fork instead ([Build on Otto](building-on-otto.md)). Adapting one pass's prose is [Adapt a pack](adapt-pack.md); selecting or upgrading a pack is [Manage packs](manage-packs.md).\n",
+        "+When a workspace is **staying connected** but has drifted far enough that a base or stacked pack's upgrade would move a target it has overridden — or the workspace is heavily customised and would rather replay upstream onto its own edits than lose either side. The owner names this path per workspace; it is never implicit. A workspace that stays connected *without* overrides never needs the checklist, and one that would rather stop receiving upstream updates takes the hard fork instead ([Build on Otto](building-on-otto.md)). Adapting one pass's prose is [Adapt a pack](adapt-pack.md); selecting or upgrading a pack is [Manage packs](manage-packs.md); reconciling the workspace's own files by hand, with no local pack at all, is [Reconcile a workspace](reconcile-workspace.md).\n",
+        " \n",
+        " ## Outcome\n",
+        "@@ -55,4 +55,10 @@\n",
+        " Apply the **approved** checklist in one reviewed PR, and bump the pin through the same transacted move the connected path uses (`otto packs update <id> --commit <sha> --apply --expect <token>`). Run `otto check --base <ref>` and the tests, then advance the override target-version stamps in `.otto/overrides/<pack>.toml` from the version they were written against (`v1`) to the new one (`v2`). Nothing advances on an unapproved or partially reviewed checklist: a partially reviewed checklist is an incomplete rebase, not a smaller one.\n",
+        " \n",
+        "+### 5. Scope and PR order\n",
+        "+\n",
+        "+The checklist covers what the **pack** owns: the workspace's tracked overrides and its `local` pack. Ordinary workspace files — its own Markdown, answers, settings and scripts, even with no local pack at all — take the same three decisions by hand, through [Reconcile a workspace](reconcile-workspace.md); they carry no Facts block and no provenance shard, and a hidden upstream change behind a local copy or a deleted source is a manual decision rather than a checklist line.\n",
+        "+\n",
+        "+Order the pull requests so the pin lands before the prose it justifies. A **pin PR** carries the pin, the vendored tree and the generated views and nothing else — the rule `packs-isolation` enforces — so when a workspace lands the move on its own, that PR goes first and the accepted checklist follows as an **adaptation PR carrying one `update` trigger and its shard**. The rebase's own PR is an adaptation PR and may carry the transacted pin move with the accepted checklist, because one `update` justifies both, but the override stamps advance only after the accepted result is verified. Keep the trust, pin and adaptation reviews isolated even when their diffs are prepared together, treat a moved base, head or target as invalidating the approval, and remember that a pin PR alone advances nothing.\n",
+        "+\n",
+        " ## Completion\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "a00322d8bcac7314702fa8131040c55ccc0bd73b729582a307130760eb17ae61",
+         "anchor": "when-to-use",
+         "before_sha256": "e27f890458849152aec86fe92ef55fc55dbe7346f0d7c92ae568d85617e9e28e",
+         "heading": "When to use",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "ec0b5931b7d9c347fec02827f5bf57496b61c48c03dd5f246ba0610ae1ef34eb",
+         "anchor": "procedure",
+         "before_sha256": "2040ea8cb8e79bc4ede216754f245d33cb2b2c4cf5e0ecfc2889ef0e828ccd9a",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/rebase-pack.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
+       "after_sha256": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
+       "before": null,
+       "before_sha256": null,
+       "diff": [
+        "--- before/guidance/workstreams/reconcile-workspace.md\n",
+        "+++ after/guidance/workstreams/reconcile-workspace.md\n",
+        "@@ -0,0 +1,104 @@\n",
+        "+---\n",
+        "+description: Reconcile a workspace with an incoming engine, template or pack update — compare the effective versions, choose the smallest durable home per change, prove the result and keep the way back.\n",
+        "+skill: true\n",
+        "+parent: otto:workstreams/improve\n",
+        "+applies_to: leader, orchestrator, manager, worker\n",
+        "+---\n",
+        "+\n",
+        "+# Reconcile a workspace\n",
+        "+\n",
+        "+## When to use\n",
+        "+\n",
+        "+Before accepting a new template, changing the selected packs, following several skipped releases, or bringing an older copy of a shared procedure back into sync — and whenever a workspace owns edits that an update would move. **A person can perform the entire comparison by hand, in a workspace with no optional pack at all.** A `local` pack, an assisted pass and a fork are all optional: a team that only wants to change its own emphasis edits its own file and tests the result, and no version change is required for that. Use it *with* the pack workstreams rather than instead of them — selecting, upgrading or removing a pack is [Manage packs](manage-packs.md), replaying upstream onto tracked overrides with the checklist is [Rebase a pack](rebase-pack.md), rewriting a selected pack's prose is [Adapt a pack](adapt-pack.md), and choosing the core, pack or workspace layer is [Build on Otto](building-on-otto.md).\n",
+        "+\n",
+        "+## Outcome\n",
+        "+\n",
+        "+The team sees, per change, what the update would do, what stays local and what still needs a decision, and it can take the upgrade, take a smaller independent change or keep its current revision. Every changed instruction has an owner and an edit location, a clean rerun has no unexplained change, and a maintainer can recover the previous behaviour without losing the work that followed it.\n",
+        "+\n",
+        "+## Inputs\n",
+        "+\n",
+        "+- The workspace's actual declaration, installed versions, prior template and pack contents, the proposed revision, its local work including uncommitted changes, and one example of behaviour that must survive.\n",
+        "+- The recorded identities: template name, version and catalogue digest; engine commits; the selected contributions; and each pack's origin — `wheel`, `git` by exact commit, or `local` bytes — with its recorded digest.\n",
+        "+- The owner of the change, outstanding reviews, active assignments, holds and the allowed paths. Reuse an existing pin PR rather than opening a second one, and avoid concurrent editors on its branch.\n",
+        "+- Nothing here grants authority: a preview, a green check or a merged pin is not approval to publish, spend or force-push.\n",
+        "+\n",
+        "+## Procedure\n",
+        "+\n",
+        "+The comparison is **rendered, not judged**: the diffs, the digests and the previews below are mechanical, reach no network and make no model call, so the whole procedure is complete without an AI pass. An agent may suggest a resolution later; the team decides, and the mechanical evidence is what the decision cites.\n",
+        "+\n",
+        "+### Keep a recoverable starting point\n",
+        "+\n",
+        "+1. Work in an isolated checkout. Record the current workspace commit and preserve pending edits separately, including authored new files. Do not copy secrets into a review.\n",
+        "+2. Locate the exact old and new identities from the Inputs and check that the **old** catalogue reproduces the recorded digest. Recover missing history from the recorded source rather than assuming today's upstream.\n",
+        "+3. If the old base cannot be reconstructed, leave the pin alone and review the local files by hand. **Never substitute today's upstream for the old base**, and never initialise over a live tree or replace its records, answers or authorisations.\n",
+        "+\n",
+        "+### Compare three inputs\n",
+        "+\n",
+        "+Compute two diffs before editing anything, and match items by qualified identity and purpose rather than by path, so a renamed or deleted item is still matched to its successor:\n",
+        "+\n",
+        "+| Comparison | Answers |\n",
+        "+| --- | --- |\n",
+        "+| old upstream → new upstream | What the update actually changes, including a change **hidden behind a local copy** |\n",
+        "+| old upstream → what the team runs | What the workspace actually owns, and where each edit lives |\n",
+        "+\n",
+        "+1. Compare **both effective versions** — the version in force now and the version the update would produce — not just the file differences. Read the brief, skill, tool or command people actually use.\n",
+        "+2. Compare the shared source hidden by a replacement, starter copies, local Markdown, configuration, scripts, tests and links, and include changes **outside a pack's declared files**: a pack may target roles, workstreams, checks, templates or docs anywhere in the workspace, exactly as a workspace may edit a file no pack declares.\n",
+        "+3. Read [Manage packs](manage-packs.md) for the available operations, and preview the matching one: `otto upgrade` against the matching previous catalogue for an engine change, `otto packs update ID --commit SHA --json` for a Git pack, and the two revisions in the workspace for a local source. These previews are inputs to the decision, not the decision.\n",
+        "+4. **A deleted source is a decision, not an empty diff.** When upstream deletes an item the workspace still uses, the local copy is now a fork of it: either port the deletion or keep the local file deliberately, named as local, and never resurrect the shared path silently. When the *old* source is missing or unrecoverable, say so and fall back to hand review at the recorded pin.\n",
+        "+5. **An unchanged version is not an unchanged input.** Compare the recorded **digests** — the template catalogue and each shared rule a local file masks — not the version number: a same-version update can still move a shared rule's bytes, and a local replacement that masks that rule hides the move from the workspace's own rendering. Equally, a supplied sample file whose bytes are **identical to the candidate's** is not a local edit, so set it aside; a pre-existing or user-edited copy is preserved and never rewritten by the update, and is compared against the candidate as the workspace's own file.\n",
+        "+\n",
+        "+### Choose per change\n",
+        "+\n",
+        "+Capture just the exceptions in the existing PR, each with its reason, reviewer and proving example.\n",
+        "+\n",
+        "+| Situation | Decision |\n",
+        "+| --- | --- |\n",
+        "+| New upstream default, no local change | Take it after checking the effective result. Keep new optional features off until selected. |\n",
+        "+| Team-specific preference or parameter | Keep a local file, answer, setting or short addition. The team can edit it again without writing a pack. |\n",
+        "+| A copied default or whole replacement | Compare with its original, reconnect unchanged defaults after parity, keep real differences local, and preserve starter records even when their upstream example changes. |\n",
+        "+| Both sides change the same instruction, or two instructions disagree | Combine them by hand or defer. Write the behaviour that decides the conflict and test it. If two packs claim the same region, stop before a write. |\n",
+        "+| A generally applicable fix | Propose it at the originating pack or shared guidance. Keep the local fix until a released and adopted version proves equivalent. |\n",
+        "+| A reusable optional method | Offer a pack only when someone would select, update and remove it as a unit; move the procedure with its tests and leave answers, history and live authority with each consumer. |\n",
+        "+| Independent direction | Stay on the current pin, or plan a deliberate fork. A manual edit alone never detaches a workspace. |\n",
+        "+\n",
+        "+If a team prefers starting from the new version, render it in a second empty directory and reapply the local decisions there, then compare against the original before proposing a patch back to the existing workspace.\n",
+        "+\n",
+        "+### Review interactions\n",
+        "+\n",
+        "+Trace conflicting changes across files **even when Git merged them cleanly**. Include renamed targets, missing hooks, edited owned spans and defaults hidden by old copies, and leave the last working version selected while the team's intent is uncertain.\n",
+        "+\n",
+        "+**Reject a clean merge that changes intent.** A local worker brief says *schedule hourly*; the updated workstream says *milestones only*. The two share no overlapping line, both parse, and the merge is syntactically valid and green — and it is still a contradiction. Write down the behaviour that decides it and check it: a worker must set no timer, and a continuing manager must prove its wake path. If either check fails, keep the old pin and repair the instruction. **A syntactically valid merge cannot establish intent**, so a green preview is a floor and never the decision.\n",
+        "+\n",
+        "+### Apply the reviewed change\n",
+        "+\n",
+        "+1. Recheck the inputs immediately before applying, and regenerate the comparison on any drift.\n",
+        "+2. **Keep the pin PR and the adaptation PR separate.** The pin move lands as one reviewed change: the pin, the vendored bytes and the generated views, and nothing else. A genuinely pack-owned prose change inside existing text goes through [Adapt a pack](adapt-pack.md) and [Rebase a pack](rebase-pack.md) with its own evidence and independent review. Ordinary local edits stay ordinary PRs and require no provenance record.\n",
+        "+3. Default to reviewed immutable trust, then the selected pin, then adaptation where required. Keep dependent behaviour held until it is ready, never edit generated skills or Git vendor files to resolve a conflict, and never expand a rolling bot's write scope to hide a migration.\n",
+        "+\n",
+        "+### Preview and apply\n",
+        "+\n",
+        "+Run only the matching preview from the workspace root with the variables set to reviewed values. For a wheel change, use the candidate installed from its exact Otto VCS commit, and set `OWNER` and `INTAKE` to workspace-relative records, `AUTHORITY` to the existing decision reference and `PREVIOUS` to the verified old Otto package directory. Pass the matching `--pin-tag` as well for a tagged pin, and keep the output outside the checkout so it cannot change the preview:\n",
+        "+\n",
+        "+```sh\n",
+        "+otto upgrade --owner \"$OWNER\" --intake \"$INTAKE\" --authority \"$AUTHORITY\" \\\n",
+        "+  --previous-package \"$PREVIOUS\" --pin-commit \"$OTTO_SHA\" --preview\n",
+        "+```\n",
+        "+\n",
+        "+After approval, repeat those arguments replacing `--preview` with `--apply \"$PREVIEW_ID\"`. For an independent Git pack, preview with `otto packs update \"$ID\" --commit \"$PACK_SHA\" --json` and, after the same review, apply with `otto packs update \"$ID\" --commit \"$PACK_SHA\" --apply --expect \"$TOKEN\"` using that preview's token. A preview writes nothing; the transaction updates local files, and the ordinary PR is still required.\n",
+        "+\n",
+        "+### Prove the result and the way back\n",
+        "+\n",
+        "+1. Rebuild skills and views, run `otto check` and the workspace's own validation, replay the examples, and compare the selected sources on a clean offline clone.\n",
+        "+2. Inspect the altered launch briefs, active checks, duties, routing and permissions. Confirm behaviour is unchanged, including answers and historical approvals, then repeat the preview and expect no new work.\n",
+        "+3. Rehearse restoring the matching engine, catalogue, pack selections, grants, answers and affected text **in reverse dependency order**, rebuild and compare. Stop on intervening human changes: never erase later evidence, rewrite spent reviews, change a holder or restart a timer.\n",
+        "+4. A local file with no upstream counterpart stays local unless the team chooses otherwise, and a green preview is never the whole proof: compare the active roles, duties, bindings, skills, checks and tool access before and after a trial apply in a disposable copy. An old missing or empty `select` can activate future additions, and a newly added duty can share a selected role's name; confirm the effective set rather than trusting the reader that produced it.\n",
+        "+\n",
+        "+### Hand over changed practice\n",
+        "+\n",
+        "+1. When the change moves the Otto pin, include the affected role, the next action and the proof the workspace's pin instructions ask for — `otto pin-instructions --for <role>` prints them, and the same fields belong in the handoff when nothing else moves. For Git or local changes alone, use the same fields in the existing PR or handoff without moving the pin.\n",
+        "+2. Distinguish notification, acknowledgement, loaded revision and first verified use, and check the first affected task or normal wake with the existing Lead. **A merged pin alone proves only that the declaration moved.**\n",
+        "+3. Promoting a local fix back to the originating pack or shared guidance is a **separate, optional choice**, never a condition of keeping it: the local file keeps working until a released and adopted version proves equivalent.\n",
+        "+\n",
+        "+## Completion\n",
+        "+\n",
+        "+The PR records the starting and proposed identities, the important local decisions, unresolved holds, the actual proof and the rollback. Every affected instruction has an owner and an edit location, a clean rerun has no unexplained change, and no contradiction was merged on syntax alone. The receiving team either accepts the exact revision with evidence of changed practice, or stays on the prior version with a named next decision.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "2d879fc7be3287fb3a60779ad0859b935975e18f75c684820d4498e8456b2252",
+         "anchor": "when-to-use",
+         "before_sha256": null,
+         "heading": "When to use",
+         "status": "added"
+        },
+        {
+         "after_sha256": "5297e80079543690d1bd52c92b3c3963249e37b937ac164b57d0811b537d0b6e",
+         "anchor": "outcome",
+         "before_sha256": null,
+         "heading": "Outcome",
+         "status": "added"
+        },
+        {
+         "after_sha256": "599dbc04b99e437f22888052fbf87373c8fabd0742f81853451427ea2bebfdb8",
+         "anchor": "inputs",
+         "before_sha256": null,
+         "heading": "Inputs",
+         "status": "added"
+        },
+        {
+         "after_sha256": "ff1e527a408a21d7282dcebbbab7c8a40e1a71541f90abaf605cc82cb87f32f5",
+         "anchor": "procedure",
+         "before_sha256": null,
+         "heading": "Procedure",
+         "status": "added"
+        },
+        {
+         "after_sha256": "4a3a29b3c2e5547f43800843032f680b39b72c9f3dd4e1b3ca2ca10a9ef7e6ce",
+         "anchor": "completion",
+         "before_sha256": null,
+         "heading": "Completion",
+         "status": "added"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/reconcile-workspace.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly"
       },
       {
        "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
@@ -2631,7 +2944,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "d01a705b994ab39bb891326f4c434dd8d9460e34c4a1e7df67b90aca4e85ef99"
+        "sha256": "8b5692c8ed65cd33f82a9ff800cae783a5a1d90bba61e113ba8c0e6ff3f9751b"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -2719,7 +3032,7 @@
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
+       "after": "3acb3f981dd155f7ed118b51ab056868a35cd34a5e34ff03f7d540150cf8e409",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
@@ -2767,7 +3080,7 @@
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
+       "after": "0272f4ad24f2f47f28f14ea2aa42b2afba589279d2c97374cdf5ad3305e2c51b",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
@@ -2775,7 +3088,7 @@
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
+       "after": "b203c729603ae8bac40ef6dc5159e535b179ec6cdd45f4ce51f391063510bcd3",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
@@ -2791,7 +3104,7 @@
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
+       "after": "152e3b1193fd9e3441df56e3623c6bbe7012b95b7799aa6b4143fb285121720e",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
@@ -2803,11 +3116,11 @@
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
+       "after": "ab7b4eead3110502536d0f03c7dc1c46b544a12c8b6f668ab75772b440106da4",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
+       "after": "c784a2c1bd150b8574f405f4711092388472f893735622a8e4d009872e3465e8",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
@@ -2815,7 +3128,7 @@
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
+       "after": "0206e88f649a36c5959c3e93ff4e73eda90ad31ab601eea206e17d4bda8e1f19",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
@@ -2831,7 +3144,7 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
+       "after": "dbba05bba8c5acc5d2baa6f3b9a5a5215fb33819a157caaaac657a40f5863ca7",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -2839,7 +3152,7 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
+       "after": "444ac074e9f1e2c3a8d8234de699a84b4a44ac60ddcde000a2fc56faf799d2ff",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -2863,7 +3176,7 @@
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
+       "after": "337cd1a951cb826bd8aa6fe62a52ca229b7eba85311e56d1d3891166d36a59ea",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
@@ -2875,11 +3188,19 @@
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
+       "after": "403119e04340661cde9117986bdd615749a20f1b31ac5539915a87118df5b216",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
+       "after": "b4d8d54c0eddcdb8807c479781b69c9521a831fb2511f78546c679b3b7d76055",
+       "before": null
+      },
+      ".generated/skills/otto-reconcile-workspace/.astrid-marketing-generated": {
+       "after": "6e1e87c2e079df7fb3ad8e8d5e2122c7da4ab9d1b5589b9c6a363923670693ff",
+       "before": null
+      },
+      ".generated/skills/otto-reconcile-workspace/SKILL.md": {
+       "after": "3ddf4f4c753190bf7ef7cb1ea6dfa6a12e833c9ed4d7d53a840d98099ecc7324",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -2891,11 +3212,11 @@
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
+       "after": "cf52e1ba1d56f73b66071b77ed85d4e760986c2471e9369827be9901991c9e3b",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
+       "after": "55ef86c8dbee94a4f95d24a18b34d4c9f47ce12325b72273b275a5b938fafcd2",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
@@ -2919,7 +3240,7 @@
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
+       "after": "6973f2ee9f24e7eab8e3f8f62f35126fdf3750a0984d7e15b58957d6e6fa3ae7",
        "before": null
       }
      },
@@ -2931,14 +3252,19 @@
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
+      "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/manage-packs.md changed (53500fcaf0aa -> 8150fe60808b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
@@ -3348,22 +3674,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "e7c044c6b6f7ea53869561f2df505801d396958a9b36f3316362b33f595203b9",
+      "sha256": "68bbb02b188150ae55ddc6148cb86243d85cbb6b327026f19e9f80c4c2485c57",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+      "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+      "sha256": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9381fe019a9b080d68798c8cfcc2ddfcd40d9d7dc4bd3402703798834920fb20",
+      "sha256": "19667dcac19bbadbe2a25f20195731bb48d38d54b08439443dfb44155392459c",
       "version": "1"
      }
     },
@@ -3478,7 +3804,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "7c9d79058fdc29e38337c9a4ff76fc2445915639ef888461db51873c2fc562e4",
+      "otto.toml": "66ce82716d1c6aa1067cebc7d42e06263b4b35205448320bb71c5fd32f1ec2c3",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -3505,7 +3831,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "1d7a0f1d0207650370741365487d9d2d1446d256f0a2603631e4bc8e42e35099",
+      "otto.toml": "41aa6fa1ccff3b155f049474c88d8febc3ba1e273d67e3497b50353cf8debf1b",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3526,7 +3852,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "a4a423d08f2340c15417647452773a9ab5907deae2629c28acb162c7e256ac56",
+      "otto.toml": "58139c268b18373db43db3053ce63f08f437ce73e75d0e8b737048138e14e520",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3547,7 +3873,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "9a639608c51685d21a9a7ad61ae2df308c1967844af3437f82b109ebdae88182",
+      "otto.toml": "2048ad043a9269d2484cb99edc7a1d1fc6793930bc522721537a5164eb73f7d1",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -3737,7 +4063,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+       "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
        "version": "1"
       },
       "otto": {
@@ -3747,7 +4073,7 @@
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
@@ -3866,7 +4192,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "321f10fdbc7d1dddc559810bedb5f0eae538ba01388b45b16f4afe14943771b9",
+       "sha256": "8a0f1b220aff313f72a2d3280fd149e4fe97873514bad800a6eda75b95ccd5ef",
        "version": "1"
       },
       "otto": {
@@ -3876,7 +4202,7 @@
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
@@ -3945,11 +4271,11 @@
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
+       "after": "cf52e1ba1d56f73b66071b77ed85d4e760986c2471e9369827be9901991c9e3b",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
+       "after": "55ef86c8dbee94a4f95d24a18b34d4c9f47ce12325b72273b275a5b938fafcd2",
        "before": null
       }
      },
@@ -3961,7 +4287,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "10520e6dadb9f68d41a40bb80bde1667b8090835baad1a02b3bfcdf6839bc904"
+       "sha256": "164f8ba08a196827aae8fe5a4772c649673756109a1a94df3920ae81452e8df1"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -4083,7 +4409,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+       "sha256": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
        "version": "1"
       },
       "otto": {
@@ -4112,7 +4438,7 @@
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
-       "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
        "guidance/workstreams/architecture-audit-and-refactor-lane.md": "fe3417fbcf0a4cefe6b7729c24a755bb68be57f8394f9fd3019b30730436d10c",
@@ -4133,7 +4459,7 @@
        "guidance/workstreams/battle-test/probe.md": "ec0c44e54ebd9e4be35d813b5140441aa0f7762a579b3bd5ffef396f9688d6c3",
        "guidance/workstreams/battle-test/trace.md": "45eb7c17aa0873c981f1e8a036bcdf190aa858b36f69334fda86098d174216db",
        "guidance/workstreams/boards.md": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
-       "guidance/workstreams/building-on-otto.md": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "guidance/workstreams/building-on-otto.md": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
        "guidance/workstreams/calibration-capture.md": "7aaa5221163dc5e08d24b73465a24da51ad6a32e449776d37f71f417b6e6ce4a",
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
@@ -4160,7 +4486,7 @@
        "guidance/workstreams/improve/diagnose-role-behaviour.md": "e454093c5fe4fb29e2306c3c5f1ba9217f9a2c3f1340927588bdb38f862fcbe0",
        "guidance/workstreams/iterate.md": "d77606561aab34dc0ca123c97d03a7fc1c9415f4052d0313668dfb21f7502819",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/manage-packs.md": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "guidance/workstreams/manage-packs.md": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
        "guidance/workstreams/merge.md": "0b11282566c02c55d2f87cf46ede12901cd71e79dec60655de2139048f45ba0e",
        "guidance/workstreams/milestones.md": "26402004009a81dcd2f5c0340ffe7e3a696eb545707310c25c40b04f47011dd3",
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
@@ -4169,7 +4495,8 @@
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
-       "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "guidance/workstreams/rebase-pack.md": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -4474,7 +4801,7 @@
      },
      "changes": [
       {
-       "after": "e464825c9cc4f02f774722359c1198746bfd570f5be21abfec00e96d652304e5",
+       "after": "e706ccaa676f200362925003991c4957c127e54ccbb2282a186d961980d596d4",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -4730,6 +5057,37 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
+       "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
+       "after_sha256": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
+       "before": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "before_sha256": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
+       "diff": [
+        "--- before/guidance/stand-up.md\n",
+        "+++ after/guidance/stand-up.md\n",
+        "@@ -84,5 +84,5 @@\n",
+        " - A universal law belongs in the [operating contract](operating-contract.md); a workspace can add stricter laws, never weaken them. A workspace settings page overrides the same anchor, within accepted authority; move a setting to configuration only when its actual reader needs it. Shared workstreams declare an optional qualified `parent` and `applies_to` audience; the folder owns the procedure, not the audience. A second role calling a role-owned procedure moves it into shared workstreams with all callers retargeted. A reference supplies facts, criteria, examples, record formats or tool mechanics rather than another identity or outcome-driven procedure. Put an owned reference beside its source in that source's sibling folder; give shared references and execution-environment guides a named shared home, outside the workstream discovery directories. A host-specific workstream may select and link its environment guide, without duplicating those mechanics.\n",
+        " - A skill is a publication choice: a document has a plain-text description and title; set `skill: true` only when an agent reasonably starts with that document as its primary intention. Both role-specific and shared workstreams may be linked without being packaged; a mandatory trigger does not require independent skill publication. Preserve explicit launch routes and test discovery when retiring a package. Selecting a workstream never grants authority.\n",
+        "-- Reusable behaviour a second workspace needs — roles, checks, obligations, tools and the questions only a workspace can answer — belongs in a versioned pack, not a copy. Author it per [Author a pack](workstreams/author-pack.md), select, upgrade or remove it per [Manage packs](workstreams/manage-packs.md), and adapt or rebase its prose per [Adapt a pack](workstreams/adapt-pack.md) and [Rebase a pack](workstreams/rebase-pack.md). A pack declares shapes and questions only: it grants no authority and adds no core role.\n",
+        "+- Reusable behaviour a second workspace needs — roles, checks, obligations, tools and the questions only a workspace can answer — belongs in a versioned pack, not a copy. Author it per [Author a pack](workstreams/author-pack.md), select, upgrade or remove it per [Manage packs](workstreams/manage-packs.md), and adapt or rebase its prose per [Adapt a pack](workstreams/adapt-pack.md) and [Rebase a pack](workstreams/rebase-pack.md); an update that lands on the workspace's own edits is reconciled by hand per [Reconcile a workspace](workstreams/reconcile-workspace.md), which needs no pack at all. A pack declares shapes and questions only: it grants no authority and adds no core role.\n",
+        " \n",
+        " The installed role reader and generated skills show **Your workstreams**, **Also binds you**, and **Settings you use** from one selector. For authored local roles opt into the same sections with marker pairs `your-workstreams`, `also-binds-you` and `settings-you-use` (each `<!-- NAME:start -->` and `<!-- NAME:end -->` on separate lines). Run `otto views generate`; never author a competing list or edit generated content as policy. The legacy local workstream index convention remains supported; see [generated navigation](../docs/contract.md#generated-workstream-navigation). `parent` declares a shallow graph edge to a qualified workstream identity. `applies_to` names distinct role IDs in shared workstream front matter or an immediately following heading annotation in the operating contract or settings; it never names \"all\". Unknown roles, missing or cyclic parents, duplicate identities, broken anchors and stale sections fail checks.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "4aa450a24e6fcb43ac9469cd265a27be4601e18aa679949925ee102b01be0fec",
+         "anchor": "author-guidance",
+         "before_sha256": "caccf4ff12930b27f171603da1f13446c617ddfb9f80b742b90dd554320ac890",
+         "heading": "Author guidance",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/stand-up.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
+      },
+      {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
        "after_sha256": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
        "before": "1bc143785afcf774e2e9da303cb438ceb18a3efff4ad20bb95b128fb1256463a",
@@ -4759,6 +5117,36 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
+       "after_sha256": "642eab5853daf8bdecde10e459697cadc36dd3258bbcdf47acf04e7a7ddf07dd",
+       "before": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "before_sha256": "af6d81c876a40f598d46ac50bd3c6d94bfe84b74643825fa2ea7ef951fa5cbd4",
+       "diff": [
+        "--- before/guidance/workstreams/building-on-otto.md\n",
+        "+++ after/guidance/workstreams/building-on-otto.md\n",
+        "@@ -46,4 +46,5 @@\n",
+        " | Adapt a selected pack's prose (the Semantic-PR path) | [Adapt a pack](adapt-pack.md) | One pass, one record, one proof of scope; `otto check --base <ref>` green and the chunk and Facts digests signed by the independent route. |\n",
+        " | Take upstream changes onto a customised connected workspace | [Rebase a pack](rebase-pack.md) | Record the 3-way checklist as the pass's shard; advance the override target-version stamps only on an approved checklist. |\n",
+        "+| Reconcile a workspace that owns edits with an incoming update | [Reconcile a workspace](reconcile-workspace.md) | Work by hand with no pack required. Compare both effective versions, keep the pin PR and the adaptation PR separate, and reject a clean merge that changes intent. |\n",
+        " | Extract a template or promote a mechanism to core | [Improve workspace guidance](improve.md) | Prove the shared contract independently of consumer policy. Verify migration and revert where consumers change. |\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "d53920bc19df8bfb7e7a90e3a3dff140a208cb53c57f5313dba4840a71e1dd4e",
+         "anchor": "procedure",
+         "before_sha256": "d1f13498103c3b30fd999020f882ace9926676f7564da24892fda91bac2eee94",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/building-on-otto.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly"
       },
       {
        "after": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
@@ -5223,6 +5611,51 @@
        "summary": "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly"
       },
       {
+       "after": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
+       "after_sha256": "8150fe60808ba772af7942d1d96be7aea599b14523b6884b111b09cebb075b14",
+       "before": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "before_sha256": "53500fcaf0aab7dfac6709407472f756bb9ef0aca15d404fd4c536e5e6b6fc5c",
+       "diff": [
+        "--- before/guidance/workstreams/manage-packs.md\n",
+        "+++ after/guidance/workstreams/manage-packs.md\n",
+        "@@ -10,5 +10,5 @@\n",
+        " ## When to use\n",
+        " \n",
+        "-When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); choosing the layer is [Build on Otto](building-on-otto.md).\n",
+        "+When a workspace must take up, move or drop a pin on a pack — an in-wheel base pack, a third-party `git` pack or the workspace's own `local` pack — and carry the trust, adaptation and release consequences that follow. Use it at selection, at a pin bump, at a removal, and whenever `otto packs status` reports outstanding work. Authoring a pack of your own is [Author a pack](author-pack.md); reconciling the workspace's own edits against an incoming update is [Reconcile a workspace](reconcile-workspace.md); choosing the layer is [Build on Otto](building-on-otto.md).\n",
+        " \n",
+        " ## Outcome\n",
+        "@@ -51,5 +51,5 @@\n",
+        " 2. Execute each pass on its declared route; a pass records its inputs and lands its tracked provenance shard. A binding re-opens only when an input it recorded changed, so unchanged inputs mean no work.\n",
+        " 3. Record the one legal skip with `otto packs decline <id> <pass> --authority <ref>` — a visible `declined` shard whose authority is named — and return it with `otto packs reopen <id> <pass>`. A declined pass stays visible until it is reopened.\n",
+        "-4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review.\n",
+        "+4. A pass that rewrites existing prose takes the Semantic-PR path — [Adapt a pack](adapt-pack.md). A heavily customised connected workspace replays upstream onto its own edits with [Rebase a pack](rebase-pack.md). A pass whose change a declaration can express needs no Semantic PR: it carries its deterministic shard and its review. An edit the workspace owns rather than the pack — its own Markdown, answers, settings or scripts, with no local pack at all — is reconciled by hand through [Reconcile a workspace](reconcile-workspace.md) and needs no provenance record.\n",
+        " \n",
+        " ### Remove\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "0af071ee5ae60498c2de2aa2d6ddd6c49261308db8607944f529a3cfcd80f63b",
+         "anchor": "when-to-use",
+         "before_sha256": "8bfefb79ce1f6ad9cfa96af1293eb99427ee9980ae48ff29ca14cf7967b451ba",
+         "heading": "When to use",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "ab1bf925cdbc3693c58b44ae3ed8491fca8ff57f463604204ebec16abac3c432",
+         "anchor": "procedure",
+         "before_sha256": "22c67aa29e96a042fe9ce698d8b39323d48240204a8a2f12c5618dd84a9999e4",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/manage-packs.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/manage-packs.md changed (53500fcaf0aa -> 8150fe60808b); review the diff and resolve it explicitly"
+      },
+      {
        "after": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
        "after_sha256": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
        "before": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
@@ -5367,6 +5800,212 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "after_sha256": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
+       "before": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "before_sha256": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
+       "diff": [
+        "--- before/guidance/workstreams/rebase-pack.md\n",
+        "+++ after/guidance/workstreams/rebase-pack.md\n",
+        "@@ -10,5 +10,5 @@\n",
+        " ## When to use\n",
+        " \n",
+        "-When a workspace is **staying connected** but has drifted far enough that a base or stacked pack's upgrade would move a target it has overridden — or the workspace is heavily customised and would rather replay upstream onto its own edits than lose either side. The owner names this path per workspace; it is never implicit. A workspace that stays connected *without* overrides never needs the checklist, and one that would rather stop receiving upstream updates takes the hard fork instead ([Build on Otto](building-on-otto.md)). Adapting one pass's prose is [Adapt a pack](adapt-pack.md); selecting or upgrading a pack is [Manage packs](manage-packs.md).\n",
+        "+When a workspace is **staying connected** but has drifted far enough that a base or stacked pack's upgrade would move a target it has overridden — or the workspace is heavily customised and would rather replay upstream onto its own edits than lose either side. The owner names this path per workspace; it is never implicit. A workspace that stays connected *without* overrides never needs the checklist, and one that would rather stop receiving upstream updates takes the hard fork instead ([Build on Otto](building-on-otto.md)). Adapting one pass's prose is [Adapt a pack](adapt-pack.md); selecting or upgrading a pack is [Manage packs](manage-packs.md); reconciling the workspace's own files by hand, with no local pack at all, is [Reconcile a workspace](reconcile-workspace.md).\n",
+        " \n",
+        " ## Outcome\n",
+        "@@ -55,4 +55,10 @@\n",
+        " Apply the **approved** checklist in one reviewed PR, and bump the pin through the same transacted move the connected path uses (`otto packs update <id> --commit <sha> --apply --expect <token>`). Run `otto check --base <ref>` and the tests, then advance the override target-version stamps in `.otto/overrides/<pack>.toml` from the version they were written against (`v1`) to the new one (`v2`). Nothing advances on an unapproved or partially reviewed checklist: a partially reviewed checklist is an incomplete rebase, not a smaller one.\n",
+        " \n",
+        "+### 5. Scope and PR order\n",
+        "+\n",
+        "+The checklist covers what the **pack** owns: the workspace's tracked overrides and its `local` pack. Ordinary workspace files — its own Markdown, answers, settings and scripts, even with no local pack at all — take the same three decisions by hand, through [Reconcile a workspace](reconcile-workspace.md); they carry no Facts block and no provenance shard, and a hidden upstream change behind a local copy or a deleted source is a manual decision rather than a checklist line.\n",
+        "+\n",
+        "+Order the pull requests so the pin lands before the prose it justifies. A **pin PR** carries the pin, the vendored tree and the generated views and nothing else — the rule `packs-isolation` enforces — so when a workspace lands the move on its own, that PR goes first and the accepted checklist follows as an **adaptation PR carrying one `update` trigger and its shard**. The rebase's own PR is an adaptation PR and may carry the transacted pin move with the accepted checklist, because one `update` justifies both, but the override stamps advance only after the accepted result is verified. Keep the trust, pin and adaptation reviews isolated even when their diffs are prepared together, treat a moved base, head or target as invalidating the approval, and remember that a pin PR alone advances nothing.\n",
+        "+\n",
+        " ## Completion\n",
+        " \n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "a00322d8bcac7314702fa8131040c55ccc0bd73b729582a307130760eb17ae61",
+         "anchor": "when-to-use",
+         "before_sha256": "e27f890458849152aec86fe92ef55fc55dbe7346f0d7c92ae568d85617e9e28e",
+         "heading": "When to use",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "ec0b5931b7d9c347fec02827f5bf57496b61c48c03dd5f246ba0610ae1ef34eb",
+         "anchor": "procedure",
+         "before_sha256": "2040ea8cb8e79bc4ede216754f245d33cb2b2c4cf5e0ecfc2889ef0e828ccd9a",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/rebase-pack.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
+       "after_sha256": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
+       "before": null,
+       "before_sha256": null,
+       "diff": [
+        "--- before/guidance/workstreams/reconcile-workspace.md\n",
+        "+++ after/guidance/workstreams/reconcile-workspace.md\n",
+        "@@ -0,0 +1,104 @@\n",
+        "+---\n",
+        "+description: Reconcile a workspace with an incoming engine, template or pack update — compare the effective versions, choose the smallest durable home per change, prove the result and keep the way back.\n",
+        "+skill: true\n",
+        "+parent: otto:workstreams/improve\n",
+        "+applies_to: leader, orchestrator, manager, worker\n",
+        "+---\n",
+        "+\n",
+        "+# Reconcile a workspace\n",
+        "+\n",
+        "+## When to use\n",
+        "+\n",
+        "+Before accepting a new template, changing the selected packs, following several skipped releases, or bringing an older copy of a shared procedure back into sync — and whenever a workspace owns edits that an update would move. **A person can perform the entire comparison by hand, in a workspace with no optional pack at all.** A `local` pack, an assisted pass and a fork are all optional: a team that only wants to change its own emphasis edits its own file and tests the result, and no version change is required for that. Use it *with* the pack workstreams rather than instead of them — selecting, upgrading or removing a pack is [Manage packs](manage-packs.md), replaying upstream onto tracked overrides with the checklist is [Rebase a pack](rebase-pack.md), rewriting a selected pack's prose is [Adapt a pack](adapt-pack.md), and choosing the core, pack or workspace layer is [Build on Otto](building-on-otto.md).\n",
+        "+\n",
+        "+## Outcome\n",
+        "+\n",
+        "+The team sees, per change, what the update would do, what stays local and what still needs a decision, and it can take the upgrade, take a smaller independent change or keep its current revision. Every changed instruction has an owner and an edit location, a clean rerun has no unexplained change, and a maintainer can recover the previous behaviour without losing the work that followed it.\n",
+        "+\n",
+        "+## Inputs\n",
+        "+\n",
+        "+- The workspace's actual declaration, installed versions, prior template and pack contents, the proposed revision, its local work including uncommitted changes, and one example of behaviour that must survive.\n",
+        "+- The recorded identities: template name, version and catalogue digest; engine commits; the selected contributions; and each pack's origin — `wheel`, `git` by exact commit, or `local` bytes — with its recorded digest.\n",
+        "+- The owner of the change, outstanding reviews, active assignments, holds and the allowed paths. Reuse an existing pin PR rather than opening a second one, and avoid concurrent editors on its branch.\n",
+        "+- Nothing here grants authority: a preview, a green check or a merged pin is not approval to publish, spend or force-push.\n",
+        "+\n",
+        "+## Procedure\n",
+        "+\n",
+        "+The comparison is **rendered, not judged**: the diffs, the digests and the previews below are mechanical, reach no network and make no model call, so the whole procedure is complete without an AI pass. An agent may suggest a resolution later; the team decides, and the mechanical evidence is what the decision cites.\n",
+        "+\n",
+        "+### Keep a recoverable starting point\n",
+        "+\n",
+        "+1. Work in an isolated checkout. Record the current workspace commit and preserve pending edits separately, including authored new files. Do not copy secrets into a review.\n",
+        "+2. Locate the exact old and new identities from the Inputs and check that the **old** catalogue reproduces the recorded digest. Recover missing history from the recorded source rather than assuming today's upstream.\n",
+        "+3. If the old base cannot be reconstructed, leave the pin alone and review the local files by hand. **Never substitute today's upstream for the old base**, and never initialise over a live tree or replace its records, answers or authorisations.\n",
+        "+\n",
+        "+### Compare three inputs\n",
+        "+\n",
+        "+Compute two diffs before editing anything, and match items by qualified identity and purpose rather than by path, so a renamed or deleted item is still matched to its successor:\n",
+        "+\n",
+        "+| Comparison | Answers |\n",
+        "+| --- | --- |\n",
+        "+| old upstream → new upstream | What the update actually changes, including a change **hidden behind a local copy** |\n",
+        "+| old upstream → what the team runs | What the workspace actually owns, and where each edit lives |\n",
+        "+\n",
+        "+1. Compare **both effective versions** — the version in force now and the version the update would produce — not just the file differences. Read the brief, skill, tool or command people actually use.\n",
+        "+2. Compare the shared source hidden by a replacement, starter copies, local Markdown, configuration, scripts, tests and links, and include changes **outside a pack's declared files**: a pack may target roles, workstreams, checks, templates or docs anywhere in the workspace, exactly as a workspace may edit a file no pack declares.\n",
+        "+3. Read [Manage packs](manage-packs.md) for the available operations, and preview the matching one: `otto upgrade` against the matching previous catalogue for an engine change, `otto packs update ID --commit SHA --json` for a Git pack, and the two revisions in the workspace for a local source. These previews are inputs to the decision, not the decision.\n",
+        "+4. **A deleted source is a decision, not an empty diff.** When upstream deletes an item the workspace still uses, the local copy is now a fork of it: either port the deletion or keep the local file deliberately, named as local, and never resurrect the shared path silently. When the *old* source is missing or unrecoverable, say so and fall back to hand review at the recorded pin.\n",
+        "+5. **An unchanged version is not an unchanged input.** Compare the recorded **digests** — the template catalogue and each shared rule a local file masks — not the version number: a same-version update can still move a shared rule's bytes, and a local replacement that masks that rule hides the move from the workspace's own rendering. Equally, a supplied sample file whose bytes are **identical to the candidate's** is not a local edit, so set it aside; a pre-existing or user-edited copy is preserved and never rewritten by the update, and is compared against the candidate as the workspace's own file.\n",
+        "+\n",
+        "+### Choose per change\n",
+        "+\n",
+        "+Capture just the exceptions in the existing PR, each with its reason, reviewer and proving example.\n",
+        "+\n",
+        "+| Situation | Decision |\n",
+        "+| --- | --- |\n",
+        "+| New upstream default, no local change | Take it after checking the effective result. Keep new optional features off until selected. |\n",
+        "+| Team-specific preference or parameter | Keep a local file, answer, setting or short addition. The team can edit it again without writing a pack. |\n",
+        "+| A copied default or whole replacement | Compare with its original, reconnect unchanged defaults after parity, keep real differences local, and preserve starter records even when their upstream example changes. |\n",
+        "+| Both sides change the same instruction, or two instructions disagree | Combine them by hand or defer. Write the behaviour that decides the conflict and test it. If two packs claim the same region, stop before a write. |\n",
+        "+| A generally applicable fix | Propose it at the originating pack or shared guidance. Keep the local fix until a released and adopted version proves equivalent. |\n",
+        "+| A reusable optional method | Offer a pack only when someone would select, update and remove it as a unit; move the procedure with its tests and leave answers, history and live authority with each consumer. |\n",
+        "+| Independent direction | Stay on the current pin, or plan a deliberate fork. A manual edit alone never detaches a workspace. |\n",
+        "+\n",
+        "+If a team prefers starting from the new version, render it in a second empty directory and reapply the local decisions there, then compare against the original before proposing a patch back to the existing workspace.\n",
+        "+\n",
+        "+### Review interactions\n",
+        "+\n",
+        "+Trace conflicting changes across files **even when Git merged them cleanly**. Include renamed targets, missing hooks, edited owned spans and defaults hidden by old copies, and leave the last working version selected while the team's intent is uncertain.\n",
+        "+\n",
+        "+**Reject a clean merge that changes intent.** A local worker brief says *schedule hourly*; the updated workstream says *milestones only*. The two share no overlapping line, both parse, and the merge is syntactically valid and green — and it is still a contradiction. Write down the behaviour that decides it and check it: a worker must set no timer, and a continuing manager must prove its wake path. If either check fails, keep the old pin and repair the instruction. **A syntactically valid merge cannot establish intent**, so a green preview is a floor and never the decision.\n",
+        "+\n",
+        "+### Apply the reviewed change\n",
+        "+\n",
+        "+1. Recheck the inputs immediately before applying, and regenerate the comparison on any drift.\n",
+        "+2. **Keep the pin PR and the adaptation PR separate.** The pin move lands as one reviewed change: the pin, the vendored bytes and the generated views, and nothing else. A genuinely pack-owned prose change inside existing text goes through [Adapt a pack](adapt-pack.md) and [Rebase a pack](rebase-pack.md) with its own evidence and independent review. Ordinary local edits stay ordinary PRs and require no provenance record.\n",
+        "+3. Default to reviewed immutable trust, then the selected pin, then adaptation where required. Keep dependent behaviour held until it is ready, never edit generated skills or Git vendor files to resolve a conflict, and never expand a rolling bot's write scope to hide a migration.\n",
+        "+\n",
+        "+### Preview and apply\n",
+        "+\n",
+        "+Run only the matching preview from the workspace root with the variables set to reviewed values. For a wheel change, use the candidate installed from its exact Otto VCS commit, and set `OWNER` and `INTAKE` to workspace-relative records, `AUTHORITY` to the existing decision reference and `PREVIOUS` to the verified old Otto package directory. Pass the matching `--pin-tag` as well for a tagged pin, and keep the output outside the checkout so it cannot change the preview:\n",
+        "+\n",
+        "+```sh\n",
+        "+otto upgrade --owner \"$OWNER\" --intake \"$INTAKE\" --authority \"$AUTHORITY\" \\\n",
+        "+  --previous-package \"$PREVIOUS\" --pin-commit \"$OTTO_SHA\" --preview\n",
+        "+```\n",
+        "+\n",
+        "+After approval, repeat those arguments replacing `--preview` with `--apply \"$PREVIEW_ID\"`. For an independent Git pack, preview with `otto packs update \"$ID\" --commit \"$PACK_SHA\" --json` and, after the same review, apply with `otto packs update \"$ID\" --commit \"$PACK_SHA\" --apply --expect \"$TOKEN\"` using that preview's token. A preview writes nothing; the transaction updates local files, and the ordinary PR is still required.\n",
+        "+\n",
+        "+### Prove the result and the way back\n",
+        "+\n",
+        "+1. Rebuild skills and views, run `otto check` and the workspace's own validation, replay the examples, and compare the selected sources on a clean offline clone.\n",
+        "+2. Inspect the altered launch briefs, active checks, duties, routing and permissions. Confirm behaviour is unchanged, including answers and historical approvals, then repeat the preview and expect no new work.\n",
+        "+3. Rehearse restoring the matching engine, catalogue, pack selections, grants, answers and affected text **in reverse dependency order**, rebuild and compare. Stop on intervening human changes: never erase later evidence, rewrite spent reviews, change a holder or restart a timer.\n",
+        "+4. A local file with no upstream counterpart stays local unless the team chooses otherwise, and a green preview is never the whole proof: compare the active roles, duties, bindings, skills, checks and tool access before and after a trial apply in a disposable copy. An old missing or empty `select` can activate future additions, and a newly added duty can share a selected role's name; confirm the effective set rather than trusting the reader that produced it.\n",
+        "+\n",
+        "+### Hand over changed practice\n",
+        "+\n",
+        "+1. When the change moves the Otto pin, include the affected role, the next action and the proof the workspace's pin instructions ask for — `otto pin-instructions --for <role>` prints them, and the same fields belong in the handoff when nothing else moves. For Git or local changes alone, use the same fields in the existing PR or handoff without moving the pin.\n",
+        "+2. Distinguish notification, acknowledgement, loaded revision and first verified use, and check the first affected task or normal wake with the existing Lead. **A merged pin alone proves only that the declaration moved.**\n",
+        "+3. Promoting a local fix back to the originating pack or shared guidance is a **separate, optional choice**, never a condition of keeping it: the local file keeps working until a released and adopted version proves equivalent.\n",
+        "+\n",
+        "+## Completion\n",
+        "+\n",
+        "+The PR records the starting and proposed identities, the important local decisions, unresolved holds, the actual proof and the rollback. Every affected instruction has an owner and an edit location, a clean rerun has no unexplained change, and no contradiction was merged on syntax alone. The receiving team either accepts the exact revision with evidence of changed practice, or stays on the prior version with a named next decision.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "2d879fc7be3287fb3a60779ad0859b935975e18f75c684820d4498e8456b2252",
+         "anchor": "when-to-use",
+         "before_sha256": null,
+         "heading": "When to use",
+         "status": "added"
+        },
+        {
+         "after_sha256": "5297e80079543690d1bd52c92b3c3963249e37b937ac164b57d0811b537d0b6e",
+         "anchor": "outcome",
+         "before_sha256": null,
+         "heading": "Outcome",
+         "status": "added"
+        },
+        {
+         "after_sha256": "599dbc04b99e437f22888052fbf87373c8fabd0742f81853451427ea2bebfdb8",
+         "anchor": "inputs",
+         "before_sha256": null,
+         "heading": "Inputs",
+         "status": "added"
+        },
+        {
+         "after_sha256": "ff1e527a408a21d7282dcebbbab7c8a40e1a71541f90abaf605cc82cb87f32f5",
+         "anchor": "procedure",
+         "before_sha256": null,
+         "heading": "Procedure",
+         "status": "added"
+        },
+        {
+         "after_sha256": "4a3a29b3c2e5547f43800843032f680b39b72c9f3dd4e1b3ca2ca10a9ef7e6ce",
+         "anchor": "completion",
+         "before_sha256": null,
+         "heading": "Completion",
+         "status": "added"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/reconcile-workspace.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly"
       },
       {
        "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
@@ -5618,7 +6257,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "e7f70b87a798a201e8c962bfdd56e7b7fa1a8c40ff86443ec8a4f415a6e28a9d"
+        "sha256": "5067780030a07710e7a04403303469f12d58d2e3c53c5269a40d70e95158178f"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -5706,7 +6345,7 @@
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
+       "after": "3acb3f981dd155f7ed118b51ab056868a35cd34a5e34ff03f7d540150cf8e409",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
@@ -5754,7 +6393,7 @@
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
+       "after": "0272f4ad24f2f47f28f14ea2aa42b2afba589279d2c97374cdf5ad3305e2c51b",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
@@ -5762,7 +6401,7 @@
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
+       "after": "b203c729603ae8bac40ef6dc5159e535b179ec6cdd45f4ce51f391063510bcd3",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
@@ -5778,7 +6417,7 @@
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
+       "after": "152e3b1193fd9e3441df56e3623c6bbe7012b95b7799aa6b4143fb285121720e",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
@@ -5790,11 +6429,11 @@
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
+       "after": "ab7b4eead3110502536d0f03c7dc1c46b544a12c8b6f668ab75772b440106da4",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
+       "after": "c784a2c1bd150b8574f405f4711092388472f893735622a8e4d009872e3465e8",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
@@ -5802,7 +6441,7 @@
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
+       "after": "0206e88f649a36c5959c3e93ff4e73eda90ad31ab601eea206e17d4bda8e1f19",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
@@ -5818,7 +6457,7 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
+       "after": "dbba05bba8c5acc5d2baa6f3b9a5a5215fb33819a157caaaac657a40f5863ca7",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -5826,7 +6465,7 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
+       "after": "444ac074e9f1e2c3a8d8234de699a84b4a44ac60ddcde000a2fc56faf799d2ff",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -5850,7 +6489,7 @@
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
+       "after": "337cd1a951cb826bd8aa6fe62a52ca229b7eba85311e56d1d3891166d36a59ea",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
@@ -5862,11 +6501,19 @@
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
+       "after": "403119e04340661cde9117986bdd615749a20f1b31ac5539915a87118df5b216",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
+       "after": "b4d8d54c0eddcdb8807c479781b69c9521a831fb2511f78546c679b3b7d76055",
+       "before": null
+      },
+      ".generated/skills/otto-reconcile-workspace/.astrid-marketing-generated": {
+       "after": "6e1e87c2e079df7fb3ad8e8d5e2122c7da4ab9d1b5589b9c6a363923670693ff",
+       "before": null
+      },
+      ".generated/skills/otto-reconcile-workspace/SKILL.md": {
+       "after": "3ddf4f4c753190bf7ef7cb1ea6dfa6a12e833c9ed4d7d53a840d98099ecc7324",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -5878,11 +6525,11 @@
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
+       "after": "cf52e1ba1d56f73b66071b77ed85d4e760986c2471e9369827be9901991c9e3b",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
+       "after": "55ef86c8dbee94a4f95d24a18b34d4c9f47ce12325b72273b275a5b938fafcd2",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
@@ -5906,7 +6553,7 @@
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
+       "after": "6973f2ee9f24e7eab8e3f8f62f35126fdf3750a0984d7e15b58957d6e6fa3ae7",
        "before": null
       }
      },
@@ -5918,14 +6565,19 @@
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
+      "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> d4fa8e2e0ed9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/manage-packs.md changed (53500fcaf0aa -> 8150fe60808b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
