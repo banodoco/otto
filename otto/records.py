@@ -19,7 +19,7 @@ from .core.records import Record, RelationshipRow
 from .core.task_text import live_lines
 from .core.workspace import RecordKind
 from .ids import IdResolver, LocatedError, RecordRef, SourceLocation, identity_from_path, validate_identity
-from .packs.delivery.lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
+from .core.lifecycle import DeclaredDate, parse_declared_date, parse_declared_date_range
 
 
 @dataclass(frozen=True)

@@ -1,4 +1,10 @@
-"""The project's lifecycle vocabulary and the requirements for entering it."""
+"""The project's lifecycle vocabulary and the requirements for entering it.
+
+P3-F1a lifted this module out of the ``delivery`` pack.  It is a pure
+vocabulary (``dataclasses`` and ``re`` only) that the ``core``/``workspace``/
+``engine`` strata *and* every pack read, so philosophy §2 gives it one home in
+``core`` — the leaf primitive more than one stratum needs.
+"""
 from dataclasses import dataclass
 import re
 

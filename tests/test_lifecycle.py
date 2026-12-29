@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from otto.packs.delivery import lifecycle
+from otto.core import lifecycle
 
 NAMES = ("queued", "active", "blocked", "paused", "done", "cancelled")
 PHRASE = "queued, active, blocked, paused, done or cancelled"

@@ -1094,7 +1094,7 @@ def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None
     import datetime as _dt
 
     from .ids import LocatedError
-    from .packs.delivery.lifecycle import parse_declared_date
+    from .core.lifecycle import parse_declared_date
 
     unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
     text = raw.strip() if isinstance(raw, str) else raw
