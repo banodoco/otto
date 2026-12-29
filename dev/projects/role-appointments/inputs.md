@@ -10,13 +10,13 @@
 
 **Approach:** Extend the existing shared Git authority. Store a small versioned appointment record with the role claim in one conditional update, following the [sibling document pattern](../../../otto/runtime/quick_chat_open.py). Existing controllers remain responsible for their work. Issue comments alone cannot arbitrate simultaneous claims. A second database would introduce another writer. Keeping only the local receipt cannot tell a second machine who holds the role. The smallest useful first delivery is read-only inspection.
 
-**Challenge:** Independent GPT-6.3 Astra at maximum effort returned HOLD on draft `ff8bfffe`. The [findings and dispositions](#planning-review) below cover four blocking findings and two advisory findings.
+**Challenge:** Independent GPT-6.3 Astra at maximum effort returned HOLD on the first draft (`ff8bfffe`). After the [six corrections](#planning-review), the same reviewer returned ACCEPT on the revised plan (`1490cc43`). All four blocking findings and both advisory findings were resolved. This is a planning verdict.
 
 **Taste / UX check:** At AP-2 use the T route to check whether an operator can distinguish assigned, working, sleeping, stale and cleanup pending, and identify the next safe action. Presentation only. No delivery review round.
 
 **Proof and limits:** Require the [completion scenario](plan.md#completion) and named failure cases. An offline provider proves the protocol. Live AWS safety requires its own approved qualification, including proof that all mutating paths honor the allocation generation.
 
-**Review rounds:** One independent RS1 on ownership and one independent R on the integrated candidate, limited to one round each on the review route. Use the [standing approval for equivalent registrations](https://github.com/banodoco/otto/pull/1215). The planning critique consumes neither.
+**Review rounds:** One independent RS1 on ownership and one independent R on the integrated candidate, limited to one round each on the review route. [Registration #1247](https://github.com/banodoco/otto/pull/1247) uses the [standing approval for equivalent registrations](https://github.com/banodoco/otto/pull/1215). The planning critique consumes neither.
 
 **Run start:** Pending — no holder, lane, dispatch, spend or deployment is authorized by this record. Record the approved scope, exact revisions, limits and accountable session before starting.
 

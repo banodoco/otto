@@ -1,6 +1,8 @@
 # Role appointments across local and AWS hosts
 
 <!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-project-role-appointments; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../strategy.md) · No lane declared
 <!-- block:delivery-links:end -->
 
 **Project:** Role appointments across local and AWS hosts
