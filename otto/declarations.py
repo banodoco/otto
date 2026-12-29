@@ -43,6 +43,19 @@ def register_registry_factory(factory) -> None:
     _REGISTRY_FACTORY = factory
 
 
+_PACKAGED_RULES: dict = {}
+
+
+def register_packaged_rules(mapping) -> None:
+    """Declare the packaged ``[transitions].rules`` factories.
+
+    §2 forbids ``engine`` from importing ``packs``, but ``packaged:<name>`` must
+    resolve to the pack-composed factory, so the composition root hands the
+    mapping over at import, exactly as :func:`register_registry_factory` does.
+    """
+    _PACKAGED_RULES.update(mapping)
+
+
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
@@ -1337,22 +1350,6 @@ def _arity(func, expected: int) -> bool:
     return len(params) == expected
 
 
-def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
-    """The packaged dispatch rules factory: `[dispatch]` needs no dev module.
-
-    Named as `rules = "packaged:dispatch"`. It composes the packaged dispatch
-    machinery over the workspace's declared manifest, so a workspace can
-    declare dispatch without an adapter module of its own.
-    """
-    from .packs.delivery.dispatch_commands import bind_command_rules, register_command_decisions
-    from .packs.delivery.dispatch_ports import bind_dispatch_rules
-
-    if workspace.config.dispatch is None:
-        return RuleRegistry()
-    return bind_command_rules(
-        bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
-
-
 #: The optional workspace-adapter export that supplies the ``[dispatch]`` domain
 #: ports (``cards``/``actors``/``boards``/``authority``/``proofs``/…) for a
 #: workspace whose ``rules = "packaged:software"``. Its registry is merged
@@ -1412,98 +1409,6 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace, composed=None, *,
-                             dispatch: RuleRegistry | None = None) -> RuleRegistry:
-    """The packaged software rules factory: `software.lifecycle` needs no adapter.
-
-    Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
-    selected software workspace's dispatch manifests declare (``[state] reader =
-    "software.lifecycle"``). For ``task-close`` the reader joins the authored
-    pack to the workspace's declared ``[dispatch]`` snapshot and its
-    ``software_proofs`` export through ``software_close_state``; every other
-    command is the pack reader alone. Without the declared dispatch binding the
-    join fails closed, so a plain selected workspace needs no adapter module of
-    its own.
-
-    A workspace that declares ``[dispatch]`` supplies its domain ports through
-    the optional ``software_dispatch_rules`` adapter export (mirroring
-    ``[transitions].rules``); the packaged factory only composes them. A
-    caller may pass the ``[dispatch]`` machinery already composed as
-    ``dispatch``; the packaged lifecycle reader is then bound to that
-    registry's snapshot instead of a second composition.
-    """
-    from .packs.delivery.software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
-
-    if dispatch is None:
-        dispatch = RuleRegistry()
-        if workspace.config.dispatch is not None:
-            from .packs.delivery.dispatch_commands import bind_command_rules, register_command_decisions
-            from .packs.delivery.dispatch_ports import bind_dispatch_rules
-            supplied = _adapter_dispatch_registry(workspace)
-            dispatch = bind_command_rules(
-                bind_dispatch_rules(workspace, register_command_decisions(supplied),
-                                    hb_reader=_adapter_board_reader(workspace)))
-    snapshot = dispatch.readers.get("dispatch.snapshot")
-    readers = dict(dispatch.readers)
-    readers["software.lifecycle"] = RuleEntry(
-        _trusted_lifecycle_state(
-            workspace, snapshot.func if snapshot else None,
-            software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
-                                      composed=composed)),
-        source="packaged:software")
-    return RuleRegistry(readers, dict(dispatch.predicates),
-                        dict(dispatch.effects), dict(dispatch.decisions))
-
-
-def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
-    """Compose the workspace's trusted ``software_policy`` for the whole lifecycle.
-
-    ``software.lifecycle`` reads that one trusted channel for its own
-    policy-command allowlist; the delivery lifecycle's other declarations
-    (``task-accept``, ``task-claim``, ``task-release``, ``submit``) also read the
-    trusted ``head`` and ``board.repository``/``board.number`` it supplies, and
-    had no source for them on the packaged path. The engine composes the same
-    channel for every lifecycle command and stays fail-closed: with no export, no
-    snapshot or an unreadable one it fabricates nothing, so a declaration that
-    needs trusted state refuses on the absent value rather than passing.
-    """
-    from .packs.delivery.software_lifecycle import POLICY_EXPORT
-    module = getattr(workspace, "_module", None)
-    export = getattr(module, POLICY_EXPORT, None) if module is not None else None
-    if not callable(export):
-        return base
-
-    def session_for(invocation):
-        # The export's ``session`` is the TD one when the workspace composes a
-        # ``[dispatch]`` snapshot and ``None`` otherwise; an export that needs a
-        # session it did not get raises, and the read above fails closed.
-        if snapshot_reader is None:
-            return None
-        from .packs.delivery.dispatch_commands import CapacityStore, CommandInputs, Session, command_port
-        value = snapshot_reader(invocation)
-        ports = value.values["dispatch_ports"]
-        inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
-        store = command_port(ports, invocation, "command_store", CapacityStore)
-        return Session(invocation, value.values["snapshot"], ports, inputs, store)
-
-    def reader(invocation):
-        state = base(invocation)
-        if not isinstance(state, StateRead) or invocation.command not in LIFECYCLE_COMMANDS:
-            return state
-        try:
-            mapping = export(invocation, session_for(invocation))
-        except (ValueError, KeyError, TypeError, AttributeError, OSError):
-            return state
-        if not isinstance(mapping, Mapping):
-            return state
-        return StateRead({**dict(mapping), **dict(state.values)}, state.findings)
-    return reader
-
-
-PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
-                                   "software": _packaged_software_rules})
-
-
 def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegistry:
     """Packaged rules filling the names a workspace's own ``[transitions] rules`` omits.
 
@@ -1518,7 +1423,8 @@ def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegist
         dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
     except Exception:
         dispatch = None
-    return _packaged_software_rules(workspace, composed, dispatch=dispatch)
+    factory = _PACKAGED_RULES.get("software")
+    return RuleRegistry() if factory is None else factory(workspace, composed, dispatch=dispatch)
 
 
 def _merge_registries(primary: RuleRegistry, fallback: RuleRegistry | None) -> RuleRegistry:
@@ -1544,12 +1450,12 @@ def rule_factory(workspace: Workspace) -> Callable:
         raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
     if reg.packaged is None:
         return workspace.export(reg.rules, declaration=("transitions", "rules"))
-    factory = PACKAGED_RULES.get(reg.packaged)
+    factory = _PACKAGED_RULES.get(reg.packaged)
     if factory is None:
         raise workspace.source_map.error(
             ("transitions", "rules"),
             f"unknown packaged rules factory {reg.packaged!r}; expected "
-            + ", ".join(sorted(PACKAGED_RULES)))
+            + ", ".join(sorted(_PACKAGED_RULES)))
     return factory
 
 
@@ -1558,9 +1464,11 @@ def load_rule_registry(workspace: Workspace, *, composed=None) -> RuleRegistry:
     if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
     factory = rule_factory(workspace)
+    software_factory = _PACKAGED_RULES.get("software")
     try:
         result = (factory(workspace, composed=composed)
-                  if factory is _packaged_software_rules else factory(workspace))
+                  if software_factory is not None and factory is software_factory
+                  else factory(workspace))
     except Exception as exc:
         raise workspace.source_map.error(
             ("transitions", "rules"), f"cannot load transition rules: {exc}") from exc
