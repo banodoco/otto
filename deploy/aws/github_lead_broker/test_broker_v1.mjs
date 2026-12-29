@@ -405,7 +405,7 @@ test("real RS256 signature, exact selected scope, identity drift and extra insta
   ]) {
     const forged = githubFixture({ grant });
     await assert.rejects(connect(forged), (error) => error.code === "github-installation-mismatch"
-      && error.message.includes(repository) && error.message.includes("https://github.com/apps/example-merge/installations/new"));
+      && error.message === `Verify the pinned App and select ${repository} at https://github.com/apps/example-merge/installations/new.`);
     assert.deepEqual(forged.paths.at(-1), ["/installation/token", "DELETE"]);
   }
   await assert.rejects(connect(githubFixture({ override: (path, value) => path.startsWith("/users/") ? { ...value, id: 99 } : value })),
