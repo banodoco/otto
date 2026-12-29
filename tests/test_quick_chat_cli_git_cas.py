@@ -48,7 +48,6 @@ from otto.exits import FAILURE, OK  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
     COORDINATOR,
     GIT_DOCUMENT_REF,
-    WORKER,
     GitCoordinationRef,
     GitHubBackedAuthority,
     lease_key,
