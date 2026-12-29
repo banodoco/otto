@@ -9,13 +9,13 @@
 
 **Goal:** A fresh agent can see what it owes, what it is waiting for and where to reply, even after a board rolls over or a role changes hands.
 
-**Status:** active
+**Status:** done
 
 **Owner:** `boards-hosts-orchestrator`, the boards-and-hosts lane owner (RS1 ACCEPTED at [#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243))
 
 **Estimate:** One read-only pilot first. Size the remaining work from the mismatches it finds.
 
-**Waiting on:** RS1, now ACCEPTED ([#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243)).
+**Waiting on:** none. Every card is terminal on `main`, so no obligation is outstanding: the two planning rows delivered their evidence (`OC-1` [coverage](evidence/coverage.md), `OC-2` [contract](contract.md) + [first turn](first-turn.md)); `RS1` was ACCEPTED as the one planned round ([#176](https://github.com/banodoco/otto/issues/176#issuecomment-7895083243)); `OC-3`–`OC-7` landed ([#663](https://github.com/banodoco/otto/pull/663) `4d9176f`, [#669](https://github.com/banodoco/otto/pull/669) `5c99b42`, [#680](https://github.com/banodoco/otto/pull/680) `6c15ad8`, [#683](https://github.com/banodoco/otto/pull/683) `a17f8ea`, [#703](https://github.com/banodoco/otto/pull/703) `f73db60`); and the closing review `R` was disposed HOLD 1/1 with all five findings closed at source ([#176](https://github.com/banodoco/otto/issues/176#issuecomment-7915657687)).
 
 [Try two conversations offline](first-turn.md) · [Code and project map](evidence/coverage.md) · [Decisions](inputs.md#owner-decisions) · [Tasks](tasks.md)
 
