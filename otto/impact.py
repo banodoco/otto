@@ -16,10 +16,10 @@ import re
 import subprocess
 from tempfile import TemporaryDirectory
 
-from . import checks, views
+from . import checks, templates, views
 from .packs.guidance import agent_tests
 from .core import documents
-from .config import load_workspace
+from .config import _read_validator, load_workspace
 
 
 def _git(root, *args):
@@ -74,6 +74,39 @@ class Snapshot:
         if not entry or entry[0] not in ("100644", "100755") or entry[1] != "blob":
             raise ValueError(f"{path}: missing or nonregular committed input")
         return _git(self.repo, "cat-file", "blob", entry[2])
+
+    def materialize(self, root, prefix):
+        # Use raw blobs, without checkout filters or archive attributes. The
+        # declaration and guidance readers only consume this data directory.
+        root.mkdir()
+        command = ["git", "--no-replace-objects", "-C", str(self.repo), "cat-file", "--batch"]
+        with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                              stderr=subprocess.DEVNULL) as reader:
+            for path, (mode, kind, oid) in self.workspace(prefix).items():
+                target = root / _path(path)
+                if (mode not in ("100644", "100755") or kind != "blob"
+                        or ".git" in path.lower().split("/")):
+                    raise ValueError(f"{path}: unsafe committed input")
+                object_id = oid.encode("ascii")
+                reader.stdin.write(object_id + b"\n")
+                reader.stdin.flush()
+                header = reader.stdout.readline().split()
+                if len(header) != 3 or header[:2] != [object_id, b"blob"]:
+                    raise ValueError(f"{path}: missing committed blob")
+                remaining = int(header[2])
+                target.parent.mkdir(parents=True, exist_ok=True)
+                with target.open("xb") as output:
+                    while remaining:
+                        chunk = reader.stdout.read(min(remaining, 1024 * 1024))
+                        if not chunk:
+                            raise ValueError(f"{path}: incomplete committed blob")
+                        output.write(chunk)
+                        remaining -= len(chunk)
+                if reader.stdout.read(1) != b"\n":
+                    raise ValueError(f"{path}: incomplete committed blob")
+            reader.stdin.close()
+            if reader.wait():
+                raise ValueError("could not read committed workspace inputs")
 
 
 def _path(value, *, pattern=False):
@@ -178,16 +211,49 @@ def _case_paths(entries):
             and Path(path).suffix == ".md" and Path(path).name != "README.md"}
 
 
+def _inherited_case_inputs(snapshot, prefix, root, references):
+    snapshot.materialize(root, prefix)
+    config, _, _ = _read_validator(root).declaration()
+    composed = templates.compose_selections(root, config.packs) or None
+    guidance = config.skills
+    resolved = {}
+    result = {}
+    for ref in sorted(references):
+        _path(ref.partition("#")[0].removeprefix("otto:"))
+        try:
+            # The package is shared across the comparison. Bound overlay
+            # files can change independently of the package and its pin.
+            sources = agent_tests.inherited_case_overlays(
+                root, guidance, ref, composed=composed, documents=resolved)
+            overlays = {_path(source) for source in sources}
+            for source in sorted(overlays):
+                (root / source).read_text(encoding="utf-8")
+            result[ref] = overlays
+        except (OSError, ValueError) as exc:
+            raise ValueError(f"unresolved covered inherited guidance {ref}: {exc}") from exc
+    return result
+
+
 def _cases(snapshot, prefix):
     entries = snapshot.workspace(prefix)
     result = {}
     with TemporaryDirectory() as directory:
+        root = Path(directory)
+        parsed = {}
         for name, path in sorted(_case_paths(entries).items()):
-            file = Path(directory) / Path(path).name
+            file = root / Path(path).name
             file.write_bytes(snapshot.blob(path, prefix))
-            case = agent_tests.parse_case(Path(directory), file)
+            case = agent_tests.parse_case(root, file)
+            parsed[name] = (path, case, case.covers + ([case.brief] if case.brief else []))
+        qualified = {ref for _, _, refs in parsed.values() for ref in refs if ref.startswith("otto:")}
+        inherited = (_inherited_case_inputs(snapshot, prefix, root / "workspace", qualified)
+                     if qualified else {})
+        for name, (path, case, refs) in parsed.items():
             inputs = {path}
-            for ref in case.covers + ([case.brief] if case.brief else []):
+            for ref in refs:
+                if ref in inherited:
+                    inputs.update(inherited[ref])
+                    continue
                 target_name, separator, fragment = ref.partition("#")
                 target = _path(target_name)
                 entry = entries.get(target)

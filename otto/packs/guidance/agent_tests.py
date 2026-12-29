@@ -137,6 +137,22 @@ def _target(root: Path, ref: str) -> Path:
     return Path(root) / ref.split("#", 1)[0]
 
 
+def inherited_case_overlays(root, guidance, ref, *, composed=None, documents=None):
+    """Resolve one covered guide in this catalogue and report its local inputs."""
+    from ...markdown import markdown_heading_anchors
+    from ...skills.documents import read_document
+
+    identity, separator, anchor = ref.partition("#")
+    if documents is None:
+        documents = {}
+    if identity not in documents:
+        documents[identity] = read_document(root, guidance, identity, composed=composed)
+    if separator and anchor not in {
+            item[2] for item in markdown_heading_anchors(documents[identity].source_text)}:
+        raise ValueError(f"missing heading anchor {anchor!r}")
+    return tuple(source for _, source in guidance.overlays_for(identity))
+
+
 def validate(root: Path, *, composed=None) -> list[str]:
     root = Path(root)
     errors: list[str] = []
@@ -150,6 +166,7 @@ def validate(root: Path, *, composed=None) -> list[str]:
             cases[path.stem] = parse_case(root, path)
         except (OSError, UnicodeError, ValueError) as exc:
             errors.append(f"{rel}: {exc}")
+    documents = {}
     for case in cases.values():
         rel = case.path.relative_to(root).as_posix()
         for ref in case.covers + ([case.brief] if case.brief else []):
@@ -157,15 +174,9 @@ def validate(root: Path, *, composed=None) -> list[str]:
                 # Use the same origin-qualified reader as guidance show; a
                 # workspace-relative path or copied file cannot satisfy it.
                 from ...config import load_skill_config
-                from ...markdown import markdown_heading_anchors
-                from ...skills.documents import read_document
-                identity, separator, anchor = ref.partition("#")
                 try:
-                    document = read_document(root, load_skill_config(root), identity,
-                                             composed=composed)
-                    if separator and anchor not in {
-                            item[2] for item in markdown_heading_anchors(document.source_text)}:
-                        raise ValueError(f"missing heading anchor {anchor!r}")
+                    inherited_case_overlays(root, load_skill_config(root), ref,
+                                            composed=composed, documents=documents)
                 except (OSError, UnicodeError, ValueError) as exc:
                     errors.append(f"{rel}: covered inherited guidance {ref}: {exc}")
             elif not _target(root, ref).is_file():
