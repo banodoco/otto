@@ -1077,6 +1077,46 @@ class GhCliTransportTests(unittest.TestCase):
         return self.effects.logical_board_comment(REPO, 7, body, "message_id: " + identity,
                                                  run="run-1", logical_board=board)
 
+    def test_lead_broker_receipt_requires_verified_readback_and_replay(self):
+        from otto.engine import board_sender
+        from otto.send import SQLiteStore
+        self.board_issue()
+        self.gh.author = "worker[bot]"
+        SQLiteStore(self.store_path).initialize()
+        ordinary = self.gh.issue
+
+        def broker(command):
+            result = ordinary(command)
+            item = self.load()["comments"][-1]
+            return FakeGhResult(result.returncode, json.dumps({
+                "ok": True, "operation": "post_board_comment", "repo": REPO,
+                "issue_number": 7, "comment_id": item["id"], "comment_url": item["html_url"]}))
+
+        self.gh.issue = broker
+        with patch.dict(os.environ, {"HOME": str(self.root)}, clear=True):
+            board_sender.provision("lead", "host", REPO, self.store_path, self.gh.author)
+            for _ in range(2):
+                with board_sender.assignment("lead", "host"):
+                    receipt = self.run_effects(self.routed_post())
+                    self.assertTrue(receipt.ok, receipt.errors)
+            self.assertIn(ISSUES + "/comments/5000", self.api_paths())
+            self.assertEqual(len(self.load()["comments"]), 1)
+            self.gh.author = "other[bot]"
+            with board_sender.assignment("lead", "host"):
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+            self.assertEqual(len(self.load()["comments"]), 2)
+
+    def test_refuse_misaddressed_broker_receipts(self):
+        url = f"https://github.com/{REPO}/issues/7#issuecomment-99"
+        receipt = dict(ok=True, operation="post_board_comment", repo=REPO, issue_number=7,
+                       comment_id=99, comment_url=url)
+        for key, value in [("ok", False), ("repo", "other/repo"), ("issue_number", 9),
+                           ("operation", "comment_pr"), ("comment_id", 8), ("comment_url", url + "1")]:
+            with self.subTest(key=key):
+                self.assertEqual(self.effects._comment_receipt(
+                    json.dumps({**receipt, key: value}), REPO, "7"), "")
+
     def test_fresh_logical_board_post_inspects_and_posts_through_gh(self):
         self.board_issue()
         effect = self.routed_post()

@@ -495,32 +495,10 @@ def _marked_body(body, marker):
     return body + ("\n\n" if body else "") + marker
 
 
-def board_binding():
-    """The deployment's board binding: (absolute operation store, permitted poster).
-
-    The public seam for the deployment-supplied store path and GitHub posting
-    identity. There is no implicit clone-local store or anonymous/default
-    posting identity.
-
-    The deployment provisions one absolute durable database path on a
-    filesystem with SQLite locking/durability, shared by ALL board writers,
-    including declared transitions and CLI callers. Do not reset, copy, or
-    replace it when changing clones. The caller owns that deployment invariant.
-    """
-    raw = os.environ.get("OTTO_BOARD_SEND_STORE", "")
-    poster = os.environ.get("OTTO_BOARD_POSTER", "")
-    if not raw or not Path(raw).is_absolute():
-        raise ValueError("configure OTTO_BOARD_SEND_STORE as the absolute shared operation database")
-    path = Path(raw).resolve()
-    if not path.parent.is_dir() or path.is_dir():
-        raise ValueError("shared board operation database parent is unavailable")
-    # A GitHub App posts as its canonical ``<slug>[bot]`` login, so the poster
-    # may carry that one suffix; every other bracket form is refused. Exact
-    # case-insensitive match in ``_BoardTransport._identity`` still decides, so
-    # a human ``foo`` never silently matches ``foo[bot]`` or vice versa.
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?", poster):
-        raise ValueError("configure OTTO_BOARD_POSTER as the permitted GitHub login")
-    return path, poster.lower()
+def board_binding(repo=None):
+    """Deployment sender shared by every caller, including fresh role shells."""
+    from .engine.board_sender import resolve
+    return resolve(repo)
 
 
 class _ApiStatus(ValueError):
@@ -911,6 +889,26 @@ class _BoardTransport:
         return self._readback(known_id, spec, attempt_id, credentials)
 
 
+def _comment_receipt(output, repo, number):
+    """The Lead overlay returns a JSON receipt. The worker CLI prints a URL.
+
+    Both forms still need an independent GitHub read for the exact body, poster
+    and issue. A bad receipt leaves the attempt uncertain and never resends.
+    """
+    if not output.startswith("{"):
+        return output
+    try:
+        row = json.loads(output)
+    except ValueError:
+        return ""
+    if (row.get("ok") is not True or row.get("operation") != "post_board_comment"
+            or row.get("repo") != repo or type(row.get("issue_number")) is not int
+            or str(row["issue_number"]) != number or type(row.get("comment_id")) is not int):
+        return ""
+    url = f"https://github.com/{repo}/issues/{number}#issuecomment-{row['comment_id']}"
+    return url if row.get("comment_url") == url else ""
+
+
 class _GhCliTransport(_BoardTransport):
     """Board transport over the host's authenticated ``gh`` CLI.
 
@@ -968,7 +966,10 @@ class _GhCliTransport(_BoardTransport):
                 ["issue", "comment", requested, "--repo", self.repo], _GH_COMMENT_URL)
         with _gh_body_file(self.payload["body"]) as path:
             status, out = _gh_run([*arguments, "--body-file", path])
-        match = pattern.fullmatch(out.strip()) if status == 0 else None
+        receipt = out.strip()
+        if status == 0 and not self.issues:
+            receipt = _comment_receipt(receipt, self.repo, requested)
+        match = pattern.fullmatch(receipt) if status == 0 else None
         if (match is None or match["repo"].lower() != self.repo.lower()
                 or (requested is not None and int(match["number"]) != int(requested))):
             raise ValueError("GitHub board request could not be verified")
@@ -984,7 +985,7 @@ def board_transport(repo, endpoint, payload, marker, *, issues):
 
 
 def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=False):
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = SQLiteStore(path)
     # The marker is the operation identity, NOT a hash of mutable content or
     # target. Its namespace is the single configured store across repositories.
@@ -994,7 +995,7 @@ def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=Fal
     spec = SendSpec(marker, repo, marker, destination, content_digest(data), marker)
     transport = board_transport(repo, endpoint, payload, marker, issues=issues)
     def binding_matches():
-        return board_binding() == (path, poster)
+        return board_binding(repo) == (path, poster)
 
     def authorize_lookup(candidate, reconciliation):
         # The invoking caller/transition owns workspace/run authority; this
@@ -1268,11 +1269,11 @@ def create_issue(repo: str, title: str, body: str, marker: str, *,
     """Native issue create; reserved rollover keys belong to the board writer."""
     from .packs.boards import boards
     effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     def guard():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, poster):
             raise SendError("authorization")
         if (boards.is_successor_marker(marker)
                 or store.metadata("message", marker) is not None):
@@ -1301,11 +1302,11 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     from .packs.boards import boards
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
     repo = _repository_name(repo).lower()
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     def guard():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, poster):
             raise SendError("authorization")
         if boards.is_successor_marker(marker):
             raise SendError("operation-collision")
@@ -1396,7 +1397,7 @@ class _BoardRouter:
             raise SendError("operation-collision")
         self.digest = content_digest(json.dumps({"body": self.body}, sort_keys=True,
                                                separators=(",", ":"), ensure_ascii=True).encode("ascii"))
-        self.path, self.poster = board_binding()
+        self.path, self.poster = board_binding(self.repo)
         self.store = _BoardRoutingStore(self.path)
         self.reconcile = reconcile
 
@@ -1448,7 +1449,7 @@ class _BoardRouter:
 
     def _snapshot(self):
         from .packs.boards import boards
-        if board_binding() != (self.path, self.poster):
+        if board_binding(self.repo) != (self.path, self.poster):
             raise SendError("authorization")
         route, row, native = self._existing()
         binding = self.store.metadata("root", self.root_key)
@@ -1772,11 +1773,11 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
         raise ValueError("dry_run must be boolean")
 
     root_key = boards.segment_key(repo, root)
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     with store.writer():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, poster):
             raise SendError("authorization")
         creds = board_credentials(Destination("github", _repository(repo)
                                               + "/" + str(root), poster, poster))
