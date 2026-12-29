@@ -379,19 +379,31 @@ class RealLaneBriefs(unittest.TestCase):
 
     def test_the_lane_briefs_derive_a_relay_wake_owner_route(self):
         root = Path(__file__).resolve().parents[1]
-        table = derive_routes_from_paths(
-            [root / "dev/releases/dispatch-mechanism.md",
-             root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"],
-            default_check_in="3h")
-        by_role = {route["role"]: route for route in table["routes"]}
-        self.assertEqual(set(by_role), {"otto-lead", "boards-hosts-orchestrator"})
+        release = root / "dev/releases/dispatch-mechanism.md"
+        lane = root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"
+        by_role = {route["role"]: route for route in derive_routes_from_paths(
+            [release, lane], default_check_in="3h")["routes"]}
+        # The boards-and-hosts lane is parked (`**State:** paused`, Lead RULING
+        # banodoco/otto#174/8192870726), so its brief derives no live route and
+        # only the release page's otto-lead route stays live.
+        self.assertEqual(set(by_role), {"otto-lead"})
         self.assertEqual(by_role["otto-lead"]["board"], "banodoco/otto#174")
-        self.assertEqual(by_role["boards-hosts-orchestrator"]["board"],
-                         "banodoco/otto#176")
         for role, route in by_role.items():
             with self.subTest(role=role):
                 self.assertEqual(route["wake_owner"], "relay")
                 self.assertIn("astrid-worker-c954b8f9", route["trusted"])
+        # Re-arming the lane restores its orchestrator route on #176; re-derive on
+        # a running copy of the same brief so that route stays covered.
+        with TemporaryDirectory() as tmp:
+            armed = Path(tmp) / lane.name
+            armed.write_text(lane.read_text(encoding="utf-8").replace(
+                "**State:** paused", "**State:** running", 1), encoding="utf-8")
+            armed_routes = {route["role"]: route for route in
+                            derive_routes_from_paths([armed], default_check_in="3h")["routes"]}
+        self.assertEqual(set(armed_routes), {"boards-hosts-orchestrator"})
+        self.assertEqual(armed_routes["boards-hosts-orchestrator"]["board"],
+                         "banodoco/otto#176")
+        self.assertEqual(armed_routes["boards-hosts-orchestrator"]["wake_owner"], "relay")
 
 
 class FeedsPlanSchedule(unittest.TestCase):
