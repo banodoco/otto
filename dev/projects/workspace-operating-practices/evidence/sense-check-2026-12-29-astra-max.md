@@ -22,3 +22,17 @@ The reviewer recommended HOLD on [a70dc613](https://github.com/banodoco/otto/com
 The reviewer rechecked the [revisions](https://github.com/banodoco/otto/compare/a70dc6137b69a5b1c3ff6e464e1ac473c6489237...b3d1be17e94dc77c30c29f1383b29b7d1890e840) against the full end state. Their conclusion was “No remaining concrete planning blockers. The four earlier findings now have explicit owners and acceptance cases.”
 
 The recommended architecture uses one selected document inventory, one direct-child index and one effective reader. Freeze the complete movement manifest and compatibility mapping in WOP-1. The inventory is a starting point for that work. This review establishes planning readiness only.
+
+## Configurable guide follow-up
+
+**29 December 2026 · Independent Astra Max recheck · ACCEPT for planning at [f903743a](https://github.com/banodoco/otto/commit/f903743ad8750fc6ba9533e18071182c35a4db35)**
+
+The [layout experiment](layout-probe.md) and the request to apply the pattern to all page types led to an additional planning review. The reviewer found three gaps and recommended HOLD.
+
+| Finding | Resolution |
+| --- | --- |
+| A new destination cannot supply its own configuration before creation. | WOP-3 owns the proposed workspace creation option, its single persisted setting, path-bound preview and refusal in project mode. |
+| A final upgrade check comes too late to prevent overlapping edits. | WOP-2 waits for the relevant PK-21 skills files. WOP-2b checks PK-20, PK-21, PK-22 and PK-24 before writing the respective files. |
+| The setup writer cannot safely move an entire guide and reverse a partial change. | WOP-3a rehearses a reviewed checkout move independently of a pin change. Preserve file modes and original contents, and stop on concurrent edits. |
+
+The reviewer checked [the revised plan](../plan.md) and accepted all three dispositions. The common anchor pattern, optional pack example, Templates queue and independent adoption paths have no remaining planning blocker. The implementation review stops, launch and receiver decisions remain separate.
