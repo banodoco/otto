@@ -111,6 +111,16 @@ class HoldReviewTests(unittest.TestCase):
                     ruling._replace(at=NOW + timedelta(seconds=1))):
             self.assertFalse(holds(first, bad))
 
+    def test_local_card_in_later_ruling_supersedes_qualified_topic_on_same_board(self):
+        first = status(1, 120, idle=True)
+        ruling = post(2, 55, TOPIC + ' allow independent work', 'lead', 'DECISION')
+        later = post(3, 10, 'Keep integration gated on T-2. Start tests.', 'lead', 'DECISION')
+        row, = holds(first, ruling, later)
+        self.assertEqual(row.refs, (first.url, later.url))
+        for other in ('org/app#99:t-2', 'T-20', 'T-2.1', 'prefix-T-2', 'T-2-next'):
+            self.assertEqual(holds(first, ruling, later._replace(body=other))[0].refs[-1], ruling.url)
+        self.assertEqual(holds(first, ruling, later._replace(board='org/app#11'))[0].refs[-1], ruling.url)
+
     def test_carried_lane_keeps_mailbox_and_current_supervisor_run(self):
         with TemporaryDirectory() as root:
             path = Path(root) / 'pulse-reviews.toml'

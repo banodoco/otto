@@ -92,8 +92,14 @@ def _hold_lines(post, canonical_ref):
     return gates, loops, closed
 
 
-def _mentions_topic(body, ref):
-    return bool(re.search(r'(?<![\w./-])' + re.escape(ref) + r'(?![\w.-])', body, re.I))
+def _mentions_topic(body, ref, *, local_card=False):
+    """A local card is a shorthand only on its own board. Never match another
+    board's qualified topic, a subtask or a longer card sharing its prefix.
+    """
+    pattern = re.escape(ref)
+    if local_card:
+        pattern += r'|(?<!:)' + re.escape(ref.partition(':')[2])
+    return bool(re.search(r'(?<![\w./-])(?:' + pattern + r')(?![\w-]|\.\w)', body, re.I))
 
 
 def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
@@ -166,6 +172,9 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
             # A resolved subject stays with the existing reopened-loop check.
             if any((last.run, ref, role) in closed_at for role in (last.role, owner, 'owner')):
                 continue
+            topic = ref.partition(':')[2]
+            matches = [t for t in graph.tasks_for(scope) if t.rpartition('/')[2].casefold() == topic]
+            project = graph.project_of(matches[0]) if len(matches) == 1 else scope
             # Only an explicit link to a decision on the exact subject counts.
             # A new PR, a new ETA or a different STATUS URL is not a new ruling.
             dependency = fields.get('depends_on', '')
@@ -175,17 +184,16 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
             ruling = next((p for p in reversed(decisions) if p.run in (last.run, run)
                            and p.at > first.at and p.role != last.role
                            and (p.role in roles or p.role == 'owner')
-                           and any(p.board.casefold() == topic.partition(':')[0].casefold()
-                                   and _mentions_topic(p.body, topic) for topic in subjects)), None)
+                           and any(p.board.casefold() == subject.partition(':')[0].casefold()
+                                   and _mentions_topic(p.body, subject,
+                                                       local_card=subject == ref and len(matches) == 1)
+                                   for subject in subjects)), None)
             if not (idle or ruling or end - first.at >= _HOLD_REVIEW):
                 continue
             change = ruling if ruling and (not idle or ruling.at > idle.at) else idle
             basis = ruling.url if ruling and change == ruling else 'idle' if idle else 'age'
             reason = ('new ruling on a held step' if ruling and change == ruling else
                       'idle with a declared hold' if idle else 'hold carried for at least 12h')
-            topic = ref.partition(':')[2]
-            matches = [t for t in graph.tasks_for(scope) if t.rpartition('/')[2].casefold() == topic]
-            project = graph.project_of(matches[0]) if len(matches) == 1 else scope
             yield BoardClaim('hold-review', '', owner, first.url, first.at.isoformat(),
                              reason, project, f'{run}:{ref}',
                              change.url if change else '', change.at.isoformat() if change else '', basis)
@@ -220,7 +228,8 @@ def _verified(graph, declared, posts, changes, post, scope, ident, receipt):
                     and other.type in ('DECISION', 'RULING', 'BLOCKED')
                     and not any(p.run == post.run and p.board == other.board
                                 and p.type in ('DECISION', 'RULING')
-                                and other.at < p.at <= post.at and _mentions_topic(p.body, subject)
+                                and other.at < p.at <= post.at
+                                and _mentions_topic(p.body, subject, local_card=True)
                                 for p in posts.values())
                     and any(_mentions_topic(line, subject)
                             and re.search(r'\b(?:hold|held|blocked|wait|waiting)\b', line, re.I)
