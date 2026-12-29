@@ -102,6 +102,8 @@ from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
+from functools import partial
+from inspect import getattr_static
 import json
 import os
 from pathlib import Path
@@ -1765,18 +1767,31 @@ def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
     """One board's comments updated since ``stamp``, and why the read is short, if it is."""
     repo, _, number = board.partition('#')
     comments: list = []
+    endpoint = f'/repos/{repo}/issues/{number}/comments?since={stamp}&per_page={COMMENT_PAGE}'
 
     def fetch(page):
-        rows = read(f'/repos/{repo}/issues/{number}/comments?since={stamp}'
-                    f'&per_page={COMMENT_PAGE}&page={page}')
+        rows = read(f'{endpoint}&page={page}')
         if not isinstance(rows, list):
             raise ValueError('invalid comments response')
         return rows
 
     try:
-        comments.extend(fetch(1))
-        if len(comments) < COMMENT_PAGE:
-            return comments, None
+        reader = read.func if isinstance(read, partial) else read
+        walk = getattr_static(reader, 'board_pages', None)
+        if walk and COMMENT_PAGE == 100 and not getattr_static(reader, '__wrapped__', None):
+            options = read.keywords if isinstance(read, partial) else {}
+            rows, complete, error = walk(endpoint, COMMENT_PAGE_CAP, **options)
+            comments.extend(rows)
+            if error:
+                return comments, f'board {board}: unread: {error}'
+            if complete and len(comments) < COMMENT_PAGE * COMMENT_PAGE_CAP:
+                return comments, None
+            if complete:
+                return comments, f'board {board}: comments truncated at {COMMENT_PAGE_CAP} pages'
+        else:
+            comments.extend(fetch(1))
+            if len(comments) < COMMENT_PAGE:
+                return comments, None
         # A busy board runs to several pages: ask for the next few at once.
         with ThreadPoolExecutor(max_workers=BOARD_PAGE_BATCH) as pool:
             for first in range(2, COMMENT_PAGE_CAP + 1, BOARD_PAGE_BATCH):
@@ -3250,7 +3265,7 @@ def _inactive_lanes(workspace, graph, records) -> frozenset[str]:
 def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: datetime,
                          read, records, board_codec: BoardCodec | None = None,
                          historical: bool = False, fetched: dict | None = None,
-                         task_logs: TaskLogs | None = None) -> PulseEventsBundle:
+                         task_logs: TaskLogs | None = None, closed_pulls=None) -> PulseEventsBundle:
     """Signals between ``since`` and ``end`` for the scopes of ``graph``.
 
     ``changes`` are the repository changes already read, so nothing is fetched
@@ -3277,10 +3292,19 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     trusted = declared.trusted | declared_owners | {login(c.merger) for c in changes if c.merger}
 
     pulls = _open_pulls(graph, changes, end, inactive)
+
+    def evidence(path):
+        # A listing suffices for the creation/close/merge times these readers use.
+        if closed_pulls and path in closed_pulls:
+            return closed_pulls[path]
+        return read(path)
+
     comment_gaps: list[str] = []
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        # Boards and pull request comments are independent reads.
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        # Neither PR query depends on board parsing or the other query.
         commented = pool.submit(_pull_comments, read, pulls, trusted, end, comment_gaps)
+        stale = pool.submit(_stale_waits, graph, declared.waiting, merged, evidence, end,
+                            repository, workspace.root.relative_to(top))
         posts, older, answered, whole = [], [], set(), set()
         if board_codec is None:
             gaps.append('board posts unread: no board parser was bound')
@@ -3290,6 +3314,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
             posts, older, answered, whole = _read_posts(declared.boards, read, since, end, trusted,
                                                         owners, board_codec, gaps, fetched or {})
         comments = commented.result()
+        stale_waits = stale.result()
     gaps.extend(comment_gaps)
     # A person's own account posting ``from: owner`` is the owner's, under either name.
     if spoken := {post.author for post in (*older, *posts) if post.role == 'owner' and not post.bot} - owners:
@@ -3336,8 +3361,6 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
                 orchestrators[lane].add(role)
     absent = tuple((lane, role) for lane, roles in orchestrators.items()
                    if lane not in woken and not roles & spoke for role in roles)
-    stale_waits = _stale_waits(graph, declared.waiting, merged, read, end, repository,
-                               workspace.root.relative_to(top))
     # A project that merged product lately is not parked, nor is one whose wait is over or posted.
     moving = {project_of(graph, c.scope) for c in changes
               if c.step in ('accepted', 'live') and not c.promoted and c.role == 'deliverable' and c.scope
@@ -3375,7 +3398,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     _change_points(changes, known, pulls, points)
     interventions = []
     if answered and board_codec.intervention:
-        interventions = _interventions(graph, posts, older, declared.boards, read, since, end,
+        interventions = _interventions(graph, posts, older, declared.boards, evidence, since, end,
                                        trusted, owners, board_codec, merged, pulls, points, known,
                                        starts_unread, gaps, name)
     _board_points(graph, declared, signals, index, known, points)
