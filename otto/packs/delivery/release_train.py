@@ -158,6 +158,10 @@ class PackState:
     held: bool = False
     trusted: bool = True
     semantic: bool = False
+    #: ``False`` marks a pack whose *live* review inputs are stale or absent
+    #: (PK-24): ``freeze``/``publish`` refuse it by name rather than publish a
+    #: pack whose independent review no longer describes the tree.
+    reviewed: bool = True
 
     def __post_init__(self):
         object.__setattr__(self, "due", tuple(str(trigger) for trigger in self.due))
@@ -189,7 +193,8 @@ def pack_state(value: object) -> PackState:
     return PackState(pack, state=state, due=tuple(due),
                      held=bool(value.get("held", False)),
                      trusted=bool(value.get("trusted", True)),
-                     semantic=bool(value.get("semantic", False)))
+                     semantic=bool(value.get("semantic", False)),
+                     reviewed=bool(value.get("reviewed", True)))
 
 
 def _pack_states(packs: object) -> list[PackState]:
@@ -300,7 +305,8 @@ def _steps(value: object) -> list[dict]:
 
 def freeze(train: str, graph_text: str, *, steps: Sequence[Mapping], owner: str,
            gates: Sequence[str] = DEFAULT_GATES,
-           packs: Sequence[object] = ()) -> dict:
+           packs: Sequence[object] = (),
+           reviewed: Iterable[str] | None = None) -> dict:
     """Record one train over ``graph_text`` as an immutable manifest.
 
     The release identity is read from the graph document itself, so the train
@@ -309,7 +315,9 @@ def freeze(train: str, graph_text: str, *, steps: Sequence[Mapping], owner: str,
     pack whose adaptation is not finished (PK-9b): ``freeze`` refuses while any
     selected pass is due, held or retiring, or any selected pack's tool trust is
     missing, naming each pack.  A train that covers no pack carries no pack gate
-    and freezes exactly as it did before.
+    and freezes exactly as it did before.  ``reviewed`` is the pack ids whose
+    **live** review inputs are current (PK-24); it is checked here as well as at
+    ``publish``, so neither verb trusts the other's verdict.
     """
     train = _text(train, "train")
     owner = _text(owner, "owner")
@@ -324,7 +332,7 @@ def freeze(train: str, graph_text: str, *, steps: Sequence[Mapping], owner: str,
             "steps": _steps(steps), "gates": declared}
     manifest = {**body, "digest": digest_of(body)}
     ordering(manifest)
-    problems = packs_adapted_gate(manifest, graph, packs=states)
+    problems = packs_adapted_gate(manifest, graph, packs=states, reviewed=reviewed)
     if problems:
         raise InvalidTrainError(f"{PACK_GATE}: " + "; ".join(problems))
     return manifest
@@ -476,16 +484,43 @@ RELEASE_TRIGGERS = ("select", "update", "base", "fact", "binding", "drift",
 
 
 def packs_adapted_gate(manifest: Mapping, graph: Mapping, *,
-                       packs: Sequence[object] = ()) -> list[str]:
+                       packs: Sequence[object] = (),
+                       reviewed: Iterable[str] | None = None) -> list[str]:
     """The ``packs-adapted`` core gate: refuse a release over unadapted packs.
 
     ``packs`` is the released selection's adaptation state (:class:`PackState`
     values, or their plain mappings).  Each problem names the pack it refuses, so
     an operator sees exactly which pack owes work.  A gate over no packs passes
     vacuously -- a train that covers nothing has nothing to adapt.
+
+    ``reviewed`` is the set of pack ids whose **live** review inputs are current
+    (PK-24: ``otto.adaptations.reviewed_set`` read over the trusted tree by the
+    caller that owns the reader).  It is the one comparison a release hold needs
+    -- *active and retiring work alike* -- and it is checked here, in the gate,
+    so ``freeze`` and ``publish`` each enforce it independently rather than one
+    trusting the other's verdict.  ``None`` means the caller supplied no reviewed
+    set, which is refused by name rather than read as agreement: a release that
+    covers packs must say which of them an independent review has signed.
     """
+    states = _pack_states(packs)
+    reviewed_set = None if reviewed is None else frozenset(str(item) for item in reviewed)
     problems = []
-    for state in _pack_states(packs):
+    if reviewed_set is not None:
+        # A pack the release covers and an independent review has signed, but for
+        # which no live pack state was supplied, is *omitted state*: the join
+        # refuses it by name rather than passing vacuously over it.
+        stated = {state.pack for state in states}
+        problems.extend(
+            f"{pack}: is in the reviewed set but supplies no pack state; the "
+            "release cannot prove its active or retiring work"
+            for pack in sorted(reviewed_set - stated))
+    for state in states:
+        if not state.reviewed:
+            problems.append(f"{state.pack}: has no current independent review of "
+                            "its live inputs")
+        elif reviewed_set is not None and state.pack not in reviewed_set:
+            problems.append(f"{state.pack}: is not in the reviewed set -- its live "
+                            "review inputs are stale or absent")
         if state.retiring or state.semantic:
             problems.append(
                 f"{state.pack}: is retiring and still owes Semantic adaptation; a "
@@ -740,12 +775,14 @@ def gate_problems(name: str, manifest: Mapping, graph: Mapping, *,
 
 
 def resolve_selected(name: str, local: Mapping | None, *,
-                     packs: Sequence[object] = ()) -> GateResolution:
+                     packs: Sequence[object] = (),
+                     reviewed: Iterable[str] | None = None) -> GateResolution:
     """Resolve one declared gate **once**: a core gate built here, else a provider.
 
     The two core gates are installed by construction, so neither can ever read
     as a missing or broken provider: ``release-graph`` is MR-2's reader and
-    ``packs-adapted`` is the join above, bound to the released ``packs``.
+    ``packs-adapted`` is the join above, bound to the released ``packs`` and the
+    live ``reviewed`` set (PK-24).
     """
     if name == GRAPH_GATE:
         def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
@@ -753,7 +790,7 @@ def resolve_selected(name: str, local: Mapping | None, *,
         return GateResolution(name, "installed", gate=gate)
     if name == PACK_GATE:
         def gate(manifest: Mapping, graph: Mapping) -> Iterable[str]:
-            return packs_adapted_gate(manifest, graph, packs=packs)
+            return packs_adapted_gate(manifest, graph, packs=packs, reviewed=reviewed)
         return GateResolution(name, "installed", gate=gate)
     return resolve_gate(name)
 
@@ -782,7 +819,8 @@ def _approval_problems(manifest: Mapping, approval: object) -> list[str]:
 
 def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
             approval: object = None, done: Iterable[str] = (),
-            local: Mapping | None = None, packs: Sequence[object] = ()) -> dict:
+            local: Mapping | None = None, packs: Sequence[object] = (),
+            reviewed: Iterable[str] | None = None) -> dict:
     """Publish a frozen train, or refuse it with every reason why.
 
     The manifest is re-read and digest-verified from ``text``, the frozen graph
@@ -791,8 +829,10 @@ def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
     released selection's adaptation state, bound into the ``packs-adapted`` gate
     (:func:`pack_states`); a caller may replace that gate's implementation
     through ``gates`` but can never drop a declared gate from the manifest's own
-    list.  A refusal is a verdict, never an exception: the caller sees
-    ``published`` false and the problems that refused it.
+    list.  ``reviewed`` is the live reviewed set (PK-24), re-checked here over
+    the supplied ``packs`` rather than inherited from ``freeze``.  A refusal is a
+    verdict, never an exception: the caller sees ``published`` false and the
+    problems that refused it.
     """
     manifest = loads(text)
     graph = _release_graph_document(graph_text)
@@ -822,7 +862,8 @@ def publish(text: str, *, graph_text: str, gates: Mapping | None = None,
     for name in manifest["gates"]:
         override = overrides.get(name)
         resolution = (GateResolution(name, "installed", gate=override)
-                      if callable(override) else resolve_selected(name, local, packs=packs))
+                      if callable(override) else resolve_selected(
+                          name, local, packs=packs, reviewed=reviewed))
         verdict, _found = gate_problems(name, manifest, graph, resolution=resolution)
         verdicts.append(verdict)
 
