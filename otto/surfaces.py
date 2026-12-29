@@ -8,13 +8,13 @@ from __future__ import annotations
 
 import re
 import threading
-from bisect import bisect_right
+from bisect import bisect_left, bisect_right
 from collections import defaultdict
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
 from functools import partial
-from inspect import getattr_static, signature
+from inspect import getattr_static, signature, unwrap
 from pathlib import PurePosixPath
 from urllib.parse import quote
 
@@ -82,6 +82,10 @@ class Change:
     #: ``SUCCESS``, ``FAILURE`` or ``PENDING`` for the head commit, and also
     #: ``None`` when no check reported.
     requested_reviewers: tuple[str, ...] | None = None
+    #: Slugs of the teams asked to review. Only when ``reviewers_complete`` do these
+    #: and ``requested_reviewers`` name everyone asked; unread or cut lists never do.
+    requested_teams: tuple[str, ...] = ()
+    reviewers_complete: bool = False
     review_decision: str | None = None
     checks: str | None = None
     conflicted: bool | None = None
@@ -112,10 +116,14 @@ class Surface:
 
 def _review_state(row) -> dict:
     """The :class:`Change` review fields a pull row answers; ``None`` for the rest."""
-    requested, mergeable = row.get('requested_reviewers'), row.get('mergeable')
-    committed = row.get('head_committed_at')
+    requested, teams = row.get('requested_reviewers'), row.get('requested_teams')
+    mergeable, committed = row.get('mergeable'), row.get('head_committed_at')
     return dict(requested_reviewers=None if requested is None else
                 tuple(user['login'] for user in requested),
+                requested_teams=tuple(team['slug'] for team in teams or ()),
+                # A REST row names every request; a batched one says whether it did.
+                reviewers_complete=row.get('reviewers_complete',
+                                           requested is not None and teams is not None),
                 review_decision=row.get('review_decision'), checks=row.get('check_state'),
                 conflicted=None if mergeable is None else not mergeable,
                 head_committed_at=instant(committed) if committed else None)
@@ -153,6 +161,10 @@ _READ_ERRORS = (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueErr
 #: GETs one read spends telling direct landings from maintenance joins.
 INSPECTION_CAP = 10
 _OID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
+#: Activity types that take commits off a branch.
+_REWRITES = ('force_push', 'branch_deletion')
+#: Before every instant a record can carry.
+_BEGINNING = datetime.min.replace(tzinfo=timezone.utc)
 
 #: A file inside one project's folder, in this workspace layout or a nested one.
 _PROJECT_FILE = re.compile(r'(?:dev/)?(?:projects|plans)/([^/]+)/')
@@ -168,9 +180,11 @@ class RestSource:
     with a source of the same five reads that fetches them in bulk.
     """
 
-    def __init__(self, repository: str, read):
+    def __init__(self, repository: str, read, *, activity=None):
         self.repository = repository
         self._read = read
+        #: A batched source's ``activity``, for a reader that wraps one.
+        self._activity = activity
         #: Whether the reader knows an immutable resource by name; ``otto.gh.read`` does.
         self._immutable = _takes(read, 'immutable')
 
@@ -245,8 +259,9 @@ class RestSource:
         return self._every_row('branches', page_cap)
 
     def activity(self, since, page_cap) -> ActivitySnapshot:
-        """No activity log is read path by path, so it is never complete."""
-        return ActivitySnapshot()
+        """No activity log is read path by path, so without a borrowed one it is never
+        complete."""
+        return self._activity(since, page_cap) if self._activity else ActivitySnapshot()
 
     def compare(self, comparisons):
         """``[{'ahead_by', 'files', 'truncated'} | Exception]`` for each
@@ -284,9 +299,26 @@ def _card_index(project_tasks):
 def _takes(function, name) -> bool:
     """Whether ``function`` accepts the keyword ``name``; a mock or a builtin takes none."""
     try:
-        return name in signature(function).parameters
+        return name in signature(function, follow_wrapped=False).parameters
     except (TypeError, ValueError):
         return False
+
+
+def _source(repository: str, read):
+    """The source ``read`` provides for ``repository``.
+
+    A reader offering ``batched`` brings its own. One that wraps such a reader and
+    names it ``__wrapped__`` (as :func:`functools.wraps` does) is there to see the
+    GETs, so it is read path by path and borrows only the activity log, which no
+    path read can give.
+    """
+    inner = unwrap(read)
+    reader = inner.func if isinstance(inner, partial) else inner
+    batched = getattr_static(reader, 'batched', None)
+    if inner is read:
+        return batched(repository, read) if batched else RestSource(repository, read)
+    return RestSource(repository, read,
+                      activity=batched(repository, inner).activity if batched else None)
 
 
 class Inspections:
@@ -341,10 +373,67 @@ class _RefLog:
         return (self.records[moves[later]].before if later < len(moves)
                 else self.records[moves[-1]].after)
 
-    def holders(self, sha, index) -> list[str]:
-        """Every ref positively at ``sha`` before record ``index`` of another ref."""
+    def carriers(self, sha, index) -> list[str]:
+        """Every ref positively at ``sha`` at some time before record ``index`` of another
+        ref, wherever it has moved since."""
         return [ref for ref in self._held.get(sha, ())
                 if self.held_earlier(ref, sha, index) or self.tip(ref, index) == sha]
+
+    def holders(self, sha, index) -> list[str]:
+        """The :meth:`carriers` whose history up to record ``index`` is consistent and,
+        once at ``sha``, never leaves it: not moved on, reset, deleted or recreated."""
+        return [ref for ref in self.carriers(sha, index) if self._stayed(ref, sha, index)]
+
+    def _stayed(self, ref, sha, index) -> bool:
+        moves = self._moves[ref]
+        split = bisect_left(moves, index)
+        states = []
+        for move in moves[:split]:
+            record = self.records[move]
+            if not states:
+                states.append(record.before)
+            elif states[-1] != record.before:
+                return False  # a move is missing, or two records contradict each other
+            states.append(record.after)
+        if split < len(moves):
+            following = self.records[moves[split]].before
+            if not states:
+                states.append(following)
+            elif states[-1] != following:
+                return False
+        return sha in states and all(state == sha for state in states[states.index(sha):])
+
+    def arrival(self, ref, sha, index) -> tuple[datetime | None, datetime | None]:
+        """``(when ref reached sha, when it was last rewritten up to then)`` from the
+        records before ``index``; ``None`` where they do not say."""
+        rewritten = None
+        for move in self._moves.get(ref, ()):
+            if move >= index:
+                break
+            record = self.records[move]
+            if record.activity_type in _REWRITES:
+                rewritten = record.at
+            if record.after == sha:
+                return record.at, rewritten
+        return None, rewritten
+
+
+@dataclass(frozen=True)
+class _Promotion:
+    """One integration branch's content moving onto ``base``."""
+
+    at: datetime
+    order: int  # the pull request number or log index, among equal instants
+    source: str
+    base: str
+    #: What reached ``source`` after ``floor`` and by ``cutoff`` is carried.
+    cutoff: datetime
+    floor: datetime = _BEGINNING
+    #: The commit a push carried; empty for a pull request.
+    sha: str = ''
+
+    def carries(self, arrived: datetime, commit: str | None) -> bool:
+        return self.floor < arrived <= self.cutoff or bool(self.sha) and commit == self.sha
 
 
 def _placement_project(scope):
@@ -398,7 +487,7 @@ def _narrowing(graph, scope):
 def repository_changes(repository, read, *, dates, since, end, graph, proofs, policies=None,
                        source=None, zoom=None, on_progress: Callable[[str], None] | None = None,
                        scope=None, local_files=None, joins: list[JoinRecord] | None = None,
-                       inspections: Inspections | None = None):
+                       inspections: Inspections | None = None, historical: bool = False):
     """Read both comparison windows and standing reviews in one pass per repo.
 
     ``dates(repository, shas)`` returns ``{sha: commit time}`` in bulk; only
@@ -431,15 +520,18 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
 
     A push to the trunk or an integration branch that the activity log records
     and no pull request or join accounts for is a change with ``landing='push'``.
-    It names a card only when a task branch held that commit first. Telling it
-    from a join costs GETs drawn from ``inspections``, which one read shares
-    across its repositories; a push left uninspected is not counted.
+    It names a card only when a task branch (a proof of it, or its ``task/`` name)
+    held that commit first and had not left it. Telling it from a join costs GETs
+    drawn from ``inspections``, which one read shares across its repositories; a
+    push left uninspected is not counted. A join by push carries what it provably
+    holds onward, as a pull request's promotion does.
+
+    Nothing at or after ``end`` is evidence of a landing. ``historical`` says
+    ``end`` is a past instant, where a missing activity log is always disclosed.
     """
     repo = repository.ref
     if source is None:
-        reader = read.func if isinstance(read, partial) else read
-        batched = getattr_static(reader, 'batched', None)
-        source = batched(repo, read) if batched else RestSource(repo, read)
+        source = _source(repo, read)
     report = on_progress or (lambda message: None)
     errors, changes = [], []
     trunk = policies.trunk if policies else 'main'
@@ -597,7 +689,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                     attribution(branch, base, head)[0] or release_of(base, branch)))
 
     # A promotion advances its contents, not a second, synthetic deliverable.
-    merged = {}
+    merged = {}  # branch -> {change id: (change, when it arrived there)}
     promotions = []
     seen_heads = set()
     #: What merged pull requests account for, so no push counts it again.
@@ -636,7 +728,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             # A fork's branch name binds nothing here; a deleted fork reads as ``repo: null``.
             local = 'repo' not in pr['head'] or (
                 (pr['head']['repo'] or {}).get('full_name', '').casefold() == repo.casefold())
-            if accepted:
+            if accepted and accepted < end:
                 if commit := pr.get('merge_commit_sha'):
                     merge_commits[commit] = (base, accepted)
                 # A promotion's head is the integration branch's own landing, not the pull's.
@@ -646,7 +738,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 continue  # closed unmerged: neither output nor review, so never attributed
             # Promotions from before the window still consume what they already shipped.
             if accepted and local and integrates(branch):
-                promotions.append((accepted, number, branch, base))
+                promotions.append(_Promotion(accepted, number, branch, base, accepted))
                 if since <= accepted < end and receives(base):
                     join(f'{repo}#{number}', accepted, branch, base, head)
                 continue
@@ -719,7 +811,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 step = 'live' if base == trunk else 'accepted'
                 change = replace(change, step=step, at=accepted, closed_at=None)
                 changes.append(change)
-                merged.setdefault(base, []).append(change)
+                merged.setdefault(base, {})[key] = change, accepted
         except _READ_ERRORS as exc:
             errors.append(f'{repo}: {exc}')
     try:
@@ -755,10 +847,22 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             except (KeyError, TypeError):
                 pass  # reported by the branch loop below
         snapshot = source.activity(since, BRANCH_PAGE_CAP)
-        log = _RefLog(snapshot.records)
+        # A record at or after ``end`` is no evidence; its ``before`` only says where
+        # an integration branch, listed as it is today, stood at ``end``.
+        moved_later = set()
+        for record in snapshot.records:
+            if record.at >= end and record.ref not in moved_later and receives(record.ref):
+                moved_later.add(record.ref)
+                if record.before.strip('0'):
+                    heads[record.ref] = record.before, None
+                else:
+                    heads.pop(record.ref, None)
+        log = _RefLog(record for record in snapshot.records if record.at < end)
         if not snapshot.complete:
             if log.records:
                 errors.append(f'{repo}: activity log incomplete; direct pushes are a lower bound')
+            elif historical:
+                errors.append(f'{repo}: no activity log for this instant; direct pushes unread')
             else:  # a mirror's tip proves no push: it is disclosed, never counted
                 for ref, (head, date) in heads.items():
                     if (date and instant(date) >= since and head not in merged_heads
@@ -767,40 +871,62 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                       'direct pushes unread')
 
         def carried_by(sha, index, at, destination):
-            """The other integration branch that had ``sha`` first, the trunk before others."""
-            refs = [ref for ref in log.holders(sha, index) if receives(ref)]
-            refs += [ref for ref, (head, _) in heads.items() if head == sha and not log.moved(ref)]
+            """The other integration branches that had ``sha`` first, the trunk before others."""
+            refs = {ref for ref in log.carriers(sha, index) if receives(ref)}
+            refs.update(ref for ref, (head, _) in heads.items() if head == sha and not log.moved(ref))
             base, when = merge_commits.get(sha, ('', None))
             if base and receives(base) and when <= at:
-                refs.append(base)
-            return min((ref for ref in refs if ref != destination),
-                       key=lambda ref: (ref != trunk, ref), default=None)
+                refs.add(base)
+            refs.discard(destination)
+            return sorted(refs, key=lambda ref: (ref != trunk, ref))
+
+        def promote(record, index, sha, sources):
+            """Note what this push carries from each integration branch that had ``sha``."""
+            for branch in sources:
+                if branch == trunk:
+                    continue  # what the trunk holds is live already
+                reached, rewritten = log.arrival(branch, sha, index)
+                if reached is None:  # no record says when; at worst it held it all window
+                    base, when = merge_commits.get(sha, ('', None))
+                    reached = when if base == branch and when <= record.at else since
+                promotions.append(_Promotion(record.at, index, branch, record.ref, reached,
+                                             rewritten or _BEGINNING, sha))
+
+        def bound(ref, head):
+            """``(scope, basis)`` this task branch is bound to; ``None`` for any other
+            branch, whatever card or alias its name happens to contain."""
+            if task := proofs.get((repo, head)) or proofs.get((repo, ref)):
+                return task, 'proof'
+            kind, _, rest = ref.partition('/')
+            project = 'project:' + rest.partition('/')[0]
+            if kind == 'task' and '/' in rest and project in graph.project_tasks:
+                return card_of(project, ref), 'scope-branch'
+            return None
 
         def placement(record, index):
-            """``(placed, task branch, holding branches)`` of a direct push.
+            """``(placed, task branch)`` of a direct push.
 
             The destination ref names at most a project; a card needs a task
-            branch that held the commit before the push did.
+            branch that held the commit before the push did, and still did.
             """
             scope, basis, candidates = attribution(record.ref, record.ref, record.after)
             home = scope and project_scope(scope)
-            destination = home, basis, candidates
-            holders = [ref for ref in log.holders(record.after, index) if not receives(ref)]
-            claims = []
-            for ref in holders:
-                claim = attribution(ref, '', record.after)
-                if claim[0] and not claim[0].startswith('lane:'):
-                    claims.append((claim, ref))
+            claims = [(claim, ref) for ref in log.holders(record.after, index)
+                      if not receives(ref) and (claim := bound(ref, record.after))]
             if not claims:
-                return destination, '', holders
+                return (home, basis, candidates), ''
             homes = {project_scope(claim[0]) for claim, _ in claims}
             if home and not home.startswith('lane:'):
                 homes.add(home)
             cards = {claim[0] for claim, _ in claims if claim[0].startswith('task:')}
             if len(homes) > 1 or len(cards) > 1 or candidates and not homes <= candidates:
-                return (None, 'unplaced', frozenset(homes)), '', holders
+                return (None, 'unplaced', frozenset(homes)), ''
             claim, ref = next((found for found in claims if found[0][0] in cards), claims[0])
-            return (claim[0], claim[1], None), ref, holders
+            return (*claim, None), ref
+
+        def rewound(record):
+            errors.append(f'{repo}:{record.ref}: push {record.after[:12]} does not advance '
+                          f'{record.before[:12]}; not counted')
 
         capped = []
         # Newest first, so a spent budget leaves the oldest pushes unread.
@@ -814,22 +940,28 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                     or log.held_earlier(record.ref, after, index)):
                 continue
             key = f'{repo}@{after[:12]}'
+            joined = f'join:{key}:{record.ref}'  # never a change's id
             try:
                 if merge_commits.get(after, ('',))[0] == record.ref:
                     continue  # this push is a pull request's merge
-                if other := carried_by(after, index, record.at, record.ref):
-                    join(key, record.at, other, record.ref, after)
+                if sources := carried_by(after, index, record.at, record.ref):
+                    join(joined, record.at, sources[0], record.ref, after)
+                    promote(record, index, after, sources)
                     continue
                 if after in merged_heads or after in merge_commits:
                     continue  # a pull request already counted this work
-                placed, branch, holders = placement(record, index)
+                placed, branch = placement(record, index)
                 if not keeps(placed, release_of(record.ref, branch)):
                     continue
                 # Against the trunk as it stood, one comparison shows a refresh or back-merge.
-                target = record.before if record.ref == trunk else log.tip(trunk, index) or trunk
+                target = (record.before if record.ref == trunk
+                          else log.tip(trunk, index) or heads.get(trunk, (trunk,))[0])
                 found = compared(target, after)
                 if not found['ahead_by']:
-                    join(key, record.at, trunk, record.ref, after)
+                    if record.ref == trunk:
+                        rewound(record)  # the trunk went back to what it already held
+                    else:
+                        join(joined, record.at, trunk, record.ref, after)
                     continue
                 commits = {row['sha']: row for row in found['commits']}
                 whole = len(commits) >= found['total_commits']
@@ -837,19 +969,32 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 tip = commits.get(after) or inspect(f'git/commits/{after}', immutable=True)
                 parents = [row['sha'] for row in tip['parents']]
                 if len(parents) > 1 and record.before in parents:
+                    others = [parent for parent in parents if parent != record.before]
                     sources = [carried_by(parent, index, record.at, record.ref)
                                # Or the trunk already had it.
-                               or (trunk if record.ref != trunk and parent not in commits
-                                   and (whole or not compared(target, parent)['ahead_by']) else None)
-                               for parent in parents if parent != record.before]
+                               or ([trunk] if record.ref != trunk and parent not in commits
+                                   and (whole or not compared(target, parent)['ahead_by']) else [])
+                               for parent in others]
                     if all(sources):
-                        join(key, record.at, sources[0], record.ref, after)
+                        join(joined, record.at, sources[0][0], record.ref, after)
+                        for parent, branches_had in zip(others, sources):
+                            promote(record, index, parent, branches_had)
+                        continue
+                # Only a push that advances the branch lands anything on it. Ask the
+                # comparison from ``before`` when nothing read so far shows that.
+                own = found if target == record.before else None
+                if not (record.before in parents or record.before in commits
+                        or any(record.before == parent['sha'] for row in commits.values()
+                               for parent in row.get('parents', ()))):
+                    own = own or compared(record.before, after)
+                    if own['behind_by']:
+                        rewound(record)
                         continue
                 names = []
                 wants = needs_paths or open_to_files(placed)
                 if wants:
-                    if target != record.before:  # the push's own paths, not all the trunk lacks
-                        found = compared(record.before, after)
+                    # The push's own paths, not all the trunk lacks.
+                    found = own or compared(record.before, after)
                     names = paths(found['files'])
                 truncated = wants and len(found['files']) >= COMPARE_FILE_CAP
                 role = classify(repository, names)
@@ -867,8 +1012,10 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                 head_committed_at=instant(date) if date else None)
                 changes.append(change)
                 if record.ref != trunk:
-                    merged.setdefault(record.ref, []).append(change)  # a promotion carries it on
-                seen_heads.update((ref, after) for ref in holders)
+                    # A promotion carries it on.
+                    merged.setdefault(record.ref, {})[key] = change, record.at
+                seen_heads.update((ref, after) for ref in log.carriers(after, index)
+                                  if not receives(ref))
             except _Uninspected:
                 capped.append(f'{record.ref}@{after[:12]}')
             except _READ_ERRORS as exc:
@@ -880,23 +1027,28 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     # Without the pull requests nothing shows which pushes they account for.
     if repository.role != 'control' and listed_pulls:
         direct_landings()
-    shipped = set()  # branches already promoted inside the window
-    for at, number, branch, base in sorted(promotions):
-        if at >= end:
+    shipped = set()  # branches a pull request already promoted inside the window
+    landed_as = {f'{repo}#{row[0]}': row[8] for row in kept}
+    reached_trunk = set()
+    for move in sorted(promotions, key=lambda move: (move.at, move.order)):
+        if move.at >= end:
             continue
-        if base == trunk and at >= since and status != 'exhausted' and branch not in shipped:
-            errors.append(f'{repo}#{number}: promotion of {branch}: '
-                          'constituents accepted before the window are unknown')
-        if at >= since:
-            shipped.add(branch)
-        for change in merged.pop(branch, ()):
-            if change.at > at:
-                merged.setdefault(branch, []).append(change)
-            elif base == trunk:
-                changes.append(replace(change, step='live', at=at, branch=branch, base=base,
-                                       promoted=True))
-            else:
-                merged.setdefault(base, []).append(change)
+        if not move.sha:
+            if (move.base == trunk and move.at >= since and status != 'exhausted'
+                    and move.source not in shipped):
+                errors.append(f'{repo}#{move.order}: promotion of {move.source}: '
+                              'constituents accepted before the window are unknown')
+            if move.at >= since:
+                shipped.add(move.source)
+        for key, (change, arrived) in merged.get(move.source, {}).items():
+            if not move.carries(arrived, change.head_sha if change.landing else landed_as.get(key)):
+                continue
+            if move.base != trunk:
+                merged.setdefault(move.base, {}).setdefault(key, (change, move.at))
+            elif key not in reached_trunk:
+                reached_trunk.add(key)
+                changes.append(replace(change, step='live', at=move.at, branch=move.source,
+                                       base=move.base, promoted=True))
     unexamined = []
     committed = {}
     for row in branches:
@@ -992,7 +1144,11 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             return (focus is None or placed is None or change.release == zoom or
                     (graph.project_of(placed) if placed.startswith('task:') else placed) in focus)
 
-        states = source.review_states(PAGE_CAP, [c.pr_number for c in open_reviews if shown(c)])
+        try:
+            states = source.review_states(PAGE_CAP, [c.pr_number for c in open_reviews if shown(c)])
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+            errors.append(f'{repo}: open review state unread: {exc}')
+            states = {}
         changes = [_reviewed(change, states[change.pr_number])
                    if change.step == 'in-review' and change.pr_number in states else change
                    for change in changes]

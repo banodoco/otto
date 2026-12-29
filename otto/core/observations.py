@@ -130,7 +130,8 @@ class JoinRecord:
     It shows its release and lane moving and nothing else: it is never a
     :class:`~otto.surfaces.Change`, so it reaches no merged, record, direct,
     card-landed or path count. ``id`` is the pull request's change id, else
-    ``repo@sha``; ``scope`` is what its refs name, else its ``release:<N>``.
+    ``join:repo@sha:base``, which no change's id can be; ``scope`` is what its refs
+    name, else its ``release:<N>``.
     """
 
     id: str

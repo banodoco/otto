@@ -20,6 +20,19 @@ The pre-conversion reader is behaviour-identical across the branch base and the
 ref used here for every fact recorded below (the difference between them is in
 ``_record_errors``, not in the organisation catalogue); the ref is pinned so a
 future reader change cannot silently move the witness.
+
+``RS3`` finding 8 adds the second half: the two ``astrid-marketing`` consumer
+baselines (the workspaces pinned at ``2c444949…``/``v0.3.0`` and
+``31249c4d…``/``v0.5.0``) replayed through the *same* pinned reader, including
+the complete ``otto upgrade --preview`` payload for a direct pin and for a
+legacy pin that needs previous bytes::
+
+    python3 tests/record_p3_4a_pre_conversion.py --consumer   # rewrite the replay
+    python3 tests/record_p3_4a_pre_conversion.py --consumer --ref <sha>
+
+``tests/test_p3_4a_consumer_replay.py`` replays the recorded results against the
+conversion. The consumer's own declaration bytes are vendored, never fetched;
+``LiveConsumerTests`` in that module re-verifies them against the repository.
 """
 from __future__ import annotations
 
@@ -28,16 +41,23 @@ from dataclasses import asdict
 import hashlib
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
+import tempfile
 import types
 
 REPO = Path(__file__).resolve().parents[1]
 #: The pre-conversion ``otto/templates.py``, pinned to the ``main`` this branch
 #: merged (the Core literal catalogue the card converts into pack declarations).
 DEFAULT_REF = "b98bd550849519757cda30e461ecd7e48d7e2a9e"
+#: The same revision, named for the PK-5b control the consumer replay compares
+#: against (``tests/test_p3_4a_consumer_replay.py`` imports it).
+PRE_CONVERSION_REF = DEFAULT_REF
 WITNESS = (REPO / "dev/projects/p3-strata-cli-and-pack-composition/evidence/"
            "p3-4a-t1-parity.json")
+REPLAY = (REPO / "dev/projects/p3-strata-cli-and-pack-composition/evidence/"
+          "rs3-f8-consumer-replay.json")
 #: The override sets the previous-package diff resolves, in order.
 OVERRIDES = ({}, {"check-in-cadence": 30}, {"check-in-cadence": 30, "status-size": 4})
 #: Anchors probed beside each entry's own inventory. None is replaceable in any
@@ -105,14 +125,63 @@ def facts(reader) -> dict:
             "starters": starters, "vision_off": vision_off, "legacy": legacy}
 
 
+def consumer_replay(reader) -> dict:
+    """Both recorded consumer baselines, replayed through ``reader``.
+
+    The replay owns the fixture layout the test replays: the vendored consumer
+    declaration and records, the consumer's own composition, every catalogue
+    fact one reader derives for it, and the four recorded preview shapes.
+    """
+    from tests.test_p3_4a_consumer_replay import (BASELINES, CONSUMER_REPOSITORY, Reader,
+                                                 declared_shape, inputs_for, materialise,
+                                                 preview_variants, reader_facts,
+                                                 consumer_layers)
+
+    scratch = Path(tempfile.mkdtemp(prefix="p3-f8-record-"))
+    baselines = {}
+    try:
+        for entry in BASELINES:
+            root = materialise(entry, scratch / entry["tag"])
+            declared = declared_shape((inputs_for(entry["otto_pin"]) / "otto.toml")
+                                      .read_text(encoding="utf-8"))
+            baselines[entry["otto_pin"]] = {
+                "tag": entry["tag"],
+                "declared_by": entry["declared_by"],
+                "replayed_from": entry["replayed_from"],
+                "otto_toml_sha256": entry["otto_toml_sha256"],
+                "declared": declared,
+                "previews": preview_variants(entry, reader, scratch / "previews" / entry["tag"]),
+                "facts": reader_facts(reader, root, consumer_layers(root)),
+            }
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
+    return {"consumer": CONSUMER_REPOSITORY,
+            "reader": {"label": reader.label, "ref": PRE_CONVERSION_REF,
+                       "module": "otto/templates.py"},
+            "baselines": baselines}
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default=DEFAULT_REF,
                         help=f"the pre-conversion reader's revision (default {DEFAULT_REF})")
     parser.add_argument("--out", default=str(WITNESS), help="where to write the witness")
+    parser.add_argument("--consumer", action="store_true",
+                        help="record the astrid-marketing consumer replay instead")
+    parser.add_argument("--consumer-out", default=str(REPLAY),
+                        help="where to write the consumer replay")
     arguments = parser.parse_args()
     sys.path.insert(0, str(REPO))
-    recorded = facts(pre_conversion_reader(arguments.ref))
+    module = pre_conversion_reader(arguments.ref)
+    if arguments.consumer:
+        from tests.test_p3_4a_consumer_replay import Reader
+        recorded = consumer_replay(Reader(f"pk-5b@{arguments.ref[:8]}", module, converted=False))
+        Path(arguments.consumer_out).write_text(
+            json.dumps(recorded, indent=1, sort_keys=True, ensure_ascii=False) + "\n",
+            encoding="utf-8")
+        print(f"wrote {arguments.consumer_out} from {arguments.ref}:otto/templates.py")
+        return 0
+    recorded = facts(module)
     Path(arguments.out).write_text(json.dumps(recorded, indent=1, sort_keys=True) + "\n",
                                    encoding="utf-8")
     print(f"wrote {arguments.out} from {arguments.ref}:otto/templates.py")
