@@ -16,7 +16,7 @@ from types import MappingProxyType
 from typing import Callable, Iterable, Mapping
 from urllib.parse import quote
 
-from ..boards import boards
+from ...core.board_vocabulary import FILTERED_MALFORMED, FILTERED_UNKNOWN_TYPE
 from ... import markdown
 from ...config import Workspace
 from ...effects import _repository, github_api
@@ -38,7 +38,7 @@ UNUSUAL_LINE_BREAKS = frozenset("\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029")
 #: header (``filtered_malformed``) or read a type with no wake semantics
 #: (``filtered_unknown_type``). A comment routed elsewhere -- wrong run, recipient
 #: or session, a broadcast, an untrusted author -- did classify and is excluded.
-UNCLASSIFIED = frozenset({boards.FILTERED_MALFORMED, boards.FILTERED_UNKNOWN_TYPE})
+UNCLASSIFIED = frozenset({FILTERED_MALFORMED, FILTERED_UNKNOWN_TYPE})
 
 #: A header line declaring ``type: REQUEST`` exactly as the board writes it; the
 #: key and value are read case-insensitively, but nothing else counts.
@@ -105,7 +105,7 @@ def count_unparsed_request_comments(comments: Iterable[object]) -> int:
         # A comment that *parsed* as a known type and was excluded only because
         # the requested ``--actionable-type`` set does not cover it did classify:
         # it is not unparsed, so it never counts.
-        if classification == boards.FILTERED_UNKNOWN_TYPE \
+        if classification == FILTERED_UNKNOWN_TYPE \
                 and getattr(comment, "message", None) is not None:
             continue
         if looks_like_request(getattr(comment, "body", "")):

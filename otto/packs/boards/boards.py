@@ -22,6 +22,13 @@ import subprocess
 import tempfile
 from types import MappingProxyType
 
+from ...core.board_vocabulary import (
+    ACTIONABLE, INFORMATIONAL, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+    FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNTRUSTED_AUTHOR,
+    FILTERED_BROADCAST, FILTERED_UNKNOWN_TYPE, EDIT_CONFLICT, UNVERIFIED_ORIGINAL,
+    LOGICAL_CONFLICT, DUPLICATE_LOGICAL, FILTERED_EDIT, _NON_AUTHORITATIVE,
+)
+
 
 DEFAULT_ISSUE_TYPES = MappingProxyType({
     "bug": "Something observed to be wrong.",
@@ -557,28 +564,6 @@ _INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK", "INTERVENTION"})
 _DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})
 _PAGE_SIZE = 100
 MAX_SEGMENTS = 100
-
-ACTIONABLE = "actionable"
-INFORMATIONAL = "informational"
-FILTERED_WRONG_RECIPIENT = "filtered_wrong_recipient"
-FILTERED_WRONG_RUN = "filtered_wrong_run"
-FILTERED_MALFORMED = "filtered_malformed"
-FILTERED_UNBOUND_SESSION = "filtered_unbound_session"
-FILTERED_UNTRUSTED_AUTHOR = "filtered_untrusted_author"
-FILTERED_BROADCAST = "filtered_broadcast"
-FILTERED_UNKNOWN_TYPE = "filtered_unknown_type"
-EDIT_CONFLICT = "edit_conflict"
-UNVERIFIED_ORIGINAL = "unverified_original"
-LOGICAL_CONFLICT = "logical_conflict"
-DUPLICATE_LOGICAL = "duplicate_logical"
-FILTERED_EDIT = "filtered_edit"
-# Explicit non-authoritative classifications, not delivery conflicts. A
-# native edit which stays in one of these classes is only a diagnostic if
-# its original observation was also filtered.
-_NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-                                FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
-                                FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
-                                FILTERED_UNKNOWN_TYPE})
 
 
 # --- Opus 5.5 invariant 2: recipient liveness, post-time drift, interrupt gate ---
