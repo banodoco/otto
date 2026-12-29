@@ -22,7 +22,7 @@
 
 ## Build and verification
 
-[Implementation #1158](https://github.com/banodoco/otto/pull/1158) prepares Otto 0.8.0 for the Lead pilot. The owner asked for both assessments and fixes before activating the Lead. R therefore examined historical board traffic and a controlled check-in before the first live write. Organic uptake remains a separate observation.
+[Implementation #1158](https://github.com/banodoco/otto/pull/1158) delivered Otto 0.8.0 to main for the Lead pilot. The owner asked for both assessments and fixes before activating the Lead. R therefore examined historical board traffic and a controlled check-in before the first live write. Organic uptake remains a separate observation.
 
 - **RS1** held [2a46591e](https://github.com/banodoco/otto/commit/2a46591e) for custody, preflight, actual source proof, valid waits and repeat suppression. [f8c81f23](https://github.com/banodoco/otto/commit/f8c81f2338bc871346fcd7b007180c71a7bdea0a) added those safeguards. A controlled repeat posted once across three passes.
 - **R** held that revision because logging and self-assignment still counted as progress. [aee7f8c6](https://github.com/banodoco/otto/commit/aee7f8c6447e0a5aff316f016ecf80162f89b704) addresses the closure criteria. The pilot checks the inspected Git blob of `otto/packs/boards/boards.py` from [#1154](https://github.com/banodoco/otto/pull/1154). Both header fields use canonical decimal validation. A change to this file needs fresh inspection. Eight controls covering no-op edits and misreported content failed to establish progress. The original source verified as an implementation start. Neither a merge nor delivery follows from this result.
@@ -33,7 +33,17 @@ Stop the managed path with `OTTO_PULSE_REVIEWS=off` if a check-in changes an exi
 
 **Trial handoff.** At 02:56 UTC on 29 December 2026 [a request was posted on #174](https://github.com/banodoco/otto/issues/174#issuecomment-8172322427) for standard GitHub review of #1158 and adoption after merge. All 28 checks passed on aee7f8c6. Only the assigned holder may run the managed pass. The local checkout refused an unbound host. A request or ordinary Pulse read alone cannot establish adoption.
 
-**Phase:** trial preparation
+## Live trial
+
+The [Lead App approval](https://github.com/banodoco/otto/pull/1158#pullrequestreview-6539508077) covered `34a92497`, including #1160 and #1161. All 28 checks passed. The [merge to main](https://github.com/banodoco/otto/commit/fd264b5b8bf6f8a97c66b906e2acaf0429883df5) at 03:12:29 UTC on 29 December 2026 has the same tree as the tested integration through #1162. That tree passed 950 tests plus 19 work supply cases. A clean checkout reported version 0.8.0. Its read-only Lead view showed two open items, the verified implementation start and an explicit gap in the reporting path to the Chairman.
+
+The [Lead decision on #590](https://github.com/banodoco/otto/issues/590#issuecomment-8172677271) at 03:12:51 UTC authorized a fresh compatibility recording for #1154 after #1161 and #1158 touched the same evidence. The Lead specified a 04:00 UTC expectation. That action shows continued work. Attribution to a managed pass requires separate evidence.
+
+The [first Lead STATUS](https://github.com/banodoco/otto/issues/174#issuecomment-8172816419) at 03:19 UTC acknowledged the handoff and reported running the managed pass on the merged commit. The Lead staged a fix retiring a stale lane loop and a follow-up for missing project ownership due at 12:00 UTC. The checked sender refused publication because the host lacked `OTTO_BOARD_POSTER` and `OTTO_BOARD_SEND_STORE`. The [existing host configuration repair](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8169515672) covers both. One ordinary STATUS is visible without a managed review section. This establishes reported use. Independent readback of a published response remains open.
+
+Eight passive checks are scheduled from 06:12 UTC on 29 December through 03:12 UTC on 30 December. Check the current claim and assignment, delivery and slot, normal STATUS, coverage, answers and independent evidence. Missing local receipts or a shared bot alone cannot establish neglect. Do not send coaching messages, create follow-up issues or wake a role during observation.
+
+**Phase:** bounded Lead observation
 
 ## Owner decisions
 

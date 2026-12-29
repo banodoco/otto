@@ -15,9 +15,9 @@
 
 **Estimate:** Seven delivery cards including a bounded Otto dev trial, one taste task and two independent Astra Max reviews.
 
-**Waiting on:** Independent GitHub approval and merge of [#1158](https://github.com/banodoco/otto/pull/1158), then the ordinary Lead check-in and verifiable follow-through on real findings.
+**Waiting on:** Authorized sender configuration on the Lead host and a checked STATUS carrying a real response. The [Lead pilot](inputs.md#live-trial) observation window ends at 03:12 UTC on 30 December 2026.
 
-**Next action:** Verify the merge and [Lead handoff](https://github.com/banodoco/otto/issues/174#issuecomment-8172322427). Compare ordinary Lead activity on #174 with the independent evidence on #590. Observe every three hours for one day without prompting or widening the pilot.
+**Next action:** Compare ordinary [Lead activity](https://github.com/banodoco/otto/issues/174#issuecomment-8172322427) with independent evidence on #590. Observe every three hours for one day without prompting or widening the pilot. At the end, distinguish a checked response from independently verified results and note any limits on attribution.
 
 ## Outcome and scope
 
