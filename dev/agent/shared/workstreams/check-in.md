@@ -45,7 +45,9 @@ A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing
 
 Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.
 
-For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.
+For a **hold review**, name the operation that has to wait. Before parking a lane, the holder and Lead each check the supplier’s decision and landed proof against that operation. A report that repeats the hold cannot verify it. If the supplier split the work, keep the consumer’s own `gate:` and `LOOP:` topic. Link the exact supplier topic with `depends_on=org/repo#12:adapter`. The supplier names that topic, consumer, released capability, proof and exclusions in the existing ruling. Update the consumer task and brief, or route the correction to their holder.
+
+Treat a file reservation separately. Name the files, owner and release condition. When a receipt changes, check both sources. Challenge conflicting orders in the same pass, respect existing restrictions and start independent work within authority. Use the existing managed response when available. For a promised start, record the actor, expected artifact and recheck, then verify the worker, head and result. Keep review, deployment and live-use restrictions in force.
 
 The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.
 
@@ -59,6 +61,8 @@ standalone review post or issue per finding. If no valid route is configured,
 continue with ordinary Pulse and the existing process. See
 [Managed review in the normal check-in](../../../../docs/pulse.md#managed-review-in-the-normal-check-in)
 for response fields, pilot fallback and Deep Dive evidence rules.
+
+If the checked sender cannot publish, keep the staged answers. When an ordinary fallback STATUS is authorized, use the canonical board header and bound session. Mention other recipients in the body. An extra `cc:` header prevents the review reader from accepting the post. Put `pulse-sender: blocked` alone on one body line, followed by the diagnostic on a separate line. Distinguish a workspace load failure from a sender failure. Verify recovery from a checked post and the supervisor’s `--reviews pending --full` read.
 
 When the Otto Lead needs to check an escalation, run
 `otto --root dev pulse --for otto-lead --reviews pending --full` from the

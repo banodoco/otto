@@ -908,6 +908,26 @@ future_work = true
         self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
         self.assertEqual(len(self.posts), 1)
 
+    def test_fallback_sender_diagnostic_needs_a_valid_envelope_and_separate_marker(self):
+        from otto.packs.boards.checkin import render_checkin
+
+        marker = "pulse-sender: blocked"
+        message = BoardMessage("r1", "checkin:sample:holder:X", "holder", "supervisor",
+                               "STATUS", None, render_checkin(slot="X", state="ok")
+                               + "\n" + marker + "\nSender store unavailable", "h2", "l1")
+        body = format_message(message)
+        status = _Post("acme/team#11", 1, "https://github.com/acme/team/issues/11#issuecomment-1",
+                       self.now(), "holder", "supervisor", "STATUS", "", message.message_id,
+                       "", body, "holder-bot", False, "r1", True)
+        for malformed in (body.replace("type: STATUS", "cc: other\ntype: STATUS"),
+                          body.replace(marker + "\n", marker + " — ")):
+            self.posts = [status._replace(body=malformed)]
+            self.assertFalse(self.inspect()["exceptions"])
+        self.posts = [status]
+        view = self.inspect()
+        self.assertEqual(view["exceptions"][0]["reason"], "publication-blocked")
+        self.assertFalse(view["reports"][0]["delivered_at"])
+
     def test_fallback_is_one_publication_fault_until_a_checked_status(self):
         from otto.packs.boards.checkin import render_checkin
         def add(at, i, suffix, author="holder-bot"):

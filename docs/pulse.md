@@ -321,7 +321,9 @@ or overwrite a binding to change holders.
 
 If the checked sender cannot publish, keep the pending answers. Include
 `pulse-sender: blocked` on its own line in the existing authorized fallback
-STATUS when available. A supervisor sees one publication exception per
+STATUS when available. Use a valid board header with the bound session.
+An extra `cc:` header makes the message invalid. Put diagnostics below the
+standalone marker. A supervisor sees one publication exception per
 affected direct report until a verified check-in returns. This reports a
 transport problem without claiming that the agent missed a finding.
 If a later valid review appears from a shared sender, the same exception
