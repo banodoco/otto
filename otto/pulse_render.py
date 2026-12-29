@@ -765,6 +765,39 @@ def _concern_lines(row, full):
     return [part for line in lines for part in _wrap_detail(line)]
 
 
+def _expected_dispatch_lines(doc, full):
+    coverage = doc.get('expected_dispatch_coverage')
+    rows = doc.get('expected_dispatches') or ()
+    omitted = (doc.get('omitted') or {}).get('expected_dispatches', 0)
+    if not (coverage or rows or omitted):
+        return []
+    opened = sum(row['open'] for row in rows)
+    recovered = sum(row['state'] == 'recovered' and bool(row.get('missed_at')) for row in rows)
+    label = 'observed outstanding' if coverage == 'unknown' else 'outstanding'
+    counts = [f'{opened} {label}', f'{recovered} recovered after a miss']
+    if coverage == 'unknown':
+        counts.append('coverage unknown')
+    if omitted:
+        counts.append(f'{omitted} omitted from read')
+    relevant = [row for row in rows if row['open'] or row.get('missed_at') or row['state'] == 'unknown']
+    shown = rows if full else relevant[:CONCERN_LIMIT]
+    if len(relevant) > len(shown):
+        counts.append(f'{len(relevant) - len(shown)} more with --full')
+    lines = [_field('EXPECTED DISPATCH', ' · '.join(counts))]
+    for row in shown:
+        scope = row['scope'].removeprefix('task:')
+        lines.extend(_wrap_detail(f"  {scope} · {row['state']} · {row['reason']}"))
+        if row['open']:
+            who = row.get('dispatcher')
+            action = f"{who} → {row['action']}" if who else row['action']
+            lines.extend(_wrap_detail(_field('    next', action)))
+        if full:
+            lines.append(_field('    expected by', _stamp(row['due_at'])))
+            for ref in row.get('refs') or ():
+                lines.extend(_wrap_detail(_field('    evidence', ref)))
+    return lines
+
+
 def _attention_entries(doc, viewer, full):
     """Keep obligations first. Advisories never change an ask or a delivery verdict."""
     asks = _ask_lines(doc, viewer, full)
@@ -805,6 +838,7 @@ def _attention_entries(doc, viewer, full):
         if full:
             for row in explained:
                 entries.extend(_entries(_concern_lines(row, full)))
+    entries.extend(_entries(_expected_dispatch_lines(doc, full), _STALL, 'expected dispatch'))
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
     entries.extend(_entries(_accountability_lines(doc, full), _ROW, 'accountability'))
     return entries
@@ -820,7 +854,10 @@ def _review_compact(row):
     action = str(row.get('action') or '')
     handle = f"{row['handle']}  " if row.get('handle') else ''
     target = str(spec.get('target') or spec.get('scope') or '')
-    if target.startswith('resurfaced_loop:'):
+    if target.startswith('expected-dispatch:'):
+        target = str(spec.get('scope') or '').removeprefix('task:')
+        proof = str(row.get('reason') or proof)
+    elif target.startswith('resurfaced_loop:'):
         target = 'reopened ' + target.split(':', 1)[1]
     elif target.startswith('hold-review:'):
         target = 'hold ' + target.rpartition(':')[2]

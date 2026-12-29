@@ -52,6 +52,8 @@ from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_policies
 from .pulse_accountability import AccountabilityRecord
 from .pulse_concerns import reconcile
+from .pulse_expected import expected_dispatch_visibility, reduce_expected_dispatches
+from .pulse_expected_source import read_expected_dispatches
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
                            STALE_REVIEW, STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS,
                            WORKED_SHOWN, AskItem, ChildRow, OpenPull, PulseEventsBundle, PulseV2, TaskLogs,
@@ -1135,7 +1137,7 @@ def _bottleneck_present(graph, ident, *, found, possible, inventory, checks, ope
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), tasks=None, observed=frozenset(),
               slots=None, elapsed_s=None, inventory=None, checks=None, joins=(),
-              historical=False, records=None, waits=(), task_holds=()):
+              historical=False, records=None, waits=(), task_holds=(), expected_dispatches=None):
     """Cut one observation into every window and reduce it once per row."""
     events = events or PulseEventsBundle()
     slots = slots or {}
@@ -1514,7 +1516,16 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         graph, selected=selected, records=records, events=events, tasks=tasks,
         observed=observed, opened=opened, merged=originals, row_for=row_for,
         coverage=coverage, recent=recent, end=end, waits=waits, holds=task_holds)
+    expected = tuple(sorted(
+        (finding for finding in reduce_expected_dispatches(expected_dispatches, end=end)
+         if _under(graph, finding.scope, selected)),
+        key=lambda finding: (not finding.open, finding.missed_at is None, finding.due_at)))
+    expected_coverage = None
+    if expected_dispatches is not None:
+        expected_coverage = 'complete' if expected_dispatch_visibility(expected_dispatches, end=end) \
+            else 'unknown'
     document = PulseV2(
+        expected_dispatches=expected, expected_dispatch_coverage=expected_coverage,
         accountability=accountability, accountability_evidence=evidence, concerns=concerns,
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,
@@ -2153,7 +2164,9 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             declared[str(record.ref)] = AccountabilityRecord(
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
+    expected_dispatches = read_expected_dispatches(workspace, end, historical)
     return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                       expected_dispatches=expected_dispatches,
                        records=declared, waits=seen.waits, task_holds=task_holds,
                        viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
                        slots=slots, inventory=inventory, checks=checks, joins=seen.joins,

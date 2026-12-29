@@ -555,7 +555,8 @@ def _checkpoint(finding, assignment):
 
 
 def _view(args, workspace, document, route, routes, observations, read_source, *, parent=None):
-    from .pulse_reviews import ReviewRoute, review_answered, review_routes, reviews_for, systemic_reviews
+    from .pulse_reviews import (ReviewRoute, _expected_dispatch_rows, review_answered, review_routes,
+                                reviews_for, systemic_reviews)
     binding = route.binding(workspace, args.managed)
     records = _records(workspace, observations, binding, args.managed)
     findings, passes, responses = _findings(workspace, document, routes, route, records,
@@ -597,6 +598,8 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
     comparison = []
     index = 0
     targets = [finding.spec.target for finding in selected]
+    expected_reasons = {(target, row["scope"]): row["reason"]
+                        for row, target in _expected_dispatch_rows(document, route.run)}
     for finding in selected:
         key = finding.id, finding.occurrence, finding.revision
         # A checked answer was already published with the previous receipt.
@@ -621,7 +624,8 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
             handle = by_id.setdefault(key, _handle(index))
         row = dict(id=finding.id, occurrence=finding.occurrence, revision=finding.revision,
                    handle=handle, new=new, required=required, spec=asdict(finding.spec),
-                   state=finding.state, due=finding.due, reason=finding.reason,
+                   state=finding.state, due=finding.due,
+                   reason=finding.reason or expected_reasons.get((finding.spec.target, finding.spec.scope), ""),
                    actor=name if required else finding.spec.assignment,
                    action=finding.action, response_state=finding.response_state,
                    evidence=[asdict(e) for e in finding.evidence],
@@ -648,6 +652,12 @@ def _view(args, workspace, document, route, routes, observations, read_source, *
     if args.managed and not args.full:
         rows = rows[:3]
     gaps = list(observations.gaps)
+    if document.get("expected_dispatch_coverage") == "unknown":
+        gaps.append("Expected dispatch coverage incomplete")
+    for item, _ in _expected_dispatch_rows(document, route.run):
+        owner = routes.get(item["dispatcher"])
+        if owner is None or owner.run != route.run:
+            gaps.append(f'Expected dispatch assignment unavailable for {item["scope"]}')
     for contact in observations.contacts.values():
         board = f"{contact.repo}#{contact.issue}"
         if board not in observations.whole:

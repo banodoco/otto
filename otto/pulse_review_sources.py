@@ -20,8 +20,8 @@ from pathlib import Path
 from urllib.parse import quote
 from collections.abc import Mapping
 
-from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs, review_comms_bindings,
-                            review_evidence, review_proof_ref)
+from .pulse_reviews import (EXPECTED_DISPATCH_CONDITION, ReviewSpec, ReviewEvidence, ReviewHold,
+                            review_specs, review_comms_bindings, review_evidence, review_proof_ref)
 from .surfaces import instant
 from .gh import GitHubUnavailable
 from .packs.delivery.dispatch_types import workspace_scope_graph
@@ -573,7 +573,8 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
     at = _get(document, 'generated_at', '')
     if not name or not run or not _time(at):
         return (), (), (), ()
-    configured = _instructions(workspace, document, run, assignments)
+    configured = [(spec, config) for spec, config in _instructions(workspace, document, run, assignments)
+                  if spec.condition != EXPECTED_DISPATCH_CONDITION]
     path = Path(workspace.root) / 'pulse-reviews.toml'
     if path.is_file():
         with path.open('rb') as stream:
@@ -595,7 +596,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
     specs = [replace(s, lane=bindings[s.assignment]["scope"])
              if not s.lane and s.assignment in bindings and
              str(bindings[s.assignment].get("scope", "")).startswith("lane:") else s for s in specs]
-    evidence = [replace(e, mechanism=e.condition)
+    evidence = [e if e.condition == EXPECTED_DISPATCH_CONDITION else replace(e, mechanism=e.condition)
                 for e in review_evidence(document, run=run)]
     evidence.extend(_resolved(workspace, document, specs, run, bindings))
     evidence.extend(_landed_holds(document, specs, run))
@@ -623,7 +624,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
         holds.extend(_holds(earliest(spec), config, responses, posts, bindings, allow_owner=True))
     configured_ids = {spec.id for spec, _ in configured}
     for spec in specs:
-        if spec.id in configured_ids:
+        if spec.id in configured_ids or spec.condition == EXPECTED_DISPATCH_CONDITION:
             continue
         for role, binding in bindings.items():
             if not isinstance(binding, dict):

@@ -19,6 +19,8 @@ from itertools import groupby
 
 from .surfaces import instant
 
+EXPECTED_DISPATCH_CONDITION = 'expected-dispatch'
+
 
 @dataclass(frozen=True)
 class ReviewSpec:
@@ -323,6 +325,14 @@ def _concern_key(row) -> tuple[str, str, str]:
     return condition, _get(row, 'id'), 'review:' + condition
 
 
+def _expected_dispatch_rows(document, run):
+    for row in _get(document, 'expected_dispatches') or ():
+        if (_get(row, 'run') == run and (_get(row, 'open') or _get(row, 'missed_at'))
+                and all(_get(row, key) for key in ('expectation_id', 'scope', 'repo', 'issued_at', 'due_at'))):
+            target = f"{EXPECTED_DISPATCH_CONDITION}:{_get(row, 'repo').casefold()}:{_get(row, 'expectation_id')}"
+            yield row, target
+
+
 def review_specs(document, *, run: str, assignments: Mapping[str, str] | None = None
                  ) -> tuple[ReviewSpec, ...]:
     """Adapt actionable rows from a full PulseV2 or its JSON representation.
@@ -342,6 +352,15 @@ def review_specs(document, *, run: str, assignments: Mapping[str, str] | None = 
                                  outcome, assignments.get(owner, ''), '', at,
                                  action=_get(row, 'action') or '',
                                  success_test='Verify the condition from its source', role=owner))
+    condition = EXPECTED_DISPATCH_CONDITION
+    for row, target in _expected_dispatch_rows(document, run):
+        dispatcher = _get(row, 'dispatcher') or ''
+        result.append(ReviewSpec(
+            workspace, run, condition, target, _get(row, 'scope'), 'review:' + condition,
+            assignments.get(dispatcher, ''), '', _iso(_time(_get(row, 'issued_at'))),
+            action=_get(row, 'action') or '', deadline=_iso(_time(_get(row, 'due_at'))),
+            success_test='Independently verify the matching dispatch started and made progress',
+            role=dispatcher, future_work=True))
     return tuple(sorted(result, key=lambda spec: spec.id))
 
 
@@ -369,6 +388,22 @@ def review_evidence(document, *, run: str) -> tuple[ReviewEvidence, ...]:
                                      at, source, False,
                                      revision=revision, authoritative=True, complete=True,
                                      condition=condition))
+    condition = EXPECTED_DISPATCH_CONDITION
+    for row, target in _expected_dispatch_rows(document, run):
+        state = _get(row, 'state')
+        refs = _get(row, 'refs') or ()
+        progress_ref = _get(row, 'progress_ref')
+        progress_at = _iso(_time(_get(row, 'progress_at')))
+        recovered = state == 'recovered' and bool(progress_ref and progress_at)
+        met = True if recovered else False if state != 'unknown' and _get(row, 'open') else None
+        binding = _get(row, 'binding') or ''
+        source = progress_ref if recovered else next(iter(refs), 'pulse:' + target)
+        revision = _digest((state, _get(row, 'reason'), refs, binding, progress_at))
+        result.append(ReviewEvidence(
+            workspace, run, _get(row, 'scope'), target, 'review:' + condition,
+            at, source, met, revision=revision, attempt=binding, authoritative=True,
+            complete=met is not None, occurred_at=progress_at if recovered else '',
+            condition=condition))
     return tuple(sorted(result, key=_record_key))
 
 
