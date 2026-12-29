@@ -1077,6 +1077,19 @@ GROWN_PACK = INSTALLED_PACK + '[contributes.roles.assessor]\ndescription = "asse
 GROWN_DUTY_PACK = INSTALLED_PACK + ('[[contributes.obligations]]\nid = "reconcile"\n'
                                     'role = "accountant"\ndue = "daily"\nclear = "x"\n')
 
+#: ``interop-demo`` as the PK-27a fixtures declare it: one id, ``reconcile``,
+#: contributed under two kinds — a workstream and a tool — so a bare ``select``
+#: entry cannot name it (contract §11). The fixture workspaces spell both kinds
+#: out; this pair of packs pins what the bare spelling earns.
+DUAL_KIND_PACK = (
+    'version = 1\nid = "interop-demo"\nname = "Interop demo"\napplies_to = "*"\n'
+    'bindings = []\n'
+    '[contributes.roles.drafter]\ndescription = "drafts"\n'
+    '[[contributes.workstreams]]\nid = "reconcile"\nsource = "workstreams/reconcile.md"\n'
+    '[[contributes.checks]]\nid = "freshness"\nkind = "provider_call"\n'
+    'operation = "compare-windows"\nfloor = 90.0\n'
+    '[[contributes.tools]]\nid = "reconcile"\noperations = ["compare-windows"]\n')
+
 
 class SelectionAgreementTests(SelectionCase):
     """The preview and the installed inventory report the same frozen set (PK-19).
@@ -1159,6 +1172,41 @@ class SelectionAgreementTests(SelectionCase):
         # Neither reader silently activates the ambiguous id.
         self.assertNotIn(("obligations", "auditor"), self.frozen(plan))
         self.assertNotIn(("roles", "auditor"), self.frozen(plan))
+
+    def test_a_bare_reconcile_against_the_two_kind_pack_is_refused(self):
+        # PK-27a's ``interop-demo`` declares ``reconcile`` as both a workstream
+        # and a tool, so the bare spelling every fixture used before the Lead's
+        # re-pin (ruling 8193613705) is refused with ``ambiguous-select`` by both
+        # readers, and neither kind activates silently.
+        root = self.workspace()
+        self.local(root, pack_id="interop-demo", manifest_text=DUAL_KIND_PACK,
+                   select='["drafter", "reconcile", "freshness"]')
+        plan = self.plan(root)
+        self.assertTrue(any("ambiguous-select" in blocker for blocker in plan["blockers"]),
+                        plan["blockers"])
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace)
+        self.assertEqual([r.code for r in composed.inventory.refusals()], ["ambiguous-select"])
+        self.assertEqual(composed.contributions("interop-demo", "workstreams"), ())
+        self.assertEqual(composed.contributions("interop-demo", "tools"), ())
+        # The refusal is not the only line either reader reports: the two
+        # unambiguous ids of the same selection still freeze.
+        self.assertEqual(self.frozen(plan),
+                         {("roles", "drafter"), ("checks", "freshness")})
+
+    def test_the_kind_id_spelling_composes_both_reconcile_contributions(self):
+        # The remedy the refusal names — ``kind:id`` — names one contribution per
+        # kind, and both readers agree on the same frozen set.
+        root = self.workspace()
+        self.local(root, pack_id="interop-demo", manifest_text=DUAL_KIND_PACK,
+                   select='["drafter", "workstreams:reconcile", "tools:reconcile", "freshness"]')
+        plan = self.plan(root)
+        self.assertEqual(plan["blockers"], [])
+        self.assertEqual(self.frozen(plan),
+                         {("roles", "drafter"), ("workstreams", "reconcile"),
+                          ("tools", "reconcile"), ("checks", "freshness")})
+        self.assertEqual(self.frozen(plan), self.composed_pairs(root))
+        self.assertEqual((plan["silent_additions"], plan["blockers"]), ([], []))
 
     def test_a_duty_referencing_a_selected_role_does_not_activate(self):
         # A duty is activated by its own id, never by the role it names, so an
