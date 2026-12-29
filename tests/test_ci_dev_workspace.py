@@ -13,6 +13,7 @@ import unittest
 from otto.config import load_workspace
 from otto.templates import organisation_selection, previous_organisation_bundle, workspace_packs
 from scripts.ci_dev_workspace import rehearse
+from tests.dev_candidate import prepare_candidate_dev
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -104,6 +105,9 @@ class DevUpgradeTests(unittest.TestCase):
         previous = outer / "previous"
         package, _ = self.previous(previous, installed=True)
         root = self.workspace(outer)
+        # This control deliberately gives both packages the same selection.
+        # The real fallback can legitimately predate the candidate catalogue.
+        prepare_candidate_dev(root)
         path = root / "otto.toml"
         original = path.read_text()
         data = tomllib.loads(original)
