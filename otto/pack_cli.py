@@ -52,16 +52,16 @@ import sys
 import tarfile
 import tempfile
 
-from . import adaptations, tool_runner
+from . import __version__, adaptations, tool_runner
 from .core.resources import PACKAGE_ROOT
 from .inventory import (compose_workspace as _compose_workspace, effective_items,
                         explicit_selection, resolve_pack, select_refusals)
-from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
-                            RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
-                            contribution_entries, declared_items, diff_pack_trees,
-                            file_digest, load_pack, pack_digest, plan_remove,
-                            ratchet_scope, ratchet_state, refused_review_operation,
-                            verify_selection)
+from .pack_manifest import (HOST_CAPABILITIES, PACK_BYTES_SCHEMA, FileStep, PackRefusal,
+                            PackRefused, PackTransaction, RATCHET_APPROVAL_ACTION,
+                            RATCHET_PATH, SELECTION_SCHEMA, admit, contribution_entries,
+                            declared_items, diff_pack_trees, file_digest, load_pack,
+                            pack_digest, plan_remove, ratchet_scope, ratchet_state,
+                            refused_review_operation, verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
@@ -274,7 +274,8 @@ def run_tool(root: Path, args, config) -> int:
     root = Path(root)
     try:
         workspace = _workspace(root, config)
-        declaration, pack_root = _declared_tool(root, workspace, args.id, config)
+        declaration, pack_root, manifest, selection = _declared_tool(
+            root, workspace, args.id, config)
         if args.argv:
             raise tool_runner.ToolRefused(
                 tool_runner.OPERATION_NOT_DECLARED,
@@ -282,7 +283,8 @@ def run_tool(root: Path, args, config) -> int:
                 f"got {args.argv!r}")
         status = tool_runner.run_tool(
             args.id, args.operation, declared=declaration, pack_root=pack_root,
-            workspace=workspace.root, root=args.input_root, outputs=tuple(args.out))
+            workspace=workspace.root, root=args.input_root, outputs=tuple(args.out),
+            admission=_admission_refusals(workspace, manifest, selection.select))
     except (tool_runner.ToolRefused, PackRefused, ValueError) as exc:
         print(f"refused: {exc}", file=sys.stderr)
         return 1
@@ -296,24 +298,44 @@ def run_tool(root: Path, args, config) -> int:
 
 
 def _declared_tool(root: Path, workspace, tool_id: str, config):
-    """Resolve ``tool_id`` to ``(declaration, bytes root)`` over the selection.
+    """Resolve ``tool_id`` to ``(declaration, bytes root, manifest, selection)``.
 
     A pack declares its own tools (``[[contributes.tools]]``); a declaration is
-    inert data, so this only finds *what* may be asked. Two selected packs
-    declaring the same tool id is refused rather than silently ordered, because
-    each names different bytes.
+    inert data, so this only finds *what* may be asked. A declaring pack the one
+    admission predicate refuses is **withheld** — its tool is not a reader of
+    this host — and the first such refusal is raised by name, so the reader
+    refuses exactly what the tool runner would. Two selected packs declaring the
+    same tool id is refused rather than silently ordered, because each names
+    different bytes.
     """
     found = []
+    withheld: list[PackRefusal] = []
     for selection in workspace.config.packs:
         try:
             resolved = resolve_pack(root, selection, package_root=PACKAGE_ROOT)
         except PackRefused:
             continue  # a bad or unvendored pack is reported by `otto packs check`
-        for declaration in tool_runner.declared_tools(resolved.manifest.contributes,
-                                                      pack=resolved.manifest.id):
-            if declaration.id == tool_id:
-                found.append((declaration, resolved.root))
+        # A tool is a *selected* contribution: the same ``select`` set every
+        # reader composes decides whether it may be asked, so a deselected tool
+        # is not a reader here any more than it is one to the composer.
+        active = set(effective_items(resolved.manifest, selection.select))
+        declarations = [declaration
+                        for declaration in tool_runner.declared_tools(
+                            resolved.manifest.contributes, pack=resolved.manifest.id)
+                        if declaration.id == tool_id
+                        and ("tools", declaration.id) in active]
+        if not declarations:
+            continue
+        refusals = _admission_refusals(workspace, resolved.manifest, selection.select)
+        if refusals:
+            withheld.extend(refusals)
+            continue
+        for declaration in declarations:
+            found.append((declaration, resolved.root, resolved.manifest, selection))
     if not found:
+        if withheld:
+            refusal = withheld[0]
+            raise tool_runner.ToolRefused(refusal.code, refusal.detail)
         raise tool_runner.ToolRefused(
             tool_runner.UNKNOWN_TOOL,
             f"unknown tool: no selected pack declares a tool {tool_id!r}")
@@ -457,6 +479,43 @@ def _write_ratchet(root: Path, pack: str, check: str, floor: float) -> None:
 
 def _workspace(root: Path, config):
     return config.load_workspace(root, validate_registrations=False)
+
+
+def _host_context(workspace, selections) -> dict:
+    """The host template, its capabilities and the versions in force — one source.
+
+    The **host template** is the workspace's ``[organisation]`` selection; its
+    capabilities are the contract's host-provided capability names (contract §2),
+    which every Otto workspace always supplies (:data:`HOST_CAPABILITIES` —
+    release records and their gates, the check registry and declared boards) so a
+    universal pack fails closed only on a capability outside that set. ``versions``
+    maps each already-selected pack id to the version in force, so a new pack's
+    ``requires.packs`` is resolved against the real selection and is never
+    auto-activated.
+    """
+    organisation = getattr(workspace.config, "organisation", None)
+    host = getattr(organisation, "name", None) if organisation is not None else None
+    versions: dict[str, str] = {}
+    for entry in selections:
+        if entry.origin == "wheel":
+            versions[entry.id] = __version__
+        elif entry.origin == "git":
+            versions[entry.id] = entry.commit or "0"
+        else:
+            versions[entry.id] = "local"
+    return {"host": host, "capabilities": HOST_CAPABILITIES, "versions": versions}
+
+
+def _admission_refusals(workspace, manifest, select) -> tuple[PackRefusal, ...]:
+    """The one admission predicate (:func:`otto.pack_manifest.admit`) for a selection.
+
+    Both the selection reader (:func:`_declared_tool`) and the tool runner
+    (:func:`run_tool`) call this, so a reader and a runner can never disagree
+    about which packs this host may host and activate. Empty is the only pass.
+    """
+    context = _host_context(workspace, workspace.config.packs)
+    return admit(manifest, host=context["host"], capabilities=context["capabilities"],
+                 versions=context["versions"], select=select)
 
 
 def _status(root: Path, selection) -> list[dict]:
@@ -1023,7 +1082,8 @@ def _reopen(root: Path, args, config) -> int:
 
 def _add(root: Path, args, config) -> int:
     pack_vendor_path = config.pack_vendor_path
-    selected = _workspace(root, config).config.packs
+    workspace = _workspace(root, config)
+    selected = workspace.config.packs
     pack_id = args.id
     if any(entry.id == pack_id for entry in selected):
         raise PackRefused("duplicate", f"{pack_id!r} is already in [[packs]]")
@@ -1064,6 +1124,15 @@ def _add(root: Path, args, config) -> int:
             manifest = None
         if manifest is not None and not select:
             select = list(explicit_selection(manifest))
+        # Validate compatibility and trust against the **staged** bytes (a git
+        # pack's fetched tree, a local pack's existing bytes) and against the
+        # host, before a single byte is written: a wrong host, a missing
+        # capability, an incompatible requirement or a missing role is refused by
+        # name here, so a failed ``otto packs add`` leaves no partial change.
+        if manifest is not None:
+            refusals = _admission_refusals(workspace, manifest, select)
+            if refusals:
+                raise PackRefused(refusals[0].code, refusals[0].detail)
         if select:
             fields["select"] = select
         path = root / "otto.toml"
