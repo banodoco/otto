@@ -24,4 +24,4 @@ Only dispatch under the assigned permit and mode. Refer judgement, disputed owne
 
 ## Handoff
 
-List active attempts, pending messages, retained capacity and the next reconciliation point. Reconcile all grants before changing starters. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+List active attempts, pending messages, retained capacity and the next reconciliation point. Reconcile all grants before changing starters. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

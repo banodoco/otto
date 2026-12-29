@@ -25,4 +25,4 @@ Recommend options and edit authorized planning records. Preserve existing commit
 
 ## Handoff
 
-Give the receiver the outcome, changed records, open choices with recommendations, first useful action and expected proof. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Give the receiver the outcome, changed records, open choices with recommendations, first useful action and expected proof. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

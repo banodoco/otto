@@ -27,4 +27,4 @@ For a managed assignment use **Managed worker brief** in [Release and lane deliv
 
 ## Handoff
 
-Return READY-PROOF with repository, branch, head, base, tests run and claims left. Wait for the receiver's disposition before treating the task as closed. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Return READY-PROOF with repository, branch, head, base, tests run and claims left. Wait for the receiver's disposition before treating the task as closed. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

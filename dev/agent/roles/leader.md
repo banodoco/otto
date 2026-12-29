@@ -31,4 +31,4 @@ Use **Lead check-in** in [Release and lane delivery](otto:workstreams/release-la
 
 ## Handoff
 
-Give the next Lead one status per lane, outstanding decisions, evidence for each milestone and the next check. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Give the next Lead one status per lane, outstanding decisions, evidence for each milestone and the next check. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.

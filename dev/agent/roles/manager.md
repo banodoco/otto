@@ -33,4 +33,4 @@ Report the change, not the posture, under the [check-in rules](../shared/workstr
 
 ## Handoff
 
-Return the project head, integrated checks, review dispositions and unresolved claims to the lane holder. Use [Hand over work](../shared/workstreams/hand-over.md) for a change of holder.
+Return the project head, integrated checks, review dispositions and unresolved claims to the lane holder. Use [Hand over work](otto:workstreams/hand-over) for a change of holder.
