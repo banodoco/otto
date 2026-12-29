@@ -70,7 +70,8 @@ def rehearse(root: Path, previous: Path) -> None:
 def main(previous: Path) -> None:
     repo = Path(__file__).resolve().parents[1]
     with tempfile.TemporaryDirectory(prefix="otto-dev-source-") as directory:
-        subprocess.run(["git", "clone", "--quiet", "--local", str(repo), directory], check=True)
+        subprocess.run(["git", "clone", "--quiet", "--local", "--no-hardlinks", str(repo), directory],
+                       check=True)
         root = Path(directory) / "dev"
         rehearse(root, previous.resolve())
         for args in (["skills", "build"], ["check"]):
