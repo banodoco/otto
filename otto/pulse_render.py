@@ -19,6 +19,9 @@ The dense layouts obey the vocabulary of the document they read:
   ``WATCHING`` for the ones naming the viewer as a watcher, and ``OWED BY OTHERS`` for
   the rest — so no reader takes another role's obligation for their own. When a board
   was not read whole, the head says so instead of reading as a clean empty board.
+* ``MAYBE CONCERNING`` follows the asks. Each finding keeps its scope, reason and
+  proposed next move together. ``--full`` shows its evidence, the explanations
+  being relied on and the projects behind each accountability count.
 * Instants never print bare: an age is ``19h ago``, and a merge is ``HH:MMZ`` on the
   reader's own day and ``DD Mon HH:MMZ`` on any other, so no clock can be misread as age.
 * One pull request carries one plain label, mapped from its ``review_state``.
@@ -45,6 +48,7 @@ The dense layouts obey the vocabulary of the document they read:
 from __future__ import annotations
 
 import re
+import textwrap
 from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
@@ -69,8 +73,9 @@ _KEEP, _ASK, _STALL, _URGENT, _ROW, _QUIET, _ACTION, _DETAIL = range(8)
 DASH = '\u2013'
 #: Where a card's tick state was never read.
 UNKNOWN = 'n/a'
-#: How many asks, merges, pull requests and roles a compact layout shows before folding.
+#: How many asks, concerns, merges, pull requests and roles a compact layout shows before folding.
 ASK_LIMIT = 3
+CONCERN_LIMIT = 3
 LANDED_LIMIT = 4
 OPEN_LIMIT = 4
 ROLE_LIMIT = 3
@@ -666,6 +671,131 @@ def _merge_text(doc, row):
                  f' {row.get("title") or ""}', WIDTH - 2)
 
 
+def _wrap_detail(line):
+    """Keep long IDs and URLs copyable by spending the indent before splitting a word."""
+    longest = max(map(len, line.split()))
+    indent = ' ' * min(FIELD, WIDTH - longest)
+    return textwrap.wrap(line, WIDTH, subsequent_indent=indent, break_on_hyphens=False)
+
+
+def _accountability_row(label, subject, evidence):
+    """Keep the holder beside the project, with only the facts this read supports."""
+    if owner := evidence.get('owner'):
+        subject += ' · ' + owner
+    lines = [_field(label, subject)]
+    if reason := evidence.get('reason'):
+        lines.append(_field('    why', reason))
+    if action := evidence.get('action'):
+        lines.append(_field('    next', action))
+    if refs := evidence.get('refs'):
+        lines.append(_field('    evidence', ' · '.join(refs)))
+    return [part for line in lines for part in _wrap_detail(line)]
+
+
+def _accountability_lines(doc, full):
+    """Name the projects behind each state on a wide read, including unplaced work."""
+    projects = doc.get('accountability') or {}
+    if not projects:
+        return []
+    own = doc.get('scope')
+    single = own in projects and len(projects) == 1
+    title = projects[own].replace('-', ' ') if single else plural(len(projects), 'project')
+    lines = [_field('ACCOUNTABILITY', title)]
+    if full:
+        evidence = doc.get('accountability_evidence') or {}
+        if single:
+            lines = _accountability_row('ACCOUNTABILITY', title, evidence.get(own, {}))
+        else:
+            for state, scope in sorted((state, scope) for scope, state in projects.items()):
+                lines.extend(_accountability_row('  ' + state.replace('-', ' '), scope,
+                                                 evidence.get(scope, {})))
+        if omitted := (doc.get('omitted') or {}).get('accountability_evidence'):
+            lines.append(f'  Evidence omitted for {plural(omitted, "project")}')
+        return lines
+    if single:
+        return lines
+    words = {'handoff-gap': 'with handoff gaps', 'record-drift': 'with record drift'}
+    for state, count in sorted(Counter(projects.values()).items()):
+        label = f'{count} {words.get(state, state)}'
+        if len(lines[-1]) + 3 + len(label) <= WIDTH:
+            lines[-1] += ' · ' + label
+        else:
+            lines.append(_field('', label))
+    return lines
+
+
+def _concern_sample(rows):
+    """Give each kind a turn before repeating one, in the reducer's priority order."""
+    first, rest = {}, []
+    for row in rows:
+        kind = row['id'].partition(':')[0]
+        if kind in first:
+            rest.append(row)
+        else:
+            first[kind] = row
+    return [*first.values(), *rest][:CONCERN_LIMIT]
+
+
+def _concern_lines(row, full):
+    """A proposal belongs with its evidence. A verified wait only needs its recheck."""
+    state = row['state']
+    owner = row.get('owner') or ''
+    scope = row['scope']
+    if not full and len(scope) > 60:
+        # A task's distinguishing card code is at the far end of its scope.
+        scope = scope[:39] + '…' + scope[-20:]
+    lines = [f"  {scope} · {row['reason']}"]
+    if state != 'explained':
+        if not full:
+            owner = _clip(owner, max(24, WIDTH - 7 - len(row['action'])))
+        lines.append(f"    {owner + ' ' if owner else ''}→ {row['action']}")
+    if not full:
+        return lines
+    lines.append(_field('    id', f"{row['id']} · {state}"))
+    if state == 'explained' and owner:
+        lines.append(_field('    owner', owner))
+    for ref in row.get('refs') or ():
+        lines.append(_field('    evidence', ref))
+    for key in ('explanation', 'receipt', 'source', 'recheck'):
+        if value := row.get(key):
+            if key == 'recheck':
+                value = _stamp(value)
+            lines.append(_field('    ' + key, value))
+    return [part for line in lines for part in _wrap_detail(line)]
+
+
+def _attention_entries(doc, viewer, full):
+    """Keep obligations first. Advisories never change an ask or a delivery verdict."""
+    entries = _entries(_ask_lines(doc, viewer, full), _ASK, 'ask')
+    rows = doc.get('concerns') or ()
+    active = [row for row in rows if row['state'] != 'explained']
+    explained = [row for row in rows if row['state'] == 'explained']
+    omitted = (doc.get('omitted') or {}).get('concerns')
+    if active or omitted:
+        shown = active if full else _concern_sample(active)
+        counts = [f'{len(active)} to check'] if active else []
+        if len(active) > len(shown):
+            counts.append(f'{len(shown)} shown')
+        if explained and not full:
+            counts.append(f'{len(explained)} explained')
+        if omitted:
+            counts.append(f'{omitted} omitted from read')
+        head = ' · '.join(counts) + (' (--full)' if active and not full else '')
+        entries.append((_KEEP, _field('MAYBE CONCERNING', head), ''))
+        for index, row in enumerate(shown):
+            lines = _entries(_concern_lines(row, full), _STALL, 'concern', head=0)
+            entries.extend(_group(lines, ('concern', index)))
+    if explained and (full or not (active or omitted)):
+        note = '' if full else ' (--full)'
+        entries.append((_KEEP, _field('EXPLAINED', plural(len(explained), 'concern') + note), ''))
+        if full:
+            for row in explained:
+                entries.extend(_entries(_concern_lines(row, full)))
+    entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
+    entries.extend(_entries(_accountability_lines(doc, full)))
+    return entries
+
+
 def _dropped_lines(doc, viewer, full):
     """``loop DROPPED`` findings, one row per ledger author, newest first.
 
@@ -846,8 +976,7 @@ def _workspace_view(doc, *, full, viewer):
     head = [_view_header(doc), *_summary_block(doc)]
     entries = _entries(head, head=len(head))
     entries.extend(actions.under(summary, '  '))
-    entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
-    entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
+    entries.extend(_attention_entries(doc, viewer, full))
     entries.extend(_bottleneck_entries(doc, _kind(doc), full))
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
@@ -1426,8 +1555,7 @@ def _lane_view(doc, *, full, viewer):
             *_summary_block(doc)]
     entries = _entries(head, head=len(head))
     entries.extend(actions.under(summary, '  '))
-    entries.extend(_entries(_ask_lines(doc, viewer, full), _ASK, 'ask'))
-    entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
+    entries.extend(_attention_entries(doc, viewer, full))
     entries.extend(_bottleneck_entries(doc, 'lane', full))
     entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
@@ -1677,8 +1805,7 @@ def _project_view(doc, *, full, viewer):
         iid for iid in summary.get('action_ids') or ()
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
     lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
-    lines.extend(_ask_lines(doc, viewer, full))
-    lines.extend(_dropped_lines(doc, viewer, full))
+    lines.extend(entry[1] for entry in _attention_entries(doc, viewer, full))
     lines.extend(_checkpoint_table(doc, shown, actions))
     lines.extend(entry[1] for entry in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))

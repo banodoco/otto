@@ -43,6 +43,10 @@ Every depth reads its facts from the same one command, at the depth's own scope,
 
 A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../../../docs/pulse.md).
 
+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.
+
+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.
+
 ### Act on what the pulse shows
 
 This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.

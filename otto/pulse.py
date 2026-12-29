@@ -50,9 +50,11 @@ from .core.documents import matches
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_policies
+from .pulse_accountability import AccountabilityRecord
+from .pulse_concerns import reconcile
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
                            STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS, WORKED_SHOWN,
-                           ChildRow, PulseEventsBundle, PulseV2, WindowCounts, acting_known,
+                           AskItem, ChildRow, PulseEventsBundle, PulseV2, WindowCounts, acting_known,
                            age_text, change_owner, change_row, collect_pulse_events,
                            intervention_phrase, intervention_state, intervention_urgency,
                            is_comment_url, login, named_pulls, prefetch_boards, project_of,
@@ -926,7 +928,7 @@ def _gap_concerns(graph, gap, projects, latest, events) -> bool:
 
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), tasks=None, observed=frozenset(),
-              slots=None, elapsed_s=None):
+              slots=None, elapsed_s=None, records=None, waits=(), task_holds=()):
     """Cut one observation into every window and reduce it once per row."""
     events = events or PulseEventsBundle()
     slots = slots or {}
@@ -1211,7 +1213,30 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     def owned(c):
         return change_row(c, owner=change_owner(graph, c.scope, c.release, events.inactive_lanes))
 
+    # A missing read must not turn a quiet project into an apparent failure.
+    # An unrelated board gap does not hide a positive finding in a covered lane.
+    coverage = {}
+    for project in graph.project_tasks if records else ():
+        lanes = {lane for lane, held in graph.lane_projects.items() if project in held}
+        sources = {project, graph.workspace, *lanes}
+        sources.update(release for release, held in graph.release_lanes.items()
+                       if lanes.intersection(held))
+        unread = any(not whole and not covered.isdisjoint(sources)
+                     for _, covered, whole in events.boards)
+        ambiguous = any(c.role == 'deliverable' and not c.scope and c.candidates
+                        and project in c.candidates for c in (*opened.values(), *merged.values()))
+        partial = any(project_of(graph, c.scope) == project for key, c in latest.items()
+                      if key in unread_changes)
+        coverage[project] = not (unread or unread_repos or partial or ambiguous
+                                 or (not events.boards and unread_boards)
+                                 or project in events.ticks_unread)
+
+    accountability, evidence, concerns = reconcile(
+        graph, selected=selected, records=records, events=events, tasks=tasks,
+        observed=observed, opened=opened, merged=originals, row_for=row_for,
+        coverage=coverage, recent=recent, end=end, waits=waits, holds=task_holds)
     document = PulseV2(
+        accountability=accountability, accountability_evidence=evidence, concerns=concerns,
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,
         changes=tuple(map(owned, shown)),
@@ -1663,7 +1688,9 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                                   read=read, records=records, board_codec=board_codec,
                                   historical=historical, fetched=fetched)
 
-    _, tasks, observed, *_ = seen.inventory
+    _, tasks, observed, _, held, causes, _ = seen.inventory
+    task_holds = tuple(AskItem((causes[key][0],), task, causes[key][1], 'lift hold', ref=key)
+                       for task, key in held if key.startswith('hold:'))
     ticks, record, error = _adherence_ticks(workspace, adherence, control_dir)
     slots = {}
     if error or not record.is_file():
@@ -1675,7 +1702,20 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             gaps.append(f'lane schedule unreadable: {exc}')
         else:
             slots, _ = pulse_slots(ticks, SimpleNamespace(start=since, end=end), schedule, adherence)
+    # Don't attribute today's holders to an instant the records cannot reconstruct.
+    declared = {}
+    if not historical or moved == set():
+        for record in records:
+            if record.ref.kind not in ('project', 'lane'):
+                continue
+            fields = record.fields
+            roles = tuple(re.findall(r'(?<![\w-])([\w-]+-(?:orchestrator|dispatcher|manager))\b',
+                                     fields.get('Orchestrator') or ''))
+            declared[str(record.ref)] = AccountabilityRecord(
+                record.status, record_category(workspace, record), fields, str(record.source.path),
+                roles, fields.get('Board') or '')
     return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                       records=declared, waits=seen.waits, task_holds=task_holds,
                        viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
                        slots=slots,
                        elapsed_s=round(monotonic() - started, 1))

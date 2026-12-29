@@ -114,6 +114,7 @@ from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, Activ
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
+from .pulse_claims import BoardClaim, Explanation, extract_board_claims
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
                           project_task_states, workspace_remote)
@@ -190,7 +191,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
                    'attribution_basis')
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
-                          'tool_faults_24h')
+                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns')
 
 
 @dataclass(frozen=True)
@@ -602,6 +603,23 @@ class PulseEventsBundle:
     owner_logins: frozenset[str] = frozenset()
     dropped: tuple[DroppedRow, ...] = ()
     absent: tuple[tuple[str, str], ...] = ()
+    board_claims: tuple[BoardClaim, ...] = ()
+    explanations: tuple[Explanation, ...] = ()
+
+
+@dataclass(frozen=True)
+class Concern:
+    id: str
+    scope: str
+    reason: str
+    action: str
+    owner: str = ''
+    refs: tuple[str, ...] = ()
+    state: str = 'open'
+    explanation: str = ''
+    receipt: str = ''
+    recheck: str = ''
+    source: str = ''
 
 
 @dataclass(frozen=True)
@@ -643,6 +661,11 @@ class PulseV2:
     unowned: tuple[UnownedScope, ...] = ()
     #: ``TOOL-FAULT`` posts in the 24 hours to ``generated_at``, never merged across hosts.
     tool_faults_24h: int = 0
+
+    #: Project scope to accountability state. Empty on pre-accountability reads.
+    accountability: dict[str, str] = field(default_factory=dict)
+    accountability_evidence: dict[str, dict] = field(default_factory=dict)
+    concerns: tuple[Concern, ...] = ()
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -1123,6 +1146,14 @@ def _trim_lists(document):
                        if _over(row.get('failing_contexts', ())) else row for row in document.open_prs))
 
 
+def _drop_accountability_detail(document):
+    rows = document.accountability_evidence
+    if not rows:
+        return document
+    return replace(document, accountability_evidence={},
+                   omitted=_omitted(document, 'accountability_evidence', len(rows)))
+
+
 def _drop_flow(document):
     held = sum(r.flow is not None for r in (document.summary, *document.children))
     if not held:
@@ -1146,12 +1177,13 @@ _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compac
            lambda d: _fold_bottlenecks(d, _BOTTLENECKS_KEPT),
            lambda d: _drop_rows(d, 'joins', 40), lambda d: _drop_rows(d, 'unowned', 20),
            lambda d: _drop_rows(d, 'base_checks', 20),
-           _shorten_ask_text, _drop_quiet_rows, _drop_card_evidence,
+           _shorten_ask_text, _drop_quiet_rows, _drop_accountability_detail, _drop_card_evidence,
            *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
            *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 20, 10, 0)),
            _drop_flow, lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
            lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
-           lambda d: _fold_interventions(d, 0))
+           lambda d: _fold_interventions(d, 0), lambda d: _drop_rows(d, 'concerns', 20),
+           lambda d: _drop_rows(d, 'concerns', 0))
 
 
 @dataclass(frozen=True)
@@ -1195,6 +1227,7 @@ class BoardCodec:
     intervention: Callable[..., dict] | None = None
     waiting: Callable[..., dict] | None = None
     evidence: Callable[[str], PostEvidence] | None = None
+    checkin: Callable[[str], dict | None] | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -3090,6 +3123,11 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         if pull['card'] in known and key not in superseded and notes.get(key) != BACKLOG_NOTE:
             reviewing[pull['card']].append((pull['draft'], key))
     cards = _card_rows(graph, rows, event_states, points, changes, reviewing, end - STATE_LOOKBACK)
+    repositories = [repo.ref for repo in entries]
+    board_claims, explanations = extract_board_claims(
+        graph, declared, history, whole, cards, changes, end,
+        lambda ref, repo: _canonical_ref(ref, repo, repositories),
+        checkin=board_codec.checkin if board_codec else None)
     running = {card.id for card in cards if card.state in ('in_progress', 'in_review')}
     by_id = {*merged, *pulls}
 
@@ -3138,4 +3176,5 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         boards=tuple((board, frozenset(scopes), board in whole)
                      for board, scopes in declared.boards.items()),
         owner_logins=frozenset(owners), absent=absent,
+        board_claims=board_claims, explanations=explanations,
         dropped=tuple(_dropped_rows(dropped, merged, superseded)))

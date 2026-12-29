@@ -93,6 +93,45 @@ before a single network read is spent. Grouping coarser than the scope is refuse
 and a leaf scope returns itself. A workspace with no declared deliverable
 repository reads `UNKNOWN`, never a fabricated verdict.
 
+## Accountability and concerns
+
+**ACCOUNTABILITY** covers every active project in scope. The workspace includes
+unplaced projects. If a plan names a lane holder whose brief omits that project,
+the lane also sees the discrepancy. Delivery totals and permissions stay unchanged.
+Use `--full` to see the project, holder, evidence and next step where known.
+A missing source gives `unknown` when the conclusion would require that source.
+
+**MAYBE CONCERNING** can appear even on a moving scope. Check each highlighted
+claim against its receipts. Does the owner hold actually prevent the next card?
+Can another task proceed? Correct stale requests at their source. A past merge
+alone cannot establish deployment or qualification. Check the precise step.
+
+- A missing holder, conflicting placement or finished ledger on an active project
+  calls for reconciliation. A direct assignment can be intentional.
+- A live gate naming completed work, or a resolved loop carried again, needs a
+  check against the latest delivery and the exact obligation.
+- Two idle check-ins without a declared gate alongside ready work, an aged
+  review without a handoff, or an unticked landing can warrant follow-up.
+  An open concern does not create an owner ask.
+
+For an intentional wait, put one line in the responsible role's next `STATUS`.
+Copy the ID from `--full`. Use a reason specific to the next step.
+
+```text
+EXPLAINED: handoff:project:checkout | reason=Second host reserved for the two-host test | receipt=https://github.com/acme/app/issues/9#issuecomment-42 | recheck=2027-01-05T18:00Z
+```
+
+The check must fall within 24 hours of the post. Cite an independent, earlier
+decision, ruling, block or request naming the project on a relevant board, or
+an open product review for that project. Pulse checks the link against evidence
+already read. The Lead checks its meaning. Unverified evidence, an elapsed check,
+a newer task event or extending a deadline on the same receipt calls for review.
+Contradictions require a correction. For actions, keep using the [loop ledger and
+interventions](#stalls-and-what-is-being-done-about-them).
+
+The optional `accountability`, `accountability_evidence` and `concerns` fields
+share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
+
 ## Stalls and what is being done about them
 
 A stalled row, an open block and a stale wait each show what is recorded about
