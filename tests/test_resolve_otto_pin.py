@@ -4,12 +4,14 @@ Run with ``cd tests && python3 -m unittest test_resolve_otto_pin.py``, or CI's
 ``python3 -m unittest discover -s tests``. The script is loaded by path, so
 neither a ``scripts`` package nor ``PYTHONPATH`` is required.
 """
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,11 +23,21 @@ SPEC.loader.exec_module(resolve_otto_pin)
 CANONICAL_REMOTE = resolve_otto_pin.CANONICAL_REMOTE
 Pin, PinError = resolve_otto_pin.Pin, resolve_otto_pin.PinError
 resolve_pin, resolve_pin_file = resolve_otto_pin.resolve_pin, resolve_otto_pin.resolve_pin_file
+_prove_reachable = resolve_otto_pin._prove_reachable
 
 MAIN = "a1" * 20  # canonical main tip
 RELEASE = "b2" * 20  # commit of a release tag
 PIN = "c3" * 20  # a commit reachable from main
 FORK = "d4" * 20  # a commit that exists only in a fork
+
+
+def _subcommand(args):
+    """The git subcommand, skipping global options such as ``-c key=value``."""
+    rest = args[1:]
+    index = 0
+    while index < len(rest) and rest[index].startswith("-"):
+        index += 2 if rest[index] == "-c" else 1
+    return rest[index] if index < len(rest) else ""
 
 
 class FakeGit:
@@ -42,7 +54,7 @@ class FakeGit:
 
     def __call__(self, args, cwd=None):
         self.calls.append(args)
-        verb = args[1] if len(args) > 1 else ""
+        verb = _subcommand(args)
         if verb == "ls-remote":
             patterns = args[3:]
             lines = []
@@ -70,9 +82,13 @@ class CommitFormTests(unittest.TestCase):
         git = FakeGit(reachable={PIN})
         pin = resolve_pin({"commit": PIN}, git=git)
         self.assertEqual(pin, Pin(ref=PIN, commit=PIN, form="commit"))
-        fetches = [call for call in git.calls if call[1] == "fetch"]
+        fetches = [call for call in git.calls if _subcommand(call) == "fetch"]
         self.assertEqual(len(fetches), 1, git.calls)
         self.assertIn(CANONICAL_REMOTE, fetches[0])
+        # The background commit-graph writer is disabled on the scratch fetch: it
+        # can outlive the fetch and race the scratch cleanup under CI load.
+        self.assertIn("-c", fetches[0])
+        self.assertIn("fetch.writeCommitGraph=false", fetches[0])
         # Ancestry roots are fetched from the canonical refs, not read from ls-remote alone.
         self.assertIn("+refs/heads/main:refs/remotes/canonical/main", git.fetch_refspecs)
 
@@ -128,6 +144,32 @@ class TagFormTests(unittest.TestCase):
         with self.assertRaises(PinError) as caught:
             resolve_pin({"tag": "v9.9.9", "commit": PIN}, git=FakeGit())
         self.assertIn("no tag v9.9.9", str(caught.exception))
+
+
+class ScratchCleanupRaceTests(unittest.TestCase):
+    """A late commit-graph writer must not turn the verdict into a cleanup error."""
+
+    def test_scratch_cleanup_tolerates_a_late_commit_graph_writer(self):
+        real_rmtree = shutil.rmtree
+
+        def racing_rmtree(path, *args, **kwargs):
+            # Exactly the CI race: the fetch returned, its background writer
+            # recreated ``objects/info/commit-graphs``, and removal hits a
+            # non-empty directory. A tolerant cleanup swallows this.
+            if not kwargs.get("ignore_errors"):
+                raise OSError(39, "Directory not empty", str(path))
+            return real_rmtree(path, *args, **kwargs)
+
+        with mock.patch.object(
+            tempfile.TemporaryDirectory, "_rmtree", staticmethod(racing_rmtree)
+        ):
+            # Trusted verdict: still returns the accepted result, not an OSError.
+            self.assertIsNone(
+                _prove_reachable(FakeGit(reachable={PIN}), PIN, MAIN, {})
+            )
+            # Refused verdict: still the real PinError, not the cleanup race.
+            with self.assertRaises(PinError):
+                _prove_reachable(FakeGit(reachable={PIN}), FORK, MAIN, {})
 
 
 class FileTests(unittest.TestCase):

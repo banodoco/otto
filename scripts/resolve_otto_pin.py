@@ -86,11 +86,17 @@ def _trusted_tips(git) -> tuple[str, dict[str, str]]:
 
 def _prove_reachable(git, commit: str, main: str, tags: dict[str, str]) -> None:
     """Raise unless ``commit`` is an ancestor of canonical main or a release tag."""
-    with tempfile.TemporaryDirectory(prefix="otto-pin-") as scratch:
+    # A background commit-graph writer can outlive the fetch and race the scratch
+    # cleanup (``OSError: Directory not empty``), so it is disabled and cleanup is
+    # allowed to tolerate anything still touching the tree.
+    with tempfile.TemporaryDirectory(
+        prefix="otto-pin-", ignore_cleanup_errors=True
+    ) as scratch:
         git(["git", "init", "--quiet"], scratch)
         refspecs = [f"+{TRUSTED_MAIN}:refs/remotes/canonical/main"]
         refspecs += [f"+{ref}:refs/remotes/canonical/{ref}" for ref in sorted(tags)]
-        fetch = ["git", "fetch", "--quiet", "--no-tags"]
+        fetch = ["git", "-c", "fetch.writeCommitGraph=false",
+                 "fetch", "--quiet", "--no-tags"]
         for extra in (["--filter=blob:none"], []):
             result = git([*fetch, *extra, CANONICAL_REMOTE, *refspecs], scratch)
             if result.returncode == 0:
