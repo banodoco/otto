@@ -51,6 +51,11 @@ def _git(root, *args, stdin=None):
 DISPATCH_EXTERNAL = None
 DISPATCH_RUN = "otto-organisations-2026-12"
 DISPATCH_REPOSITORY = "banodoco/otto"
+# Each declared board names the scope it is rooted at. Which scopes it then
+# speaks for is read from the workspace's own records: the ``ScopeGraph`` the
+# manifest's scope declaration builds, never a second hand-kept list here. A
+# project placed under one of these scopes is therefore covered on the next
+# read, with no edit to this table.
 DISPATCH_BOARDS = (
     ("board:transitions-and-dispatch", 175, "lane:transitions-and-dispatch"),
     ("board:declared-transitions", 131, "project:declared-transitions"),
@@ -285,10 +290,22 @@ def _dispatch_actor_keys(workspace):
     return keys
 
 
+def _covered(graph, scope):
+    """Every scope a binding rooted at ``scope`` speaks for, per this graph.
+
+    A root the workspace's records no longer place (or never placed) has no
+    descendants here, and ``read_dispatch`` reports the declaration conflict for
+    that binding rather than this reader inventing a scope for it.
+    """
+    return tuple(sorted(graph.descendants(scope))) if scope in graph.scopes else ()
+
+
 def _dispatch_actors(workspace):
     from otto.dispatch_types import ActorBinding
     keys = _dispatch_actor_keys(workspace)
-    scopes = tuple(scope for _, _, scope in DISPATCH_BOARDS)
+    graph = _dispatch_graph(workspace)
+    scopes = tuple(sorted({scope for _, _, declared in DISPATCH_BOARDS
+                           for scope in _covered(graph, declared)}))
     result = []
     for role, key in keys.items():
         header = "orchestrator" if role == "orchestrator" else "manager"
@@ -499,11 +516,12 @@ class _UnavailableCapacity:
 def _dispatch_boards(workspace):
     from otto.dispatch_types import BoardBinding
     keys = _dispatch_actor_keys(workspace)
+    graph = _dispatch_graph(workspace)
     result = []
     for logical, root_issue, scope in DISPATCH_BOARDS:
         result.append(BoardBinding(logical, DISPATCH_REPOSITORY, root_issue, DISPATCH_RUN,
                                    scope, "manager", keys["manager"].session_ref, (),
-                                   tuple(s for _, _, s in DISPATCH_BOARDS
+                                   tuple(s for s in _covered(graph, scope)
                                          if s != scope and not s.startswith("release:"))))
     return tuple(result)
 
