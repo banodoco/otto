@@ -1239,7 +1239,7 @@ class WorkspaceReader:
     def registrations(self, kinds):
         data = self.data
         if "delivery" in data:
-            from .packs.delivery.delivery_guards import validate_planning_trust
+            from .core.delivery import validate_planning_trust
             try:
                 validate_planning_trust(data["delivery"])
             except ValueError as exc:

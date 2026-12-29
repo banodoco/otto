@@ -5,72 +5,21 @@ capacity and returns the canonical author session IDs (per repository for
 a bundle). The record adapter has the signature of scripts.review_budget.run
 and owns all durable budget checks.
 Only the parent sees receipts. A reviewer gets no author workspace or permit.
+
+P3-F1b moved the request/report vocabulary into :mod:`otto.core.review`, so the
+``engine`` ``checks`` module reads the round ledger without importing this pack;
+this module re-exports the moved names for its existing importers.
 """
-from dataclasses import asdict, dataclass
+from dataclasses import asdict
 import re
 
+from ...core.review import (  # noqa: F401 - re-exported for existing importers
+    MultiRepositoryReviewRequest,
+    ReviewRange,
+    ReviewReport,
+    ReviewRequest,
+)
 from .dispatch_admission import evaluate_admission
-from .dispatch_events import repository, sha
-
-
-def _identity(request):
-    if (type(request.round) is not int or request.round < 1
-            or not all(isinstance(s, str) and re.fullmatch(r"\S+", s)
-                       for s in (request.project, request.row, request.reviewer))):
-        raise ValueError("expected an exact review identity")
-
-
-def _commits(base, head):
-    if sha(base, "base") == sha(head, "head"):
-        raise ValueError("expected a nonempty commit range")
-
-
-@dataclass(frozen=True)
-class ReviewRequest:
-    project: str
-    row: str
-    round: int
-    reviewer: str
-    base: str
-    head: str
-    read_only = True
-
-    def __post_init__(self):
-        _identity(self)
-        _commits(self.base, self.head)
-
-
-@dataclass(frozen=True, order=True)
-class ReviewRange:
-    repository: str
-    base: str
-    head: str
-
-    def __post_init__(self):
-        name = repository(self.repository, "repository").lower()
-        if any(part in (".", "..") for part in name.split("/")):
-            raise ValueError("expected owner/repository")
-        object.__setattr__(self, "repository", name)
-        _commits(self.base, self.head)
-
-
-@dataclass(frozen=True)
-class MultiRepositoryReviewRequest:
-    """One indivisible round. The consumer verifies coverage against the project."""
-    project: str
-    row: str
-    round: int
-    reviewer: str
-    ranges: tuple[ReviewRange, ...]
-    read_only = True
-
-    def __post_init__(self):
-        _identity(self)
-        if (type(self.ranges) is not tuple or len(self.ranges) < 2
-                or any(type(r) is not ReviewRange for r in self.ranges)
-                or len({r.repository for r in self.ranges}) != len(self.ranges)):
-            raise ValueError("expected at least two distinct repository ranges")
-        object.__setattr__(self, "ranges", tuple(sorted(self.ranges)))
 
 
 _REQUESTS = (ReviewRequest, MultiRepositoryReviewRequest)
@@ -82,19 +31,6 @@ def _payload(request):
         # Keep the ledger payload stable through a JSON round trip.
         fields["ranges"] = list(fields["ranges"])
     return fields
-
-
-@dataclass(frozen=True)
-class ReviewReport:
-    request: ReviewRequest | MultiRepositoryReviewRequest
-    result: str
-    report: str
-
-    def evidence(self, receipt):
-        if (self.result not in ("ACCEPT", "HOLD") or
-                not all(isinstance(s, str) and s.strip() for s in (self.report, receipt))):
-            raise ValueError("missing receipt, verdict or report")
-        return dict(receipt=receipt, result=self.result, report=self.report)
 
 
 def _authorize(request, authorize):
