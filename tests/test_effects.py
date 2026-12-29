@@ -1258,7 +1258,6 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
             self.effects.repair_board_root_run(REPO, 7, run="release-19")
 
-
     def test_routed_post_canonicalises_bare_root_poster_to_bot(self):
         # An existing root row pins the bare app slug (e.g. persisted before the
         # host moved to the canonical OTTO_BOARD_POSTER), so the router must
