@@ -24,23 +24,31 @@ jobs:
         working-directory: dev
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install Otto (${{ matrix.otto }})
         run: |
           set -euo pipefail
+          # Verify the canonical commit or tag before either leg uses it.
+          ref="$(python ../scripts/resolve_otto_pin.py otto.toml)"
           if [ "${{ matrix.otto }}" = source ]; then
             python -m pip install ..
+            git init -q "$RUNNER_TEMP/previous"
+            git -C "$RUNNER_TEMP/previous" fetch --no-tags --depth=1 https://github.com/banodoco/otto "$ref"
+            git -C "$RUNNER_TEMP/previous" checkout -q --detach FETCH_HEAD
           else
-            # Resolve and verify the dev/otto.toml pin: a tag that must point at
-            # commit, or a bare 40-character SHA that must be reachable from
-            # canonical banodoco/otto main or a release tag.
-            ref="$(python ../scripts/resolve_otto_pin.py otto.toml)"
             python -m pip install "banodoco-otto @ git+https://github.com/banodoco/otto@$ref"
           fi
           otto --version
+      - name: Preview the source upgrade, build skills and check a disposable checkout
+        if: matrix.otto == 'source'
+        run: python -I ../scripts/ci_dev_workspace.py "$RUNNER_TEMP/previous"
       - name: Build local skills
+        if: matrix.otto == 'pinned'
         run: otto skills build
       - name: otto check
+        if: matrix.otto == 'pinned'
         run: otto check

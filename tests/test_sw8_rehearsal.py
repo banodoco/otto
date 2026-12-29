@@ -349,8 +349,12 @@ class AdoptionTests(unittest.TestCase):
                                 f"The Templates orchestrator reports at {cadence} under the accepted brief.\n")
             plain.otto("skills", "build")
             changed = plain.role("orchestrator")
-            self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
-            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
+            # Software selects the packaged setting. Local prose remains
+            # readable but cannot override a selected default or grant a slot.
+            self.assertIn("(otto:settings#check-in-cadence) (default and effective)", changed)
+            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) "
+                          "(not admitted by the selected organisation)", changed)
+            self.assertNotIn("(effective workspace override)", changed)
             self.assertIn(cadence, plain.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")

@@ -147,6 +147,8 @@ class QualificationTests(unittest.TestCase):
         self.write(self.root / "otto.toml", config.replace(
             json.dumps(origins), json.dumps([self.repo.as_uri()])))
         shutil.copytree(SOURCE / "dev/pipelines", self.root / "pipelines")
+        # Explicit software selection resolves all declared packs at load time.
+        shutil.copytree(SOURCE / "dev/.otto/packs", self.root / ".otto/packs")
         # The copied config keeps [adapters]: the dispatch-only module must
         # exist here, or the workspace load fails on a missing adapter.
         shutil.copy(SOURCE / "dev/dispatch_rules.py", self.root / "dispatch_rules.py")

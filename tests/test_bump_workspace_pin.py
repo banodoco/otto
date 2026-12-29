@@ -4,6 +4,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import venv
 from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
@@ -133,7 +134,7 @@ class PinBumpCase(unittest.TestCase):
 
         return bump.prepare(
             request, github or FakeGitHub({self.new: green()}), install=install,
-            organisation=organisation or (lambda venv, name: ("2", NEW_DIGEST)),
+            organisation=organisation or (lambda venv, name, root: ("2", NEW_DIGEST)),
             now=datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc))
 
     def reset_workspace(self):
@@ -163,20 +164,52 @@ class EditTests(PinBumpCase):
         self.commit_workspace(declaration(self.old, organisation=True))
         asked = []
 
-        def organisation(venv, name):
-            asked.append(name)
-            return "2", NEW_DIGEST
+        def organisation(venv, name, root):
+            asked.append((name, root))
+            return ("1", OLD_DIGEST) if venv.parent.name == "previous" else ("2", NEW_DIGEST)
 
         self.assertEqual(self.prepare(organisation=organisation)["status"], "bump")
         expected = declaration(self.new, organisation=True).replace(
             'version = "1"   #', 'version = "2"   #').replace(OLD_DIGEST, NEW_DIGEST)
         self.assertEqual((self.workspace / "otto.toml").read_text(), expected)
-        self.assertEqual((asked, self.installed), (["projects"], [self.new]))
+        self.assertEqual(asked, [("projects", self.workspace)] * 2)
+        self.assertEqual(self.installed, [self.old, self.new])
+
+    def test_mismatched_selection_cannot_be_repaired_by_bumping(self):
+        original = declaration(self.old, organisation=True)
+        self.commit_workspace(original)
+        with self.assertRaisesRegex(bump.PinBumpError, "does not match the pinned catalogue"):
+            self.prepare()
+        self.assertEqual(self.installed, [self.old])
+        self.assertEqual((self.workspace / "otto.toml").read_text(), original)
+        self.assertFalse((self.tmp / "out/changes.patch").exists())
+
+    def test_installed_selector_honours_the_workspaces_delivery_filter(self):
+        # Expose just this checkout to the same isolated interpreter the
+        # updater uses. No network or packaging backend is needed.
+        target = self.tmp / "target"
+        venv.EnvBuilder().create(target)
+        lib = subprocess.check_output(
+            [str(target / "bin/python"), "-I", "-c",
+             "import sysconfig; print(sysconfig.get_path('purelib'))"], text=True).strip()
+        (Path(lib) / "checkout.pth").write_text(f"{ROOT}\n")
+        config = declaration(self.old) + (
+            '\n[[packs]]\nid = "delivery"\norigin = "wheel"\nselect = ["software"]\n')
+        path = self.workspace / "otto.toml"
+        path.write_text(config)
+        version, digest = bump.target_organisation(target, "software", self.workspace)
+        self.assertTrue(version)
+        self.assertRegex(digest, r"^[0-9a-f]{64}$")
+        path.write_text(config.replace('["software"]', '["hub"]'))
+        with self.assertRaisesRegex(ValueError, "unknown organisation template"):
+            bump.target_organisation(target, "software", self.workspace)
 
     def test_target_that_cannot_select_the_organisation_is_blocked(self):
         self.commit_workspace(declaration(self.old, organisation=True))
 
-        def organisation(venv, name):
+        def organisation(venv, name, root):
+            if venv.parent.name == "previous":
+                return "1", OLD_DIGEST
             raise ValueError("unknown organisation template 'projects'")
 
         plan = self.prepare(organisation=organisation)
