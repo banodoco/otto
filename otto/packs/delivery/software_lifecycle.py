@@ -735,7 +735,9 @@ def _project_path(invocation, name: str):
             raise ValueError("project identity has multiple records")
         if sources:
             source = PurePosixPath(sources[0])
-            if source.is_absolute() or ".." in source.parts or source.name != "plan.md":
+            # A lifecycle evidence record may be anchored at inputs.md or
+            # tasks.md. Its containing pack must still match the plan locator.
+            if source.is_absolute() or ".." in source.parts or source.name not in _DOCUMENTS:
                 raise ValueError("project record has an unsafe source path")
             target = root.joinpath(*source.parts).parent
             relative = target.relative_to(base)
