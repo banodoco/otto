@@ -351,8 +351,7 @@ def _board_codec(workspace, *, findings=None, review_reader=None):
 
     reported = set()
 
-    def waiting(posts, *, role, run, now):
-        """``request id -> receipt`` for what ``role`` still waits on, as ``board outstanding``."""
+    def parse_posts(posts):
         observations = []
         for post in posts:
             try:
@@ -373,6 +372,17 @@ def _board_codec(workspace, *, findings=None, review_reader=None):
                 message=message, comment_id=post.comment_id,
                 segment_issue=int(post.board.rpartition("#")[2]), author=post.author or None,
                 observed_at=post.at, url=post.url, body=message.body))
+        return observations
+
+    parsed_posts = observations = None
+
+    def waiting(posts, *, role, run, now):
+        """Parse the same evidence once. Each intervention still has its own as-of time."""
+        nonlocal parsed_posts, observations
+        snapshot = tuple(posts)
+        if snapshot != parsed_posts:
+            observations = parse_posts(snapshot)
+            parsed_posts = snapshot
         report = outstanding(observations, health_settings(), role=role, run=run, now=now)
         return {row["message_id"]: row["root_ref"] for row in report["rows"]
                 if row["group"] == "waiting"}
@@ -386,17 +396,22 @@ def _board_codec(workspace, *, findings=None, review_reader=None):
                           extra_types=workspace.config.board_type_extensions))
 
 
-def _report_malformed_finding(finding, progress) -> None:
-    """Name one board post the pulse reader could not parse, on the read channel.
-
-    ``progress`` is the pulse read's own stderr sink; a caller that supplies
-    none surfaces nothing rather than printing from inside a library read.
-    """
-    if progress is None:
+def _report_malformed_findings(findings, progress, *, all_findings=False):
+    """Keep the default stderr sample bounded even when a caller reads stdout first."""
+    if not findings or progress is None:
         return
-    line = (f"malformed board comment {finding['comment_id']} on {finding['board']} "
-            f"by {finding['author'] or 'unknown'}: {finding['error']}")
-    progress(f"{line} ({finding['url']})" if finding["url"] else line)
+    samples = findings if all_findings else findings[:5]
+    for finding in samples:
+        line = (f"malformed board comment {finding['comment_id']} on {finding['board']} "
+                f"by {finding['author'] or 'unknown'}: {finding['error']}")
+        if finding["url"]:
+            line += f" ({finding['url']})"
+        if not all_findings and len(line.encode()) > 512:
+            line = line.encode()[:509].decode(errors="ignore") + "..."
+        progress(line)
+    if len(samples) < len(findings):
+        progress(f"{len(findings)} malformed board comments, showing {len(samples)}. "
+                 "Set OTTO_PULSE_ALL_FINDINGS=1 for every diagnostic.")
 
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
@@ -449,8 +464,8 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     else:
         current = Window.ending_at(end, duration(spans[0]))
         report = read_pulse(workspace, scope=scope, current=current, **ports)
-    for finding in findings:
-        _report_malformed_finding(finding, progress)
+    _report_malformed_findings(findings, progress,
+                               all_findings=os.environ.get("OTTO_PULSE_ALL_FINDINGS") == "1")
     return report
 
 

@@ -573,6 +573,28 @@ class Collected(unittest.TestCase):
         _, events = self.collect(Reader(resolved))
         self.assertEqual(list(events.dropped), [])
 
+    def test_resolved_line_with_trailing_receipt_url_closes_loop_without_dropping(self):
+        ref = 'org/app#6494:scripts-6494-bind-proof'
+        spaced = 'org/app#31:p3 join rs3'
+        receipt = 'https://github.com/org/app/pull/6497'
+
+        def ledger(sender, *lines):
+            return message(sender, 'STATUS', '\n'.join(lines))
+
+        def loop(value, state='PENDING'):
+            return f'LOOP: {value} | {state} | owner=otto-lead | expect=rule'
+
+        later = loop('org/app#32')
+        boards = {10: [
+            post(1, 5, ledger('alpha-orchestrator', loop(ref), loop(spaced))),
+            post(2, 1, ledger('alpha-orchestrator', later,
+                              f'resolved: app#6494:scripts-6494-bind-proof {receipt}',
+                              f'resolved: {spaced} {receipt}')),
+        ]}
+        _, events = self.collect(Reader(boards))
+        self.assertEqual([a.ref for a in events.asks], ['org/app#32'])
+        self.assertEqual(list(events.dropped), [])
+
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'
         waiting = dict(requested_reviewers=('boss',), title='Pin the tool', url=url, updated_at=ago(1))

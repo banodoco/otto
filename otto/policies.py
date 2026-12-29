@@ -57,6 +57,7 @@ from __future__ import annotations
 
 from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
+from functools import lru_cache
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
 import argparse
@@ -130,6 +131,12 @@ def _pattern(value, label):
     return value
 
 
+@lru_cache(maxsize=32768)
+def _branch_matches(branch: str, pattern: str) -> bool:
+    """Share only the pure glob result. Each read still loads its own trusted policy."""
+    return _matches(PurePosixPath(branch), pattern)
+
+
 @dataclass(frozen=True)
 class BranchPolicy:
     """One project's declared base branch.
@@ -147,7 +154,7 @@ class BranchPolicy:
 
     def matches(self, base_ref: str) -> bool:
         if self.pattern is not None:
-            return _matches(PurePosixPath(base_ref), self.pattern)
+            return _branch_matches(base_ref, self.pattern)
         return base_ref == self.base
 
 
@@ -163,7 +170,7 @@ class BranchPolicySet:
     def alias_for(self, branch: str) -> str | None:
         """The one project the aliases give ``branch``; ``None`` if none or several."""
         named = {slug for pattern, slug in self.aliases.items()
-                 if _matches(PurePosixPath(branch), pattern)}
+                 if _branch_matches(branch, pattern)}
         return named.pop() if len(named) == 1 else None
 
     def resolve(self, project_slug):

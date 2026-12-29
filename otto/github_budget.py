@@ -249,7 +249,8 @@ class GitHubBudget:
                     raise GitHubBudgetError(f"{kind} seed must be a non-negative integer")
                 self._remaining[kind] = value
 
-    def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False) -> Outcome:
+    def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False,
+             pages: int = 1) -> Outcome:
         """One bounded read for ``kind``; ``control`` may spend the reserve.
 
         Returns a known outcome with the payload, an ``unknown`` outcome with
@@ -259,7 +260,8 @@ class GitHubBudget:
         kind = self._kind(kind)
         if not callable(request):
             raise GitHubBudgetError("request must be a callable returning a Reply")
-        reason = self._admit(kind, control)
+        pages = _positive_int(pages, "pages")
+        reason = self._admit(kind, control, pages)
         if reason is not None:
             return Outcome(UNKNOWN, reason=reason)
         try:
@@ -275,7 +277,8 @@ class GitHubBudget:
                     return Outcome(OK, payload=reply.payload, attempts=attempts)
                 if disposition == REFUSED:
                     raise GitHubBudgetError(f"{kind} read refused (HTTP {reply.status})")
-                if attempts >= self.max_attempts:
+                # Never replay a whole walk if a later page failed.
+                if pages > 1 or attempts >= self.max_attempts:
                     return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
                 wait = self._wait(kind, disposition, reply)
                 if wait is None or waited + wait >= self.max_wait:
@@ -283,7 +286,7 @@ class GitHubBudget:
                 self._sleep(wait)
                 waited += wait
         finally:
-            self._release(kind)
+            self._release(kind, pages)
 
     def snapshot(self) -> dict[str, dict[str, object]]:
         """The last observed remaining and reset per budget, for telemetry."""
@@ -296,18 +299,16 @@ class GitHubBudget:
             raise GitHubBudgetError(f"unknown budget {kind!r}")
         return kind
 
-    def _admit(self, kind, control):
-        """Reserve a slot, or name why the caller must not spend. Racy-safe."""
+    def _admit(self, kind, control, pages):
+        """Admit all requested pages atomically against the same reserve."""
         with self._lock:
             remaining = self._remaining[kind]
-            if remaining is None:
-                self._inflight[kind] += 1
-                return None
-            available = remaining - self._inflight[kind]
-            floor = 0 if control else self.reserve[kind]
-            if available <= floor:
-                return EXHAUSTED if available <= 0 else "reserve"
-            self._inflight[kind] += 1
+            if remaining is not None:
+                available = remaining - self._inflight[kind]
+                floor = 0 if control else self.reserve[kind]
+                if available - pages < floor:
+                    return EXHAUSTED if available < pages else "reserve"
+            self._inflight[kind] += pages
             return None
 
     def _observe(self, kind, reply):
@@ -317,9 +318,9 @@ class GitHubBudget:
             if reply.reset_at is not None:
                 self._reset[kind] = reply.reset_at
 
-    def _release(self, kind):
+    def _release(self, kind, pages):
         with self._lock:
-            self._inflight[kind] -= 1
+            self._inflight[kind] -= pages
 
     def _wait(self, kind, disposition, reply):
         if disposition == THROTTLED:
@@ -397,13 +398,13 @@ class CredentialBudget:
         self._requests: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
 
     def read(self, operation: str, request: Callable[[], Reply], *,
-             control: bool = False) -> Outcome:
+             control: bool = False, pages: int = 1) -> Outcome:
         """One dashboard operation's bounded read on this credential."""
         kind = budget_for(operation)
-        outcome = self.budget.read(kind, request, control=control)
+        outcome = self.budget.read(kind, request, control=control, pages=pages)
         with self._lock:
             self._reads[operation] += 1
-            self._requests[operation] += outcome.attempts
+            self._requests[operation] += outcome.attempts * pages
         return outcome
 
     def deltas(self) -> dict[str, dict[str, int]]:

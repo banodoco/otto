@@ -177,6 +177,20 @@ class ResetTests(unittest.TestCase):
 
 
 class ReserveTests(unittest.TestCase):
+    def test_a_walk_admits_all_pages_or_none_and_releases_them_on_error(self):
+        budget = GitHubBudget(remaining={CORE: 103})
+
+        def walk():
+            self.assertEqual(budget.snapshot()[CORE]["inflight"], 3)
+            self.assertEqual(budget.read(CORE, Scripted(ok())).reason, "reserve")
+            raise ValueError("cut short")
+
+        self.assertEqual(budget.read(CORE, walk, pages=4).reason, "reserve")
+        with self.assertRaisesRegex(ValueError, "cut short"):
+            budget.read(CORE, walk, pages=3)
+        self.assertEqual(budget.snapshot()[CORE]["inflight"], 0)
+        self.assertTrue(budget.read(CORE, Scripted(ok(100)), pages=3).known)
+
     def test_a_routine_read_stops_at_the_reserve_without_a_request(self):
         transport = Scripted(ok())
         budget = GitHubBudget(reserve={CORE: 100, SEARCH: 2, GRAPHQL: 100},

@@ -272,6 +272,64 @@ hold_authors = ["lead-bot"]
             self.assertTrue(follow_item["required"])
             self.assertEqual(follow_item["handle"], "A")
 
+    def test_respond_allows_follow_and_explained_once_source_due_has_passed(self):
+        base = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        instruction = "https://github.com/acme/team/issues/12#issuecomment-10"
+        (self.root / "pulse-reviews.toml").write_text(f'''
+workspace = "sample"
+[[instructions]]
+run = "r1"
+condition = "implementation"
+scope = "project:one"
+target = "task:one/T-1"
+outcome = "implementation-started"
+role = "holder"
+assignment = "holder"
+authority = "{instruction}"
+instruction = "{instruction}"
+issued_at = "{(base - timedelta(hours=2)).isoformat()}"
+deadline = "{base.isoformat()}"
+action = "Start the authorized implementation"
+success_test = "An attributable code change on T-1"
+future_work = true
+''', encoding="utf-8")
+        self.concerns.clear()
+
+        # Before the deadline: extending past due is still rejected.
+        self.now = lambda: base - timedelta(minutes=30)
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *self.holder, "--json", "--full")
+            err = self.invoke("pulse", "respond", "A", "follow", *self.holder,
+                              "--did", "Checked", "--expect", "PR merged",
+                              "--by", (base + timedelta(hours=1)).isoformat(),
+                              "--proof", instruction, error=True)
+            self.assertIn("extend the source deadline", err)
+
+        # After the deadline has passed (due <= now): follow and explained within 24h succeed.
+        self.now = lambda: base + timedelta(minutes=12)
+        next_slot = [*self.holder[:-1], "S2"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *next_slot, "--json", "--full")
+            self.invoke("pulse", "respond", "A", "follow", *next_slot,
+                        "--did", "Escalated", "--expect", "Owner reply",
+                        "--by", (base + timedelta(hours=12)).isoformat(),
+                        "--proof", instruction)
+            # Still enforces the 24h ceiling.
+            err25 = self.invoke("pulse", "respond", "A", "explained", *next_slot,
+                                "--because", "External gate", "--recheck", "25h",
+                                "--proof", instruction, error=True)
+            self.assertIn("24 hours", err25)
+
+        third_slot = [*self.holder[:-1], "S3"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *third_slot, "--json", "--full")
+            self.invoke("pulse", "respond", "A", "explained", *third_slot,
+                        "--because", "External gate", "--recheck", "12h",
+                        "--proof", instruction)
+
     def test_shared_login_cannot_invent_a_delivery_on_a_different_host(self):
         (self.root / "otto.toml").write_text(CONFIG.replace("lead-bot", "holder-bot"))
         self.invoke("pulse", *self.holder, "--json", "--full")
