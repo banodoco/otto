@@ -50,12 +50,18 @@ class Route:
     trusted: tuple = ()
     host_bound: bool = False
     root: bool = False
+    board_run: str = ""
+
+    @property
+    def mailbox_run(self):
+        return self.board_run or self.run
 
     def binding(self, workspace, slot):
         return dict(workspace="workspace:" + workspace.config.name, assignment=self.assignment,
                     role=self.role, actor=self.assignment, scope=self.scope,
                     run=self.run, session=self.session, generation=self.generation,
-                    repo=self.repo, issue=self.issue, parent=self.parent, slot=slot)
+                    repo=self.repo, issue=self.issue, parent=self.parent, slot=slot,
+                    **({"board_run": self.board_run} if self.board_run else {}))
 
 
 def _routes(workspace):
@@ -81,9 +87,16 @@ def _routes(workspace):
                 or any(not isinstance(row.get(k), str) or not row[k].strip()
                        for k in ("role", "scope", "session", "run"))):
             continue
+        # A carried lane keeps its original mailbox. Only the operator-controlled
+        # pilot can opt in. Never infer a different run from a comment.
+        board_run = ""
+        if not bindings and "board_run" in row:
+            board_run = row["board_run"]
+            if not isinstance(board_run, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+", board_run):
+                raise ValueError(f"Invalid board_run for {name}")
         routes[name] = Route(name, row["role"], row["scope"], row["run"], row["session"],
                              row["generation"], board[1], int(board[2]), row.get("reports_to") or "",
-                             tuple(row.get("trusted") or ()), not bindings, row.get("root", False))
+                             tuple(row.get("trusted") or ()), not bindings, row.get("root", False), board_run)
     return routes
 
 
@@ -118,7 +131,7 @@ def checkin_sender(args, workspace):
     """Select a private assignment profile only for its actual check-in."""
     route = _routes(workspace).get(args.role)
     if (route and args.actor == route.assignment and args.actor_session == route.session
-            and args.repo == route.repo and args.issue == route.issue and args.run == route.run):
+            and args.repo == route.repo and args.issue == route.issue and args.run == route.mailbox_run):
         return board_sender.assignment(route.assignment, route.session, route.trusted)
     return board_sender.assignment(args.actor, args.actor_session)
 
@@ -190,7 +203,7 @@ def review_binding(args, workspace, config):
             if receipt.get("recipients") != [args.to, session]:
                 raise ValueError("Keep the existing STATUS recipients for this review")
         _recheck_claim(route, args.slot, receipt.get("claim"))
-    if any(getattr(args, k) != binding[k] for k in ("actor", "repo", "issue", "run")):
+    if args.run != route.mailbox_run or any(getattr(args, k) != binding[k] for k in ("actor", "repo", "issue")):
         raise ValueError("Managed Pulse and check-in assignment or destination differ")
     return binding
 
@@ -272,7 +285,7 @@ def _respond(args, workspace, binding, now):
 
 
 def _message(post, route):
-    if (post.edited or post.type != "STATUS" or post.run != route.run
+    if (post.edited or post.type != "STATUS" or post.run != route.mailbox_run
             or post.board != f"{route.repo}#{route.issue}" or post.role != route.assignment
             or not route.trusted or login(post.author) not in {login(x) for x in route.trusted}):
         return None
@@ -285,7 +298,7 @@ def _message(post, route):
     matches = msg.from_session == route.session or (
         route.host_bound and "pulse-reviews-v1:" not in msg.body
         and msg.from_session == f"omp-fleet worker {route.session} (no public session URL)")
-    if matches and msg.from_role == route.assignment:
+    if matches and msg.from_role == route.assignment and msg.run == route.mailbox_run:
         return msg
     return None
 

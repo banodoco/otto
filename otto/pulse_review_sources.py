@@ -423,8 +423,12 @@ def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
     for post in posts:
         at = _get(post, 'at')
         at = at.isoformat() if hasattr(at, 'isoformat') else at
+        binding = bindings.get(_get(post, 'role'), {})
+        mailbox_run = spec.run
+        if isinstance(binding, dict) and binding.get('run') == spec.run and binding.get('board') == _get(post, 'board'):
+            mailbox_run = binding.get('board_run', spec.run)
         if (not _time(at) or _time(at) < _time(spec.issued_at) or _get(post, 'edited')
-                or _get(post, 'run') != spec.run or _get(post, 'board') != config.get('hold_board')
+                or _get(post, 'run') != mailbox_run or _get(post, 'board') != config.get('hold_board')
                 or _login(_get(post, 'role')) not in {_login(role) for role in roles}
                 or not _login(_get(post, 'author', ''))
                 or _login(_get(post, 'author', '')) not in {_login(a) for a in authors}):
@@ -441,7 +445,7 @@ def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
                                     extra_types={'RULING': 'Owner ruling'} if owner_ruling else None)
         except BoardFormatError:
             continue
-        if message.run != spec.run:
+        if message.run != mailbox_run:
             continue
         if owner_ruling:
             if message.message_type != 'RULING' or _login(message.from_role) not in (author, 'owner'):

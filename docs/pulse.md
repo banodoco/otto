@@ -199,6 +199,12 @@ when the holder changes. Missing credentials or an unavailable binding mean
 use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
 managed writes without deleting receipts. No automatic notices are sent.
 
+For a lane carried into a new release, use the same `run` as its current lead
+for review routing. If the lane's own issue retains its original run, set
+`board_run` on that pilot binding to the exact run declared on the issue.
+Use that value for `comms check-in --run`. Both values are bound to the review
+receipt. The board, host, trusted claim and recipient checks still apply.
+
 ### Sender readiness and recovery
 
 Managed Pulse checks the sender before presenting the findings. In JSON, see
