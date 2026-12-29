@@ -159,6 +159,7 @@ class SharedReadCoordinator:
              representation: str = REPRESENTATION) -> object:
         """Return one shared value, fetching at most once per observation stamp."""
         key = ReadKey(scope, endpoint, representation)
+        deadline = time.monotonic() + self._wait_timeout
         while True:
             with self._lock:
                 stamp = self._stamp(key)
@@ -175,9 +176,11 @@ class SharedReadCoordinator:
                     owner = True
             if owner:
                 return self._complete(key, flight, fetch)
-            if not flight.done.wait(self._wait_timeout):
+            if not flight.done.wait(max(0.0, deadline - time.monotonic())):
                 raise BoardReadError("shared read timed out, coverage unknown")
             if flight.stale:
+                if time.monotonic() >= deadline:
+                    raise BoardReadError("shared read timed out, coverage unknown")
                 continue  # an invalidation superseded it; retry at the new stamp
             if flight.error is not None:
                 raise BoardReadError("shared read failed, coverage unknown")
@@ -324,8 +327,8 @@ class AuthorizedPages:
     by the broker. Keep writes, approval checks and readback on their direct path.
     """
 
-    def __init__(self, *, authorize, fetch, coordinator=None, clock=time.time,
-                 max_age=60, max_bytes=4 * 1024 * 1024):
+    def __init__(self, *, authorize, fetch=None, fetch_authorized=None, coordinator=None,
+                 clock=time.time, max_age=60, max_bytes=4 * 1024 * 1024):
         if type(max_age) not in (int, float) or not math.isfinite(max_age) or not 0 < max_age <= 900:
             raise ValueError("invalid maximum observation age")
         if type(max_bytes) is not int or not 0 < max_bytes <= 4 * 1024 * 1024:
@@ -333,9 +336,22 @@ class AuthorizedPages:
         self.coordinator = coordinator or SharedReadCoordinator()
         self._authorize = authorize
         self._fetch = fetch
+        self._fetch_authorized = fetch_authorized
         self._clock = clock
         self._max_age = max_age
         self._max_bytes = max_bytes
+
+    @property
+    def max_age(self):
+        return self._max_age
+
+    def grant(self, endpoint, representation=REPRESENTATION):
+        """Verify current scope without disclosing transport diagnostics."""
+        try:
+            return self._grant(endpoint, representation)
+        except Exception:
+            pass
+        raise BoardReadError("authorized page unavailable, coverage unknown")
 
     def _grant(self, endpoint, representation):
         grant = self._authorize(endpoint, representation)
@@ -349,8 +365,15 @@ class AuthorizedPages:
 
     def observe(self, endpoint, *, representation=REPRESENTATION):
         """No upstream diagnostics or partial bodies cross the broker boundary."""
+        return self._deliver(endpoint, representation, control=False)
+
+    def control(self, endpoint, *, representation=REPRESENTATION):
+        """A trusted caller's independent, authorized control read."""
+        return self._deliver(endpoint, representation, control=True)
+
+    def _deliver(self, endpoint, representation, *, control):
         try:
-            return self._observe(endpoint, representation)
+            return self._observe(endpoint, representation, control=control)
         except StaleRead:
             stale = True
         except Exception:
@@ -360,7 +383,7 @@ class AuthorizedPages:
             raise StaleRead("page superseded, coverage unknown")
         raise BoardReadError("authorized page unavailable, coverage unknown")
 
-    def _observe(self, endpoint, representation):
+    def _observe(self, endpoint, representation, *, control):
         grant = self._grant(endpoint, representation)
         scope = grant.partition()
 
@@ -375,7 +398,12 @@ class AuthorizedPages:
         def collect(_generation):
             current()
             started = self._clock()
-            reply = self._fetch(endpoint, representation, grant.quota_owner)
+            if self._fetch_authorized is not None:
+                reply = self._fetch_authorized(endpoint, representation, grant, current, control)
+            elif not control:
+                reply = self._fetch(endpoint, representation, grant.quota_owner)
+            else:
+                raise BoardReadError("authorized control transport unavailable")
             current()
             if (not isinstance(reply, UpstreamPage) or reply.status != 200
                     or reply.complete is not True or not isinstance(reply.body, (list, dict))
@@ -398,6 +426,22 @@ class AuthorizedPages:
             lifetime = min(self._max_age - age, grant.expires_at - now)
             return PageObservation(observed, data, time.monotonic() + lifetime)
 
+        def decode(page):
+            if not isinstance(page, PageObservation) or len(page.body) > self._max_bytes:
+                raise BoardReadError("shared page incomplete")
+            value = json.loads(page.body)
+            current()
+            if (0 <= self._clock() - page.observed_at < self._max_age
+                    and time.monotonic() < page.discard_at):
+                return PageDelivery(page.observed_at, value)
+            return None
+
+        if control:
+            delivery = decode(collect(0))
+            if delivery is None:
+                raise StaleRead("no fresh authorized observation")
+            return delivery
+
         for _ in range(2):
             current()
             before = stamp()
@@ -405,15 +449,11 @@ class AuthorizedPages:
                 page = self.coordinator.read(scope, endpoint, collect, representation=representation)
             finally:
                 current()
-            if not isinstance(page, PageObservation) or len(page.body) > self._max_bytes:
-                raise BoardReadError("shared page incomplete")
-            value = json.loads(page.body)
-            current()
+            delivery = decode(page)
             if stamp() != before:
                 raise StaleRead("page invalidated during delivery")
-            if (0 <= self._clock() - page.observed_at < self._max_age
-                    and time.monotonic() < page.discard_at):
-                return PageDelivery(page.observed_at, value)
+            if delivery is not None:
+                return delivery
             self.coordinator.expire(scope, endpoint, representation, page)
         raise StaleRead("no fresh authorized observation")
 

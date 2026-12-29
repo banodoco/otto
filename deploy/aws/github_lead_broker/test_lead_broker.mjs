@@ -1785,6 +1785,113 @@ test("only a dormant app's run-less queued suite is ignored", async () => {
   assert.equal(payload.github.green_checks_merge, true);
 });
 
+/** A completed check run of one workflow attempt, with the fields recency reads. */
+const attempt = (app, name, conclusion, startedAt, id) => ({
+  app,
+  name,
+  status: "completed",
+  conclusion,
+  started_at: startedAt,
+  completed_at: startedAt,
+  id,
+});
+
+test("a failed run superseded by a later success on the same (app, name) does not block", async () => {
+  // A re-run replaces the attempt it was run from, but GitHub keeps the earlier
+  // run on the commit; only the newest run of the identity may decide.
+  const app = { id: 15368, slug: "github-actions" };
+  const superseded = attempt(app, "unit", "failure", "2026-01-02T03:00:00Z", 1);
+  const current = attempt(app, "unit", "success", "2026-01-02T03:05:00Z", 2);
+  for (const checkRuns of [[superseded, current], [current, superseded]]) {
+    const { response, payload } = await send(
+      { baseRef: "release/19/main", checkRuns }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 200, JSON.stringify(checkRuns) + response.body);
+    assert.equal(payload.github.state, "merged");
+    assert.equal(payload.github.green_checks_merge, true);
+  }
+});
+
+test("a later failure on the same (app, name) still blocks, whatever the order", async () => {
+  const app = { id: 15368, slug: "github-actions" };
+  const first = attempt(app, "unit", "success", "2026-01-02T03:00:00Z", 1);
+  const superseding = attempt(app, "unit", "failure", "2026-01-02T03:05:00Z", 2);
+  for (const checkRuns of [[first, superseding], [superseding, first]]) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", checkRuns }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 409, JSON.stringify(checkRuns) + response.body);
+    assert.equal(payload.error, "checks_not_green");
+    assert.equal(payload.retryable, false, response.body);
+    assert.equal(mutated(stores), false);
+  }
+});
+
+test("the same run name from two apps is two identities, not one", async () => {
+  // De-duplication is per `(app, name)`: a green run from one app must never
+  // supersede a red run of the same name from another, and the newest by id
+  // (the green one) is what a name-only dedupe would wrongly keep.
+  const appA = { id: 10, slug: "app-a" };
+  const appB = { id: 11, slug: "app-b" };
+  const { response, payload, stores } = await send(
+    {
+      baseRef: "release/19/main",
+      checkRuns: [
+        attempt(appA, "lint", "failure", "2026-01-02T03:00:00Z", 1),
+        attempt(appB, "lint", "success", "2026-01-02T03:05:00Z", 2),
+      ],
+    },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(payload.error, "checks_not_green");
+  assert.equal(mutated(stores), false);
+});
+
+test("a failed suite superseded by the same workflow's success does not block", async () => {
+  // An app that opens a fresh suite each run (a re-dispatch, a third-party
+  // check) leaves the red one behind; the newest suite of that workflow wins.
+  const app = { id: 15368, slug: "github-actions" };
+  const suite = (id, conclusion, createdAt) => ({
+    app,
+    id,
+    status: "completed",
+    conclusion,
+    created_at: createdAt,
+    latest_check_runs_count: 1,
+  });
+  const runsFor = (suiteId, startedAt, id) => [
+    { app, name: "coverage", status: "completed", conclusion: id === 2 ? "success" : "failure",
+      check_suite: { id: suiteId }, started_at: startedAt, completed_at: startedAt, id },
+  ];
+  const older = { checkSuites: [suite(20, "failure", "2026-01-02T03:00:00Z"), suite(21, "success", "2026-01-02T03:05:00Z")],
+    checkRuns: [...runsFor(20, "2026-01-02T03:00:00Z", 1), ...runsFor(21, "2026-01-02T03:05:00Z", 2)] };
+  const reversed = { checkSuites: [...older.checkSuites].reverse(), checkRuns: [...older.checkRuns].reverse() };
+  for (const opts of [older, reversed]) {
+    const { response, payload } = await send(
+      { baseRef: "release/19/main", ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(payload.github.state, "merged");
+    assert.equal(payload.github.green_checks_merge, true);
+  }
+});
+
+test("a run-less failing suite is never hidden behind another workflow's success", async () => {
+  // A startup failure has no runs to fingerprint its workflow, so it stands
+  // alone: it stays red even though a newer suite from the same app is green.
+  const app = { id: 15368, slug: "github-actions" };
+  const { response, payload, stores } = await send(
+    {
+      baseRef: "release/19/main",
+      checkRuns: [attempt(app, "unittest (3.11)", "success", "2026-01-02T03:05:00Z", 9)],
+      checkSuites: [
+        { app, id: 30, status: "completed", conclusion: "startup_failure", created_at: "2026-01-02T03:00:00Z", latest_check_runs_count: 0 },
+        { app, id: 31, status: "completed", conclusion: "success", created_at: "2026-01-02T03:05:00Z", latest_check_runs_count: 1 },
+      ],
+    },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(payload.error, "checks_not_green");
+  assert.equal(mutated(stores), false);
+});
+
 test("a base that moved or is unreadable after the checks were read stops the merge", async () => {
   // Astra P2 #29: the base commit is re-read and compared, not just its name.
   for (const opts of [{ rereadBaseSha: MOVED_SHA }, { baseSha: null }]) {

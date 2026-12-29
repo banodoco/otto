@@ -8,6 +8,11 @@ import unittest
 from pathlib import Path
 
 from otto import checks
+# The engine reads guidance documents through a declared seam that the guidance
+# pack fills when its readers are imported (§2: the engine never imports packs),
+# so a caller that drives ``checks``/``views`` directly composes it first.
+from otto.packs.guidance import workstreams as _guidance_readers  # noqa: F401
+
 
 def invoke(args, **kwargs):
     output = io.StringIO()

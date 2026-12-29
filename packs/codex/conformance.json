@@ -1,0 +1,117 @@
+{
+  "provider": "openai",
+  "model": "model-a",
+  "effort": "high",
+  "version_argv": [
+    "--version"
+  ],
+  "argv": [
+    "exec",
+    "--json",
+    "--ephemeral",
+    "--ignore-user-config",
+    "--ignore-rules",
+    "--strict-config",
+    "--model",
+    "model-a",
+    "--sandbox",
+    "read-only",
+    "-c",
+    "model_reasoning_effort=\"high\"",
+    "-c",
+    "model_provider=\"openai\"",
+    "-c",
+    "forced_login_method=\"chatgpt\"",
+    "-c",
+    "agents.enabled=false",
+    "-c",
+    "features.multi_agent_v2=false",
+    "-c",
+    "shell_environment_policy.inherit=\"none\"",
+    "-"
+  ],
+  "final": "RECEIVED",
+  "usage": {
+    "input": 7,
+    "output": 2
+  },
+  "success": [
+    {
+      "type": "item.completed",
+      "item": {
+        "type": "agent_message",
+        "phase": "final_answer",
+        "text": "RECEIVED"
+      }
+    },
+    {
+      "type": "turn.completed",
+      "usage": {
+        "input_tokens": 7,
+        "output_tokens": 2
+      }
+    }
+  ],
+  "reject": [
+    [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "agent_message",
+          "phase": "final_answer",
+          "text": "RECEIVED"
+        }
+      }
+    ],
+    [
+      {
+        "type": "turn.completed",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "agent_message",
+          "phase": "commentary",
+          "text": "RECEIVED"
+        }
+      },
+      {
+        "type": "turn.completed",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "item.completed",
+        "item": {
+          "type": "agent_message",
+          "phase": "final_answer",
+          "text": "RECEIVED"
+        }
+      },
+      {
+        "type": "turn.completed",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      },
+      {
+        "type": "turn.completed",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ]
+  ]
+}

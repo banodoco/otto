@@ -3555,3 +3555,291 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         reheld=frozenset(card for card, at in holds.items()
                          if card in landings and at > landings[card]),
         tool_faults_24h=len(tool_faults))
+
+
+# PRP-5 is an explicitly constructed, in-process read-only candidate. It is
+# deliberately not connected to the CLI, delivery, approval or write paths.
+class IncrementalBoardReader:
+    """Bounded board projection backed by a verified AuthorizedPages broker.
+
+    A read still executes the ordinary continuation and classification walk.
+    The projection only replaces comment pages in that walk. Each caller must
+    provide the broker's current per-endpoint grants; a CLI credential label is
+    never an access decision. Restart simply loses the projection.
+    """
+
+    def __init__(self, pages, *, clock=None, overlap=60, reconcile_after=900,
+                 max_bytes=4 * 1024 * 1024):
+        import math
+        import threading
+        import time
+
+        if (type(overlap) not in (int, float) or not math.isfinite(overlap)
+                or overlap <= 0 or overlap > 900
+                or type(reconcile_after) not in (int, float)
+                or not math.isfinite(reconcile_after) or not 0 < reconcile_after <= 900
+                or type(max_bytes) is not int or not 0 < max_bytes <= 4 * 1024 * 1024):
+            raise ValueError("invalid incremental reader bounds")
+        self.pages = pages
+        self.clock = clock or time.time
+        self.overlap = overlap
+        self.reconcile_after = reconcile_after
+        self.max_bytes = max_bytes
+        self._snapshot = None
+        self._force_sweep = False
+        self._timer = None
+        self._lock = threading.RLock()
+
+    def clear(self):
+        """Discard the rebuildable projection."""
+        with self._lock:
+            self._snapshot = None
+            self._force_sweep = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def consume(self, envelope, *, secret, trusted_senders=None):
+        """Apply a verified broker invalidation; replays conservatively rescan.
+
+        The signed account is the broker's verified partition, never a caller
+        supplied credential label. A hint is not itself a board observation.
+        """
+        from .core.board_reader import BoardReadError
+        from .shared_reads import verify_event
+        with self._lock:
+            event = verify_event(envelope, secret=secret, trusted_senders=trusted_senders)
+            snapshot = self._snapshot
+            if snapshot is None:
+                return event  # duplicate or late hint cannot revive a projection
+            repository = snapshot["identity"][0]
+            if (not event.endpoint.startswith(f"/repos/{repository}/issues/")
+                    or event.representation != _board_representation()):
+                raise BoardReadError("event is outside the projected board repository")
+            grant = self.pages.grant(event.endpoint, event.representation)
+            if grant.partition() != snapshot["partition"] or event.account != grant.partition():
+                raise BoardReadError("event access partition does not match board")
+            self.pages.coordinator.invalidate(event.account, event.endpoint, event.representation)
+            self.clear()
+            return event
+
+    def _install(self, snapshot, grants):
+        import threading
+        from .core.board_reader import BoardReadError
+        now = self.clock()
+        remaining = min([snapshot["swept_at"] + self.reconcile_after - now]
+                        + [grant.expires_at - now for grant in grants.values()])
+        if remaining <= 0:
+            raise BoardReadError("incremental authority expired")
+        if self._timer is not None:
+            self._timer.cancel()
+        self._snapshot = snapshot
+        self._force_sweep = False
+
+        def expire():
+            with self._lock:
+                if self._snapshot is snapshot:
+                    self._snapshot = None
+                    self._force_sweep = True
+                    self._timer = None
+        self._timer = threading.Timer(remaining, expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def read(self, *, repository, root_issue, run, recipient_role, **kwargs):
+        """Return a BoardRead, or raise if complete authorized coverage is unknown.
+
+        The result is observation evidence only. It cannot authorize effects.
+        A failed read does not advance the committed source cutoff.
+        """
+        from .core.board_reader import BoardReadError, read_board
+
+        identity = (repository, root_issue, run, kwargs.get("logical_board"))
+        with self._lock:
+            previous = self._snapshot
+            now = self.clock()
+            if previous and (previous["identity"] != identity
+                             or not 0 <= now - previous["swept_at"] < self.reconcile_after
+                             or not 0 <= now - previous["cutoff"] < self.reconcile_after):
+                previous = None
+                self._force_sweep = True
+            try:
+                if previous:
+                    try:
+                        walk = _IncrementalBoardWalk(self, repository, previous)
+                        walk.check_saved()
+                        result = read_board(walk, repository=repository, root_issue=root_issue,
+                                            run=run, recipient_role=recipient_role, **kwargs)
+                        walk.finish()
+                    except _ProjectionHole:
+                        previous = None
+                        self._force_sweep = True
+                if not previous:
+                    # Invalidate all cached pages in this verified partition before
+                    # the complete walk, including the issue and the tail pages.
+                    issue = f"/repos/{repository}/issues/{root_issue}"
+                    grant = self.pages.grant(issue, _board_representation())
+                    if self._force_sweep:
+                        self.pages.coordinator.reconcile(grant.partition())
+                    walk = _IncrementalBoardWalk(self, repository, None)
+                    result = read_board(walk, repository=repository, root_issue=root_issue,
+                                        run=run, recipient_role=recipient_role, **kwargs)
+                    walk.finish()
+                snapshot = walk.snapshot(identity, previous)
+                self._install(snapshot, walk.grants)
+                return result
+            except Exception:
+                # The last committed cutoff is not advanced; do not serve its
+                # now-uncertain bodies on a later read without reconciliation.
+                self.clear()
+                raise
+
+
+class _ProjectionHole(Exception):
+    """A projection cannot establish complete coverage; rebuild it."""
+
+
+def _board_representation():
+    from .shared_reads import REPRESENTATION
+    return REPRESENTATION
+
+
+class _IncrementalBoardWalk:
+    """Adapter for the existing board walk; no recipient state is stored."""
+
+    def __init__(self, owner, repository, previous):
+        self.owner, self.repository, self.previous = owner, repository, previous
+        self.rows = {}
+        self.issue_counts = {}
+        self.stamps = dict(previous["stamps"]) if previous else {}
+        self.grants = {}
+        self.partition = previous["partition"] if previous else None
+        self.observed = []
+        self._stats = {"requests": 0, "cache_hits": 0, "cache_misses": 0}
+
+    @property
+    def stats(self):
+        return dict(self._stats)
+
+    def _grant(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self.owner.pages.grant(endpoint, _board_representation())
+        partition = grant.partition()
+        if self.partition is None:
+            self.partition = partition
+        if partition != self.partition:
+            raise BoardReadError("board page access partition changed")
+        self.grants[endpoint] = grant
+        return grant
+
+    def _stamp(self, endpoint):
+        coordinator = self.owner.pages.coordinator
+        return (coordinator.generation(self.partition, endpoint, _board_representation()),
+                coordinator.epoch(self.partition))
+
+    def check_saved(self):
+        for endpoint, stamp in self.stamps.items():
+            self._grant(endpoint)
+            if self._stamp(endpoint) != stamp:
+                raise _ProjectionHole()
+
+    def get_json(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self._grant(endpoint)
+        stamp = self._stamp(endpoint)
+        observation = self.owner.pages.observe(endpoint, representation=_board_representation())
+        if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+            raise BoardReadError("board access changed during observation")
+        if self._stamp(endpoint) != stamp:
+            raise BoardReadError("board page invalidated during observation")
+        self.stamps[endpoint] = stamp
+        self.observed.append(observation.observed_at)
+        self._stats["requests"] += 1
+        return observation.value
+
+    def get_issue(self, repository, number):
+        from .core.board_reader import ConditionalBoardReader
+        issue = ConditionalBoardReader.get_issue(self, repository, number)
+        self.issue_counts[number] = issue.get("comments")
+        return issue
+
+    def get_comments_page(self, repository, number, page):
+        from .core.board_reader import ConditionalBoardReader
+        if not self.previous:
+            rows = ConditionalBoardReader.get_comments_page(self, repository, number, page)
+            self.rows.setdefault(number, []).extend(rows)
+            return rows
+        if number not in self.rows:
+            if number not in self.previous["rows"]:
+                raise _ProjectionHole()
+            self.rows[number] = self._delta(number)
+            if len(self.rows[number]) != self.issue_counts.get(number):
+                raise _ProjectionHole()
+        rows = self.rows[number]
+        return rows[(page - 1) * 100:page * 100]
+
+    def _delta(self, number):
+        from datetime import datetime, timezone
+        from urllib.parse import quote
+        from .core.board_reader import BoardReadError, COMMENTS_CAP, _comment_fields, _provider_time
+        since = max(0, self.previous["cutoff"] - self.owner.overlap)
+        instant = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        base = f"/repos/{self.repository}/issues/{number}/comments"
+        merged = {row["id"]: row for row in self.previous["rows"][number]}
+        last = 0
+        for page in range(1, COMMENTS_CAP // 100 + 2):
+            endpoint = (f"{base}?per_page=100&page={page}&since="
+                        + quote(instant, safe=""))
+            rows = self.get_json(endpoint)
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise BoardReadError("incremental comment page is malformed")
+            for row in rows:
+                fields = _comment_fields(row, endpoint)
+                if fields[0] <= last or _provider_time(fields[5]) is None:
+                    raise _ProjectionHole()
+                last = fields[0]
+                merged[fields[0]] = row
+                if len(merged) > COMMENTS_CAP:
+                    raise BoardReadError("incremental comment cap exceeded")
+            if len(rows) < 100:
+                return [merged[key] for key in sorted(merged)]
+        raise BoardReadError("incremental pagination incomplete")
+
+    def finish(self):
+        from .core.board_reader import BoardReadError, _comment_fields, _provider_time
+        # A missing timestamp disables incremental reuse; it must not become a
+        # watermark that skips a later edit.
+        for rows in self.rows.values():
+            for row in rows:
+                fields = _comment_fields(row, "incremental board")
+                if _provider_time(fields[5]) is None:
+                    raise BoardReadError("incremental observation lacks update time")
+        if len(self.stamps) > 128:
+            if self.previous:
+                raise _ProjectionHole()
+            raise BoardReadError("incremental snapshot exceeds page limit")
+        for endpoint, grant in self.grants.items():
+            if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+                raise BoardReadError("board access changed before delivery")
+            if self._stamp(endpoint) != self.stamps[endpoint]:
+                raise BoardReadError("board page invalidated before delivery")
+        if not self.observed:
+            raise BoardReadError("board observation has no source cutoff")
+        age = self.owner.clock() - min(self.observed)
+        if not 0 <= age < self.owner.pages.max_age:
+            raise BoardReadError("board observation is stale")
+
+    def snapshot(self, identity, previous):
+        from .core.board_reader import BoardReadError
+        # Round-trip both isolates the returned rows from caller mutation and
+        # enforces one finite, bounded, versioned in-memory snapshot.
+        data = {"version": 1, "identity": identity, "partition": self.partition,
+                "rows": self.rows, "stamps": self.stamps,
+                "cutoff": min(self.observed),
+                "swept_at": previous["swept_at"] if previous else min(self.observed)}
+        encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > self.owner.max_bytes:
+            raise BoardReadError("incremental snapshot exceeds size limit")
+        # json changes integer keys and tuples; copy rows only.
+        data["rows"] = {n: json.loads(json.dumps(rows)) for n, rows in self.rows.items()}
+        return data

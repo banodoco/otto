@@ -17,6 +17,34 @@ from typing import Callable
 from .markdown import markdown_heading_anchors
 from .outcomes import Outcome, Refused
 
+#: The guidance pack's readers, declared at import (§2 forbids ``engine`` from
+#: importing ``packs``).  See :func:`register_document_discovery` and
+#: :func:`register_role_sections`.
+_DOCUMENT_DISCOVERY = None
+_ROLE_SECTIONS = None
+
+
+def register_document_discovery(reader) -> None:
+    """Declare the guidance pack reader that discovers an authored document set."""
+    global _DOCUMENT_DISCOVERY
+    _DOCUMENT_DISCOVERY = reader
+
+
+def register_role_sections(reader) -> None:
+    """Declare the guidance pack renderer for one role's workstream sections."""
+    global _ROLE_SECTIONS
+    _ROLE_SECTIONS = reader
+
+
+def _guidance_readers():
+    if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+    if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
+        raise RuntimeError("no guidance readers are registered")
+    return _DOCUMENT_DISCOVERY, _ROLE_SECTIONS
+
 
 @dataclass(frozen=True)
 class View:
@@ -787,8 +815,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
     Only authored targets in this workspace are ever written. Installed roles
     expose the same sections through guidance show and generated skills.
     """
-    from .skills.documents import discover_documents
-    from .packs.guidance.workstreams import role_sections
+    discover_documents, role_sections = _guidance_readers()
 
     root = Path(root).resolve()
     source = root / config.source_root

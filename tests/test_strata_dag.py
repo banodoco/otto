@@ -161,7 +161,7 @@ FLAT_MODULES = {
     # The pulse command composes delivery and runtime readers with the GitHub adapter;
     # its event reader does the same, and its renderer reads their shared contract.
     # ``pulse_flow`` is the pure flow and bottleneck reduction beside them.
-    "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
+    "bootstrap": "executor_conformance pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_dispatch pulse_review_sources",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest executor_runner pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
@@ -703,7 +703,7 @@ calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> runtime.allocation runtime.routing skills.builder
+checks -> runtime.allocation runtime.routing
 cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     hosts.session_index impact
     packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
@@ -723,8 +723,8 @@ packs.delivery.dispatch_ports -> hosts.schedule
 packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
-templates -> packs.delivery.delivery_navigation skills.documents
-views -> packs.delivery.delivery_navigation packs.guidance.workstreams skills.documents
+templates -> packs.delivery.delivery_navigation
+views -> packs.delivery.delivery_navigation
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
@@ -732,10 +732,9 @@ BASELINE_CLI_IMPORTS = _pairs("""
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
 adherence builtins checks config conformance declarations effects managed_models
 packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health packs.delivery.delivery_navigation packs.guidance.agent_tests
-packs.guidance.workstreams pipelines records relationships runtime runtime.allocation
-runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder skills.documents
-templates transitions views
+packs.boards.health packs.delivery.delivery_navigation pipelines records relationships runtime
+runtime.allocation runtime.brief runtime.lanes runtime.launch runtime.supervisor templates
+transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
@@ -776,6 +775,15 @@ DEFERRED_SCCS = {
         packs.delivery.dispatch_admission packs.delivery.dispatch_capacity
         packs.delivery.dispatch_config packs.delivery.dispatch_ports
         packs.delivery.dispatch_state"""),
+    # Isolated by P3-F1j: the engine's authored-document and workstream-section
+    # readers now arrive over the registration seams (``checks``, ``templates``,
+    # ``views``) the guidance pack fills at import, so the pack's own cycle fell
+    # out of the core-path SCC. No ``core``/``workspace``/``engine`` module is a
+    # member; frozen here so it cannot grow, and handed to P5 (pack-boundary
+    # consolidation) for dissolution.
+    "packs.guidance: isolated by P3-F1j, frozen for P5": _names("""
+        packs.guidance.agent_tests packs.guidance.workstreams skills.builder
+        skills.documents"""),
 }
 # END GENERATED BASELINE
 

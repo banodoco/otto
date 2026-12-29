@@ -372,19 +372,19 @@ def freeze(root, binding, body, *, force=False, preflight=None):
             # Leave every unsent response staged so a later checked slot can
             # retry it. Each already published pass remains at its own anchor.
             current = next((e for e in reversed(entries) if e['kind'] == 'pass'), None)
-            if current:
-                receipt = _compact(current['value'])
-            else:
-                ident = hashlib.sha256(_json([binding, receipt.get('id')]).encode()).hexdigest()[:24]
-                receipt = dict(id=ident, at=receipt.get('at'), complete=False, items=[])
+            if not current:
+                # A deferred answer alone cannot create a synthetic managed pass.
+                raise ValueError('review batch exceeds board size budget; staged entries remain pending')
+            receipt = _compact(current['value'])
             receipt.pop('prior', None)
             receipt['history_gap'] = 'review history exceeds the board size budget'
             if anchor:
                 receipt['checkpoint'] = anchor
-            entries = [current] if current else []
+            entries = [current]
             composed = _compose(body, binding, receipt, [])
             if len(composed.encode('utf-8')) > _MAX_BODY:
                 receipt.update(complete=False, items=[])
+                entries = []
                 composed = _compose(body, binding, receipt, [])
             if len(composed.encode('utf-8')) > _MAX_BODY:
                 raise ValueError('review batch exceeds board size budget; staged entries remain pending')

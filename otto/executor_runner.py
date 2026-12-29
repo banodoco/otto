@@ -58,7 +58,12 @@ def _pointer(row, path):
 
 
 def _matches(row, rules):
-    return all(_pointer(row, pointer) == value for pointer, value in rules.items())
+    # A provider's JSON false is distinct from 0, null or a missing key.
+    for pointer, expected in rules.items():
+        actual = _pointer(row, pointer)
+        if type(actual) is not type(expected) or actual != expected:
+            return False
+    return True
 
 
 def _object(pairs):

@@ -100,7 +100,9 @@ class ManagedReviewTests(unittest.TestCase):
 
     def post(self):
         body = []
-        url = "https://github.com/acme/team/issues/11#issuecomment-99"
+        # Each published STATUS gets a distinct permanent GitHub comment.
+        comment_id = 99 + len(self.posts)
+        url = f"https://github.com/acme/team/issues/11#issuecomment-{comment_id}"
 
         def effect(repo, number, text, marker, **kwargs):
             body.append(text)
@@ -114,7 +116,7 @@ class ManagedReviewTests(unittest.TestCase):
         self.assertEqual(len(body), 1)
         message = parse_message(body[0])
         self.assertEqual(message.to_session, "l1")
-        self.posts.append(_Post("acme/team#11", 99, url, self.now(),
+        self.posts.append(_Post("acme/team#11", comment_id, url, self.now(),
                                 "holder", message.to_role, "STATUS", "", message.message_id,
                                 "", body[0], "holder-bot", False, "r1", True))
 
@@ -372,6 +374,7 @@ board = "acme/hub#1"
 
         for posts, verified, gap in (([previous, current], 2, False),
                                      ([current], 1, True),
+                                     ([previous, current._replace(url=previous.url)], 2, True),
                                      ([previous._replace(edited=True), current], 1, True)):
             observed = Observations(workspace, routes)
             observed(posts, {"acme/team#11", "acme/team#12"})

@@ -6,6 +6,8 @@ A minimal structure for building agentic organisations. Otto owns the shared rec
 
 **Otto owns mechanisms; templates own reusable workflow opinions; workspaces own meaning, policy and proof standards.** Promote a capability only when it is stable, independently useful and separable from one workspace. [Build on Otto →](guidance/workstreams/building-on-otto.md)
 
+[Add a CLI executor](packs/cli-starter/README.md) to try the Claude Code or Codex examples, copy a two-file starter and check the new command offline without a provider account. See [local host setup](docs/local-cli-executors.md) for installation and approval.
+
 ## Four pillars
 
 <!-- generated:pillars:start -->

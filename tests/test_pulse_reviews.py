@@ -235,7 +235,11 @@ class PulseReviewTests(unittest.TestCase):
         unrelated = proof(subject, 15, 'provider:unrelated', operation_id='other')
         progress = proof(subject, 17, 'provider:progress', operation_id='replacement',
                          predecessor_operation='original')
-        for evidence, state in (([failure, start_only, unrelated], 'unknown'),
+        late_other = replace(unrelated, occurred_at=at(2))
+        stale_same = replace(late_other, operation_id='original', predecessor_operation='original')
+        for evidence, state in (([failure, late_other], 'still-failing'),
+                                ([failure, stale_same], 'still-failing'),
+                                ([failure, start_only, unrelated], 'unknown'),
                                 ([failure, start_only, unrelated, progress], 'verified')):
             finding, = reconcile_reviews([subject, revision], evidence, now=at(20),
                                          custody=[gates(revision, 19)])

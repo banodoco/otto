@@ -700,3 +700,19 @@ def validate_documents(root: Path, config: SkillConfig, *, composed=None) -> lis
     except (OSError, UnicodeError, ValueError) as exc:
         return [f"agent documents: {exc}"]
     return []
+
+
+def _register_document_readers() -> None:
+    """Hand the authored-document readers to the engine at import.
+
+    §2 forbids ``engine`` (``templates``, ``views``) from importing ``packs``,
+    so both read the document inventory through the seam instead of importing
+    this module.
+    """
+    from ..templates import register_document_readers
+    from ..views import register_document_discovery
+    register_document_readers(discover_documents, effective_document)
+    register_document_discovery(discover_documents)
+
+
+_register_document_readers()

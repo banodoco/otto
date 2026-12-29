@@ -50,6 +50,8 @@ DEFAULT_LIMITS = MappingProxyType({CORE: 5000, SEARCH: 30, GRAPHQL: 5000})
 # slice that stays for a control read (a write readback, an admission or a
 # reconciliation); it is a floor, not a bucket of its own.
 DEFAULT_RESERVE = MappingProxyType({CORE: 100, SEARCH: 2, GRAPHQL: 100})
+_BROKER_ROUTINE_CONCURRENCY = 7
+_BROKER_CONTROL_CONCURRENCY = 1
 
 # The dashboard operations the reserve protects, and the budget each spends.
 # Task flow, pulse and readiness pages are REST core reads; the pull-request
@@ -190,7 +192,7 @@ def classify(reply: Reply) -> str:
     if status == 403:
         if reply.remaining == 0:
             return EXHAUSTED
-        if _SECONDARY.search(reply.message):
+        if reply.retry_after is not None or _SECONDARY.search(reply.message):
             return THROTTLED
         return EXHAUSTED if _RATE.search(reply.message) else REFUSED
     if status in (401, 404, 410, 422):
@@ -217,7 +219,7 @@ class GitHubBudget:
                  transient_backoff: float = 2.0,
                  remaining: Mapping[str, int] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
-                 clock: Callable[[], float] = time.time):
+                 clock: Callable[[], float] = time.time, broker: bool = False):
         limits = dict(DEFAULT_LIMITS if limits is None else limits)
         reserve = dict(DEFAULT_RESERVE if reserve is None else reserve)
         if set(limits) != set(BUDGETS) or set(reserve) != set(BUDGETS):
@@ -241,7 +243,11 @@ class GitHubBudget:
         self._remaining: dict[str, int | None] = {kind: None for kind in BUDGETS}
         self._reset: dict[str, float | None] = {kind: None for kind in BUDGETS}
         self._inflight = {kind: 0 for kind in BUDGETS}
+        self._control_inflight = {kind: 0 for kind in BUDGETS}
+        self._probing = {kind: False for kind in BUDGETS}
         self._probe_after = {kind: 0.0 for kind in BUDGETS}
+        self._cooldown_until = {kind: 0.0 for kind in BUDGETS}
+        self._broker = broker
         if remaining is not None:
             for kind, value in remaining.items():
                 if kind not in BUDGETS:
@@ -251,7 +257,8 @@ class GitHubBudget:
                 self._remaining[kind] = value
 
     def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False,
-             pages: int = 1) -> Outcome:
+             pages: int = 1, after_attempt: Callable[[], None] | None = None,
+             deadline: float | None = None) -> Outcome:
         """One bounded read for ``kind``; ``control`` may spend the reserve.
 
         Returns a known outcome with the payload, an ``unknown`` outcome with
@@ -274,9 +281,11 @@ class GitHubBudget:
                 reply = request()
                 if not isinstance(reply, Reply):
                     raise GitHubBudgetError("request returned something other than a Reply")
-                self._observe(kind, reply, probe=probe)
+                self._observe(kind, reply, probe=probe, pages=pages)
+                if after_attempt is not None:
+                    after_attempt()
             finally:
-                self._release(kind, pages)
+                self._release(kind, pages, control=control, probe=probe)
             disposition = classify(reply)
             if disposition == OK:
                 return Outcome(OK, payload=reply.payload, attempts=attempts)
@@ -285,7 +294,8 @@ class GitHubBudget:
             if probe or pages > 1 or attempts >= self.max_attempts:
                 return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
             wait = self._wait(kind, disposition, reply)
-            if wait is None or waited + wait >= self.max_wait:
+            if (wait is None or waited + wait >= self.max_wait
+                    or deadline is not None and time.monotonic() + wait >= deadline):
                 return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
             self._sleep(wait)
             waited += wait
@@ -306,29 +316,57 @@ class GitHubBudget:
         with self._lock:
             remaining = self._remaining[kind]
             reset = self._reset[kind]
-            available = (self.limits[kind] if remaining is None else remaining) - self._inflight[kind]
+            active = self._inflight[kind]
+            if self._probing[kind]:
+                return EXHAUSTED, False
+            now = self._clock()
+            if self._broker:
+                if now < self._cooldown_until[kind]:
+                    return THROTTLED, False
+                active_control = self._control_inflight[kind]
+                if control:
+                    if active_control + pages > _BROKER_CONTROL_CONCURRENCY:
+                        return "control-busy", False
+                elif active - active_control + pages > _BROKER_ROUTINE_CONCURRENCY:
+                    return "routine-busy", False
+            available = (self.limits[kind] if remaining is None else remaining) - active
             floor = 0 if control else self.reserve[kind]
             probe = False
             if available - pages < floor:
-                now = self._clock()
                 if (pages != 1 or self._inflight[kind] or reset is None
                         or now < max(reset, self._probe_after[kind])):
                     return (EXHAUSTED if available < pages else "reserve"), False
                 # A failed or unmetered probe cannot cause a retry storm.
                 self._probe_after[kind] = now + self.secondary_backoff
+                self._probing[kind] = True
                 probe = True
             self._inflight[kind] += pages
+            if control:
+                self._control_inflight[kind] += pages
             return None, probe
 
-    def _observe(self, kind, reply, *, probe=False):
+    def _observe(self, kind, reply, *, probe=False, pages=1):
         with self._lock:
+            if self._broker and classify(reply) == THROTTLED:
+                until = self._clock() + self._wait(kind, THROTTLED, reply)
+                self._cooldown_until[kind] = max(until, self._cooldown_until[kind])
             reset, remaining = reply.reset_at, reply.remaining
             epoch, prior = self._reset[kind], self._remaining[kind]
-            if epoch is not None and reset is not None and reset < epoch:
-                return
+            if epoch is not None and reset is not None:
+                if reset < epoch:
+                    return
+                if self._broker and reset > epoch and (
+                        not epoch <= self._clock() < reset or remaining is None
+                        or remaining < 0 or classify(reply) != OK):
+                    # An unexpected future window must not postpone the
+                    # original probe or seed a larger remaining balance.
+                    reset = None
             if reset is not None and reset >= 0:
                 self._reset[kind] = reset
             if remaining is None or remaining < 0:
+                if self._broker and reply.status != 304:
+                    available = self.limits[kind] if prior is None else prior
+                    self._remaining[kind] = max(0, available - pages)
                 return
             # A late reply in this window may only lower the estimate. A new
             # window or an isolated successful reset probe can replenish it.
@@ -336,20 +374,25 @@ class GitHubBudget:
                        and self._clock() >= epoch)
             if renewed or prior is None:
                 self._remaining[kind] = remaining
-            elif probe and reset is None and classify(reply) == OK:
+            elif probe and reply.reset_at is None and classify(reply) == OK:
                 self._remaining[kind] = remaining
                 self._reset[kind] = None
             else:
                 self._remaining[kind] = min(prior, remaining)
 
-    def _release(self, kind, pages):
+    def _release(self, kind, pages, *, control, probe):
         with self._lock:
             self._inflight[kind] -= pages
+            if control:
+                self._control_inflight[kind] -= pages
+            if probe:
+                self._probing[kind] = False
 
     def _wait(self, kind, disposition, reply):
         if disposition == THROTTLED:
             retry_after = reply.retry_after
-            return retry_after if retry_after is not None else self.secondary_backoff
+            return (retry_after if retry_after is not None and retry_after >= 0
+                    else self.secondary_backoff)
         if disposition == EXHAUSTED:
             reset = reply.reset_at
             if reset is None:
@@ -421,11 +464,13 @@ class CredentialBudget:
         self._reads: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
         self._requests: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
 
-    def read(self, operation: str, request: Callable[[], Reply], *,
-             control: bool = False, pages: int = 1) -> Outcome:
+    def read(self, operation: str, request: Callable[[], Reply], *, control: bool = False,
+             pages: int = 1, after_attempt: Callable[[], None] | None = None,
+             deadline: float | None = None) -> Outcome:
         """One dashboard operation's bounded read on this credential."""
         kind = budget_for(operation)
-        outcome = self.budget.read(kind, request, control=control, pages=pages)
+        outcome = self.budget.read(kind, request, control=control, pages=pages,
+                                   after_attempt=after_attempt, deadline=deadline)
         with self._lock:
             self._reads[operation] += 1
             self._requests[operation] += outcome.attempts * pages
@@ -445,6 +490,7 @@ class CredentialBudget:
 
 
 _CREDENTIALS: dict[str, CredentialBudget] = {}
+_QUOTA_OWNERS: dict[str, CredentialBudget] = {}
 _CREDENTIALS_LOCK = threading.Lock()
 
 
@@ -474,4 +520,9 @@ def for_quota_owner(owner: str) -> CredentialBudget:
     if (not isinstance(owner, str) or not owner.strip() or owner != owner.strip()
             or owner.startswith("ctx-") or owner.lower() in {"unknown", "anonymous"}):
         raise GitHubBudgetError("an independently verified quota owner is required")
-    return for_credential("provider-owner:" + owner)
+    with _CREDENTIALS_LOCK:
+        ledger = _QUOTA_OWNERS.get(owner)
+        if ledger is None:
+            ledger = CredentialBudget("provider-owner:" + owner, budget=GitHubBudget(broker=True))
+            _QUOTA_OWNERS[owner] = ledger
+        return ledger

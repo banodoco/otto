@@ -686,13 +686,21 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
     last_attempt_failure = None
     for at, observations in groupby(sorted(rows, key=lambda row: (instant(row.at), _record_key(row))),
                                     key=lambda row: instant(row.at)):
-        unique = {_evidence_material(row): row for row in observations
-                  if not (last_attempt_failure and spec.condition == ATTEMPT_OUTCOME_CONDITION
-                          and row.met is True and (
-                              _evidence_time(row) <= last_attempt_failure[0] or
-                              last_attempt_failure[1] and not (
-                                  {row.operation_id, row.predecessor_operation}
-                                  & last_attempt_failure[1])))}
+        def eligible(row):
+            if (not last_attempt_failure or spec.condition != ATTEMPT_OUTCOME_CONDITION
+                    or row.met is not True):
+                return True
+            failed_at, failed_operations = last_attempt_failure
+            # A late observation of an older failure can arrive after a
+            # verified successor already progressed. Only the exact successor
+            # has this exception. A same-attempt result must postdate failure.
+            if (row.operation_id and row.operation_id not in failed_operations
+                    and row.predecessor_operation in failed_operations):
+                return True
+            return (_evidence_time(row) > failed_at
+                    and (not failed_operations or row.operation_id in failed_operations))
+
+        unique = {_evidence_material(row): row for row in observations if eligible(row)}
         if not unique:
             continue
         retained = tuple(unique[key] for key in sorted(unique, key=_digest))

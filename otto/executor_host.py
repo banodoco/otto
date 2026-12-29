@@ -36,7 +36,8 @@ def load_profile(pack_id, spec):
         raise ExecutorManifestError("executor requires a capable budget supervisor")
     # These substitutions must be in the pinned recipe, not merely declared.
     args = " ".join(pack.argv)
-    if not all("{" + name + "}" in args for name in ("provider", "model", "effort")):
+    if ("{model}" not in args or "{effort}" not in args
+            or ("{provider}" not in args and pack.fixed_provider is None)):
         raise ExecutorManifestError("executor argv must bind provider, model and effort")
     _validate_binary(pack, Path(spec["binary"]))
     return pack, approved

@@ -1,0 +1,55 @@
+{
+  "provider": "example",
+  "model": "model-a",
+  "effort": "high",
+  "version_argv": [
+    "--version"
+  ],
+  "argv": [
+    "run",
+    "--provider",
+    "example",
+    "--model",
+    "model-a",
+    "--effort",
+    "high",
+    "--json"
+  ],
+  "final": "RECEIVED",
+  "usage": {
+    "input": 7,
+    "output": 2
+  },
+  "success": {
+    "ok": true,
+    "answer": "RECEIVED",
+    "model": "model-a",
+    "usage": {
+      "input": 7,
+      "output": 2
+    }
+  },
+  "reject": [
+    {
+      "ok": false,
+      "answer": "RECEIVED",
+      "model": "model-a",
+      "usage": {
+        "input": 7,
+        "output": 2
+      }
+    },
+    {
+      "ok": 1,
+      "answer": "RECEIVED",
+      "model": "model-a",
+      "usage": {
+        "input": 7,
+        "output": 2
+      }
+    },
+    {
+      "ok": true
+    }
+  ]
+}

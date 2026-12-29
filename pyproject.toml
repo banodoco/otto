@@ -63,6 +63,10 @@ include-package-data = false
     "guidance/**/*.py",
     "guidance/**/*.json",
     "guidance/**/*.toml",
+    "packs/*/executor.toml.in",
+    "packs/*/conformance.json",
+    "packs/cli-starter/README.md",
+    "docs/local-cli-executors.md",
     "docs/contract.md",
     "docs/pulse.md",
 ]
