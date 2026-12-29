@@ -1,0 +1,7 @@
+# A version-stamped workspace override (pack contract §5). It names the target
+# and the exact revision it was authored against; a move to the candidate is a
+# reviewable conflict, never a silent win for either side.
+[[override]]
+target = "checks.freshness"
+against = "interop-demo@2222222222222222222222222222222222222222"
+set = { floor = 85.0 }

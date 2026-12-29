@@ -1,0 +1,57 @@
+# The monorepo's thirteen legacy command registrations (synthetic fixture data).
+#
+# The interop plan requires the transition directory to stay unmixed with these
+# registrations, so they are recorded here as inert data: one entry per legacy
+# registration, none of which the pack mechanism may adopt implicitly.
+[[registration]]
+id = "01-plan-new"
+family = "project"
+shadowed_by = "otto"
+[[registration]]
+id = "02-plan-ready"
+family = "project"
+shadowed_by = "otto"
+[[registration]]
+id = "03-plan-claim"
+family = "project"
+shadowed_by = "otto"
+[[registration]]
+id = "04-plan-complete"
+family = "project"
+shadowed_by = "otto"
+[[registration]]
+id = "05-task-claim"
+family = "task"
+shadowed_by = "otto"
+[[registration]]
+id = "06-task-close"
+family = "task"
+shadowed_by = "otto"
+[[registration]]
+id = "07-review-start"
+family = "review"
+shadowed_by = "otto"
+[[registration]]
+id = "08-review-verdict"
+family = "review"
+shadowed_by = "otto"
+[[registration]]
+id = "09-submit"
+family = "local"
+shadowed_by = ""
+[[registration]]
+id = "10-board-post"
+family = "local"
+shadowed_by = ""
+[[registration]]
+id = "11-board-health"
+family = "local"
+shadowed_by = ""
+[[registration]]
+id = "12-dispatch-preview"
+family = "local"
+shadowed_by = ""
+[[registration]]
+id = "13-dispatch-run"
+family = "local"
+shadowed_by = ""

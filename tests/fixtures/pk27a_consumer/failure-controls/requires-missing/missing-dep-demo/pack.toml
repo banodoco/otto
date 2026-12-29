@@ -1,0 +1,16 @@
+# A pack with an unmet dependency (failure control).
+#
+# `requires.packs` names `delivery`, which this control's workspace does not
+# select. Selection resolution must refuse it BY NAME (`unmet-requires`) and must
+# never auto-activate the dependency.
+version = 1
+id = "missing-dep-demo"
+name = "Missing-dependency demo"
+applies_to = "*"
+
+[requires]
+capabilities = ["checks"]
+packs = ["delivery"]
+
+[contributes.roles.helper]
+description = "Helps where the missing dependency is available."

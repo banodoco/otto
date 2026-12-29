@@ -1,0 +1,6 @@
+{
+  "drivers": [
+    {"name": "demo-endpoint-hours", "basis": "measured", "holder": "drafter"},
+    {"name": "shared-demo-capacity", "basis": "allocated", "holder": "drafter"}
+  ]
+}

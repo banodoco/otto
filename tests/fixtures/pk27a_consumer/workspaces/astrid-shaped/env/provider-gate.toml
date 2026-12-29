@@ -1,0 +1,10 @@
+# The provider gate (synthetic fixture data).
+#
+# Names the decision a change must carry before it may reach a real provider.
+# This fixture records no credential, endpoint or spend: it is inert data.
+
+[[gate]]
+id = "provider-call"
+owner = "provider-gate-owner"
+requires = ["named-credential", "spend-ceiling", "evidence-reference"]
+refuses_when = ["no-provider-decision", "evidence-changed-since-decision"]
