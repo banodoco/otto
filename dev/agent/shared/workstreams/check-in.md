@@ -119,9 +119,9 @@ Read the move the line names, then take the first of these that fits:
   was seen and never whose it is — head CI is not merge eligibility. A `GATE` is
   two or more lanes' latest check-ins naming one `gate:` key: the key is an
   **advisory correlation, not a proven cause**, so route it to whoever owns the
-  shared prerequisite, which is what frees N lanes at once, instead of editing one
-  lane; if the prerequisite is yours, publish it as a `gate:` line in your own
-  check-in.
+  shared prerequisite — a shared gate across N lanes points at one owner, instead
+  of editing one lane; if the prerequisite is yours, publish it as a `gate:` line
+  in your own check-in.
 
 Whichever you take, cite the entry's id, so the next read can tell your move apart
 from someone else's. [Entry kinds and thresholds](../../../../docs/pulse.md#moving-but-bottlenecked).

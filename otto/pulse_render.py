@@ -42,8 +42,9 @@ The dense layouts obey the vocabulary of the document they read:
   ``unread (N)`` or a ``mixed`` count. A pull request says ``checks red``, adding
   ``(also red on base)`` only when its complete failure set was proved to fail there, and
   names its commit time ``head committed`` unless a matched push event proves otherwise.
-  Its review age reads ``untouched`` rather than ``waiting``, because no read here can
-  prove when a reviewer was first asked.
+  Its review age reads ``opened`` rather than ``waiting`` — and ``untouched`` only once a
+  matched push proves the head moved — because no read here can prove when a reviewer was
+  first asked.
 """
 from __future__ import annotations
 
@@ -1052,7 +1053,9 @@ def _flow_text(flow) -> str:
     parts = []
     for key, label in FLOW_ORDER:
         count = int(flow.get(key) or 0)
-        mark = '\u2265' if key == 'running' and count and flow.get('running_floor') else ''
+        # ``running_floor`` marks ``running`` a lower bound even at zero: card starts were
+        # not observed, so ``0 running`` is only a floor and never a proven empty bucket.
+        mark = '\u2265' if key == 'running' and flow.get('running_floor') else ''
         parts.append(f'{mark}{count} {label}')
     return ' \u00b7 '.join(parts)
 
@@ -1114,7 +1117,10 @@ def _base_detail(doc, rows) -> str:
         where = repos[0] if len(repos) == 1 else plural(len(repos), 'repo')
         ages = [seconds for seconds in (_elapsed(doc.get('generated_at'), row.get('observed_red_at'))
                                        for row in group) if seconds is not None]
-        seen = f' \u2265{age_text(min(ages))}' if ages else ''
+        # The earliest failing check a read *saw* is when the failure was observed, never
+        # how long the branch has stood red: an earlier head may have been green, so it is
+        # a floor on observation time and the line says ``seen``.
+        seen = f', seen \u2265{age_text(min(ages))}' if ages else ''
         parts.append(f'{branch} on {where}{seen}')
     return ' \u00b7 '.join(parts)
 
@@ -1210,7 +1216,31 @@ def _bottleneck_line(doc, row, kind) -> str:
         verb = 'starts' if starts == 1 else 'start'
         return (f'  Holds {plural(int(row.get("held") or 0), "card")} '
                 f'\u00b7 {starts} {verb} when it lands')
-    return f'  {str(row.get("kind") or "").upper():<{KIND_W}}{_bottleneck_body(doc, row)}'
+    label = f'  {str(row.get("kind") or "").upper():<{KIND_W}}'
+    return _fit_bottleneck(label, _bottleneck_body(doc, row))
+
+
+def _fit_bottleneck(label, body) -> str:
+    """``label + body`` inside :data:`WIDTH`, dropping optional facts before the tail.
+
+    A ``·``-joined row ends with the one clause it must never lose — the move it names
+    (``→ staff or split it``), or, for a held-back one, why it is quiet (``quiet Serial:
+    planned order``). When the line overruns the column budget the optional middle facts
+    are trimmed from the right first, so a long row loses detail and never its advice.
+    """
+    line = label + body
+    if len(line) <= WIDTH:
+        return line
+    head, sep, tail = next(((h, s, t) for h, s, t in (body.rpartition(' \u2192 '),
+                                                      body.rpartition(' \u00b7 quiet '))
+                            if s), (body, '', ''))
+    if not sep:
+        return _clip(line)
+    facts = head.split(' \u00b7 ')
+    while facts and len(label.rstrip() + ' \u00b7 '.join(facts) + sep + tail) > WIDTH:
+        facts.pop()
+    facts_text = label + ' \u00b7 '.join(facts) if facts else label.rstrip()
+    return _clip(f'{facts_text}{sep}{tail}')
 
 
 def _bottleneck_body(doc, row) -> str:
@@ -1220,13 +1250,17 @@ def _bottleneck_body(doc, row) -> str:
     frees = tuple(row.get('frees_now') or ())
     head = ''
     if kind == 'base':
-        facts = f'{row.get("subject")} red{_aged(row.get("head_age_s"), floor=True)}'
+        seen = _aged(row.get('head_age_s'), floor=True)
+        # The age is when the failure was first *observed*, never a claim it stood red the
+        # whole time, so the fact reads ``red, seen ≥…`` rather than ``red ≥…``.
+        facts = f'{row.get("subject")} red' + (f', seen{seen}' if seen else '')
         waits = f'{plural(held, "live PR")} behind it'
         move = 'repair the base first'
     elif kind == 'gate':
         facts = (f'{_gate_key(row.get("subject"))} \u00b7 {plural(held, "lane")} report it'
                  f'{_aged(row.get("head_age_s"))}')
-        waits, move = '', f'one fix frees {plural(held, "lane")}'
+        # A shared key only correlates the lanes that report it: route it, do not promise a fix.
+        waits, move = '', f'shared gate across {plural(held, "lane")}'
     elif kind == 'ready':
         facts = (f'{row.get("subject")} \u00b7 {held} ready,'
                  f' {len(tuple(row.get("refs") or ()))} seen taken in 24h')
@@ -1258,6 +1292,10 @@ def _bottleneck_body(doc, row) -> str:
         # A held-back one is not advice: it says why it is not being raised, and stops
         # there, so the reason is never the clause a long line has to drop.
         reason = QUIET_WORDS.get(str(row['quiet_reason']), row['quiet_reason'])
+        if str(row['quiet_reason']) == 'serial' and row.get('serial_reason'):
+            # Carry the author's own ``**Serial:**`` reason when the row holds it, rather
+            # than only the generic word.
+            reason = f'Serial: {row["serial_reason"]}'
         return f'{facts} \u00b7 quiet {reason}'
     body = ' \u00b7 '.join(part for part in (facts, waits, head) if part)
     if row.get('provisional'):
@@ -1284,7 +1322,10 @@ def _bottleneck_evidence(doc, row) -> str:
     if merged:
         parts.append(merged)
     if kind == 'serial' and str(row.get('head_state') or '') == 'running':
-        parts.append(f'running: {_card_name(row.get("subject"))} (nothing waits on it)')
+        # A serial head that holds cards has a queue behind it: never say nothing waits.
+        queued = plural(int(row.get('held') or 0), 'card') + ' wait' \
+            if int(row.get('held') or 0) else 'nothing waits on it'
+        parts.append(f'running: {_card_name(row.get("subject"))} ({queued})')
     if not parts:
         return ''
     dot = ' \u00b7 '
@@ -1651,16 +1692,21 @@ def _open_entries(doc, full, actions):
 def _open_line(doc, row, enriched=False):
     """One pull request: its age, its one plain label, and the rest of its own note.
 
-    A document carrying the newer fields names the age ``untouched`` — it counts
-    from the later of the pull request being opened and its head last moving, so
-    nobody reads it as time a reviewer has been sitting on it — and adds the head
-    commit and the CI read for it.
+    The age counts from the pull request being opened, so the line says ``opened``: a
+    commit's own time is not a push and proves no activity after opening. Only a
+    **matched push event** does, and then the clock counts from the later of the two and
+    the line says ``untouched`` — so nobody reads it as time a reviewer has been sitting
+    on it. The head commit and the CI read are added for it either way.
     """
-    age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
     if not enriched:
+        age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
         return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {_review_label(row):<{LABEL_W}}'
                      f' {_note_rest(row)}', WIDTH - 2)
-    line = (f'  {_short_ref(row.get("id")):<7} {"untouched " + age:<{WHEN_W}}'
+    moved = row.get('pushed_at')
+    since = max((row.get('at'), moved), key=_epoch)
+    label = 'untouched' if moved else 'opened'
+    age = age_text(_elapsed(doc.get('generated_at'), since))
+    line = (f'  {_short_ref(row.get("id")):<7} {label + " " + age:<{WHEN_W}}'
             f' {_review_label(row):<{LABEL_W}}')
     body = ' \u00b7 '.join(part for part in (_open_extras(doc, row), _note_rest(row)) if part)
     return _clip(f'{line} {body}'.rstrip(), WIDTH - 2)

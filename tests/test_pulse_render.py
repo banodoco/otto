@@ -294,8 +294,9 @@ class Holistic(unittest.TestCase):
         workspace['base_checks'] = [row for row in workspace['base_checks']
                                     if row['state'] == 'FAILURE']
         line = slots(render_pulse(workspace), 'Base CI')
-        # The age is the earliest failing check on the current head, so it is a floor.
-        self.assertEqual(line, 'Base CI           1 red: main on otto \u22656h6m', line)
+        # The age is when the earliest failing check was *seen*, so the line says ``seen``
+        # and the value is a floor — never a claim the branch stood red the whole time.
+        self.assertEqual(line, 'Base CI           1 red: main on otto, seen \u22656h6m', line)
 
     def test_a_document_that_never_carried_the_base_read_prints_no_line_for_it(self):
         for zoom in ('release', 'lane', 'project'):
@@ -307,10 +308,10 @@ class Holistic(unittest.TestCase):
         text = render_pulse(holistic('workspace'))
         self.assertIn('workspace:otto-dev \u00b7 MOVING \u00b7 4 bottlenecks \u00b7 as of', header(text))
         self.assertIn('BOTTLENECKS  4 \u00b7 still moving, but work queues behind one thing', text)
-        self.assertIn('  BASE    banodoco/otto@main red \u22656h5m \u00b7 5 live PRs behind it'
+        self.assertIn('  BASE    banodoco/otto@main red, seen \u22656h5m \u00b7 5 live PRs behind it'
                       ' \u2192 repair the base first', text)
         self.assertIn('  GATE    native-consumer \u00b7 2 lanes report it 5h0m'
-                      ' \u2192 one fix frees 2 lanes', text)
+                      ' \u2192 shared gate across 2 lanes', text)
         self.assertIn('  CARD    interoperable-packs/PK-15 \u00b7 8 cards wait, 3 start at once'
                       ' \u00b7 in review \u2192 staff or split it', text)
         # The fourth loud one is counted, never silently lost.
@@ -334,7 +335,40 @@ class Holistic(unittest.TestCase):
         self.assertIn('BOTTLENECKS  1', text)
         self.assertIn('quiet Serial: planned order', slots(text, '  SERIAL'))
         self.assertNotIn('\u2192', slots(text, '  SERIAL'))
-        self.assertIn('\u22652 merged in 24h \u00b7 running: P3-6 (nothing waits on it)', text)
+        # The head holds ten cards, so it has a queue: never "nothing waits on it".
+        self.assertIn('\u22652 merged in 24h \u00b7 running: P3-6 (10 cards wait)', text)
+        self.assertNotIn('nothing waits on it', text)
+
+    def test_a_running_serial_head_with_no_queue_is_the_only_one_that_waits_on_nothing(self):
+        project = holistic('project')
+        project['bottlenecks'] = [
+            bottleneck('serial', 'task:p3-strata-cli-and-pack-composition/P3-6', held=0,
+                       steps=8, head_state='running', loud=True, quiet_reason='')]
+        text = render_pulse(project)
+        self.assertIn('running: P3-6 (nothing waits on it)', text)
+
+    def test_a_serial_reason_the_author_wrote_is_shown_rather_than_the_generic_word(self):
+        project = holistic('project')
+        project['bottlenecks'] = [
+            {**bottleneck('serial', 'task:p3-strata-cli-and-pack-composition/P3-6', held=10,
+                          steps=8, head_state='running', loud=False, quiet_reason='serial'),
+             'serial_reason': 'one writer owns the pack resolver until it lands'}]
+        line = slots(render_pulse(project), '  SERIAL')
+        self.assertIn('quiet Serial: one writer owns the pack resolver until it lands', line)
+        self.assertNotIn('quiet Serial: planned order', line)
+        self.assertLessEqual(len(line), WIDTH)
+
+    def test_a_long_bottleneck_line_sheds_middle_detail_and_keeps_the_move(self):
+        workspace = holistic('workspace')
+        workspace['bottlenecks'] = [bottleneck(
+            'card', 'task:interoperable-packs/' + 'P' * 40, held=9,
+            frees_now=('task:x/a', 'task:x/b'), steps=6, head_state='ready')]
+        line = slots(render_pulse(workspace), '  CARD')
+        self.assertLessEqual(len(line), WIDTH, line)
+        # The optional middle facts go; the recommendation is the last thing to leave.
+        self.assertTrue(line.rstrip().endswith('\u2192 staff or split it'), line)
+        self.assertNotIn('\u2026', line)
+        self.assertNotIn('start at once', line)
 
     def test_a_task_reads_its_head_as_a_fact_and_never_as_an_alarm(self):
         text = render_pulse(self.documents()['task'])
@@ -411,11 +445,14 @@ class Holistic(unittest.TestCase):
 
     def test_a_lane_names_the_head_commit_and_the_checks_of_each_pull_request(self):
         lane = render_pulse(holistic('lane'))
-        # ``head_committed_at`` is commit time: never read as a push that proves activity.
-        self.assertIn('untouched 4h43m superseded', lane)
+        # ``head_committed_at`` is commit time: never read as a push that proves activity,
+        # so the clock counts from the pull request being opened and the line says so.
+        self.assertIn('opened 4h43m', lane)
         self.assertIn('checks pending \u00b7 head committed 4h44m ago', lane)
         self.assertNotIn('pushed 4h44m', lane)
-        # A matched push event *is* proof, and then the line says so.
+        self.assertNotIn('untouched 4h43m', lane)
+        # A matched push event *is* proof, and then the clock says ``untouched``.
+        self.assertIn('untouched 3h54m', lane)
         self.assertIn('checks green \u00b7 pushed 3h54m ago', lane)
         self.assertNotIn('head committed 3h54m', lane)
 
