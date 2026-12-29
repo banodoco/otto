@@ -5,6 +5,12 @@ keeps the pre-move flat path ``otto.checkin`` importable for the ``dev/`` worksp
 which must also run under the pinned released Otto (where the flat module is
 native). It re-exports and defines nothing of its own.
 """
+from otto.core.flow import (  # noqa: F401
+    FLOW,
+    FLOW_DECISIONS,
+    FLOW_FIELDS,
+    parse_flow,
+)
 from otto.packs.boards.checkin import (  # noqa: F401
     Any,
     CHECK_IN,
@@ -13,9 +19,6 @@ from otto.packs.boards.checkin import (  # noqa: F401
     DEEP_MAX_LINES,
     EVIDENCE_FIELDS,
     EVIDENCE_LINE,
-    FLOW,
-    FLOW_DECISIONS,
-    FLOW_FIELDS,
     Sequence,
     annotations,
     blocker_identities,
@@ -26,7 +29,6 @@ from otto.packs.boards.checkin import (  # noqa: F401
     normalize_identity,
     parse_checkin,
     parse_evidence,
-    parse_flow,
     parse_pulse,
     re,
     render_checkin,
