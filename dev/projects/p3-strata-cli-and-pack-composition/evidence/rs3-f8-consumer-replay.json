@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "c61a9a16bf859988542587e26514ecb4afd464aa102fa8a1d119ae762804dc7e",
+      "sha256": "0cdf93c4e92499bf456ed0b553bec62c704a3514d6b04f7ca058514536a92d20",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "d321cb52d344426eee22e39bc85d8e6f3b695eccec6075f3627f2d68b18bb119",
+      "sha256": "1c482b383a3b0b5a673c033d8886ab8e77d8a0c45c5a2a6254ed92c4a1fc8de3",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "921bf14ee4f925185596990ec6edd96eef667021c8c046a019228c6d7ae15dc3",
+      "otto.toml": "ddf4672f76f88caf25faa6116e5d1bac7ed2a9f4ca318a63517f949ef38354b4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "6677bcb69f1e02b30943999705c4627feaee5897a97c3a760b9cc0f318dd4998",
+      "otto.toml": "a17f968be0bb14a85cd3c045c05a01ede5b6aeefb30fdc63ff1bf53ec5d00179",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -942,27 +942,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "38388bd2619df7d4e8010c3f1f33130bb73d76cc62268561ccbd118be58722d3",
+       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "8d713fe6eae1c5cee62d223065d7582f58ee226c8d605ad180f41ee3b76c880e",
+       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "b6e1a88c3d6aee96feaed4a423a33693f36b4923b5c89f3d57de3e1b484e1f64",
+       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "65a6f22e8e8bc6f8d49a65dd6c99f7b8f01cf71ae5ccc5257269581e16b7ac15",
+       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "f8d5b9c05b106d803e135b89ea3807d9a352193cd8deb33394c07a73fd2321d3",
+       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "8b7cc7ff696f2646137f434d69e5360f3db291faacafa48b013a209173df5e3c",
+       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
        "before": null
       }
      },
@@ -1151,7 +1151,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
+       "guidance/workstreams/check-in.md": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -1707,20 +1707,24 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
-       "after_sha256": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
+       "after": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
+       "after_sha256": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,86 @@\n",
+        "@@ -91,7 +91,90 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "-\n",
         "-The read is honest by construction, and a check-in keeps it that way. A scope whose sources are incomplete reads `UNKNOWN` rather than a verdict it cannot support, `coverage.reasons` names the axis, the source, its owner and the repair action, and a change no branch places is disclosed as `unattributed` instead of being counted into the scope you asked about. An `UNKNOWN` or `partial coverage` line is itself a finding to post — never a gap to fill with an estimate, and never a reason to fall back to re-pasting the board. Full command reference: [Read the pulse](../../docs/pulse.md).\n",
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
+        "+\n",
+        "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
         "+A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../docs/pulse.md).\n",
         "+\n",
@@ -1804,21 +1808,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +185,6 @@\n",
+        "@@ -106,4 +189,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +202,5 @@\n",
+        "@@ -121,5 +206,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +259,20 @@\n",
+        "@@ -178,15 +263,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -1845,7 +1849,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +282,18 @@\n",
+        "@@ -196,4 +286,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -1867,7 +1871,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "987f664342f273d50fe61d052d51097ab1d01f3d1d7dfdedc6513790df47da3d",
+         "after_sha256": "345f6f1b9c23a437472ff89f6a604082bc1f925a61263da327838e83dc7b8304",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -1885,7 +1889,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 6b6dc70993e5); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 2188fdc7529b); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -2311,275 +2315,275 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "21f658d15b21a60949033547389d22902f81e7f8ba7179c1f6c8ca835d2b6bef",
+       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "494ad0e831edb0b857145445296f688c5301e10f1a491ac1558b94691ad037f9",
+       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "f89e282620c81f4b8525efae676866e543ed3bdd9c06bb1c5c2427a8cb3cf619",
+       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "c351fecef39361dab5e1a0a9f8323564c771cc2dae4d35289a4804f2d489a4a8",
+       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "8a9919b8f8ea04630a66947bfbdf5a951b70c0d5286171568aa75a0c486abb26",
+       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "ac05184a90de3d28e463daba2bfa54be6a87ee0f3b5312c3ca3dda054902c878",
+       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "88331fa8f28de929b8790ea760b0a3b57c3a10976b2983f899793333486d739f",
+       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "9ef701b0db7d1b5f3b19c4a46538ad303bf3d05409954f88e5b2898a06bad52a",
+       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "12f2c6a794e81632c13fc532800e5aeaf5b435648042abe9bfac17610d7185bf",
+       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "f6969432f45b775be3bb8d2f2f8c735a501162b5bd968817d70ded64eedac85a",
+       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "b55281d2cc6bf847211dfd40030801922b22f71a34c5e62ff3c4c271c130dc96",
+       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "96d1a84891f5c5410b3636fcbe4b60c26caf1319ed1284de678d881d149aba63",
+       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "f595ec94bb8a379b64eca7f53d210edebd1a9c21b79997a742ba0156f1eb77ac",
+       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "7ccd92765d52f4285421592f2d6eb2277ec0fce546a80bd2a0697c41424d55c6",
+       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "35ccef2f635c44c5db8f5d98623f84b4d0c5249c624868fb6a2a08b765655ae4",
+       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "91f5148612147155bf3d1d9adfd8fa352ce61bf840a7cd96bd4cf2080db4dbea",
+       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "ede9413e2b118eb007c6d340048a12cd58facd763f1917bfb562b8b8b5f45eaf",
+       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "06f5a4f57a67edf26f3bf88ada90b1067ccdeb7d4bad9deb6a052f859492d8f0",
+       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "58ce5731f41b24460bc41883d9196d12337f69d61c617004049adb61d04eb5c8",
+       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "7d7aa14b4e385ea462f97017a2f41bb6c611914e1c5a3e8e8f074858cc257915",
+       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "44cd3a24dbc3d8e5ebdced71ffe8eaf807783a0c17cd77c3caae501d6068c3d7",
+       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "17f1be173be57047b1de6b3841c974c9c1086fa625768e75b41e1cfdd7beb5d1",
+       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "957e78a3360bc6e2eebdb71805f9fbc425a69a67edf5755762fe7c2a1a849694",
+       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4d249ccb878e11cd3f14d5fb36cf964c9f58c8b7d08fce4935592f2448456d9f",
+       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "e6f7faecd112ff279e74048e3ee809ab90a1a9ea2d27748851bedbf475ef361b",
+       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "0f18af8410eed44147666b72fa1c3fd0864e5a067c5c01ea81cef2f6eb4722c3",
+       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "b69671a785bab11bc47ef984bff4eaa79e82149afced9b61a37d015496e594bc",
+       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "6c964f2c23ec07cb7464dac63bef57911c38d6faf8c3af248da31738fb4c13c3",
+       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "da69133f43b42acf29f2884349dce78ecc4e5b2fa14c4b7e1f9acd7f89569289",
+       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "551b5623bf6c135cb1fab7e94a1ae467b5564e22775da46a1e0ca23f0d934313",
+       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "4e7d321ca3906ca04e7615af818094c593e8ad2e7b70805770e3b65c1f3be17e",
+       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "5dbe573115df13569ce60002be7581956729f74d2703123729727218ac9e33c1",
+       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "06a8972ca7b471b877b8fa3bff164fd6a4a187e22522556da4a46072d73d942b",
+       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "11a9929c9115647ce15198d7159be9a18675c745dc897d4f289c539f8eb89766",
+       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "77e539a4112db052dbff6edbb451b454d743959936268f441116897918ac5ca8",
+       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "eab55d17ec83904c39d0eef5a677ff0fff7bc501bc4ff2f1ab0a7848211c4065",
+       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "38388bd2619df7d4e8010c3f1f33130bb73d76cc62268561ccbd118be58722d3",
+       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "8d713fe6eae1c5cee62d223065d7582f58ee226c8d605ad180f41ee3b76c880e",
+       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "4e8f5e1e8f251432d232fc4029990f3ca0eacc33a4ec360d05f0d526b0a94eb6",
+       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "0e09ab5f38799798bedfc691284b2141cbf284d537f0e94cbacbb0eb20734a87",
+       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "274c6dd20bc11b2dc39620e11220288f9cbbf7b65d383675ceeaf2a08aa47529",
+       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "cf15bbd7fe88ceda7b6c55d2793bce3b2ee588370b59ef936a0f20c0cea7c27d",
+       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "2285491c2dc5c252763e03d3bf2b48115c3f7ceaaed8e6c22acc84927fed0eb5",
+       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "2b3b4c9fdd46ef52045f3c81ae494e506677bf93eae4e4b309b2c18c7ac102fc",
+       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "2db3ffff906d45cd40373ecdaad321094e40238e3b06f6ca63c099b81196a537",
+       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "08a5d6d22af88448ca004bd93d8da365695a1ece366ce0c8156aa9f7587b645e",
+       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "4f2210bc55d24dc878b74b1555d141289e3e6f53c39942c2c4585d29a6c169f5",
+       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cb6977210e958e89f923f2e3048026fe5eda3fc4dad4492f26958b4b79ce5b28",
+       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "b6e1a88c3d6aee96feaed4a423a33693f36b4923b5c89f3d57de3e1b484e1f64",
+       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "65a6f22e8e8bc6f8d49a65dd6c99f7b8f01cf71ae5ccc5257269581e16b7ac15",
+       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "5f763da507f4841a8059d5bed6945e39264ff07b688bcc45f377367a2e619818",
+       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "7adcd454632f338d61d3957e61c25a8e648771d5fd87f4b8dde6c208c122a05f",
+       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "6be345f0cd587c51c6bcd40c8dbdf95354c42b569e54293bbf178c084097fad1",
+       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "05058074c3ca1091be28e8d0c7e30932b0f1879d40dcbd8594d4d4bef4cc55ba",
+       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "6eb64b84dad4f0b2594c6c61e9dbe2f62aad3650e320d6b558f7bfd171e14b3f",
+       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "767c58e96dd3b0ebac8cc4e1bed251f1fd7c068b63d1d80e386cf20fa94e342a",
+       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "3bb5dfc0b003acce33fc1cf9199051b7f069ddf12befd945130a4a9541b68c1b",
+       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "3c7acfa7136d06bd34d668e383879fff19b64aaf2d4efb3154d595f73a48c5ff",
+       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "591cc5d8fac924a848be6a6f928924871e14368cf776b423b8389d3bb4087315",
+       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "de740bc54c5e56b036c5ee56479f3339f22babd1ae20c5afb6b449d873b9566e",
+       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "f8d5b9c05b106d803e135b89ea3807d9a352193cd8deb33394c07a73fd2321d3",
+       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "8b7cc7ff696f2646137f434d69e5360f3db291faacafa48b013a209173df5e3c",
+       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "7cc8080ebfe934fd27cdda9a0d886244fb2b0334a3bd1112e9c4e69bb6b51d8c",
+       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "558544257cb28794a8df30952d89453c86a18e26f32a392b8d1b74a17f14da66",
+       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "054aaeab271c77738086c3c826af34d2ceb817270ed6720019989ca54497c3e7",
+       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "c3bb626eb88d8d2bda5e5ad313f65c96348a0ce90b7fdba7cd58bda6db994793",
+       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "a351d6d9ea4c699554c3fbc2f8cad64c0776aa80a8e20e3dd02b26b13e7010e0",
+       "after": "f9df60acb448d7f32e359d8b9712cbde00f9c24c653d6abbb6448efab4133248",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "2f2109b6d3e326710a239c9431983ffc2e3ffd1f5d8490a04b385eff8e114dfa",
+       "after": "c57dddb63e45b47e9bf4de4a58e2f33a3c2fde8994411c9fe08cff57ba45aae6",
        "before": null
       }
      },
@@ -2590,7 +2594,7 @@
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 6b6dc70993e5); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 2188fdc7529b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
@@ -3000,7 +3004,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "c61a9a16bf859988542587e26514ecb4afd464aa102fa8a1d119ae762804dc7e",
+      "sha256": "0cdf93c4e92499bf456ed0b553bec62c704a3514d6b04f7ca058514536a92d20",
       "version": "1"
      },
      "marketing": {
@@ -3015,7 +3019,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "d321cb52d344426eee22e39bc85d8e6f3b695eccec6075f3627f2d68b18bb119",
+      "sha256": "1c482b383a3b0b5a673c033d8886ab8e77d8a0c45c5a2a6254ed92c4a1fc8de3",
       "version": "1"
      }
     },
@@ -3130,7 +3134,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "921bf14ee4f925185596990ec6edd96eef667021c8c046a019228c6d7ae15dc3",
+      "otto.toml": "ddf4672f76f88caf25faa6116e5d1bac7ed2a9f4ca318a63517f949ef38354b4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -3199,7 +3203,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "6677bcb69f1e02b30943999705c4627feaee5897a97c3a760b9cc0f318dd4998",
+      "otto.toml": "a17f968be0bb14a85cd3c045c05a01ede5b6aeefb30fdc63ff1bf53ec5d00179",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -3581,27 +3585,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "38388bd2619df7d4e8010c3f1f33130bb73d76cc62268561ccbd118be58722d3",
+       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "8d713fe6eae1c5cee62d223065d7582f58ee226c8d605ad180f41ee3b76c880e",
+       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "b6e1a88c3d6aee96feaed4a423a33693f36b4923b5c89f3d57de3e1b484e1f64",
+       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "65a6f22e8e8bc6f8d49a65dd6c99f7b8f01cf71ae5ccc5257269581e16b7ac15",
+       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "f8d5b9c05b106d803e135b89ea3807d9a352193cd8deb33394c07a73fd2321d3",
+       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "8b7cc7ff696f2646137f434d69e5360f3db291faacafa48b013a209173df5e3c",
+       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
        "before": null
       }
      },
@@ -3790,7 +3794,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "c16edb0189eb50ffb374f3dbdb6ebb2175d274751e9ca719f6e5e8f211b43bba",
-       "guidance/workstreams/check-in.md": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
+       "guidance/workstreams/check-in.md": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -4346,20 +4350,24 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly"
       },
       {
-       "after": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
-       "after_sha256": "6b6dc70993e5c8b53f61be341f4980083fac4e6b12122ca24ff4e98316a970a1",
+       "after": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
+       "after_sha256": "2188fdc7529be2570d4b26183707c68fce2686cffd3b64c5ee79a6c44f803569",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,86 @@\n",
+        "@@ -91,7 +91,90 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
         "-\n",
         "-The read is honest by construction, and a check-in keeps it that way. A scope whose sources are incomplete reads `UNKNOWN` rather than a verdict it cannot support, `coverage.reasons` names the axis, the source, its owner and the repair action, and a change no branch places is disclosed as `unattributed` instead of being counted into the scope you asked about. An `UNKNOWN` or `partial coverage` line is itself a finding to post — never a gap to fill with an estimate, and never a reason to fall back to re-pasting the board. Full command reference: [Read the pulse](../../docs/pulse.md).\n",
         "+Every depth reads its facts from the same one command, at the depth's own scope, **for the role that is reading it**: `otto pulse [scope] --for <role> [--window <duration | d,d,d>] [--full] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. `--for` names the viewer — `owner`, `chairman`, an initiative, release or lane lead, a project manager or `@login` — so the read is personal: a row whose open ask is the viewer's reads **`NEEDS YOU`** and every other row reads **`WAITING ON`** its own owner. `--window` takes one duration or a comma-separated list and defaults to `1h,3h,24h`, `--full` keeps every row the compact layout folds away, and `--json` emits the same document (`otto.pulse/2`) a parser reads. Run it as `otto pulse …` or `python3 -m otto pulse …`; both are the same command. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
+        "+\n",
+        "+Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.\n",
+        "+\n",
+        "+The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.\n",
         "+\n",
         "+A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing. Report a gap once, to whoever can repair it, and again only when it changes. Never fill one with an estimate or paste the board instead. Full command reference: [Read the pulse](../../docs/pulse.md).\n",
         "+\n",
@@ -4443,21 +4451,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +185,6 @@\n",
+        "@@ -106,4 +189,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +202,5 @@\n",
+        "@@ -121,5 +206,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +259,20 @@\n",
+        "@@ -178,15 +263,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -4484,7 +4492,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +282,18 @@\n",
+        "@@ -196,4 +286,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -4506,7 +4514,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "987f664342f273d50fe61d052d51097ab1d01f3d1d7dfdedc6513790df47da3d",
+         "after_sha256": "345f6f1b9c23a437472ff89f6a604082bc1f925a61263da327838e83dc7b8304",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -4524,7 +4532,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 6b6dc70993e5); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 2188fdc7529b); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -4950,275 +4958,275 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "21f658d15b21a60949033547389d22902f81e7f8ba7179c1f6c8ca835d2b6bef",
+       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "494ad0e831edb0b857145445296f688c5301e10f1a491ac1558b94691ad037f9",
+       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "f89e282620c81f4b8525efae676866e543ed3bdd9c06bb1c5c2427a8cb3cf619",
+       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "c351fecef39361dab5e1a0a9f8323564c771cc2dae4d35289a4804f2d489a4a8",
+       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "8a9919b8f8ea04630a66947bfbdf5a951b70c0d5286171568aa75a0c486abb26",
+       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "ac05184a90de3d28e463daba2bfa54be6a87ee0f3b5312c3ca3dda054902c878",
+       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "88331fa8f28de929b8790ea760b0a3b57c3a10976b2983f899793333486d739f",
+       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "9ef701b0db7d1b5f3b19c4a46538ad303bf3d05409954f88e5b2898a06bad52a",
+       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "12f2c6a794e81632c13fc532800e5aeaf5b435648042abe9bfac17610d7185bf",
+       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "f6969432f45b775be3bb8d2f2f8c735a501162b5bd968817d70ded64eedac85a",
+       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "b55281d2cc6bf847211dfd40030801922b22f71a34c5e62ff3c4c271c130dc96",
+       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "96d1a84891f5c5410b3636fcbe4b60c26caf1319ed1284de678d881d149aba63",
+       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "f595ec94bb8a379b64eca7f53d210edebd1a9c21b79997a742ba0156f1eb77ac",
+       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "7ccd92765d52f4285421592f2d6eb2277ec0fce546a80bd2a0697c41424d55c6",
+       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "35ccef2f635c44c5db8f5d98623f84b4d0c5249c624868fb6a2a08b765655ae4",
+       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "91f5148612147155bf3d1d9adfd8fa352ce61bf840a7cd96bd4cf2080db4dbea",
+       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "ede9413e2b118eb007c6d340048a12cd58facd763f1917bfb562b8b8b5f45eaf",
+       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "06f5a4f57a67edf26f3bf88ada90b1067ccdeb7d4bad9deb6a052f859492d8f0",
+       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "58ce5731f41b24460bc41883d9196d12337f69d61c617004049adb61d04eb5c8",
+       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "7d7aa14b4e385ea462f97017a2f41bb6c611914e1c5a3e8e8f074858cc257915",
+       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "44cd3a24dbc3d8e5ebdced71ffe8eaf807783a0c17cd77c3caae501d6068c3d7",
+       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "17f1be173be57047b1de6b3841c974c9c1086fa625768e75b41e1cfdd7beb5d1",
+       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "957e78a3360bc6e2eebdb71805f9fbc425a69a67edf5755762fe7c2a1a849694",
+       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4d249ccb878e11cd3f14d5fb36cf964c9f58c8b7d08fce4935592f2448456d9f",
+       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "e6f7faecd112ff279e74048e3ee809ab90a1a9ea2d27748851bedbf475ef361b",
+       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "0f18af8410eed44147666b72fa1c3fd0864e5a067c5c01ea81cef2f6eb4722c3",
+       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "b69671a785bab11bc47ef984bff4eaa79e82149afced9b61a37d015496e594bc",
+       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "6c964f2c23ec07cb7464dac63bef57911c38d6faf8c3af248da31738fb4c13c3",
+       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "da69133f43b42acf29f2884349dce78ecc4e5b2fa14c4b7e1f9acd7f89569289",
+       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "551b5623bf6c135cb1fab7e94a1ae467b5564e22775da46a1e0ca23f0d934313",
+       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "4e7d321ca3906ca04e7615af818094c593e8ad2e7b70805770e3b65c1f3be17e",
+       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "5dbe573115df13569ce60002be7581956729f74d2703123729727218ac9e33c1",
+       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "06a8972ca7b471b877b8fa3bff164fd6a4a187e22522556da4a46072d73d942b",
+       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "11a9929c9115647ce15198d7159be9a18675c745dc897d4f289c539f8eb89766",
+       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "77e539a4112db052dbff6edbb451b454d743959936268f441116897918ac5ca8",
+       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "eab55d17ec83904c39d0eef5a677ff0fff7bc501bc4ff2f1ab0a7848211c4065",
+       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "38388bd2619df7d4e8010c3f1f33130bb73d76cc62268561ccbd118be58722d3",
+       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "8d713fe6eae1c5cee62d223065d7582f58ee226c8d605ad180f41ee3b76c880e",
+       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "4e8f5e1e8f251432d232fc4029990f3ca0eacc33a4ec360d05f0d526b0a94eb6",
+       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "0e09ab5f38799798bedfc691284b2141cbf284d537f0e94cbacbb0eb20734a87",
+       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "274c6dd20bc11b2dc39620e11220288f9cbbf7b65d383675ceeaf2a08aa47529",
+       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "cf15bbd7fe88ceda7b6c55d2793bce3b2ee588370b59ef936a0f20c0cea7c27d",
+       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "2285491c2dc5c252763e03d3bf2b48115c3f7ceaaed8e6c22acc84927fed0eb5",
+       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "2b3b4c9fdd46ef52045f3c81ae494e506677bf93eae4e4b309b2c18c7ac102fc",
+       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "2db3ffff906d45cd40373ecdaad321094e40238e3b06f6ca63c099b81196a537",
+       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "08a5d6d22af88448ca004bd93d8da365695a1ece366ce0c8156aa9f7587b645e",
+       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "4f2210bc55d24dc878b74b1555d141289e3e6f53c39942c2c4585d29a6c169f5",
+       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cb6977210e958e89f923f2e3048026fe5eda3fc4dad4492f26958b4b79ce5b28",
+       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "b6e1a88c3d6aee96feaed4a423a33693f36b4923b5c89f3d57de3e1b484e1f64",
+       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "65a6f22e8e8bc6f8d49a65dd6c99f7b8f01cf71ae5ccc5257269581e16b7ac15",
+       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "5f763da507f4841a8059d5bed6945e39264ff07b688bcc45f377367a2e619818",
+       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "7adcd454632f338d61d3957e61c25a8e648771d5fd87f4b8dde6c208c122a05f",
+       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "6be345f0cd587c51c6bcd40c8dbdf95354c42b569e54293bbf178c084097fad1",
+       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "05058074c3ca1091be28e8d0c7e30932b0f1879d40dcbd8594d4d4bef4cc55ba",
+       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "6eb64b84dad4f0b2594c6c61e9dbe2f62aad3650e320d6b558f7bfd171e14b3f",
+       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "767c58e96dd3b0ebac8cc4e1bed251f1fd7c068b63d1d80e386cf20fa94e342a",
+       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "3bb5dfc0b003acce33fc1cf9199051b7f069ddf12befd945130a4a9541b68c1b",
+       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "3c7acfa7136d06bd34d668e383879fff19b64aaf2d4efb3154d595f73a48c5ff",
+       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "591cc5d8fac924a848be6a6f928924871e14368cf776b423b8389d3bb4087315",
+       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "de740bc54c5e56b036c5ee56479f3339f22babd1ae20c5afb6b449d873b9566e",
+       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "f8d5b9c05b106d803e135b89ea3807d9a352193cd8deb33394c07a73fd2321d3",
+       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "8b7cc7ff696f2646137f434d69e5360f3db291faacafa48b013a209173df5e3c",
+       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "7cc8080ebfe934fd27cdda9a0d886244fb2b0334a3bd1112e9c4e69bb6b51d8c",
+       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "558544257cb28794a8df30952d89453c86a18e26f32a392b8d1b74a17f14da66",
+       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "054aaeab271c77738086c3c826af34d2ceb817270ed6720019989ca54497c3e7",
+       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "c3bb626eb88d8d2bda5e5ad313f65c96348a0ce90b7fdba7cd58bda6db994793",
+       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "a351d6d9ea4c699554c3fbc2f8cad64c0776aa80a8e20e3dd02b26b13e7010e0",
+       "after": "f9df60acb448d7f32e359d8b9712cbde00f9c24c653d6abbb6448efab4133248",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "2f2109b6d3e326710a239c9431983ffc2e3ffd1f5d8490a04b385eff8e114dfa",
+       "after": "c57dddb63e45b47e9bf4de4a58e2f33a3c2fde8994411c9fe08cff57ba45aae6",
        "before": null
       }
      },
@@ -5229,7 +5237,7 @@
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 6b6dc70993e5); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 2188fdc7529b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
