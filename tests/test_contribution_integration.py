@@ -19,6 +19,8 @@ import tempfile
 import unittest
 import venv
 
+from tests.dev_candidate import prepare_candidate_dev
+
 SOURCE = Path(__file__).resolve().parents[1]
 OLD_VERSION = "0.0.0.dev6"
 MARKER = "CA-6 synthetic predecessor shared guidance marker."
@@ -64,10 +66,10 @@ from unittest.mock import patch
 from urllib.error import HTTPError
 import otto
 from otto import cli
-from otto.contribution import EvidenceError, inventory
-from otto.contribution_intake import IntakePolicy, route_event
-from otto.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
-from otto.contribution_setup import (
+from otto.packs.delivery.contribution import EvidenceError, inventory
+from otto.packs.delivery.contribution_intake import IntakePolicy, route_event
+from otto.packs.delivery.contribution_auto_merge import PlanningActor, inspect_pull, _trusted_target
+from otto.packs.delivery.contribution_setup import (
     CALLER_PATH, FUTURE_CREDENTIAL_NAMES, SettingsObservation,
     preview_contribution_setup,
 )
@@ -185,7 +187,7 @@ for shape in (fixture(), fixture(marketing=True)):
         installation_repository_ids=(rid,), no_bypass=True,
         credential_names=FUTURE_CREDENTIAL_NAMES,
     )
-    with patch("otto.cli._verify_release_pin", return_value=None):
+    with patch("otto.engine.repo_setup._verify_release_pin", return_value=None):
         package = cli._setup_package(pin)
         assert package["qualification"] == "candidate", package
         assert package["installed_vcs_commit"] is None, package
@@ -565,7 +567,7 @@ class InstalledContributionTests(unittest.TestCase):
                      "--require-hashes", "--find-links", self.wheelhouse, "--force-reinstall", "-r", pin)
         self.assertEqual(self.command(self.otto, "--version").decode().strip(), "otto " + version)
         probe = ("import importlib.metadata, otto, sys; from pathlib import Path; "
-                 "from otto import contribution, contribution_intake, contribution_setup, contribution_auto_merge; "
+                 "from otto.packs.delivery import contribution, contribution_intake, contribution_setup, contribution_auto_merge; "
                  "from otto.templates import PACKAGE_ROOT; "
                  "assert importlib.metadata.version('banodoco-otto') == otto.__version__; "
                  "assert all(Path(m.__file__).resolve().is_relative_to(Path(sys.prefix).resolve()) "
@@ -603,9 +605,14 @@ class InstalledContributionTests(unittest.TestCase):
         joined = self.scratch / "joined"
         joined.mkdir()
         print(self.command(self.python, "-I", "-c", JOINED, self.checkout / "tests", joined).decode())
-        # The candidate's own nested dev and a differently shaped committed
-        # workspace are scratch exports. This is not the current-dev adoption.
-        for root in (self.checkout / "dev", self.checkout / "tests/fixtures/marketing"):
+        # Exercise the candidate catalogue on a second copy, preserving
+        # the exact export and the separate current-dev adoption proof.
+        dev_pin = (self.checkout / "dev/otto.toml").read_bytes()
+        consumer = shutil.copytree(self.checkout, self.scratch / "consumer", symlinks=True)
+        dev = consumer / "dev"
+        prepare_candidate_dev(dev)
+        candidate_pin = (dev / "otto.toml").read_bytes()
+        for root in (dev, consumer / "tests/fixtures/marketing"):
             self.command(self.otto, "--root", root, "skills", "build")
             self.command(self.otto, "--root", root, "views", "generate")
             self.command(self.otto, "--root", root, "check")
@@ -618,11 +625,12 @@ class InstalledContributionTests(unittest.TestCase):
         for pipeline in ("editorial", "pitching"):
             self.assertIn(b"project:launch-note", self.command(
                 self.otto, "--root", compact, "pipeline", "show", pipeline, "project:launch-note"))
-        root = self.checkout / "dev"
         for action in ("list", "coverage"):
-            print(self.command(self.otto, "--root", root, "agent-test", action).decode())
+            print(self.command(self.otto, "--root", dev, "agent-test", action).decode())
         self.assertIn(b"Sweep the contribution queue",
-                      self.command(self.otto, "--root", root, "guidance", "show", STREAM))
+                      self.command(self.otto, "--root", dev, "guidance", "show", STREAM))
+        self.assertEqual((dev / "otto.toml").read_bytes(), candidate_pin)
+        self.assertEqual((self.checkout / "dev/otto.toml").read_bytes(), dev_pin)
 
     def test_current_dev_scratch_adoption(self):
         source, head = os.environ.get("OTTO_CA6_ADOPTION_SOURCE"), os.environ.get("OTTO_CA6_ADOPTION_HEAD")

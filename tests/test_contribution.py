@@ -11,12 +11,12 @@ import hashlib
 from pathlib import Path
 import unittest
 
-from otto.config import DeclarationSourceMap, RecordKind, Workspace, WorkspaceConfig
-from otto.contribution import (
-    EvidenceError, Target, decide, file_inventory, inventory, _pages,
-)
+from otto.config import DeclarationSourceMap, Workspace, WorkspaceConfig
+from otto.core.workspace import RecordKind
+from otto.packs.delivery.contribution import EvidenceError, Target, decide, file_inventory, inventory, _pages
 from otto.ids import IdPolicy, RecordRef, SourceLocation
-from otto.records import Record, RecordBatch
+from otto.core.records import Record
+from otto.records import RecordBatch
 
 
 BASE = "a" * 40
@@ -188,6 +188,16 @@ class CombinedPolicyTests(unittest.TestCase):
         self.assertEqual(target.repo_path(DOC_PATH), "dev/docs/guide.md")
         self.assertEqual(str(target.records.records[0].ref), "project:contribution-automation")
         self.assertEqual(target.base_ref, "main")
+
+    def test_every_rounds_file_is_held_despite_an_editorial_rule(self):
+        rounds = "projects/contribution-automation/rounds.md"
+        live = "projects/contribution-automation/rounds-live.md"
+        target = fixture(rules={rounds: ("Editorial",), live: ("Editorial",)})
+        for path in (rounds, live):
+            with self.subTest(path=path):
+                reason, refs = evaluate(target, old_path=path)
+                self.assertEqual(reason, "source or pack authority document held")
+                self.assertEqual(refs, ())
 
     def test_marketing_piece_id_and_local_fields_held(self):
         target = fixture(marketing=True, rules={

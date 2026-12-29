@@ -12,12 +12,16 @@ license = {file = "LICENSE"}
 dependencies = []
 
 [project.scripts]
-otto = "otto.cli:main"
+# One door, one epilogue: ``console`` runs ``main`` through ``otto.exits.run``
+# (the module door ``python -m otto.cli`` reaches the same function). Pointing
+# the script at ``main`` would leave setuptools' own ``sys.exit(main())`` as a
+# second status decision beside the helper.
+otto = "otto.cli:console"
 
 [tool.setuptools]
 # The authored resource tree stays at the checkout root. Install only the
 # listed data under the distribution's own namespace, not site-packages root.
-packages = ["otto", "otto.cli", "otto.core", "otto.workspace", "otto.calibration", "otto.skills", "otto.hosts", "otto.session_logs", "otto.runtime", "otto.accounting", "otto.controller", "otto._assets"]
+packages = ["otto", "otto.cli", "otto.core", "otto.workspace", "otto.calibration", "otto.skills", "otto.hosts", "otto.session_logs", "otto.runtime", "otto.accounting", "otto.controller", "otto.packs", "otto.packs.guidance", "otto.packs.boards", "otto.packs.delivery", "otto.bootstrap", "otto.engine", "otto._assets"]
 include-package-data = false
 
 [tool.setuptools.package-dir]
@@ -32,6 +36,13 @@ include-package-data = false
     "starter/projects/*.md",
     "starter/.github/ISSUE_TEMPLATE/*",
     "starter/agent-tests/**/*",
+]
+# Each first-party pack ships its own manifest beside the modules it declares
+# (P3-4): `otto packs check otto/packs/<id>` reads exactly this file. The glob
+# is on the parent so a pack that ships no modules -- `marketing` is declared
+# only -- is not silently left out of the wheel.
+"otto.packs" = [
+    "*/*.toml",
 ]
 "otto.accounting" = [
     "*.yaml",
@@ -53,6 +64,7 @@ include-package-data = false
     "guidance/**/*.json",
     "guidance/**/*.toml",
     "docs/contract.md",
+    "docs/pulse.md",
 ]
 
 [tool.setuptools.dynamic]

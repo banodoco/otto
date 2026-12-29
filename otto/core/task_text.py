@@ -169,6 +169,8 @@ def read_task_rows(text: str, task_header: tuple[str, ...] | None = None, *,
     columns, for report consumers.
     Empty, correctly sized scaffold rows are not tasks. Nonempty malformed
     rows remain visible so strict packs cannot silently lose work.
+    A task table without a ``Progress`` column reads open (``[ ]``): its
+    execution state lives on the task event ref, which callers overlay.
     A recognized table whose header and separator are cut from their own rows by
     a blank line is refused at that row through ``path`` rather than read as an
     empty table.
@@ -190,9 +192,11 @@ def read_task_rows(text: str, task_header: tuple[str, ...] | None = None, *,
                 continue
             fields = dict(zip(header, cells))
             task_id, outcome = _task_cell(cells[0])
+            progress = fields.get("Progress", "[ ]" if header[0] in _TASK_HEADERS
+                                  and "Focused proof" in header else "")
             result.append(TaskRow(
                 task_id, outcome, fields.get("Depends on", ""),
-                fields.get("Progress", ""), fields.get("Focused proof", ""),
+                progress, fields.get("Focused proof", ""),
                 fields.get("Route", ""), fields.get("Scope", ""), line, well_formed,
             ))
     return tuple(result)

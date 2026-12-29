@@ -18,8 +18,9 @@ tokens. Each one:
 * reserves control capacity, so routine dashboard reads stop at the reserve
   and leave the last slice for an explicit control read;
 * bounds retries, honouring ``Retry-After`` for secondary throttling and
-  ``X-RateLimit-Reset`` for a primary exhaustion, and never sleeping longer
-  than one bounded wait;
+  ``X-RateLimit-Reset`` for a primary exhaustion; the waits of one read add up
+  to less than one bound, and a throttle that asks for longer is reported at
+  once rather than slept through;
 * reports a read it could not complete as ``unknown``, never as an empty
   result, so a caller never mistakes a throttled read for "nothing found".
 
@@ -59,6 +60,8 @@ OPERATION_BUDGET = MappingProxyType({
     "pulse": CORE,
     "ready": CORE,
     "pr-checks": GRAPHQL,
+    "branch-tips": GRAPHQL,
+    "pulse-graphql": GRAPHQL,
     "search": SEARCH,
 })
 
@@ -211,6 +214,7 @@ class GitHubBudget:
     def __init__(self, *, limits: Mapping[str, int] | None = None,
                  reserve: Mapping[str, int] | None = None, max_attempts: int = 3,
                  max_wait: float = 60.0, secondary_backoff: float = 60.0,
+                 transient_backoff: float = 2.0,
                  remaining: Mapping[str, int] | None = None,
                  sleep: Callable[[float], None] = time.sleep,
                  clock: Callable[[], float] = time.time):
@@ -230,6 +234,7 @@ class GitHubBudget:
         self.max_attempts = _positive_int(max_attempts, "max_attempts")
         self.max_wait = _positive(max_wait, "max_wait")
         self.secondary_backoff = _positive(secondary_backoff, "secondary_backoff")
+        self.transient_backoff = _positive(transient_backoff, "transient_backoff")
         self._sleep = sleep
         self._clock = clock
         self._lock = threading.Lock()
@@ -244,7 +249,8 @@ class GitHubBudget:
                     raise GitHubBudgetError(f"{kind} seed must be a non-negative integer")
                 self._remaining[kind] = value
 
-    def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False) -> Outcome:
+    def read(self, kind: str, request: Callable[[], Reply], *, control: bool = False,
+             pages: int = 1) -> Outcome:
         """One bounded read for ``kind``; ``control`` may spend the reserve.
 
         Returns a known outcome with the payload, an ``unknown`` outcome with
@@ -254,11 +260,12 @@ class GitHubBudget:
         kind = self._kind(kind)
         if not callable(request):
             raise GitHubBudgetError("request must be a callable returning a Reply")
-        reason = self._admit(kind, control)
+        pages = _positive_int(pages, "pages")
+        reason = self._admit(kind, control, pages)
         if reason is not None:
             return Outcome(UNKNOWN, reason=reason)
         try:
-            attempts = 0
+            attempts, waited = 0, 0.0
             while True:
                 attempts += 1
                 reply = request()
@@ -270,14 +277,16 @@ class GitHubBudget:
                     return Outcome(OK, payload=reply.payload, attempts=attempts)
                 if disposition == REFUSED:
                     raise GitHubBudgetError(f"{kind} read refused (HTTP {reply.status})")
-                if attempts >= self.max_attempts:
+                # Never replay a whole walk if a later page failed.
+                if pages > 1 or attempts >= self.max_attempts:
                     return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
                 wait = self._wait(kind, disposition, reply)
-                if wait is None or wait > self.max_wait:
+                if wait is None or waited + wait >= self.max_wait:
                     return Outcome(UNKNOWN, reason=disposition, attempts=attempts)
                 self._sleep(wait)
+                waited += wait
         finally:
-            self._release(kind)
+            self._release(kind, pages)
 
     def snapshot(self) -> dict[str, dict[str, object]]:
         """The last observed remaining and reset per budget, for telemetry."""
@@ -290,18 +299,16 @@ class GitHubBudget:
             raise GitHubBudgetError(f"unknown budget {kind!r}")
         return kind
 
-    def _admit(self, kind, control):
-        """Reserve a slot, or name why the caller must not spend. Racy-safe."""
+    def _admit(self, kind, control, pages):
+        """Admit all requested pages atomically against the same reserve."""
         with self._lock:
             remaining = self._remaining[kind]
-            if remaining is None:
-                self._inflight[kind] += 1
-                return None
-            available = remaining - self._inflight[kind]
-            floor = 0 if control else self.reserve[kind]
-            if available <= floor:
-                return EXHAUSTED if available <= 0 else "reserve"
-            self._inflight[kind] += 1
+            if remaining is not None:
+                available = remaining - self._inflight[kind]
+                floor = 0 if control else self.reserve[kind]
+                if available - pages < floor:
+                    return EXHAUSTED if available < pages else "reserve"
+            self._inflight[kind] += pages
             return None
 
     def _observe(self, kind, reply):
@@ -311,9 +318,9 @@ class GitHubBudget:
             if reply.reset_at is not None:
                 self._reset[kind] = reply.reset_at
 
-    def _release(self, kind):
+    def _release(self, kind, pages):
         with self._lock:
-            self._inflight[kind] -= 1
+            self._inflight[kind] -= pages
 
     def _wait(self, kind, disposition, reply):
         if disposition == THROTTLED:
@@ -327,7 +334,8 @@ class GitHubBudget:
                 return None
             return max(0.0, reset - self._clock())
         if disposition == TRANSIENT:
-            return self.secondary_backoff
+            # A 5xx clears on its own far sooner than a throttle lifts.
+            return self.transient_backoff
         return None
 
 
@@ -390,13 +398,13 @@ class CredentialBudget:
         self._requests: dict[str, int] = {name: 0 for name in OPERATION_BUDGET}
 
     def read(self, operation: str, request: Callable[[], Reply], *,
-             control: bool = False) -> Outcome:
+             control: bool = False, pages: int = 1) -> Outcome:
         """One dashboard operation's bounded read on this credential."""
         kind = budget_for(operation)
-        outcome = self.budget.read(kind, request, control=control)
+        outcome = self.budget.read(kind, request, control=control, pages=pages)
         with self._lock:
             self._reads[operation] += 1
-            self._requests[operation] += outcome.attempts
+            self._requests[operation] += outcome.attempts * pages
         return outcome
 
     def deltas(self) -> dict[str, dict[str, int]]:

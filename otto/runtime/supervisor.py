@@ -271,10 +271,12 @@ class Supervisor:
         # An executed tick carries its prompt integrity: the caller's rendered
         # brief (when it has one) supplies the prompt, digest, bytes and layer
         # markers, and a mismatch records the tick invalid rather than warning.
+        row = self._row(config, stamp, state=state, run=run, admission=admission,
+                        observation=observation, alert=alert)
         self._record(config.name, window, "ran" if run.exit_code == 0 else "failed",
-                     run=run, detail=observation.get("failure_hash"), now=now)
-        return self._row(config, stamp, state=state, run=run, admission=admission,
-                         observation=observation, alert=alert)
+                     run=run, detail=observation.get("failure_hash"), now=now,
+                     cost_usd=(row["cost"] or {}).get("total"))
+        return row
 
     # ------------------------------------------------------------------ #
     # the adherence record
@@ -288,8 +290,8 @@ class Supervisor:
             module.window_start(moment, width_seconds=self.window_seconds))
 
     def _record(self, lane: str, window: str | None, outcome: str, *,
-                run: LaneRun | None = None, detail: str | None = None,
-                now: datetime | None = None) -> None:
+                 run: LaneRun | None = None, detail: str | None = None,
+                 now: datetime | None = None, cost_usd: float | None = None) -> None:
         """Append one durable record. Inert until the caller names a window width."""
         if self.window_seconds is None or window is None:
             return
@@ -300,6 +302,7 @@ class Supervisor:
             brief=(run.brief if run is not None else None),
             subagents=(run.subagents if run is not None else ()),
             artifact_at=(run.artifact_at if run is not None else None),
+            cost_usd=cost_usd,
             detail=detail,
         )
         module.append_tick(self.control_dir, tick, name=self.adherence_name)

@@ -12,12 +12,14 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto import cli, delivery_guards
-from otto.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
+from otto import cli, transitions as otto_transitions
+from otto.packs.delivery import delivery_guards
+from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto.config import load_workspace
-from otto.delivery_guards import resolve_card_evidence
+from otto.packs.delivery.delivery_guards import resolve_card_evidence
+from otto.task_events import TaskEventStore, new_event
 from otto.templates import create_project, read_task_rows
 from otto.transitions import Effect, invoke, run_transition, workspace_registry as transitions
 
@@ -62,8 +64,8 @@ class DeliveryGuardsTests(unittest.TestCase):
                 f"**Run start:** Launched manager-one session-one; [Run start]({START}); board [61]({BOARD})."))
             tasks = self.root / f"projects/{project}/tasks.md"
             text = tasks.read_text()
-            tasks.write_text(text.replace("| | | | | | |",
-                "| A-1 Work | N | — | src/shared.py | test proof | [ ] |"))
+            tasks.write_text(text.replace("| | | | | |",
+                "| A-1 Work | N | — | src/shared.py | test proof |"))
         self.commit()
         config = self.root / "otto.toml"
         opts = dict(release="current", lane="continuing", projects=("first", "second"),
@@ -220,10 +222,63 @@ class DeliveryGuardsTests(unittest.TestCase):
         inputs.write_text(text)
         tasks = self.root / "projects/first/tasks.md"
         tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
-            "| A-2 Prerequisite | N | — | src/other.py | test proof | [ ] |\n"
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
             "| A-1 Work | N | A-2 |"))
         self.publish()
         self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+
+    def test_event_ref_overlays_task_state_without_progress_commits(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace("| A-1 Work | N | — |",
+            "| A-2 Prerequisite | N | — | src/other.py | test proof |\n"
+            "| A-1 Work | N | A-2 |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events = TaskEventStore(self.repo, "first")
+        merged = {"status": f"[x] [MERGED]({RECEIPT})"}
+        for kind, meta in (("claim", {"status": "[ ] reserved"}),
+                           ("evidence", {"status": f"[ ] [PR]({RECEIPT})"}),
+                           ("evidence", {"verdict": "HOLD",
+                                         "status": f"[ ] [HOLD 1/1]({RECEIPT})"})):
+            events.append_with_retry([new_event("first", "A-2", kind, "worker", meta=meta)])
+            with self.subTest(kind=kind, meta=meta):
+                self.assertRefused(self.invoke(), "dependency A-2 is not complete")
+        events.append_with_retry([new_event("first", "A-2", "tick", "manager", meta=merged)])
+        receipt = self.invoke()
+        self.assertTrue(receipt.ok, receipt)
+        events.append_with_retry([new_event("first", "A-1", "hold", "owner", reason="wait")])
+        self.assertRefused(self.invoke(), "task A-1 is held on refs/otto/tasks/first: wait")
+        events.append_with_retry([new_event("first", "A-1", "unhold", "owner")])
+        # A verdict with no status wording still spends A-1's review round, and
+        # no later wording hands it back.
+        events.append_with_retry([new_event("first", "A-1", "evidence", "reviewer",
+                                            meta={"verdict": "HOLD"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "evidence", "worker",
+                                            meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+        events.append_with_retry([new_event("first", "A-1", "tick", "manager", meta=merged)])
+        self.assertRefused(self.invoke(), "task A-1 is not open")
+
+    def test_a_committed_hold_stays_consumed_under_later_event_wording(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text()
+                         .replace("Focused proof |", "Focused proof | Progress |")
+                         .replace("| --- | --- | --- | --- | --- |",
+                                  "| --- | --- | --- | --- | --- | --- |")
+                         .replace("test proof |", f"test proof | [ ] [HOLD 1/1]({RECEIPT}) |"))
+        self.publish()
+        TaskEventStore(self.repo, "first").append_with_retry(
+            [new_event("first", "A-1", "evidence", "worker", meta={"status": "[ ]"})])
+        self.assertRefused(self.invoke(), "task A-1 already consumed its review round")
+
+    def test_generated_event_status_cannot_be_committed(self):
+        tasks = self.root / "projects/first/tasks.md"
+        tasks.write_text(tasks.read_text().replace(
+            "test proof |",
+            "test proof (otto:task-event-projection refs/otto/tasks/first) |"))
+        self.publish()
+        self.assertRefused(self.invoke(), "generated task-event status must not be committed")
 
     def test_run_start_binds_whole_manager_and_session_tokens(self):
         token = delivery_guards._has_token
@@ -260,9 +315,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.publish()
         self.assertRefused(self.invoke("delivery-completion"), "incomplete task")
         for project in ("first", "second"):
-            tasks = self.root / f"projects/{project}/tasks.md"
-            tasks.write_text(tasks.read_text().replace("| [ ] |", f"| [x] [MERGED]({RECEIPT}) |"))
-        self.publish()
+            self.tick(project, f"[x] [MERGED]({RECEIPT})")
         self.assertEqual(self.check(), [])
         self.assertRefused(self.invoke("delivery-completion", completion_evidence="pending"),
                            "missing required context --completion-evidence")
@@ -292,7 +345,9 @@ class DeliveryGuardsTests(unittest.TestCase):
 
     def test_origin_mismatch_refuses_before_query_and_unverifiable_source_refuses(self):
         workspace = load_workspace(self.root)
-        module = delivery_guards
+        # P3-F1b moved the run/completion/qualification reads into the engine
+        # (``otto.transitions``); the guard's own git calls now happen there.
+        module = otto_transitions
         real = module._git
         args = Namespace(**self.context)
         self.git(self.repo, "remote", "set-url", "origin", self.origin.as_uri() + "-untrusted")
@@ -343,12 +398,12 @@ class DeliveryGuardsTests(unittest.TestCase):
         entries = workspace_registry(workspace, listing=True)
         self.assertEqual({e.id for e in entries if e.id.startswith("delivery-")},
                          {"delivery-invariants", "delivery-qualification-policy"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description
                             for e in entries if e.id.startswith("delivery-")))
         names = transitions(workspace)
         self.assertEqual({e.name for e in names},
                          {"delivery-ready", "delivery-completion", "delivery-qualification"})
-        self.assertTrue(all("[package: otto.delivery_guards]" in e.description for e in names))
+        self.assertTrue(all("[package: otto.packs.delivery.delivery_guards]" in e.description for e in names))
         print("RD-5 FIX installed selection:", sorted(e.id for e in entries if e.id.startswith("delivery-")),
               sorted(e.name for e in names))
         (self.root / "pipelines/delivery.toml").unlink()
@@ -428,7 +483,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertIsNone(self.workspace.config.adapters)
         self.assertIn("delivery-ready", {entry.name for entry in transitions(self.workspace)})
         before = self.snapshot()
-        with patch.object(delivery_guards, "_git", wraps=delivery_guards._git) as git:
+        with patch.object(otto_transitions, "_git", wraps=otto_transitions._git) as git:
             refused = self.invoke()
             self.assertRefused(refused, "missing delivery trust declaration")
             print("RD-5 FIX missing trust:", "; ".join(refused.missing))
@@ -574,11 +629,9 @@ def transitions(workspace):
         plan.write_text(re.sub(r"(?m)^\*\*Status:\*\*.*$", f"**Status:** {status}",
                                plan.read_text()), encoding="utf-8")
 
-    def complete_tasks(self, project):
-        tasks = self.root / f"projects/{project}/tasks.md"
-        tasks.write_text(tasks.read_text().replace(
-            "| test proof | [ ] |", "| test proof | [x] [evidence](inputs.md) |"),
-            encoding="utf-8")
+    def tick(self, project, status):
+        TaskEventStore(self.repo, project).append_with_retry(
+            [new_event(project, "A-1", "tick", "manager", meta={"status": status})])
 
     def pack_fixture(self, *, template="pack-scope", select=None, done=(), guard=False):
         """The shared delivery fixture plus a selected pack contributing ``template``.
@@ -597,7 +650,7 @@ def transitions(workspace):
         for project in done:
             self.select_template(project, template)
             self.set_status(project, "done")
-            self.complete_tasks(project)
+            self.tick(project, "[x] [ACCEPTED](inputs.md)")
         if guard:
             config = self.root / "otto.toml"
             config.write_text(config.read_text()
@@ -680,23 +733,23 @@ class DispatchTaskReadinessHookTests(unittest.TestCase):
     def test_not_opted_provider_returns_none_and_legacy_path_runs(self):
         workspace, project = self._workspace(False), self._project()
         self.assertIsNone(delivery_guards._dispatch_task_readiness(workspace, project, "A-1"))
-        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
-                patch.object(delivery_guards, "_tasks", return_value=[self._row()]):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=[]), \
+                patch.object(otto_transitions, "_tasks", return_value=[self._row()]):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), [])
 
     def test_opted_ready_delegates_without_row_parsing(self):
         workspace, project = self._workspace(True), self._project()
-        with patch.object(delivery_guards, "check_pack_shape", return_value=["pack"]), \
-                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=[]), \
-                patch.object(delivery_guards, "_tasks", side_effect=AssertionError("row parser")):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=["pack"]), \
+                patch.object(otto_transitions, "_dispatch_task_readiness", return_value=[]), \
+                patch.object(otto_transitions, "_tasks", side_effect=AssertionError("row parser")):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), ["pack"])
 
     def test_opted_check_includes_snapshot_fix(self):
         workspace, project = self._workspace(True), self._project()
         fix = ["project:alpha: task A-1 is CHECK",
                "project:alpha: task A-1 condition-unconfirmed: confirm-condition"]
-        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
-                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=fix):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=[]), \
+                patch.object(otto_transitions, "_dispatch_task_readiness", return_value=fix):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), fix)
 
     def test_opted_snapshot_unavailable_fails_closed(self):

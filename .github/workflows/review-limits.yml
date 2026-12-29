@@ -15,6 +15,9 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      - name: Fetch the trusted task event refs
+        # Consumed review rounds live here. The pattern matches no ref cleanly.
+        run: git fetch --no-tags origin '+refs/otto/tasks/*:refs/otto/tasks/*'
       - name: Compare the proposed merge to its trusted base
         env:
           EVENT_BASE: ${{ github.event.pull_request.base.sha }}
@@ -29,10 +32,10 @@ jobs:
           git merge-base --is-ancestor "$EVENT_BASE" "$BASE"
           guard=scripts/check_review_limits.py
           git cat-file -e "$MERGE:$guard"
-          if git cat-file -e "$BASE:$guard"; then
-            git show "$BASE:$guard" > "$RUNNER_TEMP/limits.py"
-          else
-            # Initial installation only. Ordinary PR, no secrets or write token.
-            git show "$MERGE:$guard" > "$RUNNER_TEMP/limits.py"
-          fi
-          python3 -I "$RUNNER_TEMP/limits.py" --base "$BASE" --candidate "$MERGE"
+          source="$BASE"
+          # Initial installation only. Ordinary PR, no secrets or write token.
+          git cat-file -e "$BASE:$guard" || source="$MERGE"
+          # The guard reads events through otto, taken from the same commit.
+          mkdir "$RUNNER_TEMP/trusted"
+          git archive "$source" scripts otto | tar -x -C "$RUNNER_TEMP/trusted"
+          python3 -I "$RUNNER_TEMP/trusted/$guard" --base "$BASE" --candidate "$MERGE"

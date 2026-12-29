@@ -11,6 +11,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 # `AWS::Partition` / `AWS::Region` / `AWS::AccountId` at deploy time. The
 # per-Lead roles are generated from `LeadRoleNames` with `Fn::ForEach`, so
 # adding a Lead is a parameter change, not a template fork.
+#
+# The loop identifier is not substituted in a bare `!Ref` string, so a per-Lead
+# reference must be written `Ref: {Fn::Sub: ...}`.
 Transform: AWS::LanguageExtensions
 
 Description: >-
@@ -41,6 +44,13 @@ Metadata:
           - LeadRoleMapJson
           - TrustedAccountId
       - Label:
+          default: Lead host baseline (one Lead only)
+        Parameters:
+          - HostLeadRoleNames
+          - HostManagedPolicyArns
+          - HostRoleTagKey
+          - HostRoleTagValue
+      - Label:
           default: Merge gates
         Parameters:
           - KillSwitchParameterName
@@ -65,6 +75,14 @@ Metadata:
         default: Lead IAM role names, one per Lead host
       LeadRoleMapJson:
         default: Role to repositories and base branches
+      HostLeadRoleNames:
+        default: Lead role names that replace a host's own instance role
+      HostManagedPolicyArns:
+        default: Managed policies that host already needs
+      HostRoleTagKey:
+        default: Principal tag key that host's role carries
+      HostRoleTagValue:
+        default: Principal tag value
       TrustedAccountId:
         default: Account id the broker may act for (blank accepts any)
       KillSwitchParameterName:
@@ -120,9 +138,39 @@ Parameters:
       JSON object mapping a Lead identity to its repositories and base branches.
       Keys are role names ("otto-lead-a") or full role ARNs; values are
       {"repositories": ["owner/name"], "base_branches": ["main"],
-      "slug": "optional", "merge_method": "SQUASH|MERGE|REBASE"}. An entry with
-      no repository or no base branch is ignored, so a half-written entry
-      refuses rather than allows.
+      "slug": "optional", "merge_method": "SQUASH|MERGE|REBASE"}, or
+      "allowed_repo_bases": {"owner/name": ["main", "release/1/*"]} in place of
+      "base_branches" for per-repository bases. An entry with no repository or
+      no base is ignored, so a half-written entry refuses rather than allows.
+  HostLeadRoleNames:
+    Type: CommaDelimitedList
+    Default: ""
+    AllowedPattern: "[A-Za-z0-9]*"
+    Description: >-
+      Lead role names whose role also gets the host baseline below, because it
+      replaces a host's own instance role. List each name here INSTEAD of in
+      LeadRoleNames; it keeps the same logical ids, so moving a name updates the
+      role in place. Blank creates none, and no role in LeadRoleNames ever gets
+      the baseline.
+  HostManagedPolicyArns:
+    Type: CommaDelimitedList
+    Default: ""
+    Description: >-
+      Managed policy ARNs attached to the HostLeadRoleNames roles: everything
+      the host's current instance role grants (and denies). A host that swaps to
+      a role without them loses that access, so publish the current role's inline
+      statements as one managed policy and list it here with its AWS policies.
+      Required when HostLeadRoleNames is set.
+  HostRoleTagKey:
+    Type: String
+    Default: ""
+    Description: >-
+      Principal tag key to put on the HostLeadRoleNames roles, for trust
+      policies that admit tagged principals only. Blank adds no tag.
+  HostRoleTagValue:
+    Type: String
+    Default: ""
+    Description: Value for HostRoleTagKey.
   TrustedAccountId:
     Type: String
     Default: ""
@@ -194,6 +242,8 @@ Conditions:
   HasTrustedAccountId: !Not [!Equals [!Ref TrustedAccountId, ""]]
   HasQuotaTableName: !Not [!Equals [!Ref QuotaTableName, ""]]
   AppendOnly: !Equals [!Ref EnforceAppendOnlyAudit, "true"]
+  HasHostRoleTag: !Not [!Equals [!Ref HostRoleTagKey, ""]]
+  HasHostLeads: !Not [!Equals [!Join ["", !Ref HostLeadRoleNames], ""]]
 
 Resources:
   # ---------------------------------------------------------------- #
@@ -404,6 +454,12 @@ Resources:
   # ---------------------------------------------------------------- #
   # One role, one instance profile and one invoke permission per Lead
   # ---------------------------------------------------------------- #
+  # A role in `LeadRoleNames` may invoke the broker URL and nothing else. A
+  # host's instance profile is its whole identity, so a role that takes over a
+  # host is listed in `HostLeadRoleNames` instead: the second loop, the same
+  # role plus `HostManagedPolicyArns`. The two loops must keep identical invoke
+  # policies.
+  #
   # Every principal here is named: no `*` appears in any Lambda permission, and
   # plain `lambda:InvokeFunction` is granted only when the call arrived through
   # the Function URL, so a direct InvokeFunction API call cannot reach the
@@ -465,15 +521,93 @@ Resources:
         Properties:
           InstanceProfileName: !Sub "${LeadName}"
           Roles:
-            - !Ref "LeadRole${LeadName}"
+            - Ref:
+                Fn::Sub: "LeadRole${LeadName}"
       # The Function URL's resource policy, one per Lead role ARN. There is no
       # wildcard principal in any Lambda permission this stack creates. The
-      # DependsOn is load-bearing: without it CloudFormation may create the
-      # permission before the role it names or the Function URL it authorises
-      # exists, which fails the deploy on a race it cannot retry out of.
+      # ordering is load-bearing: a permission created before the role it names
+      # or the Function URL it authorises exists fails the deploy.
       LeadBrokerFunctionUrlPermission${LeadName}:
         Type: AWS::Lambda::Permission
-        DependsOn: ["LeadRole${LeadName}", "LeadBrokerFunctionUrl"]
+        DependsOn: LeadBrokerFunctionUrl
+        # A reference in Metadata orders the role first; `DependsOn` cannot
+        # name a resource the loop generates.
+        Metadata:
+          LeadRole:
+            Ref:
+              Fn::Sub: "LeadRole${LeadName}"
+        Properties:
+          FunctionName: !Ref LeadBrokerFunction
+          Action: lambda:InvokeFunctionUrl
+          FunctionUrlAuthType: AWS_IAM
+          Principal: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"
+
+  Fn::ForEach::HostLeadRoles:
+    - LeadName
+    - !Ref HostLeadRoleNames
+    - LeadRole${LeadName}:
+        Type: AWS::IAM::Role
+        Condition: HasHostLeads
+        Properties:
+          RoleName: !Sub "${LeadName}"
+          Description: !Sub "Lead host role ${LeadName}: the host baseline plus the GitHub broker URL."
+          ManagedPolicyArns: !Ref HostManagedPolicyArns
+          Tags: !If
+            - HasHostRoleTag
+            - - Key: !Ref HostRoleTagKey
+                Value: !Ref HostRoleTagValue
+            - !Ref AWS::NoValue
+          AssumeRolePolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Principal:
+                  Service: ec2.amazonaws.com
+                Action: sts:AssumeRole
+          Policies:
+            - PolicyName: invoke-lead-broker
+              PolicyDocument:
+                Version: "2012-10-17"
+                Statement:
+                  - Sid: InvokeBrokerFunctionUrl
+                    Effect: Allow
+                    Action: lambda:InvokeFunctionUrl
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      StringEquals:
+                        lambda:FunctionUrlAuthType: AWS_IAM
+                  - Sid: InvokeBrokerFunction
+                    Effect: Allow
+                    Action: lambda:InvokeFunction
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      Bool:
+                        lambda:InvokedViaFunctionUrl: "true"
+                  - Sid: DenyDirectInvoke
+                    Effect: Deny
+                    Action: lambda:InvokeFunction
+                    Resource: !GetAtt LeadBrokerFunction.Arn
+                    Condition:
+                      BoolIfExists:
+                        lambda:InvokedViaFunctionUrl: "false"
+      LeadInstanceProfile${LeadName}:
+        Type: AWS::IAM::InstanceProfile
+        Condition: HasHostLeads
+        Properties:
+          InstanceProfileName: !Sub "${LeadName}"
+          Roles:
+            - Ref:
+                Fn::Sub: "LeadRole${LeadName}"
+      LeadBrokerFunctionUrlPermission${LeadName}:
+        Type: AWS::Lambda::Permission
+        Condition: HasHostLeads
+        DependsOn: LeadBrokerFunctionUrl
+        # A reference in Metadata orders the role first; `DependsOn` cannot
+        # name a resource the loop generates.
+        Metadata:
+          LeadRole:
+            Ref:
+              Fn::Sub: "LeadRole${LeadName}"
         Properties:
           FunctionName: !Ref LeadBrokerFunction
           Action: lambda:InvokeFunctionUrl
@@ -505,5 +639,12 @@ Outputs:
     - LeadName
     - !Ref LeadRoleNames
     - "LeadRoleArn${LeadName}":
+        Description: Broker invoke role ARN for a Lead host.
+        Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"
+  Fn::ForEach::HostLeadRoleOutputs:
+    - LeadName
+    - !Ref HostLeadRoleNames
+    - "LeadRoleArn${LeadName}":
+        Condition: HasHostLeads
         Description: Broker invoke role ARN for a Lead host.
         Value: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/${LeadName}"

@@ -18,20 +18,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from otto import boards, effects
-from otto.boards import (BoardMessage, DeliveryOutcome, NoBoardAdapter,
-                         RecipientState, validate_body_form, wake_decision)
-from otto.checkin import lint_flow_lines, parse_flow, render_flow
-from otto.comms import (
-    GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError,
-    effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates,
-    gate_report, line_interrupt, lint_authored_request, parse_field_block,
-    parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for,
-    render_checkin, render_receipt, render_witness, reply_deadline, require_log_home,
-    validate_escalation)
+from otto import effects
+from otto.packs.boards import boards
+from otto.packs.boards.boards import BoardMessage, DeliveryOutcome, NoBoardAdapter, RecipientState, validate_body_form, wake_decision
+from otto.packs.boards.checkin import lint_flow_lines, parse_flow, render_flow
+from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, validate_escalation
 from otto.config import load_workspace
-from otto.correspondence import (BLOCKED, LineResolution, binding_for_session,
-                                 reroute_chain)
+from otto.packs.boards.correspondence import BLOCKED, LineResolution, binding_for_session, reroute_chain
 
 BASE = '''version = 1
 
@@ -298,14 +291,14 @@ class CommsReceiptTests(unittest.TestCase):
     # -- the --for-ask silence escalation (Part 2) ------------------------- #
 
     def _ask(self, **overrides):
-        from otto.comms import AskRecord
+        from otto.packs.boards.comms import AskRecord
         fields = dict(message_id="ask-1", line="lead", recipient="lead",
                       run="r", posted_at="2026-12-22T01:00:00Z", answered=False)
         fields.update(overrides)
         return AskRecord(**fields)
 
     def test_silence_escalation_refuses_one_instant_before_and_allows_at_the_deadline(self):
-        from otto.comms import check_silence_escalation
+        from otto.packs.boards.comms import check_silence_escalation
         # The ask posted 01:00Z declares a 3h window, so the deadline is 04:00Z.
         with self.assertRaises(CommsError) as raised:
             check_silence_escalation(self._ask(), now="2026-12-22T03:59:59Z",
@@ -318,7 +311,7 @@ class CommsReceiptTests(unittest.TestCase):
                                  reply_within="3h")
 
     def test_silence_escalation_refuses_an_answered_or_unrelated_ask(self):
-        from otto.comms import check_silence_escalation
+        from otto.packs.boards.comms import check_silence_escalation
         with self.assertRaises(CommsError) as answered:
             check_silence_escalation(self._ask(answered=True),
                                      now="2026-12-22T09:00:00Z", line="lead",
@@ -331,8 +324,8 @@ class CommsReceiptTests(unittest.TestCase):
         self.assertIn("unrelated", str(unrelated.exception))
 
     def test_ask_index_marks_a_replied_ask_answered(self):
-        from otto.boards import BoardMessage
-        from otto.comms import build_ask_index
+        from otto.packs.boards.boards import BoardMessage
+        from otto.packs.boards.comms import build_ask_index
         ask = BoardMessage(run="r", message_id="ask-1", from_role="orchestrator",
                            to_role="lead", message_type="REQUEST", reply_to=None,
                            body=render_witness("lead", INTERRUPT) + "\nblocked: x")
@@ -348,8 +341,8 @@ class CommsReceiptTests(unittest.TestCase):
     # -- the sender readback by stable id (Part 2) ------------------------- #
 
     def test_readback_re_reads_the_persisted_witness_by_id(self):
-        from otto.boards import BoardMessage
-        from otto.comms import readback
+        from otto.packs.boards.boards import BoardMessage
+        from otto.packs.boards.comms import readback
         ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
                            to_role="lead", message_type="REQUEST", reply_to=None,
                            body=render_witness("lead", INTERRUPT) + "\nblocked: x")
@@ -359,8 +352,8 @@ class CommsReceiptTests(unittest.TestCase):
         self.assertEqual(record.interrupt, INTERRUPT)
 
     def test_readback_of_an_unknown_id_resends_nothing(self):
-        from otto.boards import BoardMessage
-        from otto.comms import readback
+        from otto.packs.boards.boards import BoardMessage
+        from otto.packs.boards.comms import readback
         ask = BoardMessage(run="r", message_id="m-1", from_role="orchestrator",
                            to_role="lead", message_type="REQUEST", reply_to=None,
                            body=render_witness("lead", QUEUE) + "\nblocked: x")
@@ -568,6 +561,23 @@ class CheckinPlanTests(unittest.TestCase):
         # The receipt still carries the **current** slot, so silence closes it.
         self.assertIn("slot=s@2026-12-22T21:00Z", plan.line)
 
+    def test_checkin_delivers_new_explanation_once_even_if_counts_are_unchanged(self):
+        prev = render_checkin(state="idle", slot="s1")
+        explanation = ("EXPLAINED: handoff:project:checkout | reason=Venue reserved | "
+                       "receipt=https://github.com/acme/app/issues/9#issuecomment-42 | "
+                       "recheck=2026-12-22T18:00Z")
+
+        def plan(last, slot, body):
+            return plan_checkin((self._checkin_record("lead", last),), workspace="w",
+                                role="lead", slot=slot, fields={"slot": slot, "state": "idle"},
+                                body=body)
+
+        changed = plan(prev, "s2", explanation)
+        self.assertTrue(changed.post)
+        self.assertIn(explanation, changed.body)
+        self.assertFalse(plan(changed.body, "s3", explanation).post)
+        self.assertTrue(plan(changed.body, "s3", explanation.replace("-42", "-43")).post)
+
     def test_a_declared_delta_posts_even_under_an_otherwise_unchanged_pulse(self):
         """BC-3: a failure, blocker, acknowledgement, terminal outcome or first wake posts."""
         prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z",
@@ -734,14 +744,14 @@ class ReconcileContentTests(unittest.TestCase):
                              body=body), "2026-12-22T01:00:00Z")
 
     def test_an_identical_body_is_an_idempotent_replay(self):
-        from otto.comms import reconcile_posted
+        from otto.packs.boards.comms import reconcile_posted
         line = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
         result = reconcile_posted((self._record("m-1", line),), "m-1", line)
         self.assertTrue(result.found)
         self.assertTrue(result.same)
 
     def test_a_changed_body_under_the_same_id_is_a_conflict(self):
-        from otto.comms import reconcile_posted
+        from otto.packs.boards.comms import reconcile_posted
         posted = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
         intended = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=9)
         result = reconcile_posted((self._record("m-1", posted),), "m-1", intended)
@@ -749,13 +759,13 @@ class ReconcileContentTests(unittest.TestCase):
         self.assertFalse(result.same)
 
     def test_trailing_blank_lines_and_crlf_are_not_a_change(self):
-        from otto.comms import reconcile_posted
+        from otto.packs.boards.comms import reconcile_posted
         line = render_checkin(state="ok", slot="s@2026-12-22T18:00Z", did=1)
         result = reconcile_posted((self._record("m-1", line + "\r\n\r\n"),), "m-1", line)
         self.assertTrue(result.same)
 
     def test_an_absent_id_is_never_read_as_a_replay(self):
-        from otto.comms import reconcile_posted
+        from otto.packs.boards.comms import reconcile_posted
         result = reconcile_posted((), "m-1", "anything")
         self.assertFalse(result.found)
 
@@ -764,7 +774,7 @@ class CanonicalIssueRefTests(unittest.TestCase):
     """Astra #5: case variants and issue URLs name the same GitHub issue."""
 
     def test_case_variants_and_urls_normalize_to_one_form(self):
-        from otto.comms import canonical_issue_ref
+        from otto.packs.boards.comms import canonical_issue_ref
         want = "banodoco/otto#839"
         for spelling in ("banodoco/otto#839", "Banodoco/Otto#839",
                          "https://github.com/banodoco/otto/issues/839",
@@ -774,7 +784,7 @@ class CanonicalIssueRefTests(unittest.TestCase):
                 self.assertEqual(canonical_issue_ref(spelling), want)
 
     def test_a_non_issue_board_name_is_never_mistaken_for_a_reference(self):
-        from otto.comms import canonical_issue_ref
+        from otto.packs.boards.comms import canonical_issue_ref
         self.assertIsNone(canonical_issue_ref("operational-board"))
         self.assertIsNone(canonical_issue_ref(""))
         self.assertIsNone(canonical_issue_ref("owner/repo"))
@@ -1118,12 +1128,12 @@ class GateFactsTests(unittest.TestCase):
             "evidence banodoco/otto#935; the next action is due",))
 
     def test_no_second_outstanding_view_scanner_or_ledger_was_added(self):
-        """Asks stay with ``otto.correspondence.outstanding``; the gate reader is not one."""
+        """Asks stay with ``otto.packs.boards.correspondence.outstanding``; the gate reader is not one."""
         import ast
         from pathlib import Path
 
         import otto
-        import otto.comms as comms_module
+        import otto.packs.boards.comms as comms_module
 
         source = Path(comms_module.__file__).read_text(encoding="utf-8")
         tree = ast.parse(source)

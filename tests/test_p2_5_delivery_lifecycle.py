@@ -15,7 +15,7 @@ from otto.config import load_workspace
 from otto.declarations import (
     declaration_stems, discover_declarations, resolve_declared, validate_declarations,
 )
-from otto.delivery_guards import delivery_selected
+from otto.packs.delivery.delivery_guards import delivery_selected
 from otto.templates import PACKAGE_ROOT
 from otto.transitions import (
     DELIVERY_LIFECYCLE, pack_declarations, resolve_packed, workspace_registry,

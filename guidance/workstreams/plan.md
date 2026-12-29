@@ -25,7 +25,7 @@ The proposed outcome, prior art, current strategy and gaps, design constraints, 
 
 ## Procedure
 
-Investigate existing work, challenge consequential choices, define acceptance evidence and write the project plan and task records.
+Investigate existing work, challenge consequential choices and define acceptance evidence. [Choose how to do the work](#choose-how-to-do-the-work) before writing the task cards.
 
 ## Completion
 
@@ -43,7 +43,7 @@ Terms follow the [glossary](../glossary.md).
 
 You, the **planner** (an administrator: gather evidence, write the task cards, and send consequential judgment to the advisor), produce an agreed, testable end state and tasks another agent can run. An orchestrator may also plan a project itself before farming it out.
 
-**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](iterate.md#live-loops).
+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan.
 
 **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.
 
@@ -87,11 +87,27 @@ Use the [judgement binding](../settings.md#judgment-bindings) and a fresh reader
 
 **Wire the checks when you add the project, not later.** A load-bearing or complex plan — a contract, data model, protocol, security boundary, cross-repository ordering or shared interface, or one above about five days — declares a `plan_judgment` sense-check on the route chosen in the routing file, and its `RS<n>` stop after the load-bearing part plus its final `R` stop as [choose review stops](#choose-review-stops) requires; the later tasks that build on the checked part depend on that stop. A plan with a user-visible or editorial surface declares a `T` taste sense-check instead of leaving taste to a code review. Record both in `inputs.md` on the **Taste / UX check** line beside `Challenge` and `Review rounds`, with the route, the reader and the required outcome, under [sense-check a proposal](sense-check.md#choose-the-check).
 
+## Choose how to do the work
+
+**Which tasks can you specify now, and which will you discover only by running the result?** Ask this for each stage. In `plan.md` under **Sequence and readiness**, give one sentence explaining your choice.
+
+| Approach | When to use it |
+| --- | --- |
+| Execution | You can name the tasks and their checks up front. Use the `standard` template. Testing a known requirement is part of the task. |
+| Refinement loop | You know what good looks like, but only a real run will tell you what to fix next. Use the `loop` template. |
+| Hybrid | Some stages are predictable and others need refinement. Use the same `loop` template with ordinary tasks before or after the loop, or both. |
+
+Give each [live loop](live-loop.md) a standing task in `tasks.md`. If you need to build a first version, make the loop depend on that task. Only tasks that need the refined result should depend on the loop. Link the plan to the loop’s rounds file (`rounds.md` for the first loop) for real cases, measurements, success criteria and limits.
+
+**Example.** Adding an MP4 export button is execution. If users must also find it unaided, build it, then watch three new users try to export a clip. Fix what trips them up and retest with fresh users until all three succeed in each of two consecutive rounds. Cap the loop at four rounds. Once it closes, write the walkthrough.
+
+Other stages can use ordinary cards. Use **discovery** to answer an open question with a bounded experiment, a **sweep** for many known fixes with individual checks, or **qualification** to assess an existing result against agreed criteria.
+
 ## Task cards
 
-In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:
+In the workspace tasks template, the planner or reviewer filing a finding writes **Scope** as a forecast of the likely files, tests and shared contracts. It guides coordination and review. It need not enumerate every supporting edit.
 
-- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; that scope is the card's [lease](packet-dispatch.md#dependencies-and-shared-writers).
+- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; use these to coordinate a [lease](packet-dispatch.md#dependencies-and-shared-writers).
 
 - Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.
 

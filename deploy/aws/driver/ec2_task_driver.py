@@ -57,6 +57,7 @@ from .ec2_fleet_transport import (
     FleetRefused,
     InvocationError,
     ValidationError,
+    compute_remaining_job_timeout,
 )
 from .errors import InvalidIntent, ProviderError, TransportError
 from .model import Status
@@ -269,6 +270,18 @@ class Ec2TaskDriverTransport:
             raise InvalidIntent(
                 f"an EC2 fleet job needs {', '.join(missing)} in the launch overrides",
                 field="overrides", missing=missing)
+        if "setup_elapsed" in overrides or "inner_timeout" in overrides:
+            try:
+                compute_remaining_job_timeout(
+                    overrides["minutes"],
+                    overrides.get("setup_elapsed", 0.0),
+                    requested_timeout=overrides.get("inner_timeout"),
+                )
+            except ValidationError as error:
+                raise InvalidIntent(
+                    f"the fleet refused this launch before any call: {error}",
+                    field="overrides",
+                ) from error
         return str(overrides.get("instance_id") or cluster), {
             "model": str(overrides["model"]),
             "prompt": str(overrides["prompt"]),
@@ -299,7 +312,7 @@ class Ec2TaskDriverTransport:
 
         raw = str(reply.get("status") or "")
         status = _status(JOB_STATUS, raw)
-        return {
+        view: dict[str, Any] = {
             "taskArn": handle,
             "clusterArn": cluster,
             "taskDefinitionArn": task_definition,
@@ -311,6 +324,9 @@ class Ec2TaskDriverTransport:
             "stoppedReason": raw if status == Status.STOPPED else "",
             "tags": [],
         }
+        if "remaining_budget_s" in reply and reply["remaining_budget_s"] is not None:
+            view["remainingBudgetSeconds"] = float(reply["remaining_budget_s"])
+        return view
 
     @staticmethod
     def _host_view(handle: str, cluster: str, reply: Mapping[str, Any]) -> dict[str, Any]:

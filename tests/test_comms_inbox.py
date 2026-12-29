@@ -19,13 +19,10 @@ import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from otto.boards import BoardMessage
-from otto.comms_inbox import (
-    ACKNOWLEDGED, INBOX_LIMIT, RESOLVED, STALE_INTERRUPT_AFTER, UNREAD,
-    DiscoveredIssue, InboxError, InboxRow, IntakeError, LifecycleRow,
-    acknowledge, discover_intake, lifecycle_key, project_inbox, read_row,
-    render_inbox, resolve, resolve_intake)
-from otto.config import IntakeSelector, load_workspace
+from otto.packs.boards.boards import BoardMessage
+from otto.packs.boards.comms_inbox import ACKNOWLEDGED, INBOX_LIMIT, RESOLVED, STALE_INTERRUPT_AFTER, UNREAD, DiscoveredIssue, InboxError, InboxRow, IntakeError, LifecycleRow, acknowledge, discover_intake, lifecycle_key, project_inbox, read_row, render_inbox, resolve, resolve_intake
+from otto.config import load_workspace
+from otto.core.workspace import IntakeSelector
 from otto.hosts.base import BindingStore
 from otto.runtime.brief import render_brief
 from otto.wake import TriggerComment, TurnOneBrief

@@ -9,6 +9,10 @@ Use the installed `otto.delivery.delivery_setup` consumer of the same `otto.cli.
 - A changed `otto.toml` is a create-only conflict until the caller supplies the exact F-3 `reviewed_updates` entry, containing its observed prior file identity, governing owner and actual authority receipt. The composer accepts reviewed updates only for this file, not release/lane/project records or other local policy. Review the exact appended resource before authorizing that change. Candidate mode (`candidate=True`) is explicit and unqualified; otherwise the installed release must match the declared verified pin.
 - With no `preview_id`, `delivery_setup` is read-only. After independent authority/custody verification, apply only the exact returned `preview_id` with the same selection and reviewed update. Refresh if source, selection or package changes. Inspect F-3's refusal/partial/no-op receipt and use its recovery rules; no global rollback or external effects are inferred.
 
+## Task review
+
+Use the task's Scope as a forecast. At acceptance compare the actual change with the outcome, the author's explanation and the proof. Surface additional paths from `recheck_pr_scope` in the existing review via `advisories`. Only `reasons` indicate a failed check. A path mismatch alone never withholds a candidate or creates another review round. Repository authority, custody, protected paths and independent proof retain their own checks.
+
 Example of the installed API (identity strings and authority references here are examples, not real authority):
 
 ~~~python

@@ -22,10 +22,39 @@ from typing import Callable, Mapping
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
+from .task_events import (STATUS_COLUMN, TaskEventStore, card_status, project_task_states,
+                          review_spent,
+                          workspace_remote)
 from .templates import _tables, _task_cell
 from .transitions import (AuthorityMap, ChangeSet, Decision, Effect, Gate, Guard,
                           OverrideRecord, Receipt, ResourceKey, _argument_items, apply,
                           workspace_authority, workspace_journal)
+
+_REGISTRY_FACTORY = None
+
+
+def register_registry_factory(factory) -> None:
+    """Declare the workspace check registry the guard ids are validated against.
+
+    §2 forbids ``engine`` from importing ``bootstrap``, which composes the
+    packs the registry needs, so the composition root hands it over at import.
+    """
+    global _REGISTRY_FACTORY
+    _REGISTRY_FACTORY = factory
+
+
+_PACKAGED_RULES: dict = {}
+
+
+def register_packaged_rules(mapping) -> None:
+    """Declare the packaged ``[transitions].rules`` factories.
+
+    §2 forbids ``engine`` from importing ``packs``, but ``packaged:<name>`` must
+    resolve to the pack-composed factory, so the composition root hands the
+    mapping over at import, exactly as :func:`register_registry_factory` does.
+    """
+    _PACKAGED_RULES.update(mapping)
+
 
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
@@ -395,6 +424,11 @@ class RowHandle:
     section: str | None = None
     file: str | None = None
     key_mode: str | None = None
+    #: Set for a ``tasks.md`` task card: ``(plan, task id, committed status or
+    #: None, observed event ref commit or None)``. Its ``Progress`` cell is
+    #: projected from the plan's authoritative task event ref and written there,
+    #: bound to that commit; the file may not carry the column at all.
+    card: tuple | None = None
 
 
 @dataclass(frozen=True)
@@ -1316,22 +1350,6 @@ def _arity(func, expected: int) -> bool:
     return len(params) == expected
 
 
-def _packaged_dispatch_rules(workspace: Workspace) -> RuleRegistry:
-    """The packaged dispatch rules factory: `[dispatch]` needs no dev module.
-
-    Named as `rules = "packaged:dispatch"`. It composes the packaged dispatch
-    machinery over the workspace's declared manifest, so a workspace can
-    declare dispatch without an adapter module of its own.
-    """
-    from .dispatch_commands import bind_command_rules, register_command_decisions
-    from .dispatch_ports import bind_dispatch_rules
-
-    if workspace.config.dispatch is None:
-        return RuleRegistry()
-    return bind_command_rules(
-        bind_dispatch_rules(workspace, register_command_decisions(RuleRegistry())))
-
-
 #: The optional workspace-adapter export that supplies the ``[dispatch]`` domain
 #: ports (``cards``/``actors``/``boards``/``authority``/``proofs``/…) for a
 #: workspace whose ``rules = "packaged:software"``. Its registry is merged
@@ -1391,99 +1409,6 @@ def _adapter_board_reader(workspace: Workspace):
     return export
 
 
-def _packaged_software_rules(workspace: Workspace, composed=None, *,
-                             dispatch: RuleRegistry | None = None) -> RuleRegistry:
-    """The packaged software rules factory: `software.lifecycle` needs no adapter.
-
-    Named as `rules = "packaged:software"`. It supplies the lifecycle reader the
-    selected software workspace's dispatch manifests declare (``[state] reader =
-    "software.lifecycle"``). For ``task-close`` the reader joins the authored
-    pack to the workspace's declared ``[dispatch]`` snapshot and its
-    ``software_proofs`` export through ``software_close_state``; every other
-    command is the pack reader alone. Without the declared dispatch binding the
-    join fails closed, so a plain selected workspace needs no adapter module of
-    its own.
-
-    A workspace that declares ``[dispatch]`` supplies its domain ports through
-    the optional ``software_dispatch_rules`` adapter export (mirroring
-    ``[transitions].rules``); the packaged factory only composes them. A
-    caller may pass the ``[dispatch]`` machinery already composed as
-    ``dispatch``; the packaged lifecycle reader is then bound to that
-    registry's snapshot instead of a second composition.
-    """
-    from .software_lifecycle import POLICY_EXPORT, software_lifecycle_reader
-
-    if dispatch is None:
-        dispatch = RuleRegistry()
-        if workspace.config.dispatch is not None:
-            from .dispatch_commands import bind_command_rules, register_command_decisions
-            from .dispatch_ports import bind_dispatch_rules
-            supplied = _adapter_dispatch_registry(workspace)
-            dispatch = bind_command_rules(
-                bind_dispatch_rules(workspace, register_command_decisions(supplied),
-                                    hb_reader=_adapter_board_reader(workspace)))
-    snapshot = dispatch.readers.get("dispatch.snapshot")
-    readers = dict(dispatch.readers)
-    readers["software.lifecycle"] = RuleEntry(
-        _trusted_lifecycle_state(
-            workspace, snapshot.func if snapshot else None,
-            software_lifecycle_reader(workspace, snapshot.func if snapshot else None,
-                                      composed=composed)),
-        source="packaged:software")
-    return RuleRegistry(readers, dict(dispatch.predicates),
-                        dict(dispatch.effects), dict(dispatch.decisions))
-
-
-def _trusted_lifecycle_state(workspace: Workspace, snapshot_reader, base):
-    """Compose the workspace's trusted ``software_policy`` for the whole lifecycle.
-
-    ``software.lifecycle`` reads that one trusted channel for its own
-    policy-command allowlist; the delivery lifecycle's other declarations
-    (``task-accept``, ``task-claim``, ``task-release``, ``submit``) also read the
-    trusted ``head`` and ``board.repository``/``board.number`` it supplies, and
-    had no source for them on the packaged path. The engine composes the same
-    channel for every lifecycle command and stays fail-closed: with no export, no
-    snapshot or an unreadable one it fabricates nothing, so a declaration that
-    needs trusted state refuses on the absent value rather than passing.
-    """
-    from .software_lifecycle import POLICY_EXPORT
-    module = getattr(workspace, "_module", None)
-    export = getattr(module, POLICY_EXPORT, None) if module is not None else None
-    if not callable(export):
-        return base
-
-    def session_for(invocation):
-        # The export's ``session`` is the TD one when the workspace composes a
-        # ``[dispatch]`` snapshot and ``None`` otherwise; an export that needs a
-        # session it did not get raises, and the read above fails closed.
-        if snapshot_reader is None:
-            return None
-        from .dispatch_commands import (CapacityStore, CommandInputs, Session,
-                                        command_port)
-        value = snapshot_reader(invocation)
-        ports = value.values["dispatch_ports"]
-        inputs = command_port(ports, invocation, "command_inputs", CommandInputs)
-        store = command_port(ports, invocation, "command_store", CapacityStore)
-        return Session(invocation, value.values["snapshot"], ports, inputs, store)
-
-    def reader(invocation):
-        state = base(invocation)
-        if not isinstance(state, StateRead) or invocation.command not in LIFECYCLE_COMMANDS:
-            return state
-        try:
-            mapping = export(invocation, session_for(invocation))
-        except (ValueError, KeyError, TypeError, AttributeError, OSError):
-            return state
-        if not isinstance(mapping, Mapping):
-            return state
-        return StateRead({**dict(mapping), **dict(state.values)}, state.findings)
-    return reader
-
-
-PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
-                                   "software": _packaged_software_rules})
-
-
 def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegistry:
     """Packaged rules filling the names a workspace's own ``[transitions] rules`` omits.
 
@@ -1498,7 +1423,8 @@ def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegist
         dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
     except Exception:
         dispatch = None
-    return _packaged_software_rules(workspace, composed, dispatch=dispatch)
+    factory = _PACKAGED_RULES.get("software")
+    return RuleRegistry() if factory is None else factory(workspace, composed, dispatch=dispatch)
 
 
 def _merge_registries(primary: RuleRegistry, fallback: RuleRegistry | None) -> RuleRegistry:
@@ -1524,12 +1450,12 @@ def rule_factory(workspace: Workspace) -> Callable:
         raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
     if reg.packaged is None:
         return workspace.export(reg.rules, declaration=("transitions", "rules"))
-    factory = PACKAGED_RULES.get(reg.packaged)
+    factory = _PACKAGED_RULES.get(reg.packaged)
     if factory is None:
         raise workspace.source_map.error(
             ("transitions", "rules"),
             f"unknown packaged rules factory {reg.packaged!r}; expected "
-            + ", ".join(sorted(PACKAGED_RULES)))
+            + ", ".join(sorted(_PACKAGED_RULES)))
     return factory
 
 
@@ -1538,9 +1464,11 @@ def load_rule_registry(workspace: Workspace, *, composed=None) -> RuleRegistry:
     if reg is None or not (reg.rules or reg.packaged):
         return RuleRegistry()
     factory = rule_factory(workspace)
+    software_factory = _PACKAGED_RULES.get("software")
     try:
         result = (factory(workspace, composed=composed)
-                  if factory is _packaged_software_rules else factory(workspace))
+                  if software_factory is not None and factory is software_factory
+                  else factory(workspace))
     except Exception as exc:
         raise workspace.source_map.error(
             ("transitions", "rules"), f"cannot load transition rules: {exc}") from exc
@@ -1660,8 +1588,9 @@ def validate_declarations(workspace: Workspace, declarations, *,
             if "check" in g:
                 if check_ids is None:
                     try:
-                        from .cli import _workspace_registry
-                        check_ids = {e.id for e in _workspace_registry(workspace)}
+                        if _REGISTRY_FACTORY is None:
+                            raise RuntimeError("no workspace check registry is registered")
+                        check_ids = {e.id for e in _REGISTRY_FACTORY(workspace)}
                     except Exception as exc:
                         check_ids = set()
                         errors.append(workspace.source_map.error(
@@ -1712,11 +1641,6 @@ def check_diagnostics(workspace: Workspace) -> list[str]:
     out = [str(e) for e in errors]
     out.extend(str(e) for e in validate_declarations(workspace, declarations))
     return out
-
-
-class _GateFailure(Exception):
-    def __init__(self, gate):
-        self.gate = gate
 
 
 def _get_state(values, path: str):
@@ -1915,7 +1839,15 @@ def _resolve_bindings(workspace, decl, env, records):
                                   f"binding {spec['name']!r} cannot be read: {exc}", src))
                 continue
             header = tuple(spec["header"])
+            # A task card's status column is execution state on the event ref;
+            # current packs commit the table without it.
+            card_table = (Path(rel).name == "tasks.md" and STATUS_COLUMN in header
+                          and header[0] in ("Task / outcome", "Task", "Unit / outcome", "Unit"))
+            physical = header
             found = _find_tables(text, header, spec.get("section"))
+            if card_table and found == []:
+                physical = tuple(c for c in header if c != STATUS_COLUMN)
+                found = _find_tables(text, physical, spec.get("section"))
             if found is None:
                 gates.append(Gate("binding-missing",
                                   f"binding {spec['name']!r} section {spec.get('section')!r} not found", src))
@@ -1937,10 +1869,10 @@ def _resolve_bindings(workspace, decl, env, records):
                 gates.append(Gate("binding-unresolved",
                                   f"binding {spec['name']!r} key could not be resolved", src))
                 continue
-            key_idx = [header.index(c) for c in spec["key_columns"]]
+            key_idx = [physical.index(c) for c in spec["key_columns"]]
             matches = []
             for _line_no, cells in rows:
-                if len(cells) != len(header):
+                if len(cells) != len(physical):
                     continue
                 if spec.get("key_mode") == "task-id":
                     if _task_cell(cells[0])[0] == key_vals[0]:
@@ -1952,10 +1884,27 @@ def _resolve_bindings(workspace, decl, env, records):
                                   f"binding {spec['name']!r} matched {len(matches)} rows", src,
                                   step="resolve exactly one row"))
                 continue
+            values = dict(zip(physical, matches[0]))
+            card = None
+            if card_table and (task_id := _task_cell(matches[0][0])[0]) is not None:
+                plan = Path(rel).parent.name
+                try:
+                    store = TaskEventStore(root, plan, remote=workspace_remote(workspace))
+                    observed = store.tip() if store.in_repository() else None
+                    states = project_task_states(store.read(observed)) if observed else {}
+                except (OSError, ValueError) as exc:
+                    gates.append(Gate("binding-unresolved",
+                                      f"binding {spec['name']!r} task events unreadable: {exc}", src))
+                    continue
+                card = (plan, task_id, values.get(STATUS_COLUMN), observed)
+                state = states.get(task_id)
+                values[STATUS_COLUMN] = card_status(card[2], state, plan)
+                # Guards read the spent round here, never from the status wording.
+                values["review_consumed"] = "true" if review_spent(card[2], state) else "false"
             handles[spec["name"]] = RowHandle(
                 spec["name"], owner, rel, header, tuple(spec["key_columns"]),
-                tuple(key_vals), MappingProxyType(dict(zip(header, matches[0]))),
-                spec.get("section"), rel_file, spec.get("key_mode"))
+                tuple(key_vals), MappingProxyType(values),
+                spec.get("section"), rel_file, spec.get("key_mode"), card)
     return handles, gates
 
 
@@ -1976,12 +1925,12 @@ def _field_value(handle, field):
 
 def _builtin_effects(workspace, decl, entry, bound, env, source):
     from . import builtins as _builtins
-    try:
-        effects = _builtins.effect_for(
-            entry["builtin"], root=workspace.root, workspace=workspace,
-            bound=bound, source=source, list_join=entry.get("list_join"))
-    except _builtins.Refusal as exc:
-        raise _GateFailure(exc.gate) from exc
+    authority = None if decl is None else decl.authority
+    who = None if authority is None else _actor(_resolve(authority.get("actor"), env))
+    effects = _builtins.effect_for(
+        entry["builtin"], root=workspace.root, workspace=workspace,
+        bound=bound, source=source, list_join=entry.get("list_join"),
+        actor=":".join(part for part in who or () if part) or "otto")
     return effects, True
 
 
@@ -2119,6 +2068,7 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own for a declaration resolved from packaged code; see
     :func:`validate_declarations`.
     """
+    from . import builtins as _builtins
     from .checks import Context as CheckContext
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
@@ -2311,8 +2261,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
                     rfields = declared_fields
             if len({e.name for e in effs}) != len(effs):
                 raise ValueError("duplicate effect name")
-        except _GateFailure as gf:
-            prep_gates.append(gf.gate)
+        except _builtins.Refusal as exc:
+            prep_gates.append(exc.gate)
             continue
         except Exception as exc:
             errors.append(f"{entry_spec.get('id')}: cannot prepare effect: {exc}")
@@ -2601,10 +2551,7 @@ def _run_effects(item, workspace, handles, env, changed, posted, skipped, result
 
 def _record_effects(workspace, target, values, description):
     from . import builtins as _builtins
-    try:
-        return _builtins.record_result(workspace.root, target, values, description)
-    except _builtins.Refusal as exc:
-        raise ValueError(exc.gate.message) from exc
+    return _builtins.record_result(workspace.root, target, values, description)
 
 
 def _builtin_guard(name, bound, source, actor=None, root=None):

@@ -278,13 +278,18 @@ def _receipts(node, events, now, holder, generation, identity, after):
 def _classify(row):
     """Return one primary state, retaining all wait reasons in the report."""
     reasons = row["reasons"]
-    held = bool(row.get("hold") or row["inherited_holds"] or row.get("source_held"))
+    # A typed `hold` event on the task-event ref holds the card even when its
+    # status prose names no reason at all.
+    held = bool(row.get("hold") or row["inherited_holds"] or row.get("source_held")
+                or row.get("event_held"))
     unknown = bool(row["ambiguous"] or row["unresolved"])
     if row.get("hold"):
         reasons.append(row["hold"])
     reasons.extend(row["inherited_holds"])
     if row.get("source_held"):
         reasons.append("source hold")
+    if row.get("event_held"):
+        reasons.append(row.get("event_hold_reason") or "task event hold")
     if row["ambiguous"]:
         reasons.append("unresolved source dependency or evidence")
     if row["unresolved"]:
@@ -395,6 +400,7 @@ def _releases(item, rows):
         row = rows[key]
         if (key in satisfied or not row["blocking"] or not satisfied.issuperset(row["blocking"])
                 or row["ambiguous"] or _missing_result(row) or row.get("hold") or row["inherited_holds"]
+                or row.get("event_held")
                 or (row["intent"] == "confirmed" and row.get("source_held"))
                 or any(f in row["date_flags"] for f in ("unresolved_time", "starts_later"))):
             continue

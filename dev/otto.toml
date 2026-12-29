@@ -1,18 +1,51 @@
 # Otto declaration schema version; the installed package version is separate.
 version = 1
 
-# The released Otto this workspace is checked with. CI installs this tag;
-# a second CI job also checks it against the Otto source in this repository.
+# Keep the fallback commit and its catalogue selection together. CI tests
+# this declaration unchanged against the pin and rehearses a source upgrade
+# in a disposable checkout before another commit becomes the fallback.
 [otto]
-commit = "31249c4d46c88c55825c4fba2be005d4b02bbcd2"
-tag = "v0.5.0"
+commit = "fb38a210786d5c8293cb13bed00c1dfb4333950e"
+
+[organisation]
+name = "software"
+version = "1"
+sha256 = "9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.
 name = "otto-dev"
 skill_namespace = "otto-dev-"
 
+# UP-5: declare this repository's pull-request role once, so `otto pulse` reads
+# Otto's own progress from deliverable changes and never counts a planning-record
+# commit (`dev/**`) as product output. The default role is `deliverable`; the
+# `control` globs name the paths whose changes are control, not product.
+[[repos]]
+ref = "banodoco/otto"
+control = ["dev/**"]
+
 # Publish Otto development roles and procedures under the workspace namespace.
+[guidance.overlays.otto-development]
+target = "otto:workstreams/improve"
+source = "overlays/improve.md"
+
+[guidance.overlays.otto-hand-over]
+target = "otto:workstreams/hand-over"
+source = "overlays/hand-over.md"
+
+[guidance.overlays.otto-iterate]
+target = "otto:workstreams/iterate"
+source = "overlays/iterate.md"
+
+[guidance.overlays.otto-plan]
+target = "otto:workstreams/plan"
+source = "overlays/plan.md"
+
+[guidance.overlays.otto-release-qualification]
+target = "otto:workstreams/release-qualification"
+source = "overlays/release-qualification.md"
+
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"
 "otto:roles/manager" = "workspace:otto-dev:roles/manager"
@@ -20,12 +53,7 @@ skill_namespace = "otto-dev-"
 "otto:roles/worker" = "workspace:otto-dev:roles/worker"
 "otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
 "otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
-"otto:workstreams/hand-over" = "workspace:otto-dev:shared/workstreams/hand-over"
-"otto:workstreams/improve" = "workspace:otto-dev:shared/workstreams/improve"
-"otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
 "otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
-"otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
-"otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"
 "otto:workstreams/start-session" = "workspace:otto-dev:shared/workstreams/start-session"
 
 [kinds.vision]
@@ -159,6 +187,14 @@ type = "text"
 type = "text"
 
 [[relation_kinds]]
+name = "waits-on"
+sources = ["release", "lane", "project"]
+targets = ["release", "lane", "project", "gap"]
+roles = ["blocking"]
+per_source = "any"
+per_target = "any"
+
+[[relation_kinds]]
 name = "bridges-gap"
 sources = ["project"]
 targets = ["gap"]
@@ -251,3 +287,14 @@ planning_ref = "refs/heads/main"
 # hosts/health.json (otto board health --settings); see hosts/README.md.
 # Board run: otto-organisations-2026-12. Standing OMP roles use
 # omp-controller; the local Codex Lead has no supported Otto adapter.
+
+[[packs]]
+id = "delivery"
+origin = "wheel"
+select = ["software"]
+
+[[packs]]
+id = "desloppify"
+origin = "local"
+select = ["sweep-coordinator", "desloppify-triage", "desloppify-sweep", "deslop-findings", "deslop-board", "deslop-sweep", "deslop-sweep-due", "desloppify", "objective-score"]
+path = ".otto/packs/desloppify"

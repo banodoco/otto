@@ -432,12 +432,16 @@ class FileEffectsTests(unittest.TestCase):
                + "\n### Phase 2\n\n" + phase2)
         self.path.write_text(doc, encoding="utf-8")
 
-        # Default match="one" still refuses multiple same-header tables.
+        # Default match="one" scopes several same-header tables by the key:
+        # P2-1 lives only in Phase 2, so only Phase 2 changes.
         default_effect = self.effects.update_table_row(
             self.root, "tasks.md", HEADER, "P2-1",
             {"Progress": "[x] done"}, task_id=True)
-        self.assertFalse(self.run_effects(default_effect).ok)
-        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
+        self.assertEqual(self.run_effects(default_effect).status, "applied")
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc.replace(
+            "| **P2-1** Second | N | [ ] pending |",
+            "| **P2-1** Second | N | [x] done |"))
+        self.path.write_text(doc, encoding="utf-8")
 
         # match="all" updates the unique row in Phase 2 and replays cleanly.
         all_effect = self.effects.update_table_row(
@@ -491,6 +495,42 @@ class FileEffectsTests(unittest.TestCase):
         self.assertEqual(updated3.count("[x] phase2"), 1)
         self.assertGreater(updated3.index("[x] phase2"),
                            updated3.index("### Phase 2"))
+
+    def test_identical_headers_scope_to_the_table_holding_the_task_row(self):
+        # Five same-header tables split by phase headings: only Phase B holds
+        # AG-B1, so the default match="one" resolves there instead of refusing.
+        phase_a = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **AG-A1** First | N | [ ] pending |\n")
+        phase_b = ("| Task / outcome | Route | Progress |\n"
+                   "| --- | --- | --- |\n"
+                   "| **AG-B1** Second | N | [ ] pending |\n")
+        doc = "## Task index\n\n### Phase A\n\n" + phase_a + "\n### Phase B\n\n" + phase_b
+        self.path.write_text(doc, encoding="utf-8")
+        effect = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-B1", {"Progress": "[x] done"}, task_id=True)
+        self.assertEqual(effect.apply(), "tasks.md")
+        updated = self.path.read_text(encoding="utf-8")
+        self.assertIn("| **AG-B1** Second | N | [x] done |", updated)
+        self.assertEqual(updated.count("[x] done"), 1)
+        self.assertIsNone(effect.apply())
+
+        # A key genuinely present in two candidate tables still refuses with
+        # zero writes, naming the key rather than only the headers.
+        clashing = doc.replace("| **AG-A1** First | N | [ ] pending |",
+                               "| **AG-B1** First | N | [ ] pending |")
+        self.path.write_text(clashing, encoding="utf-8")
+        clash = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-B1", {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(clash).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), clashing)
+
+        # A key no candidate table holds is still refused, never appended.
+        self.path.write_text(doc, encoding="utf-8")
+        missing = self.effects.update_table_row(
+            self.root, "tasks.md", HEADER, "AG-Z9", {"Progress": "[x] done"}, task_id=True)
+        self.assertFalse(self.run_effects(missing).ok)
+        self.assertEqual(self.path.read_text(encoding="utf-8"), doc)
 
 
 class RestEffectsTests(unittest.TestCase):
@@ -745,7 +785,7 @@ class RestEffectsTests(unittest.TestCase):
         from contextlib import redirect_stdout, redirect_stderr
         from io import StringIO
         from otto.cli import main
-        from otto.boards import BoardMessage, format_message
+        from otto.packs.boards.boards import BoardMessage, format_message
 
         message = BoardMessage(run="run-1", message_id="wf2-example", from_role="worker",
                                from_session="worker-session", to_role="manager",
@@ -944,17 +984,27 @@ class FakeGh:
     def api(self, command):
         test = self.test
         test.assertEqual(command[2:4], ["--hostname", "github.com"])
-        test.assertEqual(len(command), 5)
+        flags = command[5:]
+        test.assertIn(flags, ([], ["--paginate"], ["--paginate", "--jq", "."]))
         path, _, query = command[4].partition("?")
-        test.assertNotIn("/issues/comments/", path)
         query = dict(pair.split("=", 1) for pair in query.split("&") if pair)
         state = test.load()
         if path == "/repos/" + REPO:
             return FakeGhResult(0, json.dumps({"full_name": REPO}))
-        if path == ISSUES:
-            return self.page(state["issues"], query)
-        if path == COMMENTS:
-            return self.page(state["comments"], query)
+        if path in (ISSUES, COMMENTS):
+            items = state["issues" if path == ISSUES else "comments"]
+            if not flags:
+                return self.page(items, query)
+            # With captured stdout, plain gh joins REST arrays into one list.
+            if flags == ["--paginate"]:
+                return FakeGhResult(0, json.dumps(items))
+            return self.all_pages(items, query)
+        if path.startswith(ISSUES + "/comments/") and path.rsplit("/", 1)[-1].isdigit():
+            comment_id = int(path.rsplit("/", 1)[-1])
+            for item in state["comments"]:
+                if item["id"] == comment_id:
+                    return FakeGhResult(0, json.dumps(item))
+            return FakeGhResult(1, "")
         if path.startswith(ISSUES + "/") and path.rsplit("/", 1)[-1].isdigit():
             number = int(path.rsplit("/", 1)[-1])
             for item in state["issues"]:
@@ -966,6 +1016,14 @@ class FakeGh:
     def page(items, query):
         per, number = int(query.get("per_page", "30")), int(query.get("page", "1"))
         return FakeGhResult(0, json.dumps(items[per * (number - 1):per * number]))
+
+    @staticmethod
+    def all_pages(items, query):
+        per = int(query.get("per_page", "30"))
+        if not items:
+            return FakeGhResult(0, "[]")
+        chunks = [json.dumps(items[i:i + per]) for i in range(0, len(items), per)]
+        return FakeGhResult(0, "\n".join(chunks))
 
     def issue(self, command):
         test = self.test
@@ -1058,6 +1116,46 @@ class GhCliTransportTests(unittest.TestCase):
         body = "Act\n\nmessage_id: " + identity
         return self.effects.logical_board_comment(REPO, 7, body, "message_id: " + identity,
                                                  run="run-1", logical_board=board)
+
+    def test_lead_broker_receipt_requires_verified_readback_and_replay(self):
+        from otto.engine import board_sender
+        from otto.send import SQLiteStore
+        self.board_issue()
+        self.gh.author = "worker[bot]"
+        SQLiteStore(self.store_path).initialize()
+        ordinary = self.gh.issue
+
+        def broker(command):
+            result = ordinary(command)
+            item = self.load()["comments"][-1]
+            return FakeGhResult(result.returncode, json.dumps({
+                "ok": True, "operation": "post_board_comment", "repo": REPO,
+                "issue_number": 7, "comment_id": item["id"], "comment_url": item["html_url"]}))
+
+        self.gh.issue = broker
+        with patch.dict(os.environ, {"HOME": str(self.root)}, clear=True):
+            board_sender.provision("lead", "host", REPO, self.store_path, self.gh.author)
+            for _ in range(2):
+                with board_sender.assignment("lead", "host"):
+                    receipt = self.run_effects(self.routed_post())
+                    self.assertTrue(receipt.ok, receipt.errors)
+            self.assertIn(ISSUES + "/comments/5000", self.api_paths())
+            self.assertEqual(len(self.load()["comments"]), 1)
+            self.gh.author = "other[bot]"
+            with board_sender.assignment("lead", "host"):
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+                self.assertFalse(self.run_effects(self.routed_post("different")).ok)
+            self.assertEqual(len(self.load()["comments"]), 2)
+
+    def test_refuse_misaddressed_broker_receipts(self):
+        url = f"https://github.com/{REPO}/issues/7#issuecomment-99"
+        receipt = dict(ok=True, operation="post_board_comment", repo=REPO, issue_number=7,
+                       comment_id=99, comment_url=url)
+        for key, value in [("ok", False), ("repo", "other/repo"), ("issue_number", 9),
+                           ("operation", "comment_pr"), ("comment_id", 8), ("comment_url", url + "1")]:
+            with self.subTest(key=key):
+                self.assertEqual(self.effects._comment_receipt(
+                    json.dumps({**receipt, key: value}), REPO, "7"), "")
 
     def test_fresh_logical_board_post_inspects_and_posts_through_gh(self):
         self.board_issue()
@@ -1187,6 +1285,96 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "continuation link"):
             self.effects.repair_board_root_run(REPO, 7)
 
+    def test_repair_board_root_run_reconciles_headerless_and_multi_run_roots(self):
+        # A headerless root names no run of its own, so the stored row's run is
+        # the one repair proves: nothing to change, and the root still reads.
+        self.board_issue()  # body "board" has no run: header
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                   "run": "r19-steerable-motion"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        reconcilable = self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(reconcilable["status"], "ok")
+        self.assertFalse(reconcilable["changed"])
+        self.assertEqual(reconcilable["declared_run"], "r19-steerable-motion")
+
+        # An explicit --run is never refused on a headerless root; it is the run
+        # the repair writes, previewed first and then landed with history intact.
+        preview = self.effects.repair_board_root_run(REPO, 7, run="r18-steerable-motion", dry_run=True)
+        self.assertEqual(preview["status"], "would-repair")
+        self.assertEqual(preview["after"]["run"], "r18-steerable-motion")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+        repaired = self.effects.repair_board_root_run(REPO, 7, run="r18-steerable-motion")
+        self.assertEqual(repaired["status"], "repaired")
+        self.assertTrue(repaired["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r18-steerable-motion")
+        self.assertEqual(store.metadata("segment", f"{REPO}#7"), prior_seg)
+
+        # A multi-run root (two run: headers) still reconciles from the stored
+        # row when it names one of them, and an explicit --run picks the other.
+        multi = (
+            "run: r19-steerable-motion\n"
+            "run: r18-steerable-motion\n"
+            "message_id: root-board-4076\n"
+            "from: release-19-lead\n"
+            "to: all\n"
+            "type: STATUS\n\n"
+            "Multi-run board root.\n"
+        )
+        self.board_issue(body=multi)
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                             "run": "r18-steerable-motion"}))
+        ok = self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(ok["status"], "ok")
+        self.assertFalse(ok["changed"])
+        self.assertEqual(ok["declared_run"], "r18-steerable-motion")
+        picked = self.effects.repair_board_root_run(REPO, 7, run="r19-steerable-motion")
+        self.assertEqual(picked["status"], "repaired")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+
+        # A genuine conflict still refuses: a run the header does not declare is
+        # refused, and a multi-run root whose stored row names none of its runs
+        # names nothing it can prove.
+        with self.assertRaisesRegex(ValueError, "disagrees with board root"):
+            self.effects.repair_board_root_run(REPO, 7, run="r20-steerable-motion")
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "fixture-poster",
+                                             "run": "r20-steerable-motion"}))
+        with self.assertRaisesRegex(ValueError, "declares several runs"):
+            self.effects.repair_board_root_run(REPO, 7)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r20-steerable-motion")
+
+    def test_repair_board_root_run_explicit_poster_canonicalises_in_place(self):
+        import io
+        from contextlib import redirect_stdout
+        from otto.cli import main as otto_main
+
+        self.board_issue()  # headerless root
+        store = self.effects._BoardRoutingStore(self.store_path)
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7",
+                                             "poster": "astrid-worker-c954b8f9",
+                                             "run": "r19-steerable-motion"}))
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = otto_main(["board", "repair-root", "--repo", REPO, "--issue", "7",
+                            "--run", "r19-steerable-motion",
+                            "--poster", "astrid-worker-c954b8f9[bot]", "--json"])
+        self.assertEqual(rc, 0)
+        result = json.loads(out.getvalue())
+        self.assertEqual(result["status"], "repaired")
+        self.assertTrue(result["changed"])
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["run"], "r19-steerable-motion")
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"], "astrid-worker-c954b8f9[bot]")
+        # A poster that does not canonicalise the stored one is still refused.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7",
+                                             "poster": "astrid-worker-c954b8f9[bot]",
+                                             "run": "r19-steerable-motion"}))
+        with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
+            self.effects.repair_board_root_run(REPO, 7, run="r19-steerable-motion",
+                                               poster="other-worker[bot]")
+
     def test_repair_board_root_run_canonicalises_bare_app_poster_to_bot(self):
         header_body = (
             "run: release-19\n"
@@ -1240,6 +1428,34 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
             self.effects.repair_board_root_run(REPO, 7, run="release-19")
 
+    def test_routed_post_canonicalises_bare_root_poster_to_bot(self):
+        # An existing root row pins the bare app slug (e.g. persisted before the
+        # host moved to the canonical OTTO_BOARD_POSTER), so the router must
+        # accept and canonicalise it in place instead of refusing opaquely.
+        self.board_issue()
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "astrid-worker-c954b8f9",
+                                   "run": "run-1"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        receipt = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "canonical claim", "message_id: canonical-bare-1", run="run-1"))
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"],
+                         "astrid-worker-c954b8f9[bot]")
+
+        # A genuinely foreign stored poster is still refused, naming its code.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "other-worker",
+                                             "run": "run-1"}))
+        refused = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "foreign claim", "message_id: foreign-poster-1", run="run-1"))
+        self.assertFalse(refused.ok)
+        self.assertIn("poster-mismatch", " ".join(refused.errors))
+
     def test_repair_board_root_unblocks_attempted_bare_poster_reconcile(self):
         from otto.send import Confirmation, Destination, SQLiteStore, SendSpec, content_digest
 
@@ -1254,8 +1470,8 @@ class GhCliTransportTests(unittest.TestCase):
         self.board_issue(body=header_body)
         # Simulate a GitHub App host that posted with bare OTTO_BOARD_POSTER:
         # GitHub authored the comment as `<slug>[bot]`, so post failed readback
-        # (`unknown`) leaving root, message, and sends (state='attempted') bound
-        # to the bare slug.
+        # with the explicit poster-mismatch diagnostic leaving root, message, and
+        # sends (state='attempted') bound to the bare slug.
         body = "run: r19-open-h3\nmessage_id: openh3-orch-status-1\n\nStatus body.\n"
         marker = "message_id: openh3-orch-status-1"
         self.gh.author = "astrid-worker-c954b8f9[bot]"
@@ -1264,7 +1480,7 @@ class GhCliTransportTests(unittest.TestCase):
             REPO, 7, body, marker, run="r19-open-h3", logical_board="issue-7"
         )
         effect.needed()
-        with self.assertRaisesRegex(self.effects.SendError, "unknown"):
+        with self.assertRaisesRegex(self.effects.SendError, "poster-mismatch"):
             effect.apply()
         self.assertEqual(len(self.load()["comments"]), 1)
 
@@ -1550,6 +1766,59 @@ class GhCliTransportTests(unittest.TestCase):
             self.effects.github_api("GET", "/repos/" + REPO, credentials=Credentials(destination))
         self.assertEqual(self.load()["calls"], [])
 
+    def test_rest_transport_encodes_json_mapping_and_list_payloads_to_ascii_bytes(self):
+        from otto.send import Credentials, Destination
+        destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
+                                  "fixture-poster")
+        creds = Credentials(destination, (("token", "tok-test"),))
+        seen = []
+
+        class _FakeResponse:
+            status = 200
+
+            def read(self):
+                return b'{"ok": true}'
+
+        class _FakeConn:
+            def __init__(self, host, timeout=None):
+                self.host = host
+                self.timeout = timeout
+
+            def request(self, method, endpoint, body=None, headers=None):
+                seen.append((self.host, method, endpoint, body))
+
+            def getresponse(self):
+                return _FakeResponse()
+
+            def close(self):
+                pass
+
+        with patch.object(self.effects.http.client, "HTTPSConnection", _FakeConn):
+            out_dict = self.effects.github_api(
+                "PATCH", ISSUES + "/comments/5000", {"body": "caf\u00e9"}, credentials=creds)
+            out_list = self.effects.github_api(
+                "PATCH", ISSUES + "/7/labels", ["bug", "triage"], credentials=creds)
+        self.assertEqual(out_dict, {"ok": True})
+        self.assertEqual(out_list, {"ok": True})
+        self.assertEqual(seen[0], ("api.github.com", "PATCH", ISSUES + "/comments/5000",
+                                   b'{"body": "caf\\u00e9"}'))
+        self.assertEqual(seen[1], ("api.github.com", "PATCH", ISSUES + "/7/labels",
+                                   b'["bug", "triage"]'))
+
+    def test_rest_transport_refuses_invalid_payload_before_connecting(self):
+        from otto.send import Credentials, Destination
+        destination = Destination("github", ISSUES + "/7/comments", "fixture-poster",
+                                  "fixture-poster")
+        creds = Credentials(destination, (("token", "tok-test"),))
+
+        def _forbid_connect(*args, **kwargs):
+            raise AssertionError("HTTPSConnection must not be opened for invalid payload")
+
+        with patch.object(self.effects.http.client, "HTTPSConnection", _forbid_connect):
+            for bad in (object(), 123, {"bad": object()}):
+                with self.assertRaisesRegex(ValueError, "^invalid GitHub board request$"):
+                    self.effects.github_api("PATCH", ISSUES + "/7", bad, credentials=creds)
+
     def test_preflight_probes_the_target_repository_and_never_user(self):
         self.board_issue()
         effect = self.effects.comment_issue(REPO, 7, "message", MARK)
@@ -1573,14 +1842,237 @@ class GhCliTransportTests(unittest.TestCase):
         self.assertEqual(call[4:7], ["--repo", REPO, "--body-file"])
         self.assertFalse(Path(call[7]).exists())
 
-    def test_replay_reads_back_through_the_permitted_comments_list(self):
+    def test_replay_reads_back_through_direct_comment_endpoint(self):
         self.board_issue()
         self.assertTrue(self.run_effects(
             self.effects.comment_issue(REPO, 7, "message", MARK)).ok)
+        after_first = len(self.load()["calls"])
         self.assertEqual(self.run_effects(
             self.effects.comment_issue(REPO, 7, "message", MARK)).status, "no-op")
         self.assertEqual(len(self.load()["comments"]), 1)
-        self.assertIn(f"{COMMENTS}?per_page=100&page=1", self.api_paths())
+        replay_api = [c[4] for c in self.load()["calls"][after_first:] if c[1] == "api"]
+        self.assertIn(f"{ISSUES}/comments/5000", replay_api)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_api))
+
+    def test_direct_comment_readback_is_o1_on_large_board(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}",
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        effect = self.effects.comment_issue(REPO, 7, "new message", MARK)
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(effect.confirmed_result()["provider_id"], "5250")
+        calls_after_post = self.load()["calls"]
+        comment_idx = next(
+            i for i, call in enumerate(calls_after_post) if call[1:3] == ["issue", "comment"]
+        )
+        readback_api = [c[4] for c in calls_after_post[comment_idx + 1:] if c[1] == "api"]
+        self.assertEqual(readback_api, [f"{ISSUES}/comments/5250"])
+
+        after_first = len(calls_after_post)
+        replay = self.effects.comment_issue(REPO, 7, "new message", MARK)
+        self.assertTrue(replay.needed())
+        replay_needed_api = [c[4] for c in self.load()["calls"][after_first:] if c[1] == "api"]
+        self.assertEqual(replay_needed_api.count(f"{ISSUES}/comments/5250"), 1)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_needed_api))
+
+        after_needed = len(self.load()["calls"])
+        replay_receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "new message", MARK))
+        self.assertEqual(replay_receipt.status, "no-op")
+        replay_run_api = [c[4] for c in self.load()["calls"][after_needed:] if c[1] == "api"]
+        self.assertIn(f"{ISSUES}/comments/5250", replay_run_api)
+        self.assertFalse(any(path.startswith(COMMENTS) for path in replay_run_api))
+
+    def test_candidates_scans_large_board_in_one_paginated_gh_api_call(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}" + (f"\n\n{MARK}" if i == 249 else ""),
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, {"body": "msg\n\n" + MARK}, MARK, issues=False
+        )
+        found = transport.candidates(None)
+        self.assertEqual([item["id"] for item in found], [5249])
+        api_calls = [c for c in self.load()["calls"] if c[1] == "api"]
+        self.assertEqual(len(api_calls), 1)
+        self.assertEqual(api_calls[0][4:], [COMMENTS + "?per_page=100", "--paginate", "--jq", "."])
+
+    def test_marker_on_second_page_blocks_a_new_send(self):
+        self.board_issue()
+        comments = [{"id": 5000 + i, "body": "earlier"} for i in range(100)]
+        comments.append({"id": 5100, "body": "message\n\n" + MARK})
+        self.seed(comments=comments)
+        receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+        self.assertFalse(receipt.ok)
+        self.assertIn("existing board marker", " ".join(receipt.errors))
+        self.assertEqual(self.load()["comments"], comments)
+
+    def test_paginated_candidates_rejects_malformed_stream_fail_closed(self):
+        for bad in ("", "   ", '{"not": "a list"}', "[{}]garbage", json.dumps([{}] * 101)):
+            with self.assertRaises(ValueError):
+                self.effects._parse_gh_paginated_pages(bad)
+        with self.assertRaisesRegex(ValueError, "exceeded bounded pagination"):
+            self.effects._parse_gh_paginated_pages("[]\n" * 10001)
+        with patch.object(self.effects, "_gh_run", return_value=(4, "[]")):
+            with self.assertRaisesRegex(ValueError, "could not be verified"):
+                self.effects._github_cli_api_pages(COMMENTS + "?per_page=100")
+
+    def test_logical_board_enrollment_scans_large_board_in_one_paginated_gh_api_call(self):
+        self.board_issue()
+        existing = [
+            {
+                "id": 5000 + i,
+                "body": f"prior comment {i}",
+                "user": {"login": "other-user"},
+                "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-{5000 + i}",
+                "issue_url": f"https://api.github.com/repos/{REPO}/issues/7",
+            }
+            for i in range(250)
+        ]
+        self.seed(comments=existing)
+        router = self.effects._BoardRouter(
+            REPO, 7, "Act", "message_id: routed-1", "run-1", "logical-1", False
+        )
+        floor = router._initial_floor(7, {"comments": 0}, reader=None)
+        effect = self.routed_post()
+        self.assertEqual(floor, 250)
+        enrollment_calls = [
+            c for c in self.load()["calls"]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertEqual(len(enrollment_calls), 1)
+        expected = [COMMENTS + "?per_page=100", "--paginate", "--jq", "."]
+        self.assertEqual(enrollment_calls[0][4:], expected)
+
+        before_post = len(self.load()["calls"])
+        receipt = self.run_effects(effect)
+        self.assertTrue(receipt.ok, receipt.errors)
+        post_list_calls = [
+            c for c in self.load()["calls"][before_post:]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertTrue(post_list_calls)
+        self.assertTrue(
+            all(c[4:] == expected for c in post_list_calls),
+            post_list_calls,
+        )
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertEqual(store.metadata("segment", f"{REPO}#7")["floor"], 251)
+
+        before_second = len(self.load()["calls"])
+        second = self.run_effects(self.routed_post("routed-2"))
+        self.assertTrue(second.ok, second.errors)
+        second_list_calls = [
+            c for c in self.load()["calls"][before_second:]
+            if c[1] == "api" and c[4].startswith(COMMENTS)
+        ]
+        self.assertLess(len(second_list_calls), len(post_list_calls))
+        self.assertTrue(
+            all(c[4:] == expected for c in second_list_calls),
+            second_list_calls,
+        )
+
+    def test_logical_board_enrollment_rejects_malformed_comment_on_gh_transport(self):
+        self.board_issue()
+        self.seed(comments=[{"id": "not-an-int", "body": "bad"}])
+        receipt = self.run_effects(self.routed_post())
+        self.assertFalse(receipt.ok)
+        self.assertIn("malformed native comment during board enrollment", " ".join(receipt.errors))
+        self.assertEqual([c for c in self.load()["calls"] if c[1:3] == ["issue", "comment"]], [])
+        store = self.effects._BoardRoutingStore(self.store_path)
+        self.assertIsNone(store.metadata("segment", f"{REPO}#7"))
+
+    def test_direct_comment_readback_rejects_cross_issue_spoof(self):
+        from otto.send import Destination, SendSpec, content_digest
+
+        self.board_issue(number=7)
+        body = "message\n\n" + MARK
+        payload = {"body": body}
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, payload, MARK, issues=False
+        )
+        spec = SendSpec(
+            MARK, REPO, MARK,
+            Destination("github", COMMENTS, "fixture-poster", "fixture-poster"),
+            content_digest(json.dumps(payload, sort_keys=True, separators=(",", ":"),
+                                      ensure_ascii=True).encode("ascii")),
+            MARK,
+        )
+        # Comment exists with matching id, poster, html_url, and body,
+        # but issue_url points at another issue (#99 instead of #7).
+        self.seed(comments=[{
+            "id": 5000,
+            "body": body,
+            "user": {"login": "fixture-poster"},
+            "html_url": f"https://github.com/{REPO}/issues/7#issuecomment-5000",
+            "issue_url": f"https://api.github.com/repos/{REPO}/issues/99",
+        }])
+        with self.assertRaisesRegex(self.effects.SendError, "confirmation"):
+            transport._readback("5000", spec, "attempt-1", None)
+
+    def test_bare_poster_refusal_names_the_missing_bot_suffix(self):
+        from types import SimpleNamespace
+        from otto.send import Credentials, Destination
+
+        self.board_issue()
+        # A GitHub App's installation token posts as its canonical ``<slug>[bot]``
+        # login, so a bare configured poster can never match the posted author.
+        # The refusal must name that gap (and the required ``[bot]``) instead of
+        # the opaque confirmation code — while still never confirming the send.
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        transport = self.effects._GhCliTransport(
+            REPO, COMMENTS, {"body": "message"}, MARK, issues=False)
+        spec = SimpleNamespace(
+            operation_id="op", binding_digest="digest",
+            destination=Destination("github", COMMENTS, "astrid-worker-c954b8f9",
+                                    "astrid-worker-c954b8f9"))
+        with self.assertRaisesRegex(self.effects.SendError, r"\[bot\]") as refusal:
+            transport.send(spec, "attempt", b"{}", Credentials(spec.destination),
+                           follow_redirects=False)
+        self.assertEqual(refusal.exception.code, "poster-mismatch")
+        self.assertEqual(len(self.load()["comments"]), 1)
+
+    def test_bare_poster_mismatch_names_itself_at_the_caller_and_confirms_nothing(self):
+        from otto.send import SQLiteStore
+
+        self.board_issue()
+        # The bare-slug misconfiguration must reach the caller as the fixed
+        # ``poster-mismatch`` diagnostic, not the generic recoded transport
+        # code, and the landed item must never become a confirmed send.
+        with patch.dict(os.environ, {"OTTO_BOARD_POSTER": "astrid-worker-c954b8f9"}):
+            self.gh.author = "astrid-worker-c954b8f9[bot]"
+            receipt = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+            self.assertFalse(receipt.ok)
+            self.assertEqual(receipt.posted, ())
+            failure = " ".join(receipt.errors)
+            self.assertIn("poster-mismatch", failure)
+            self.assertIn("[bot]", failure)
+            self.assertEqual(len(self.load()["comments"]), 1)
+            row = SQLiteStore(self.store_path).read(MARK)
+            self.assertEqual(row.state, "attempted")
+            self.assertIsNone(row.confirmation)
+            # A retry reconciles the landed item; it never resends.
+            retry = self.run_effects(self.effects.comment_issue(REPO, 7, "message", MARK))
+            self.assertFalse(retry.ok)
+            self.assertIn("poster-mismatch", " ".join(retry.errors))
+            self.assertEqual(len(self.load()["comments"]), 1)
 
     def test_lost_reply_reconciles_exactly_once_without_a_duplicate(self):
         self.board_issue()
@@ -1686,7 +2178,8 @@ class ContinuationEffectsTests(unittest.TestCase):
     """Real board routing/store/safe-send against a capacity-enforcing HTTPS fake."""
 
     def setUp(self):
-        from otto import boards, effects
+        from otto import effects
+        from otto.packs.boards import boards
         from threading import RLock
 
         scratch = tempfile.TemporaryDirectory()

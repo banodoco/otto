@@ -53,6 +53,7 @@ import unittest
 import venv
 
 from otto import __version__
+from tests.dev_candidate import prepare_candidate_dev
 
 SOURCE = Path(__file__).resolve().parents[1]
 REQUIRED_OLD_HEAD = "2c444949cf8a691431345c2199ca7df08ca8b65c"
@@ -1497,17 +1498,20 @@ class Ds8InstalledProof(unittest.TestCase):
         self._check(plain, expect_pass=True)
         self.assertEqual(plain_baseline, self._shared_snapshot(plain))
         self.assertEqual(plain_probe, self._probe(plain))
-        # Disposable copy of Otto's actual dev workspace (whole tree,
-        # so root-relative links resolve): candidate check passes and
-        # generation is a byte no-op over the complete dev tree.
+        # Select the candidate catalogue only in the whole-tree copy so
+        # links resolve. Generation must preserve that entire dev fixture.
         devprobe = self.scratch / "devprobe"
+        dev_pin = (SOURCE / "dev/otto.toml").read_bytes()
         copy_source_tree(SOURCE, devprobe)
         dev_root = devprobe / "dev"
+        self.assertEqual((dev_root / "otto.toml").read_bytes(), dev_pin)
+        prepare_candidate_dev(dev_root)
         self._front(dev_root, "skills", "build")
         self._check(dev_root, expect_pass=True)
         dev_before = snapshot(dev_root)
         self._front(dev_root, "views", "generate")
         self.assertEqual(dev_before, snapshot(dev_root))
+        self.assertEqual((SOURCE / "dev/otto.toml").read_bytes(), dev_pin)
         # Actual switch-back in the same switched copy: old pin, old
         # config and old adapter restored; candidate-only files removed.
         self._install(self.old_pin, self.old_version)
@@ -2132,7 +2136,7 @@ from otto.ids import RecordRef
 from otto.records import load_records
 from otto.tables import select_table
 from otto.views import View, list_view, backlinks_view
-from otto.milestones import MilestoneTable, milestone_view
+from otto.packs.delivery.milestones import MilestoneTable, milestone_view
 
 NONE = {"", "—", "-", "none"}
 URL = re.compile(r"https?://\S+|\[[^\]]+\]\(https?://[^)]+\)")

@@ -87,6 +87,21 @@ builtin = "field-present"
 source = "templates/dispatch/project-claim.toml#review-rounds"
 inputs = { record = { state = "evidence" }, field = { literal = "review-rounds" } }
 
+# LS-2: the software template's own decision authority. Placement, sequencing
+# and review-budget allowances are a lead decision, acted on under the
+# workspace's explicit, bounded delegation (the permission ledger's own grant);
+# spend, permissions, credentials and security, scope add/drop, irreversible
+# deletion and publication stay with the owner. A hold is scoped to the card,
+# phase or project its decision row ``blocks``, so an unresolved later phase
+# never refuses work it does not name. The reader supplies the deciding role of
+# the hold that applies here; anything but the lead's own is refused to its
+# owner.
+[[guards]]
+id = "decision-authority"
+builtin = "field-in"
+source = "templates/dispatch/project-claim.toml#decision-authority"
+inputs = { record = { state = "evidence" }, field = { literal = "decision-authority" }, values = { literal = ["", "lead"] } }
+
 [[guards]]
 id = "unassigned"
 builtin = "field-in"

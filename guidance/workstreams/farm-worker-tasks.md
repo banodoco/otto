@@ -15,7 +15,7 @@ reached through a driver.
 
 Use it whenever you dispatch a card under [Release and lane delivery](release-lane-delivery.md#managed-worker-brief),
 [resume and replace](release-lane-delivery.md#resume-and-replace) a holder, or run
-the standing loop of a [loop plan](iterate.md#live-loops). A card is one run of
+the [standing loop](live-loop.md) of a [loop plan](../glossary.md). A card is one run of
 [Iterate](iterate.md); this workstream adds only the transport — how a card
 reaches a worker and how its result comes back. The plan, its routes and its
 merge authority stay with the accountable [Manager](../roles/manager.md).

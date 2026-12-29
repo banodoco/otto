@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-runtime-and-allocation; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** runtime-and-allocation
@@ -39,6 +39,7 @@ Two projects deliver this. **[Model allocation and cross-workspace transfer](../
 | --- | --- | --- |
 | [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [tasks](../../../projects/model-allocation-and-transfer/tasks.md) | The [merged rows](../../../projects/model-allocation-and-transfer/tasks.md) include MA-C and MA-2 through MA-5. Check RS1 before MA-6, MA-7a or MA-7b. Each consumer owns its adoption. | `runtime-and-allocation/<card>` from main |
 | [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md) · [tasks](../../../projects/workspace-runtime-and-coordination/tasks.md) | [PR #583](https://github.com/banodoco/otto/pull/583) landed the plan. WR-1 supplies the runtime contract. Its RS1 review gates both WR-2 and WR-4. WR-3 and WR-5 can proceed independently on their own assignments. R requires all nine cards. | `runtime-and-allocation/<card>` from main |
+| [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [tasks](../../../projects/otto-hub-chat/tasks.md) | Lead placement [#590/7936723963](https://github.com/banodoco/otto/issues/590#issuecomment-7936723963) (recorded here per [inputs](../../../projects/otto-hub-chat/inputs.md#reconciled-findings-hc-2)). `HC-4b.1`–`HC-4b.6` landed and `HC-1`/`RS1`/`RS2`/`HC-2` are reconciled; `HC-4c.1` and `HC-4c.3` are Otto-side and proceed now. The remaining cards wait on live grants (Hub write/PR, AWS staging, private Railway, coordinator identity) and on the `P4-2` coordination adapter (`HC-4c.2`). | `runtime-and-allocation/<card>` from main |
 
 **Branch policy:** `direct-to-main` — each card opens its own PR to `main` from an isolated `runtime-and-allocation/<card>` branch, cut from current `main`. A card writes no other branch. Integration takes each accepted, reviewed card from its PR.
 
@@ -54,6 +55,7 @@ Keep unrelated concerns out of this lane. Pricing, billing dashboards and creden
 The cards in each project's tasks table are the queue. Do not copy them here.
 - [Model allocation and cross-workspace transfer tasks](../../../projects/model-allocation-and-transfer/tasks.md)
 - [Workspace runtime and coordination tasks](../../../projects/workspace-runtime-and-coordination/tasks.md)
+- [Otto Hub Chat tasks](../../../projects/otto-hub-chat/tasks.md)
 
 ## Changing a plan
 
@@ -112,3 +114,4 @@ The lane's host and `:45` window are declared once, above. Reading this brief or
 | --- | --- | --- |
 | includes-project | project:model-allocation-and-transfer | included |
 | includes-project | project:workspace-runtime-and-coordination | included |
+| includes-project | project:otto-hub-chat | included |

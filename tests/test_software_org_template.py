@@ -24,13 +24,14 @@ import tempfile
 import tomllib
 import unittest
 from unittest.mock import patch
-from otto import cli, delivery_guards, templates
+from otto import cli, templates
 from otto.config import load_workspace
 from otto.skills import SkillConfig
 from otto.skills.documents import discover_documents
 
 PLAN = "guidance/workstreams/plan.md"
 ITERATE = "guidance/workstreams/iterate.md"
+LIVE_LOOP = "guidance/workstreams/live-loop.md"
 DELIVERY_PIPELINE = "templates/delivery/delivery.toml"
 WORKSPACE_PIPELINE = "pipelines/delivery.toml"
 DISPATCH_TRANSITION = "templates/dispatch/project-ready.toml"
@@ -114,7 +115,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
 
         # Every project binding and guidance reference resolves from the package.
         inventory = templates.discover_templates(workspace)
-        for name, workstream in (("standard", PLAN), ("loop", ITERATE)):
+        for name, workstream in (("standard", PLAN), ("loop", LIVE_LOOP)):
             manifest = inventory[name]
             self.assertEqual(manifest.owner, templates.PACKAGE_ROOT.resolve())
             self.assertEqual(manifest.workstream.relative_to(manifest.owner).as_posix(), workstream)
@@ -126,7 +127,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
     def test_bundle_ships_the_packaged_operating_procedures(self):
         bundle = templates.organisation_bundle("software")
         expected = {
-            PLAN, ITERATE, "guidance/settings.md", "guidance/operating-contract.md",
+            PLAN, ITERATE, LIVE_LOOP, "guidance/settings.md", "guidance/operating-contract.md",
             DELIVERY_PIPELINE, "templates/delivery/declarations.toml",
             DISPATCH_TRANSITION, "templates/contribution/README.md",
         }
@@ -137,7 +138,8 @@ class SoftwareOrganisationTests(unittest.TestCase):
             self.assertEqual(bundle.contents[relative],
                              (templates.PACKAGE_ROOT / relative).read_text(encoding="utf-8"))
         # A missing declared document is refused rather than silently skipped.
-        broken = replace(templates._SOFTWARE_V1, documents=("templates/absent/*.md",))
+        broken = replace(templates.organisation_templates()["software"],
+                         documents=("templates/absent/*.md",))
         with patch.object(templates, "ORGANISATION_CATALOGUE", {"software": broken}):
             with self.assertRaises(ValueError) as caught:
                 templates.organisation_bundle("software")
@@ -146,7 +148,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
     def test_upgrade_preview_reports_changed_inherited_procedure_digests(self):
         with patch.object(templates, "PACKAGE_ROOT", self.assets), \
                 patch.object(cli, "PACKAGE_ROOT", self.assets), \
-                patch.object(delivery_guards, "PACKAGE_ROOT", self.assets):
+                patch("otto.transitions.PACKAGE_ROOT", self.assets):
             root = self.workspace("upgrade")
             self.command("--root", root, "check")
             project = templates.create_project(load_workspace(root), "held")
@@ -295,15 +297,19 @@ class OverrideInventoryTests(unittest.TestCase):
         return root
 
     def test_may_replace_admits_exactly_the_declared_inventory(self):
+        # The inventory is the delivery pack's declaration, read through the one
+        # loader (P3-4a); Core holds no list of its own.
+        declared = templates.organisation_templates()["software"].replaceable
+        self.assertEqual(len(declared), 14)
         bundle = templates.organisation_bundle("software")
-        self.assertEqual(tuple(bundle.entry.replaceable), templates._SOFTWARE_REPLACEABLE)
-        self.assertEqual(len(templates._SOFTWARE_REPLACEABLE), 14)
-        for anchor in templates._SOFTWARE_REPLACEABLE:
+        self.assertEqual(tuple(bundle.entry.replaceable), declared)
+        for anchor in declared:
             self.assertTrue(bundle.may_replace(anchor), anchor)
         for anchor in ("otto:workstreams/review", "otto:roles/chairman", "otto:settings"):
             self.assertFalse(bundle.may_replace(anchor), anchor)
 
     def test_config_and_discovery_share_the_declared_inventory(self):
+        declared = templates.organisation_templates()["software"].replaceable
         listed, unlisted = "otto:workstreams/plan", "otto:workstreams/review"
         target = "workspace:studio:shared/workstreams/brief"
         scratch = self.outer / "repl"
@@ -313,12 +319,10 @@ class OverrideInventoryTests(unittest.TestCase):
         common = dict(namespace="studio-", source_root=Path("handbook"),
                       output=Path(".studio-skills"), workspace_name="studio")
 
-        admitted = SkillConfig(replacements=((listed, target),),
-                               replaceable=templates._SOFTWARE_REPLACEABLE, **common)
+        admitted = SkillConfig(replacements=((listed, target),), replaceable=declared, **common)
         self.assertIn(target, {doc.canonical_id for doc in discover_documents(scratch, admitted)})
 
-        refused = SkillConfig(replacements=((unlisted, target),),
-                              replaceable=templates._SOFTWARE_REPLACEABLE, **common)
+        refused = SkillConfig(replacements=((unlisted, target),), replaceable=declared, **common)
         with self.assertRaisesRegex(ValueError, "invalid guidance replacement"):
             discover_documents(scratch, refused)
 

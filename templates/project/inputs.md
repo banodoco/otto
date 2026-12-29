@@ -22,9 +22,19 @@ A compact record for a new project's decision. A draft may record pending eviden
 
 **Run start:** Pending — No run is authorized. Next: record the actual start decision, scope, accountable session, permissions, limits and advisor if there is one.
 
+**Phase:** Pending — The phase this pack is working in is not yet declared. Next: name it (for example `build` or `credentials`) and advance it when the phase changes, so a decision row can hold that phase.
+
 ## Owner decisions
 
 Record each unresolved decision with options and a recommendation, then the date and actual choice when decided. If there are none, write None and retain the heading.
+
+A decision is one top-level `- [ ]` item. It may carry its neutral binding — the actor who must decide, the card, phase or scope it holds (`blocks`) and its `status` — in one leading directive, read the same way for every organisation type:
+
+`[actor: <role>, blocks: <card, phase or scope>, status: <status>] <the decision, its options and recommendation>`
+
+The `blocks` target names one thing, or several separated by `,`: `project:<project>` for the whole scope, `task:<project>/<card>` for one card (`<card>` alone is the same card), or `phase:<phase>` for a phase. A pack declares the phase it is working in with `**Phase:**` above, and a `phase:` target holds while the pack is in that phase, so a hold on a later phase leaves earlier work unblocked. A target in any other namespace, and a `phase:` target while the pack declares no phase, is refused where it is written, named at its file and line.
+
+The actor is one of the declared roles (`worker`, `orchestrator`, `lead`, `chairman`, `owner`). A typed row whose actor binding is missing or unknown is refused, named at its file and line. A row with no directive keeps reading exactly as before, so every existing row works until it is typed.
 
 ## Source identities
 

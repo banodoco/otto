@@ -460,7 +460,7 @@ to = "goal"
         return load_workspace(self.root)
 
     def test_automatic_agent_tests_guard_passes_valid_case(self):
-        from otto import agent_tests
+        from otto.packs.guidance import agent_tests
 
         workspace = self.agent_test_case()
         self.assertEqual(agent_tests.validate(self.root), [])
@@ -469,7 +469,7 @@ to = "goal"
                 self.assert_selected_passes(workspace, "agent-tests", dry_run=dry_run)
 
     def test_automatic_agent_tests_guard_surfaces_real_validator_errors(self):
-        from otto import agent_tests
+        from otto.packs.guidance import agent_tests
 
         workspace = self.agent_test_case(covers="absent.md")
         runs = self.root / "agent-tests/runs"

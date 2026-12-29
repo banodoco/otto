@@ -68,7 +68,9 @@ Take the path that matches the request:
 | The owner wants regular updates on a run | 3. Check in |
 | The project's completion PR merged, or the owner says stop | 4. Close |
 
-**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. Progress lives in each plan's `tasks.md`; the dispatch queue records handoffs, not a second task history.
+**Report and check in as the [check-in rules](../workstreams/check-in.md#report-by-role) say.** Between check-ins, stay idle **only while no unblocked work remains**: a scheduled wake, a board event or a resumed session is a call to read the board and advance the queue at once, and you idle again once every ready, independently authorised item is moving. A card's execution state lives on its plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), and `tasks.md` stays the plan; the dispatch queue records handoffs, not a second task history.
+
+**Start each check-in with your lane's pulse:** `otto pulse lane:<id> --for <name>`, where `<name>` is exactly what you post in `from:`. Add `--full` to open a folded stall. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
 
 At your check-in, answer the shared [four labels](../workstreams/check-in.md#where-status-is-written-and-how-the-four-labels-read) as the lane's orchestrator:
 
@@ -207,7 +209,7 @@ This section is the home of the default Codex worker choice; other documents lin
 
   - **Compare `tasks.md` and the plan branch with the last check-in.** If nothing moved, read `codex.log` for why and send one next action through `to-codex.md`.
   - **Start every task Codex can't run** (a route bound to a Claude model, or the review) as soon as its inputs have landed, or Codex writes `READY: <task id>` to the mailbox; don't wait to be asked.
-  - **Clear what is stuck on your side:** an unmerged or conflicting progress PR, a dead runner, a refused command to take to the owner.
+  - **Clear what is stuck on your side:** a card whose execution state never reached its plan's task event ref, a dead runner, a refused command to take to the owner.
   - **Open the final PR and bring the owner their decisions.**
 
 - **Codex still manages the tasks.** Don't redo its fixes, re-review what its reviewer passed, or relay its branches: it dispatches, judges and integrates under its starting brief. Answer its questions, and raise a structural cause when its reports show a pattern it hasn't named.

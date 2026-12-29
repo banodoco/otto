@@ -242,14 +242,15 @@ class BrokerIdentityTests(unittest.TestCase):
                                 "headers['x-lead-role']", "headers[\"x-lead-role\"]"):
             self.assertNotIn(caller_supplied, self.source)
 
-    def test_the_operation_surface_is_the_four_broker_verbs(self) -> None:
+    def test_the_operation_surface_is_the_five_broker_verbs(self) -> None:
         match = re.search(
             r"export const OPERATIONS = Object\.freeze\(\[(.*?)\]\);", self.source, re.S
         )
         self.assertIsNotNone(match, "OPERATIONS must be a frozen literal array")
         self.assertEqual(
             re.findall(r'"([a-z_]+)"', match.group(1)),
-            ["approve_and_automerge", "close_pr", "ready_pr", "post_board_comment"],
+            ["approve_and_automerge", "close_pr", "ready_pr", "post_board_comment",
+             "comment_pr"],
         )
 
     def test_no_token_is_ever_serialised_into_a_response(self) -> None:
@@ -335,15 +336,37 @@ class TemplateTests(unittest.TestCase):
         outside = self.text.split("Fn::ForEach::LeadRoles:", 1)[0]
         self.assertNotIn("AWS::Lambda::Permission", outside)
 
-    def test_the_url_permission_depends_on_its_role_and_the_function_url(self) -> None:
-        """Without this DependsOn, CloudFormation races the permission."""
-        permission = self.text.split("LeadBrokerFunctionUrlPermission${LeadName}:", 1)[1]
-        permission = permission.split("Properties:", 1)[0]
-        self.assertIn("DependsOn:", permission)
-        # The permission names a role and authorises a Function URL, so both
-        # must already exist before CloudFormation may attach it.
-        self.assertIn("LeadRole${LeadName}", permission)
-        self.assertIn("LeadBrokerFunctionUrl", permission)
+    def test_the_url_permission_follows_its_role_and_the_function_url(self) -> None:
+        """Without both orderings, CloudFormation races the permission."""
+        permissions = blocks(uncommented(self.text), "AWS::Lambda::Permission")
+        self.assertEqual(len(permissions), 2)
+        for permission in permissions:
+            self.assertIn("DependsOn: LeadBrokerFunctionUrl", permission)
+            # `DependsOn` cannot name a loop's resource, so the role is ordered
+            # by a reference, which CloudFormation honours in Metadata.
+            self.assertRegex(permission.split("Properties:", 1)[0],
+                             r'Metadata:\s+LeadRole:\s+Ref:\s+Fn::Sub: "LeadRole\$\{LeadName\}"')
+
+    def test_no_loop_identifier_sits_where_it_is_not_substituted(self) -> None:
+        """`DependsOn` and bare `!Ref` strings keep `${LeadName}` literally."""
+        for line in uncommented(self.text).splitlines():
+            if "DependsOn:" in line or "!Ref " in line:
+                self.assertNotIn("${", line)
+
+    def test_only_a_host_lead_role_gets_the_host_baseline(self) -> None:
+        text = uncommented(self.text)
+        leads, hosts = text.split("Fn::ForEach::LeadRoles:", 1)[1].split("Fn::ForEach::HostLeadRoles:", 1)
+        hosts = hosts.split("\nOutputs:\n", 1)[0]
+        for grant in ("ManagedPolicyArns", "Tags:"):
+            self.assertNotIn(grant, leads)
+            self.assertIn(grant, hosts)
+        self.assertIn("- !Ref HostLeadRoleNames", hosts)
+        self.assertIn("ManagedPolicyArns: !Ref HostManagedPolicyArns", hosts)
+        # The broker grant itself must not drift between the two loops.
+        def invoke_policy(loop):
+            policy = loop.split("Policies:", 1)[1].split("LeadInstanceProfile", 1)[0]
+            return [line for line in policy.splitlines() if line.strip()]
+        self.assertEqual(invoke_policy(leads), invoke_policy(hosts))
 
     def test_every_plain_invoke_allow_is_conditioned_on_the_function_url(self) -> None:
         self.assertIn("Sid: InvokeBrokerFunction", self.text)
@@ -556,7 +579,16 @@ class OverlayTests(unittest.TestCase):
     def test_help_exits_zero(self) -> None:
         result = run([self.script, "--help"])
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn("pr <merge|close|ready>", result.stdout)
+        self.assertIn("pr <merge|close|ready|comment>", result.stdout)
+
+    def test_pr_comment_maps_to_comment_pr_without_a_commit_pin(self) -> None:
+        result = self.overlay("--dry-run", "pr", "comment", "7", "--body", "superseded", sha="")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual(payload["operation"], "comment_pr")
+        self.assertEqual(payload["pull_number"], 7)
+        self.assertEqual(payload["comment"], "superseded")
+        self.assertNotIn("expected_head_sha", payload)
 
     def test_each_verb_maps_to_its_operation(self) -> None:
         for verb, operation in (("merge", "approve_and_automerge"),

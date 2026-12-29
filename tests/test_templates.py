@@ -409,6 +409,35 @@ class ShapeTests(TemplateFixture):
         self.write(ROUND_PATH, ROUNDS.replace("LOOP-1", "loop"))
         self.assertEqual(self.check(), [f"{ROUND_PATH}:2: {message}"])
 
+    def test_each_sibling_loop_has_the_same_shape_and_its_own_task(self):
+        self.pack(template="loop", rounds=True)
+        live = "items/alpha/rounds-live.md"
+        second = ROUNDS.replace("# Rounds\n**Standing task:** LOOP-1",
+                                "# Rounds — live\n**Standing task:** LOOP-2")
+        self.write("items/alpha/tasks.md", TASKS + "| **LOOP-2** live | Open |\n")
+        self.write(live, second)
+        self.assertEqual(self.check(), [])
+        self.write(live, second.replace("LOOP-2", "LOOP-1"))
+        self.assertEqual(self.check(), [
+            f"{live}:2: template loop: rounds-live.md and rounds.md both name LOOP-1 as "
+            "**Standing task:**; give each its own task"])
+        self.write(live, second.replace("LOOP-2", "LOOP-3"))
+        self.assertEqual(self.check(), [
+            f"{live}:2: template loop: rounds-live.md needs **Standing task:** naming one existing task"])
+        self.write(live, second.replace("**Standing task:** LOOP-2\n", ""))
+        self.assertEqual(self.check(), [
+            f"{PLAN_PATH}:1: template loop: rounds-live.md needs **Standing task:** naming one existing task"])
+        self.write(live, second.replace("## Stop rule", "Stop rule"))
+        self.assertEqual(self.check(), [
+            f"{live}:1: template loop: rounds-live.md is missing heading '## Stop rule'"])
+        self.write(live, second)
+        self.assertEqual(self.check(), [])
+        (self.root / ROUND_PATH).unlink()
+        self.assertEqual(self.check(), [
+            f"{PLAN_PATH}:1: template loop: missing required document rounds.md"])
+        self.write(ROUND_PATH, ROUNDS)
+        self.assertEqual(self.check(), [])
+
     def test_task_id_syntax_and_enclosing_spans(self):
         self.pack(template="loop", rounds=True)
         for identifier, cell in (
@@ -537,6 +566,16 @@ class GitHistoryTests(TemplateFixture):
         self.assertEqual(self.git("status", "--porcelain"), before_status)
         self.assertEqual(self.git("diff", "--cached", "--binary"), before_diff)
 
+    def test_a_new_pack_may_not_commit_a_status_column(self):
+        self.pack()
+        base = self.init()
+        self.pack("beta")
+        self.write("items/beta/tasks.md",
+                   "# Tasks\n\n| Task | State | Progress |\n| --- | --- | --- |\n"
+                   "| **LOOP-1** standing | Open | [ ] |\n")
+        (error,) = self.check(base=base)
+        self.assertIn("items/beta/tasks.md:3: new Progress column", error)
+
     def test_same_path_removed_selector_and_explicit_switch(self):
         self.pack(template="loop", rounds=True)
         base = self.init()
@@ -588,7 +627,8 @@ class GitHistoryTests(TemplateFixture):
         base = self.init()
         self.write("reader.py", (
             "from otto.ids import RecordRef, SourceLocation\n"
-            "from otto.records import Record, RecordBatch\n"
+            "from otto.core.records import Record\n"
+            "from otto.records import RecordBatch\n"
             "def read(workspace):\n"
             "    return RecordBatch(tuple(Record(RecordRef('project', 'stable'), SourceLocation(path, 2))\n"
             "                             for path in workspace.sources['project']))\n"))

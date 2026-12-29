@@ -8,8 +8,10 @@ call of its own. Running the out-of-process tool that produces a result is the
 granted path in :mod:`otto.tool_runner` (PK-7); the governance constants and
 the ratchet state live in :mod:`otto.pack_manifest`.
 """
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from datetime import datetime, timezone
+from functools import cache
 from pathlib import Path
 from typing import Callable, Literal, Mapping
 import argparse
@@ -21,7 +23,7 @@ from urllib.parse import unquote
 
 from .core.task_text import LINK
 from .core.documents import matches as _matches, FENCE as _FENCE
-from .lifecycle import COMPLETION_ASSESSMENT
+from .core.lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
                             RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
@@ -101,15 +103,36 @@ def _blank(match):
     return re.sub(r"[^\n]", " ", match.group())
 
 
+_link_scans = ContextVar("link_scans", default=None)
+
+
 def _live_links(root, path):
     text = read(root, path)
+    if "](" not in text:
+        return
+    # Links, anchors and workspace adapters can visit the same document.
+    # Cache only the parse, by exact text, never file or target existence.
+    scans = _link_scans.get()
+    if scans is None:
+        yield from _scan_links(text)
+    else:
+        if text not in scans:
+            scans[text] = tuple(_scan_links(text))
+        yield from scans[text]
+
+
+def _scan_links(text):
     # Keep offsets and line breaks while ignoring the same fences as the
     # compatibility checks, then inline code spans, which are masked only
     # after fenced blocks so fences are already gone.
     live = _FENCE.sub(_blank, text)
     live = _CODE_SPAN.sub(_blank, live)
+    line, previous = 1, 0
     for hit in LINK.finditer(live):
-        yield text.count("\n", 0, hit.start()) + 1, hit.group(1)
+        # Large task tables have thousands of links. Count each gap once.
+        line += text.count("\n", previous, hit.start())
+        previous = hit.start()
+        yield line, hit.group(1)
 
 
 def _collect_local_links(root: Path, path: Path, *, located=False, message=None):
@@ -149,6 +172,29 @@ def local_links(root: Path, path: Path, *, located=False, message=None) -> list[
     return _format_local_findings(path, missing, existing, ignored, message=message)
 
 
+def local_links_batch(root: Path, paths, *, located=False, message=None, policy=None) -> list[str]:
+    """Check an ordered set of Markdown sources with one Git ignore query.
+
+    Callers select their live sources. Missing sources produce a finding in
+    place, so the remaining files still get checked.
+    """
+    rows = []
+    targets = []
+    for path in paths:
+        if error := _missing_source(root, path, policy):
+            missing, existing = [(0, error)], []
+        else:
+            try:
+                missing, existing = _collect_local_links(root, path, located=located, message=message)
+            except FileNotFoundError:
+                missing, existing = [(0, f"{path.as_posix()}: missing Markdown source")], []
+        rows.append((path, missing, existing))
+        targets.extend(existing)
+    ignored = _gitignored_targets(root, targets)
+    return [finding for path, missing, existing in rows
+            for finding in _format_local_findings(path, missing, existing, ignored, message=message)]
+
+
 def _has_git_dir(root: Path) -> bool:
     current = root.resolve()
     return any((parent / ".git").exists() for parent in (current, *current.parents))
@@ -168,7 +214,8 @@ def _gitignored_targets(root: Path, existing) -> set:
     import subprocess
     resolved_root = root.resolve()
     names = {}
-    for _, _, _, resolved in existing:
+    # A large project table may link to the same file hundreds of times.
+    for resolved in dict.fromkeys(row[3] for row in existing):
         try:
             name = resolved.resolve().relative_to(resolved_root).as_posix()
         except (OSError, ValueError):
@@ -191,10 +238,20 @@ def _gitignored_targets(root: Path, existing) -> set:
     return ignored
 
 def _markdown_paths(root, excluded=None):
-    return sorted(p.relative_to(root) for p in root.rglob("*.md")
-                  if ".git" not in p.relative_to(root).parts
-                  and ".generated" not in p.relative_to(root).parts
-                  and (excluded is None or not p.is_relative_to(excluded)))
+    # Prune generated and Git trees before traversing them. A checkout can
+    # contain thousands of generated files and a complete Git history.
+    paths = []
+    for directory, folders, files in os.walk(root):
+        here = Path(directory)
+        if excluded is not None and here.is_relative_to(excluded):
+            folders.clear()
+            continue
+        folders[:] = [name for name in folders if name not in (".git", ".generated")
+                      and here / name != excluded]
+        relative = here.relative_to(root)
+        paths.extend(relative / name for name in (*folders, *files) if name.endswith(".md")
+                     and here / name != excluded)
+    return sorted(paths)
 
 
 def _source_paths(root, excluded, policy):
@@ -234,6 +291,7 @@ def _link_anchors(context, target_pattern=None, *, located=False, excluded=None,
     """
     root = context.root
 
+    @cache  # Only for this pass. A later check may see refreshed views.
     def anchors(relative):
         return {anchor for _, _, anchor in markdown_heading_anchors(read(root, relative))}
 
@@ -332,6 +390,7 @@ def _removed_sources(workspace, kind, tracked, subjects):
 def _software_changes(workspace, base, batch, name):
     """Yield the affected canonical records and the two document versions."""
     from . import records, templates
+    from .core.records import Record
     from .ids import RecordRef, SourceLocation, identity_from_path
 
     root = workspace.root
@@ -351,7 +410,7 @@ def _software_changes(workspace, base, batch, name):
         removed = set(_removed_sources(workspace, declaration, tracked, subjects))
         for path in sorted(removed):
             ref = RecordRef(kind, identity_from_path(kind, workspace.ids[kind], path))
-            subjects.append(records.Record(ref, SourceLocation(path, 1)))
+            subjects.append(Record(ref, SourceLocation(path, 1)))
 
     for record in subjects:
         path = record.source.path
@@ -367,8 +426,11 @@ def _software_changes(workspace, base, batch, name):
 
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
-    from . import lifecycle, records, templates
-    from .delivery_guards import _project_done, _state
+    from . import records, templates
+    from .core import lifecycle
+    from .core.delivery import _state
+    from .core.records import Record
+    from .transitions import _project_done
 
     base = templates._base_commit(workspace.root, context.base)
     context = replace(context, base=base)
@@ -411,7 +473,7 @@ def _software_findings(workspace, context, name, body, assess, reviews, approval
                 continue
             if not body.strip():
                 raise ValueError("supply the PR assessment")
-            if not isinstance(evidence, records.Record) or evidence.ref != record.ref:
+            if not isinstance(evidence, Record) or evidence.ref != record.ref:
                 raise ValueError(f"supply verified evidence for {record.ref}")
             if name == "planning-evidence" and "pending" in evidence.fields:
                 required.append("next-decision")
@@ -471,8 +533,8 @@ def _planning_changed(kind, record, before, after):
 
 def _require_evidence(record, required):
     from .builtins import guard
+    from .core.delivery import PLACEHOLDERS
     from .declarations import RecordHandle
-    from .delivery_guards import PLACEHOLDERS
     from .markdown import is_placeholder
 
     source = record.source.path
@@ -486,7 +548,7 @@ def _require_evidence(record, required):
 
 
 def _review_amended(ref, before, after, reviews):
-    from .dispatch_review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
+    from .core.review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
 
     def ledger(documents):
         stops = reviews(ref, documents)
@@ -528,8 +590,8 @@ def _review_amended(ref, before, after, reviews):
 
 def _approval_errors(workspace, context, batch, approvals, required=None):
     from .builtins import guard
+    from .core.delivery import _present, _sha
     from .declarations import DecisionEvidence, StateRead
-    from .delivery_guards import _present, _sha
     from .templates import COMMON
 
     def observe():
@@ -879,11 +941,11 @@ def _validate_row(table, owner, row, document, workspace, refs, by_path):
                                         f"column {binding.name!r} value {value.strip()!r} is "
                                         "not a declared state word")
             elif binding.type == "date":
-                from .lifecycle import parse_declared_date
+                from .core.lifecycle import parse_declared_date
                 parse_declared_date(value, roles=(binding.date_role,),
                                     unset=table.unset)
             elif binding.type == "date-range":
-                from .lifecycle import parse_declared_date_range
+                from .core.lifecycle import parse_declared_date_range
                 parse_declared_date_range(value, unset=table.unset)
             elif binding.type == "ref":
                 tokens = _value_tokens(value)
@@ -967,8 +1029,8 @@ def _evaluate_declared_tables(workspace, batch, tables):
     and row state gates pass, and any named local gate hook accepts it.
     Invalid or gated rows emit nothing and materialize no record.
     """
+    from .core.records import RelationshipRow
     from .ids import LocatedError
-    from .records import RelationshipRow
     from .tables import resolve_document
     tables = tuple(tables)
     for table in tables:
@@ -2023,12 +2085,6 @@ _PROSE_VERB = re.compile(r"[a-z][a-z0-9-]*\Z")
 PROSE_SOURCES = ("guidance", "templates")
 
 
-def _otto_parser():
-    """The live argparse tree. Imported lazily: ``otto.cli`` imports this module."""
-    from .cli import _parser
-    return _parser()
-
-
 def _subcommands(parser):
     for action in parser._actions:
         if isinstance(action, argparse._SubParsersAction):
@@ -2089,10 +2145,13 @@ def command_drift(text, path, *, verbs, global_options):
     return findings
 
 
-def prose_floor(context):
-    """Fail closed on any prose command the live parser cannot resolve."""
+def prose_floor(context, parser):
+    """Fail closed on any prose command ``parser`` (the live tree) cannot resolve.
+
+    The composition root builds the tree, since §2 forbids ``engine`` from
+    importing ``bootstrap``; this reads only the shipped prose sources.
+    """
     from .templates import PACKAGE_ROOT
-    parser = _otto_parser()
     verbs = _subcommands(parser)
     global_options = _options(parser)
     root = Path(PACKAGE_ROOT)
@@ -2417,10 +2476,18 @@ def import_scores(document: str, *, rounds: CandidateRounds | None = None
 
 
 def _pack_bytes_root(root: Path, selection) -> Path:
-    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
-    if selection.origin == "wheel":
-        return Path(__file__).resolve().parent / "packs" / selection.id
-    return root / (selection.vendor or f".otto/packs/{selection.id}")
+    """Where one selected pack's bytes live — the one canonical resolver's answer.
+
+    :func:`otto.inventory.resolve_pack` is the resolver every reader uses
+    (PK-5b): a ``wheel`` pack's bytes are ``<package_root>/packs/<id>`` (via
+    :data:`otto.templates.PACKAGE_ROOT`) and a ``git``/``local`` pack's are
+    vendored under its recorded workspace-relative path. ``<otto package
+    dir>/otto/packs/<id>`` names nothing and is never consulted.
+    """
+    from .inventory import resolve_pack
+    from .templates import PACKAGE_ROOT
+
+    return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
 
 
@@ -2460,8 +2527,31 @@ def _base_ratchet(root: Path, base: str) -> dict[str, float]:
             for pack, floors in state.items() for check, floor in floors.items()}
 
 
+def _workspace_prefix(root: Path) -> str:
+    """The workspace root's path prefix inside its Git repository, or ``""``.
+
+    The workspace is ``dev/`` inside the repository in this project, so Git
+    reports diff paths and blob names repository-relative (``dev/otto.toml``)
+    while every name a check compares against is workspace-relative. A root
+    outside any repository, or a broken Git, degrades to ``""`` — the
+    repository-root case — so nothing here can crash a check.
+    """
+    from . import templates
+
+    try:
+        return templates._git(root, "rev-parse", "--show-prefix").strip()
+    except (OSError, ValueError):
+        return ""
+
+
 def _changed_paths(root: Path, base: str) -> "set[str] | None":
-    """The paths changed against ``base``, or ``None`` when there is no base."""
+    """The workspace-relative paths changed against ``base``, or ``None``.
+
+    ``None`` still marks a missing base or a diff Git could not run. On a
+    nested workspace root each repository-relative diff path is stripped of the
+    workspace prefix, and a path outside the workspace is dropped, so the names
+    compared against are the ones the checks read under the workspace root.
+    """
     if not base:
         return None
     from . import templates
@@ -2470,7 +2560,11 @@ def _changed_paths(root: Path, base: str) -> "set[str] | None":
         diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
     except (OSError, ValueError):
         return None
-    return {line.strip() for line in diff.splitlines() if line.strip()}
+    prefix = _workspace_prefix(root)
+    paths = (line.strip() for line in diff.splitlines() if line.strip())
+    if not prefix:
+        return set(paths)
+    return {path[len(prefix):] for path in paths if path.startswith(prefix)}
 
 
 def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
@@ -2484,18 +2578,22 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
     and a ``for_each`` check fans out over its own recorded per-file directory.
     """
     from . import permissions
-    from .pack_manifest import declared_checks, load_pack
+    from .pack_manifest import PackRefused, declared_checks, load_pack
 
     root = workspace.root
     state, findings = ratchet_state(root)
     base_floors = _base_ratchet(root, base or "")
     changed = None
     for selection in workspace.config.packs:
-        pack_root = _pack_bytes_root(root, selection)
         try:
-            manifest = load_pack(pack_root)
-        except (OSError, ValueError):
-            continue  # ``packs-current`` reports a bad or unvendored pack
+            manifest = load_pack(_pack_bytes_root(root, selection))
+        except PackRefused as exc:
+            # A selected pack whose bytes cannot be resolved is a *finding*, never
+            # a skip: the bytes are exactly what the selection promised, and a
+            # wheel pack resolved through the canonical root must be read here
+            # (contract §3). ``exc`` already names the reason.
+            findings.append(f"{selection.id}: {exc.detail or exc.code} [{exc.code}]")
+            continue
         selected = set(selection.select or ())
         for decl in declared_checks(manifest.contributes, pack=manifest.id):
             if selected and decl.id not in selected:
@@ -2542,6 +2640,225 @@ def _packs_ratchet_findings(workspace, base: str | None = None) -> list[str]:
                 continue
             findings.extend(evaluate_document(
                 decl, document, baseline=baseline, approval=approval))
+    return findings
+
+
+# --------------------------------------------------------------------------- #
+# PK-12: the Semantic-PR isolation checks — ``packs-isolation`` and
+# ``adapt-facts`` (contract §12/§14).
+# --------------------------------------------------------------------------- #
+#
+# Both are ``pr`` checks: they judge a pull request against its base, from the
+# tracked ``.otto/provenance/`` shards the pass recorded, and they never reach
+# the network or spawn anything. ``packs-isolation`` refuses a foreign-span
+# edit, an out-of-target edit and a shard transition on a non-adaptation PR;
+# ``adapt-facts`` refuses an edited Facts block and a false fact branch. The
+# generator and the packet live in :mod:`otto.adaptations` — there is one of
+# each.
+
+#: The finding codes these two checks raise (contract §14).
+FOREIGN_SPAN = "foreign-span"
+OUT_OF_TARGET = "out-of-target"
+SHARD_TRANSITION = "shard-transition"
+FORGED_FACTS = "forged-facts"
+
+#: The one workspace-relative root the vendored ``git`` pack bytes live under.
+PACK_VENDOR_ROOT = ".otto/packs"
+
+
+def _provenance_path(path: str) -> bool:
+    """Whether a diff path is a tracked provenance shard."""
+    from . import adaptations
+
+    return (path.startswith(adaptations.PROVENANCE_ROOT + "/")
+            and path.endswith(".toml"))
+
+
+def _changed_shards(root: Path, changed) -> "list[tuple[str, object, str]]":
+    """Every changed shard as ``(path, shard or None, refusal or "")``.
+
+    A shard whose bytes do not match its digest, or that binds no trusted prior
+    state, is reported rather than skipped: corruption can never hide a pass.
+    """
+    from . import adaptations
+
+    found = []
+    for path in sorted(changed):
+        if not _provenance_path(path):
+            continue
+        try:
+            shard = adaptations.verify_shard(adaptations.parse_shard(
+                (root / path).read_text(encoding="utf-8")))
+        except (OSError, adaptations.AdaptationRefused) as exc:
+            detail = getattr(exc, "detail", "") or str(exc)
+            found.append((path, None, f"{detail} [{getattr(exc, 'code', 'shard')}]"))
+            continue
+        found.append((path, shard, ""))
+    return found
+
+
+def _base_text(root: Path, base: str, path: str) -> str:
+    """The bytes of ``path`` at ``base``; a path absent there is the empty text.
+
+    ``path`` is workspace-relative, so the workspace prefix is restored before
+    Git resolves the blob in the repository.
+    """
+    from . import templates
+
+    try:
+        return templates._git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
+    except (OSError, ValueError):
+        return ""
+
+
+def _packet_relative(root: Path, shard) -> str:
+    """The workspace-relative Semantic PR document path for one shard."""
+    from . import adaptations
+
+    return adaptations.packet_path(
+        root, shard.pack, shard.semantic).relative_to(root).as_posix()
+
+
+def _view_targets(workspace) -> set[str]:
+    """The workspace's declared generated-view targets, as workspace paths."""
+    from . import views
+
+    try:
+        declared, _preflight = views.load_views(workspace)
+    except (OSError, ValueError):
+        return set()
+    return {view.target for view in declared}
+
+
+def _pin_paths(workspace, changed) -> "set[str] | None":
+    """The paths a pin PR may touch, or ``None`` when this is not a pin PR.
+
+    A pin PR is classified by the **vendored bytes** it moves (plan: "Pin PRs
+    touch only the pin, vendor tree and generated views"): a change under
+    ``.otto/packs/`` is a pin move, an ordinary feature PR is not this check's
+    concern at all.
+    """
+    if not any(path == PACK_VENDOR_ROOT or path.startswith(PACK_VENDOR_ROOT + "/")
+               for path in changed):
+        return None
+    return ({"otto.toml", RATCHET_PATH, ".otto/trust.toml"} | _view_targets(workspace)
+            | {path for path in changed
+               if path.startswith(PACK_VENDOR_ROOT + "/")})
+
+
+def _packs_isolation_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-12: a pack PR proves its scope from its own record (contract §12).
+
+    An **adaptation PR** carries its trigger in a tracked shard, touches only
+    the targets its intent spans declare (plus the shard and its Semantic PR),
+    and edits only *inside* those spans. A **pin PR** touches only the pin, the
+    vendor tree and the generated views. Anything else is refused: a
+    ``foreign-span`` edit, an ``out-of-target`` edit, or a ``shard-transition``
+    on a PR that carries no adaptation trigger.
+    """
+    if not base:
+        return []
+    from . import adaptations
+
+    root = workspace.root
+    changed = _changed_paths(root, base)
+    if changed is None:
+        return []
+    findings: list[str] = []
+    shards: list[tuple[str, object]] = []
+    declared: dict[str, list[object]] = {}
+    for path, shard, refusal in _changed_shards(root, changed):
+        if shard is None:
+            findings.append(f"{path}: {refusal}")
+            continue
+        shards.append((path, shard))
+        if not shard.triggers:
+            findings.append(
+                f"{path}: a provenance shard changed on a PR with no adaptation "
+                f"trigger [{SHARD_TRANSITION}]")
+        for span in shard.spans:
+            declared.setdefault(span.target, []).append(span)
+    if shards:
+        allowed = {path for path, _ in shards}
+        allowed.update(_packet_relative(root, shard) for _, shard in shards)
+        for path in sorted(changed):
+            if path in allowed:
+                continue
+            if path not in declared:
+                findings.append(
+                    f"{path}: a PR edits a file outside its declared targets "
+                    f"[{OUT_OF_TARGET}]")
+                continue
+            after = (root / path).read_text(encoding="utf-8")
+            for start, end in adaptations.foreign_regions(
+                    _base_text(root, base, path), after, declared[path]):
+                findings.append(
+                    f"{path}: the edit at bytes {start}..{end} is outside every "
+                    f"intent span this pass owns [{FOREIGN_SPAN}]")
+        return findings
+    pin = _pin_paths(workspace, changed)
+    if pin is None:
+        return findings
+    for path in sorted(changed):
+        if path not in pin:
+            findings.append(
+                f"{path}: a pin PR touches only the pin, the vendor tree and the "
+                f"generated views [{OUT_OF_TARGET}]")
+    return findings
+
+
+def _adapt_facts_findings(workspace, base: str | None = None) -> list[str]:
+    """PK-12: a Semantic PR's Facts block bytes match the recorded digest (§12).
+
+    The shard records the **Facts digest** over the generated block's bytes and
+    the **chunk digest** over the changed targets' bytes, so an edited or forged
+    block (its bytes no longer hash to the recorded digest) and a false fact
+    branch (the block's ``chunk`` contradicts the tree) are both refused. A
+    shard that makes no Facts claim — a reopen or a decline — has nothing to
+    prove here and passes.
+    """
+    if not base:
+        return []
+    from . import adaptations
+
+    root = workspace.root
+    changed = _changed_paths(root, base)
+    if changed is None:
+        return []
+    findings: list[str] = []
+    proved: set[str] = set()
+    for path, shard, refusal in _changed_shards(root, changed):
+        if shard is None:
+            findings.append(f"{path}: {refusal}")
+            continue
+        if not shard.triggers:
+            continue  # not an adaptation record; ``packs-isolation`` owns it
+        document = _packet_relative(root, shard)
+        if document in proved:
+            continue
+        recorded = adaptations.recorded_fact(shard, adaptations.FACTS_FACT)
+        if recorded is None and not (root / document).is_file():
+            continue
+        proved.add(document)
+        if recorded is None:
+            findings.append(
+                f"{document}: the shard records no Facts digest for the block it "
+                f"carries [{FORGED_FACTS}]")
+            continue
+        try:
+            text = (root / document).read_text(encoding="utf-8")
+        except OSError as exc:
+            findings.append(
+                f"{document}: no Semantic PR document to prove the Facts block "
+                f"against ({exc}) [{FORGED_FACTS}]")
+            continue
+        try:
+            adaptations.verify_facts(
+                adaptations.facts_block(text), expected=recorded,
+                chunk=adaptations.tree_chunk(
+                    root, (span.target for span in shard.spans)))
+        except adaptations.AdaptationRefused as exc:
+            findings.append(f"{document}: {exc.detail} [{exc.code}]")
     return findings
 
 
@@ -2715,26 +3032,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
             workspace, schema=schema, batch=batch, index=current, composed=composed)
 
     def markdown_links(context):
-        errors = []
         located = (True if links_policy is None or links_policy.located is None
                    else links_policy.located)
         msg = links_policy.message if links_policy else None
-        per_file = []
-        all_existing = []
-        for path in _source_paths(root, excluded, links_policy):
-            if missing_src := _missing_source(root, path, links_policy):
-                per_file.append((None, missing_src, None, None))
-                continue
-            missing, existing = _collect_local_links(root, path, located=located, message=msg)
-            per_file.append((path, None, missing, existing))
-            all_existing.extend(existing)
-        ignored = _gitignored_targets(root, all_existing)
-        for path, missing_src, missing, existing in per_file:
-            if missing_src is not None:
-                errors.append(missing_src)
-                continue
-            errors.extend(_format_local_findings(path, missing, existing, ignored, message=msg))
-        return errors
+        return local_links_batch(root, _source_paths(root, excluded, links_policy),
+                                 located=located, message=msg, policy=links_policy)
 
     view_error = None
     declared_views, preflight = (), []
@@ -2887,8 +3189,12 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         Check("packs-ratchet", "always",
               "Check selected packs' declared checks and the objective_score ratchet (PK-8)",
               lambda context: _packs_ratchet_findings(workspace, context.base)),
-        Check("executable-prose", "always",
-              "Check prose commands resolve against the live parser", prose_floor),
+        Check("packs-isolation", "pr",
+              "Check an adaptation PR edits only its declared targets and owned spans (PK-12)",
+              lambda context: _packs_isolation_findings(workspace, context.base)),
+        Check("adapt-facts", "pr",
+              "Check a Semantic PR's Facts block bytes match its recorded digest (PK-12)",
+              lambda context: _adapt_facts_findings(workspace, context.base)),
         Check("agent-test-coverage-floor", "always",
               "Check agent-test coverage has not regressed below its floor",
               coverage_floor),
@@ -2897,17 +3203,18 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         generic = _grandfather_registry(generic, grandfather_boundary)
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
-    from . import delivery_guards, transitions
-    if not delivery_guards.delivery_selected(workspace):
+    from . import transitions
+    from .transitions import delivery_selected, inactive_checks, register_checks
+    if not delivery_selected(workspace):
         local_ids = {entry.id for entry in local}
-        return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
+        return generic + local + tuple(entry for entry in inactive_checks(workspace)
                                        if entry.id not in local_ids)
-    common = delivery_guards.register_checks(workspace, composed=composed)
+    common = register_checks(workspace, composed=composed)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")
                   if entry.id in common_ids else entry for entry in local)
-    common = tuple(replace(entry, description=f"{entry.description} [package: otto.delivery_guards]")
+    common = tuple(replace(entry, description=f"{entry.description} [package: otto.packs.delivery.delivery_guards]")
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
@@ -2940,11 +3247,15 @@ def _messages(context, entry, *, ordered=False):
 
 def run_registry(context, registry, *, ordered=False):
     failed = False
-    for entry in registry:
-        if _applicable(context, entry):
-            for message in _messages(context, entry, ordered=ordered):
-                print(f"ERROR {entry.id}: {message}")
-                failed = True
+    token = _link_scans.set({})
+    try:
+        for entry in registry:
+            if _applicable(context, entry):
+                for message in _messages(context, entry, ordered=ordered):
+                    print(f"ERROR {entry.id}: {message}")
+                    failed = True
+    finally:
+        _link_scans.reset(token)
     return int(failed)
 
 

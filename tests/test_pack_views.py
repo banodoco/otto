@@ -15,8 +15,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from otto.adaptations import AdaptationRefused
 from otto.config import load_workspace
-from otto.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
-from otto.inventory import PackSelection, compose
+from otto.packs.delivery.dispatch_queues import build_queue, entry_to_dict, raise_pack_obligations
+from otto.inventory import PackSelection, compose, compose_workspace
 from otto.pack_manifest import load_pack, pack_digest
 from otto.runtime.brief import parse_board_header
 from otto.runtime.lead_digest import (SUMMARY_KEYS, build_lead_digest,
@@ -88,6 +88,22 @@ class WorkspaceCase(unittest.TestCase):
         self.write("README.md", readme)
         return load_workspace(self.root)
 
+    def vendored_workspace(self, readme=README):
+        """The same workspace, with the pack vendored and selected ``local``.
+
+        The ``wheel`` ``pack_selection`` above cannot be composed (its bytes live
+        in a temporary directory, not under the package root), so the one
+        production shape — ``compose_workspace`` over a ``[[packs]]`` entry — is
+        built here.
+        """
+        self.write(".otto/packs/cost-accounting/pack.toml", PACK)
+        self.write("otto.toml", 'version = 1\n[workspace]\nname = "demo"\n'
+                               'skill_namespace = "demo-"\n[paths]\nagent = "instructions"\n'
+                               '[[packs]]\nid = "cost-accounting"\norigin = "local"\n'
+                               'path = ".otto/packs/cost-accounting"\n')
+        self.write("README.md", readme)
+        return load_workspace(self.root)
+
     def names(self, registry):
         views, errors = registry
         self.assertEqual(errors, [])
@@ -131,6 +147,40 @@ class PackViewTests(WorkspaceCase):
         self.assertIn("- review-weekly (from cost-accounting)", body)
         self.assertIn("Authored prose after the region.", body)
         self.assertEqual(check_registered(workspace, views, errors), [])
+
+    def test_the_composition_alone_wires_the_pack_view(self):
+        """A caller that holds the composition need not re-pass its inventory.
+
+        Every production caller passes ``composed=`` and nothing else, so the
+        region was unreachable and ``generated-views`` could never see a stale or
+        hand-edited pack block.
+        """
+        workspace = self.vendored_workspace()
+        composed = compose_workspace(self.root, workspace)
+        views, errors = load_views(workspace, composed=composed)
+        self.assertEqual(errors, [])
+        self.assertIn("packs", {view.name for view in views})
+        pack_view = next(view for view in views if view.name == "packs")
+        self.assertEqual(pack_view.region, "block:packs")
+        self.assertEqual(pack_view.target, "README.md")
+        sync(self.root, views)
+        body = (self.root / "README.md").read_text(encoding="utf-8")
+        self.assertIn("- cost-accounting (local, vlocal)", body)
+        self.assertIn("- reconcile-daily (from cost-accounting)", body)
+        self.assertEqual(check_registered(workspace, views, errors), [])
+        # ...and the check now fails the block it could not see before.
+        self.write("README.md", body.replace("- review-weekly (from cost-accounting)",
+                                             "- review-weekly (from somewhere else)"))
+        findings = check_registered(workspace, views, errors)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("view packs", findings[0])
+        self.assertIn("README.md", findings[0])
+
+    def test_no_composition_still_emits_no_pack_view(self):
+        """The fallback is exactly ``composed.inventory``: no composition, no
+        region, so a workspace with no pack selection is byte-identical."""
+        workspace = self.workspace()
+        self.assertNotIn("packs", self.names(load_views(workspace, composed=None)))
 
     def test_stale_pack_view_fails_generated_views(self):
         workspace = self.workspace()

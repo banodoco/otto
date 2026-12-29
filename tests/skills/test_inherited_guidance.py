@@ -21,7 +21,7 @@ from otto.skills.installer import install_packages
 from otto.templates import PACKAGE_ROOT
 from otto.views import check_registered, load_views, sync
 from otto.config import load_workspace
-from otto.workstreams import search_workstreams
+from otto.packs.guidance.workstreams import search_workstreams
 from skills.empty_package import empty_package
 
 
@@ -39,7 +39,10 @@ PACKAGE_DOCUMENTS = {
     "roles/mr-backstop", "roles/orchestrator", "roles/qualifier", "roles/worker",
     "workstreams/programme-triage", "workstreams/sync-guidance",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
+    "workstreams/manage-packs", "workstreams/author-pack",
+    "workstreams/adapt-pack", "workstreams/rebase-pack",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
+    "workstreams/live-loop",
     "workstreams/improve/audit-fleet-behaviour", "workstreams/iterate", "workstreams/merge", "workstreams/packet-dispatch",
     "workstreams/plan", "workstreams/amend-plan", "workstreams/dated-work", "workstreams/sense-check",
     "workstreams/battle-test",
@@ -52,7 +55,7 @@ PACKAGE_DOCUMENTS = {
     "workstreams/queue-sweep", "workstreams/review", "workstreams/start-session",
     "workstreams/hand-over", "workstreams/workspace-setup", "workstreams/milestones",
     "workstreams/release-lane-delivery", "workstreams/chairman-meta-checkin",
-    "workstreams/release-qualification",
+    "workstreams/release-qualification", "workstreams/supply-the-lead",
     "workstreams/declare-a-command",
     "workstreams/farm-worker-tasks",
     "workstreams/calibration-capture",
@@ -80,6 +83,7 @@ PACKAGE_DOCUMENTS = {
 }
 PACKAGE_SKILLS = {
     "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager",
+    "otto-live-loop",
     "otto-mr-backstop", "otto-orchestrator", "otto-qualifier", "otto-worker",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-dated-work", "otto-queue-sweep",
@@ -90,6 +94,8 @@ PACKAGE_SKILLS = {
     "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",
     "otto-technical-philosophy",
     "otto-programme-triage", "otto-sync-guidance",
+    "otto-manage-packs", "otto-author-pack",
+    "otto-adapt-pack", "otto-rebase-pack",
 }
 DECLARATION = """version = 1
 [workspace]
@@ -191,6 +197,16 @@ class RealPackageTests(unittest.TestCase):
         with redirect_stdout(output), redirect_stderr(error):
             status = main(["--root", str(self.root), *args])
         return status, output.getvalue(), error.getvalue()
+
+    def test_build_uses_one_fresh_reverse_index_for_all_workstreams(self):
+        from unittest.mock import patch
+        from otto.packs.guidance import workstreams
+        with patch.object(workstreams, "guidance_uses", wraps=workstreams.guidance_uses) as build:
+            packages = expected_packages(self.root, self.config)
+            self.assertGreater(len(packages), 1)
+            self.assertEqual(build.call_count, 1)
+            self.assertEqual(expected_packages(self.root, self.config), packages)
+            self.assertEqual(build.call_count, 2)
 
     def test_amendment_has_one_parent_and_a_shared_route_definition(self):
         inventory = discover_documents(self.root, self.config)

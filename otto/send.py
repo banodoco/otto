@@ -13,7 +13,7 @@ and content before constructing a Confirmation. A list miss is not proof.
 No provider, consent policy, credential retrieval or clock is built into Otto.
 
 The typed port carries a payload and an operation identity produced by the
-calling codec — for boards that is ``otto.boards`` (its canonical envelope
+calling codec — for boards that is ``otto.packs.boards.boards`` (its canonical envelope
 and ``message_marker``) as the first-party codec behind the Commit contract.
 This module never parses or formats a provider's message grammar itself.
 """
@@ -29,7 +29,7 @@ from typing import Callable, ClassVar, Mapping, Protocol
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
-from .transitions import Effect
+from .core.effect import Effect
 
 
 _MESSAGES = {
@@ -44,6 +44,10 @@ _MESSAGES = {
     "confirmation": "provider confirmation missing, inconsistent or unsafe",
     "pending": "operation is pending; reconciliation never sends",
     "not-sent": "provider proved this attempt was not sent; fresh authorization required",
+    "poster-mismatch": "configured poster is not the authenticated login; a GitHub App posts "
+                       "as <slug>[bot], so set OTTO_BOARD_POSTER to include the [bot] suffix; "
+                       "the item may have landed, so reconcile, do not resend; run "
+                       "`otto board repair-root` to canonicalise the stored board poster",
 }
 
 
@@ -233,6 +237,11 @@ class SQLiteStore:
 
     def __init__(self, path):
         self.path = Path(path).resolve()
+
+    def initialize(self):
+        """Create the initial schema without sending or claiming an operation."""
+        with self._write():
+            pass
 
     @contextmanager
     def _write(self):
@@ -444,11 +453,15 @@ class Transport(Protocol):
 
 def _call(code, fn, *args, **kwargs):
     # Raise outside the except block: no chained raw transport exception,
-    # including nested headers, response body, URL or traceback context.
+    # including nested headers, response body, URL or traceback context. A store
+    # keeps its own diagnostic, and a poster mismatch — the one transport
+    # misconfiguration a caller can act on — names itself across the boundary;
+    # every other failure is recoded to the caller's fixed code.
     try:
         return fn(*args, **kwargs)
     except Exception as exc:
-        failure = exc.code if (code == "store" and isinstance(exc, SendError)) else code
+        failure = (exc.code if isinstance(exc, SendError)
+                   and (code == "store" or exc.code == "poster-mismatch") else code)
     raise SendError(failure)
 
 

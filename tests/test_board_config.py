@@ -5,10 +5,10 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.boards import (BoardFormatError, board_types, body_form_registry,
-                         format_message, issue_types, parse_message, validate_body_form)
+from otto.packs.boards.boards import BoardFormatError, board_types, body_form_registry, format_message, issue_types, parse_message, validate_body_form
 from otto.config import load_skill_config, load_workspace, read_declaration
 from otto.ids import LocatedError
+from tests.dev_candidate import load_candidate_dev
 
 
 BASE = '''version = 1
@@ -116,10 +116,9 @@ class BoardConfigTests(unittest.TestCase):
                     "REPORT =", "board type 'REPORT' has invalid or duplicate required body fields")
 
     def test_hb2c_dev_declares_only_selected_message_forms(self):
-        root = Path(__file__).resolve().parents[1] / "dev"
-        forms = body_form_registry(load_workspace(root).config.board_type_extensions)
-        # The packaged defaults (DEEP) supply forms; ``dev`` adds only these.
-        self.assertEqual(set(forms) - {"DEEP"},
+        forms = body_form_registry(load_candidate_dev().config.board_type_extensions)
+        # The packaged defaults (DEEP, INTERVENTION) supply forms; ``dev`` adds only these.
+        self.assertEqual(set(forms) - {"DEEP", "INTERVENTION"},
                          {"GO", "RESERVE", "READY-PROOF", "MERGED", "RELEASE"})
         self.assertEqual(body_form_registry()["DEEP"].required_fields,
                          ("window", "pattern", "evidence", "change made", "escalation"))

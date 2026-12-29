@@ -1,0 +1,16 @@
+# The otto-dev workspace's tool trust grant for the desloppify pack (pack contract §4).
+#
+# A pin is never execution authority: this grant names the tool, the pack, the
+# exact sha256 of the vendored bytes it approves and the executable record to
+# run. It is read **only** from the immutable Git OID (origin/main), never from
+# a working tree, so a dirty checkout cannot grant itself the right to run code.
+# Per the two-pull-request default the grant lands on main first, then the pin.
+schema = 1
+
+[[grant]]
+tool = "desloppify"
+pack = "desloppify"
+origin = "local"
+sha256 = "801fab74f8e16f92bd918bd9b8b2d8f7a47d2ed632cd11cb9e457039bf4a45cb"
+executable = "tools/desloppify"
+operations = ["scan", "report", "board"]

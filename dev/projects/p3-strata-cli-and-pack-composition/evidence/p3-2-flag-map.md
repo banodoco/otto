@@ -8,7 +8,7 @@ This is the card's **first** recorded artefact — the per-verb/role flag mappin
 written before any rename. The rename plan (`Collapse the synonym clusters`) and the
 mechanical allowlist test consume it.
 
-This table records 147 verb paths including the root and the `board repair-root` and `board reset-reserved` additions.
+This table records 167 verb paths including the root, the `board repair-root`, `board reset-reserved` and `board sender` additions, UP-5's `task-events sync|emit|show`, and project CI.
 The mechanical allowlist checks the full current parser.
 **Base:** `043c6da4dc726eef43df7d86482fcaefba683a5f`.
 
@@ -20,6 +20,7 @@ The mechanical allowlist checks the full current parser.
 | `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state |
 | `setup` | — | `--apply`, `--candidate`, `--ci`, `--context`, `--intake`, `--owner`, `--protect-path`, `--repo-root` | role/actor, path/state |
 | `settings` | — | — | — |
+| `pin-instructions` | — | `--ack`, `--actor-session`, `--for`, `--json` | role/actor, output, local acknowledgement |
 | `upgrade` | — | `--apply`, `--authority`, `--intake`, `--owner`, `--pin-commit`, `--pin-tag`, `--preview`, `--previous-package`, `--protect-path`, `--repo-root`, `--template-version` | role/actor, path/state |
 | `list` | — | — | — |
 | `guidance` | — | — | — |
@@ -59,6 +60,10 @@ The mechanical allowlist checks the full current parser.
 | `packs decline` | `id`, `pass_id` | `--authority`, `--json` | output; writes the one legal skip as a visible `declined` shard (PK-11b) |
 | `packs reopen` | `id`, `pass_id` | `--json` | output; returns a declined pass to `selected` (PK-11b) |
 | `check` | — | `--base`, `--body-file`, `--event` | — |
+| `ci` | — | — | — |
+| `ci plan` | `base`, `candidate` | `--github` | — |
+| `ci run` | — | `--base`, `--projects`, `--receipt`, `--scope`, `--tree` | — |
+| `ci audit` | `failures` | `--github`, `--receipt` | — |
 | `impact` | — | `--base`, `--candidate`, `--full`, `--groups` | — |
 | `gh` | — | — | — |
 | `gh read` | `endpoint` | `--operation` | — |
@@ -82,8 +87,9 @@ The mechanical allowlist checks the full current parser.
 | `board watermark` | — | `--board`, `--cache-dir`, `--issue`, `--json`, `--repo`, `--run` | output, path/state |
 | `board post` | — | `--actor`, `--actor-session`, `--board`, `--interrupt`, `--issue`, `--json`, `--message-file`, `--project`, `--reason`, `--reconcile`, `--repo`, `--run` | role/actor, output |
 | `board ensure` | `scope` | `--bindings`, `--body`, `--json`, `--reconcile`, `--repo`, `--title` | output |
-| `board repair-root` | — | `--dry-run`, `--issue`, `--json`, `--repo`, `--run` | output |
+| `board repair-root` | — | `--dry-run`, `--issue`, `--json`, `--poster`, `--repo`, `--run` | output |
 | `board reset-reserved` | — | `--attempt-id`, `--dry-run`, `--evidence`, `--json`, `--operation-id` | output |
+| `board sender` | — | `--actor-session`, `--for`, `--initialize`, `--install`, `--json` | role/actor, output, path/state |
 | `board health` | — | `--board`, `--cache-dir`, `--fixture`, `--issue`, `--json`, `--now`, `--repo`, `--run`, `--settings`, `--tick-receipts`, `--trusted-author` | output, path/state |
 | `board outstanding` | `ref` | `--board`, `--cache-dir`, `--fixture`, `--issue`, `--json`, `--missing-source`, `--now`, `--repo`, `--run`, `--settings`, `--snapshot`, `--source`, `--to`, `--to-session`, `--trusted-author` | role/actor, output, path/state |
 | `comms` | — | — | — |
@@ -92,7 +98,7 @@ The mechanical allowlist checks the full current parser.
 | `comms send` | `line_name` | `--actor`, `--actor-session`, `--body-file`, `--for-ask`, `--issue`, `--json`, `--kind`, `--message-id`, `--reply-to`, `--repo`, `--run` | role/actor, output |
 | `comms ack` | `message_id` | `--issue`, `--json`, `--repo`, `--run`, `--session`, `--state-dir` | role/actor, output, path/state |
 | `comms resolve` | `message_id` | `--issue`, `--json`, `--note`, `--reply-to`, `--repo`, `--run`, `--session`, `--state-dir` | role/actor, output, path/state |
-| `comms check-in` | — | `--ack`, `--actor`, `--actor-session`, `--blocked`, `--body-file`, `--did`, `--issue`, `--json`, `--next`, `--repo`, `--role`, `--run`, `--slot`, `--state`, `--to` | role/actor, output, path/state |
+| `comms check-in` | — | `--ack`, `--actor`, `--actor-session`, `--blocked`, `--body-file`, `--did`, `--issue`, `--json`, `--next`, `--repo`, `--role`, `--run`, `--slot`, `--state`, `--to`, `--to-session` | role/actor, output, evidence |
 | `comms dive-brief` | — | `--board`, `--json`, `--pass`, `--scope`, `--window` | output |
 | `comms dive-record` | — | `--actor`, `--actor-session`, `--body-file`, `--json`, `--role`, `--run`, `--slot`, `--to` | role/actor, output |
 | `usage` | — | — | — |
@@ -138,11 +144,16 @@ The mechanical allowlist checks the full current parser.
 | `transitions` | — | — | — |
 | `transitions list` | — | — | — |
 | `transitions show` | `name` | — | — |
+| `pulse` | `scope` or `respond handle decision` | `--actor-session`, `--at`, `--because`, `--by`, `--did`, `--expect`, `--for`, `--full`, `--interventions`, `--json`, `--managed`, `--possible-systemic`, `--proof`, `--recheck`, `--reviews`, `--window` | role/actor, output, evidence |
 | `task` | — | — | — |
 | `task ready` | `scope` | `--at`, `--free`, `--json`, `--window-seconds` | output |
 | `task flow` | `scope` | `--at`, `--json`, `--window-seconds` | output |
 | `task pulse` | `scope` | `--at`, `--full`, `--hours`, `--json`, `--window-seconds` | output |
 | `task queue` | `scope` | `--at`, `--json`, `--owed-by`, `--window-seconds` | output |
+| `task-events` | — | — | — |
+| `task-events sync` | — | `--json`, `--plan`, `--remote`, `--repo` | output, path/state |
+| `task-events emit` | — | `--actor`, `--board`, `--commit`, `--json`, `--kind`, `--meta`, `--plan`, `--reason`, `--remote`, `--repo`, `--route`, `--task` | role/actor, output, path/state |
+| `task-events show` | — | `--json`, `--plan`, `--repo` | output, path/state |
 | `wake-role` | — | `--account`, `--at`, `--attempt-id`, `--board-issue`, `--cache-dir`, `--comment-id`, `--deploy-root`, `--envelope`, `--event-secret-file`, `--exit`, `--health-observations`, `--instance-id`, `--json`, `--lease-store`, `--ledger`, `--manifests`, `--operation-id`, `--reason`, `--repo`, `--role`, `--run`, `--session`, `--state-dir`, `--tail-limit`, `--trusted-sender`, `--ttl-seconds` | role/actor, output, path/state |
 | `lanes` | — | `--alert-command`, `--config`, `--control`, `--dry-run`, `--free-disk-gib`, `--json`, `--lane`, `--launch`, `--model`, `--resume`, `--session-root`, `--timeout`, `--workspace` | output |
 | `schedules` | `briefs` | `--default-check-in`, `--format`, `--json`, `--out` | output, path/state |
@@ -181,7 +192,7 @@ pinned consumer invocation still replays (or refuses before any effect).
 
 | Cluster | Members measured | Keep | Rename to a hidden alias | Verbs carrying a member |
 | --- | --- | --- | --- | --- |
-| output | `--json`, `--format` | `--json` (one output flag) | `--json`, `--format` | `guidance list`, `guidance show`, `workstreams`, `calibrate card`, `packs check`, `gh checks`, `graph resolve`, `contract verify`, `broker verify`, `run prepare`, `run check-start`, `board read`, `board watch`, `board watermark`, `board post`, `board ensure`, `board repair-root`, `board reset-reserved`, `board health`, `board outstanding`, `comms lines`, `comms show`, `comms send`, `comms ack`, `comms resolve`, `comms check-in`, `comms dive-brief`, `comms dive-record`, `usage record`, `usage summary`, `host capabilities`, `host start`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `session history`, `session tree`, `task ready`, `task flow`, `task pulse`, `task queue`, `wake-role`, `lanes`, `schedules`, `adherence`, `host-profile resolve`, `chat start`, `chat attach`, `chat next`, `chat take-over`, `chat directory` |
+| output | `--json`, `--format` | `--json` (one output flag) | `--json`, `--format` | `guidance list`, `guidance show`, `workstreams`, `calibrate card`, `packs check`, `gh checks`, `graph resolve`, `contract verify`, `broker verify`, `run prepare`, `run check-start`, `board read`, `board watch`, `board watermark`, `board post`, `board ensure`, `board repair-root`, `board reset-reserved`, `board sender`, `board health`, `board outstanding`, `comms lines`, `comms show`, `comms send`, `comms ack`, `comms resolve`, `comms check-in`, `comms dive-brief`, `comms dive-record`, `usage record`, `usage summary`, `host capabilities`, `host start`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `session history`, `session tree`, `task ready`, `task flow`, `task pulse`, `task queue`, `wake-role`, `lanes`, `schedules`, `adherence`, `host-profile resolve`, `chat start`, `chat attach`, `chat next`, `chat take-over`, `chat directory` |
 | path | `--out`, `--destination` | `--out` (one path flag) | `--out`, `--destination` | `calibrate probe`, `calibrate calibrate`, `calibrate run`, `calibrate judge`, `calibrate review`, `calibrate card`, `calibrate synthesize`, `graph capture`, `broker schema`, `schedules`, `skills install`, `chat directory` |
 | state | `--state`, `--state-dir` | `--state-dir` (one state flag) | `--state`, `--state-dir` | `calibrate ec2`, `board watch`, `comms ack`, `comms resolve`, `comms check-in`, `host capabilities`, `host start`, `host controller-serve`, `host controller-shutdown`, `host deliver`, `host reconcile`, `host observe`, `host heartbeat`, `host stop`, `host artifacts`, `host restart`, `host schedule`, `schedule add`, `schedule list`, `schedule enable`, `schedule disable`, `schedule remove`, `schedule doctor`, `launch`, `claim`, `routing status`, `routing override`, `routing prefer`, `routing pause`, `routing resume`, `routing clear`, `routing record-outcome`, `wake-role` |
 | recipient | `--to`, `--to-session` | `--to` (one recipient flag (`--actor-session` stays distinct where actor != recipient)) | `--to`, `--to-session` | `board read`, `board watch`, `board outstanding`, `comms check-in`, `comms dive-record` |

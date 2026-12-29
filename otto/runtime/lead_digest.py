@@ -23,11 +23,14 @@ import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Any
 
 from ..git import git_result
+from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
+from ..task_events import (REF_PREFIX, TaskEventError, live_task_states,
+                           overlay_task_rows)
 
 
 __all__ = [
@@ -89,7 +92,8 @@ ASK_TYPES: tuple[str, ...] = ("REQUEST", "ASK", "BLOCKED", "HOLD", "ESCALATION",
                               "OWNER DECISION")
 #: Informational types: addressed *to* the Lead but reporting, not asking.
 INFORMATIONAL_TYPES: tuple[str, ...] = ("STATUS", "PROGRESS", "READY-PROOF",
-                                        "READY-REVIEW", "MERGED", "DONE", "INFO")
+                                        "READY-REVIEW", "MERGED", "DONE", "INFO",
+                                        "INTERVENTION")
 #: Words in a ``to:`` value that make a post the Lead's or the owner's business.
 LEAD_TOKENS: tuple[str, ...] = ("lead", "owner")
 #: Types synthesised for comments with no RFC-822 header block.
@@ -586,10 +590,11 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     still resolves the right one: the baseline at the window's start, the tip at
     ``now``. Reading the tip at ``now`` rather than at ``ref`` itself is what keeps
     ``otto task pulse --at <t>`` honest: a card completed after ``<t>`` is not in
-    ``<t>``'s window. Each side is then read with the one card-row reader, and the
-    two are reported side by side: ``+N new`` cards sit beside ``+M done`` so that
-    adding work can never masquerade as a regression. No baseline, or no commit at
-    the window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
+    ``<t>``'s window. Each side is then read with the one card-row reader, with the
+    local task event refs folded in up to that side's instant, and the two are
+    reported side by side: ``+N new`` cards sit beside ``+M done`` so that adding
+    work can never masquerade as a regression. No baseline, or no commit at the
+    window's end (a shallow clone, a first push), is ``n/a``, never ``+0``.
     """
     moment = _now(now)
     start = moment - timedelta(hours=float(hours))
@@ -621,8 +626,8 @@ def card_delta(repo: Path | str, ref: str = "HEAD", hours: float = DEFAULT_HOURS
     if not tip:
         result["note"] = "n/a — no commit at the window end (shallow or empty history)"
         return result
-    for label, revision in (("before", sha), ("after", tip)):
-        done, total = _count_cards(repo, revision)
+    for label, revision, until in (("before", sha, start), ("after", tip, moment)):
+        done, total = _count_cards(repo, revision, until)
         if total is None:
             result["note"] = f"n/a — {revision} could not be read"
             return result
@@ -642,8 +647,11 @@ def _run_git(repo: Path | str, *args: str) -> Any:
         return None
 
 
-def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
+def _count_cards(repo: Path | str, revision: str,
+                 until: datetime) -> tuple[int, int | None]:
     """``(done, total)`` task rows in every ``tasks.md`` at ``revision``.
+
+    Each plan's task event ref, as it stood at ``until``, overlays its rows.
 
     ``--full-tree`` keeps every listed path **repository-root relative**. The
     caller passes the workspace root, which is normally a subdirectory of the
@@ -657,8 +665,10 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
     """
     listing = _run_git(repo, "ls-tree", "-r", "--name-only", "--full-tree",
                        "-z", revision)
-    if listing is None or listing.returncode:
+    refs = _run_git(repo, "for-each-ref", "--format=%(refname)", REF_PREFIX)
+    if listing is None or listing.returncode or refs is None or refs.returncode:
         return 0, None
+    plans = {ref.removeprefix(REF_PREFIX) for ref in refs.stdout.split()}
     done = total = 0
     for path in (listing.stdout or "").split("\0"):
         if not (path == "tasks.md" or path.endswith("/tasks.md")):
@@ -666,7 +676,12 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
         blob = _run_git(repo, "show", f"{revision}:{path}")
         if blob is None or blob.returncode:
             return 0, None
-        for row in _task_rows(blob.stdout):
+        plan = PurePosixPath(path).parent.name
+        try:
+            states = live_task_states(repo, plan, until=until) if plan in plans else None
+        except TaskEventError:
+            return 0, None
+        for row in overlay_task_rows(_task_rows(blob.stdout), states or {}, plan):
             total += 1
             if row.progress.startswith("[x]"):
                 done += 1
@@ -674,8 +689,8 @@ def _count_cards(repo: Path | str, revision: str) -> tuple[int, int | None]:
 
 
 def _task_rows(text: str) -> tuple[Any, ...]:
-    """The one card-row reader (``otto.templates.read_task_rows``), imported late."""
-    from ..templates import read_task_rows
+    """The one card-row reader (``otto.core.task_text.read_task_rows``), imported late."""
+    from ..core.task_text import read_task_rows
     return read_task_rows(text)
 
 
@@ -687,8 +702,8 @@ def _pull_row(pull: Mapping[str, Any]) -> dict[str, Any]:
         "author": str((user or {}).get("login") or "") if isinstance(user, Mapping) else "",
         "url": pull.get("html_url") or "",
         "draft": bool(pull.get("draft")),
-        "head_ref": str((pull.get("head") or {}).get("ref") or "")
-        if isinstance(pull.get("head"), Mapping) else "",
+        "head_ref": _pull_head_ref(pull),
+        "base_ref": _pull_base_ref(pull),
         "state": str(pull.get("state") or ""),
         "created_at": pull.get("created_at"),
         "merged_at": pull.get("merged_at"),
@@ -941,35 +956,54 @@ def scope_task_buckets(buckets: Mapping[str, Any], *, lane: str | None = None,
     }
 
 
-def _pull_in_scope(haystack: str, *, lane: str | None, lane_projects: Sequence[str],
-                   project: str | None) -> bool:
-    """A PR's ``head_ref``/title names the lane (or one of its projects), or the project."""
-    hay = str(haystack or "").lower()
+def _zoomed_pulls(pulls: Sequence[Mapping[str, Any]], *, lane: str | None,
+                  lane_projects: Sequence[str], project: str | None,
+                  projects: Sequence[str], policies: BranchPolicySet | None) -> list[Mapping[str, Any]]:
+    """The pull requests a lane or project zoom sees; a title is never a scope.
+
+    Attribution is ``otto pulse``'s (:func:`otto.policies.claimants`) over every
+    known project. A claim several projects share is in each of their zooms,
+    marked ``shared_projects`` because it belongs to no one of them.
+    """
     if project is not None:
-        return str(project).lower() in hay
-    if lane is not None:
-        needle = str(lane).lower()
-        if f"{needle}/" in hay or needle in hay:
-            return True
-        return any(str(name).lower() in hay for name in lane_projects)
-    return True
+        zoom = {f"project:{project}"}
+        lanes: tuple[str, ...] = ()
+    else:
+        zoom = {f"lane:{lane}", *(f"project:{slug}" for slug in lane_projects)}
+        lanes = (f"lane:{lane}",)
+    known = [*projects, *lane_projects, *(policies.projects if policies else ())]
+    if project is not None:
+        known.append(project)
+    scopes = (*dict.fromkeys(f"project:{slug}" for slug in known), *lanes)
+    seen: list[Mapping[str, Any]] = []
+    for pull in pulls:
+        claims = claimants(policies, scopes, _pull_base_ref(pull), _pull_head_ref(pull))
+        if zoom.isdisjoint(claims):
+            continue
+        shared = [claim.partition(":")[2] for claim in claims if claim.startswith("project:")]
+        seen.append({**pull, "shared_projects": shared} if len(shared) > 1 else pull)
+    return seen
 
 
 def scope_pull_requests(pulls: Sequence[Mapping[str, Any]], *, lane: str | None = None,
                         lane_projects: Sequence[str] = (),
-                        project: str | None = None) -> list[dict[str, Any]]:
-    """Filter each repo's opened/merged/closed lists to the zoom."""
+                        project: str | None = None,
+                        projects: Sequence[str] = (),
+                        policies: BranchPolicySet | None = None) -> list[dict[str, Any]]:
+    """Filter each repo's opened/merged/closed lists to the zoom.
+
+    ``projects`` names every project the caller knows, so a base shared with a
+    project outside the zoom is still marked shared.
+    """
     if lane is None and project is None:
         return [dict(pull) for pull in pulls]
     scoped: list[dict[str, Any]] = []
     for pull in pulls:
         row = dict(pull)
         for bucket in ("opened", "merged", "closed"):
-            row[bucket] = [
-                item for item in (pull.get(bucket) or [])
-                if _pull_in_scope(f"{item.get('head_ref') or ''} {item.get('title') or ''}",
-                                  lane=lane, lane_projects=lane_projects, project=project)
-            ]
+            row[bucket] = _zoomed_pulls(pull.get(bucket) or (), lane=lane,
+                                        lane_projects=lane_projects, project=project,
+                                        projects=projects, policies=policies)
         scoped.append(row)
     return scoped
 
@@ -1115,7 +1149,7 @@ def _checks_state(pull: Mapping[str, Any]) -> str:
 
 
 def _pull_base_ref(pull: Mapping[str, Any]) -> str:
-    base = pull.get("base_ref") or pull.get("baseRef")
+    base = pull.get("base_ref") or pull.get("baseRef") or pull.get("baseRefName")
     if not base:
         nested = pull.get("base")
         base = nested.get("ref") if isinstance(nested, Mapping) else nested
@@ -1123,7 +1157,7 @@ def _pull_base_ref(pull: Mapping[str, Any]) -> str:
 
 
 def _pull_head_ref(pull: Mapping[str, Any]) -> str:
-    head = pull.get("head_ref") or pull.get("headRef")
+    head = pull.get("head_ref") or pull.get("headRef") or pull.get("headRefName")
     if not head:
         nested = pull.get("head")
         head = nested.get("ref") if isinstance(nested, Mapping) else nested
@@ -1175,6 +1209,7 @@ def _queue_item(pull: Mapping[str, Any], *, base_ref: str, checks: str,
     return {
         "repo": _pull_repo(pull),
         "number": pull.get("number"),
+        **({"shared_projects": pull["shared_projects"]} if "shared_projects" in pull else {}),
         "title": _collapse(pull.get("title"), 120),
         "url": str(pull.get("url") or pull.get("html_url") or ""),
         "author": str((pull.get("user") or {}).get("login")
@@ -1194,13 +1229,16 @@ def classify_open_pr_queue(
     now: datetime | None = None,
     stale_hours: float = STALE_OPEN_PR_HOURS,
     wip_limit: int = DEFAULT_WIP_LIMIT,
-    default_branch: str = "main",
+    default_branch: str | None = None,
+    policies: BranchPolicySet | None = None,
     prior_snapshot: Mapping[str, Any] | None = None,
 ) -> dict[str, Any]:
     """Bucket the standing open-PR queue into accountable next actions.
 
-    ``ready`` — not a draft, on the default branch, no conflict and every check
-    passing. ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
+    ``ready`` — not a draft, on a valid base, no conflict and every check
+    passing. A valid base is the trunk (``default_branch``, else the trunk
+    ``policies`` declares, else ``main``) or a declared integration base.
+    ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
     ``failing_ci`` or ``stale_over_48h``, each carrying the exact reason and one
     accountable Lead/Chairman next action (never an automatic age closure).
     ``active`` — healthy in-flight work. ``held`` — a recorded ``hold`` label,
@@ -1215,6 +1253,7 @@ def classify_open_pr_queue(
     """
     moment = _now(now)
     limit = int(wip_limit)
+    trunk = default_branch or (policies.trunk if policies else "main")
     ready: list[dict[str, Any]] = []
     needs_decision: list[dict[str, Any]] = []
     active: list[dict[str, Any]] = []
@@ -1234,7 +1273,8 @@ def classify_open_pr_queue(
 
         conflicting = _pull_conflicting(pull)
         reasons: list[str] = []
-        if base_ref != default_branch:
+        valid_base = base_ref == trunk or bool(policies and policies.integrates(base_ref))
+        if not valid_base:
             reasons.append("non_trunk_base")
         if conflicting:
             reasons.append("conflicting")
@@ -1243,7 +1283,7 @@ def classify_open_pr_queue(
         if age_h is not None and age_h >= float(stale_hours):
             reasons.append("stale_over_48h")
 
-        is_ready = (not draft and base_ref == default_branch
+        is_ready = (not draft and valid_base
                     and checks == "passing" and not conflicting)
         hold = hold_label(pull)
         reason: str | None = None
@@ -1353,6 +1393,7 @@ def build_lead_digest(
     prior_open_queue: Mapping[str, Any] | None = None,
     wip_limit: int = DEFAULT_WIP_LIMIT,
     pack_obligations: Sequence[Mapping[str, Any]] | None = None,
+    policies: BranchPolicySet | None = None,
 ) -> dict[str, Any]:
     """One Lead check-in over ``hours``, at the organisation, lane or project zoom.
 
@@ -1366,6 +1407,9 @@ def build_lead_digest(
     ``open_pr_queue`` from :func:`classify_open_pr_queue`, scoped to the same
     zoom, with ``prior_open_queue`` giving the stateless delta and ``wip_limit``
     the open-PR cap. ``None`` (the default) leaves the report exactly as before.
+
+    ``policies`` is the declaration read from the trusted ref
+    (:func:`otto.policies.trusted_policies`), never from a working tree.
     """
     inputs = inputs or DigestInputs()
     moment = _now(now)
@@ -1439,9 +1483,11 @@ def build_lead_digest(
     if lane:
         for workspace in inputs.workspaces:
             lane_projects |= scope_lane_projects(workspace, lane)
-        pulls = scope_pull_requests(pulls, lane=lane, lane_projects=sorted(lane_projects))
-    elif project:
-        pulls = scope_pull_requests(pulls, project=project)
+    known_projects = sorted({str(slug) for workspace in inputs.workspaces
+                             for slug in (workspace.get("hierarchy") or {}).get("by_id") or {}})
+    zoom = {"lane": lane, "lane_projects": sorted(lane_projects), "project": project,
+            "projects": known_projects, "policies": policies}
+    pulls = scope_pull_requests(pulls, **zoom)
 
     cards_by_repo = {str(pull.get("repo") or ""): merged_card_ids(pull) for pull in pulls}
     for workspace_report in workspace_reports:
@@ -1466,15 +1512,9 @@ def build_lead_digest(
                      for row in pack_obligations]
     open_pr_queue: dict[str, Any] | None = None
     if open_pulls is not None:
-        selected = list(open_pulls)
-        if lane or project:
-            selected = [
-                pull for pull in selected
-                if _pull_in_scope(f"{_pull_head_ref(pull)} {pull.get('title') or ''}",
-                                  lane=lane, lane_projects=sorted(lane_projects),
-                                  project=project)
-            ]
+        selected = _zoomed_pulls(open_pulls, **zoom) if lane or project else list(open_pulls)
         open_pr_queue = classify_open_pr_queue(selected, now=moment,
+                                              policies=policies,
                                               wip_limit=wip_limit,
                                               prior_snapshot=prior_open_queue)
     commits = commit_rollup(pulls)

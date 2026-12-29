@@ -10,10 +10,7 @@ from __future__ import annotations
 
 import unittest
 
-from otto.checkin import (CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, EVIDENCE_FIELDS,
-                          blocker_identities, is_unchanged, lint_checkin, lint_flow_lines,
-                          normalize_identity, parse_checkin, parse_evidence, parse_flow,
-                          parse_pulse, render_checkin, render_dive_brief, render_flow)
+from otto.packs.boards.checkin import CHECK_IN, CHECK_IN_FIELDS, DEEP_FIELDS, EVIDENCE_FIELDS, blocker_identities, is_unchanged, lint_checkin, lint_flow_lines, normalize_identity, parse_checkin, parse_evidence, parse_flow, parse_pulse, render_checkin, render_dive_brief, render_flow
 
 #: The single line, exactly as ``personal-relay``'s ``aws_tick.CHECK_IN`` spells it.
 RELAY_PATTERN = (
@@ -212,6 +209,45 @@ class SemanticPulseTest(unittest.TestCase):
                 self.assertFalse(is_unchanged(previous, current))
         self.assertFalse(is_unchanged(None, previous))                       # first observation
         self.assertFalse(is_unchanged(previous, {**previous, "next": None}))  # terminal outcome
+
+    def test_a_new_or_changed_explanation_is_a_semantic_delta(self):
+        previous = parse_pulse(_pulse(evidence=""))
+        explanation = ("EXPLAINED: unaccounted:project:one | reason=waiting for owner | "
+                       "receipt=https://github.com/Owner/Repo/issues/1 | "
+                       "recheck=2026-12-22T19:30Z")
+        current = parse_pulse(_pulse(evidence=explanation))
+        self.assertFalse(is_unchanged(previous, current))
+        for field, replacement in (
+                ("reason=waiting for owner", "reason=waiting for review"),
+                ("https://github.com/Owner/Repo/issues/1",
+                 "https://github.com/owner/Repo/issues/1"),
+                ("recheck=2026-12-22T19:30Z", "recheck=2026-12-22T20:30Z"),
+                ("unaccounted:project:one", "unaccounted:project:two")):
+            with self.subTest(field=field):
+                changed = parse_pulse(_pulse(evidence=explanation.replace(field, replacement)))
+                self.assertFalse(is_unchanged(current, changed))
+
+    def test_identical_or_reordered_explanations_are_not_a_delta(self):
+        first = ("EXPLAINED: concern:a | reason=hold A | receipt=https://github.com/a/b/1 | "
+                 "recheck=2026-12-22T19:30Z")
+        second = ("EXPLAINED: concern:b | reason=hold B | receipt=https://github.com/a/b/2 | "
+                  "recheck=2026-12-22T19:30Z")
+        previous = parse_pulse(_pulse(evidence=f"{first}\n{second}"))
+        reordered = parse_pulse(_pulse(evidence=f"{second}\n{first}"))
+        self.assertTrue(is_unchanged(previous, reordered))
+        subset = parse_pulse(_pulse(evidence=f"  `{second}`"))
+        self.assertTrue(is_unchanged(previous, subset))
+        self.assertFalse(is_unchanged(parse_pulse(_pulse(evidence="")), subset))
+
+    def test_missing_later_explanation_lines_do_not_withdraw_or_renew_them(self):
+        explanation = ("EXPLAINED: concern:a | reason=waiting for owner | "
+                       "receipt=https://github.com/a/b/1 | recheck=2026-12-22T19:30Z")
+        previous = parse_pulse(_pulse(evidence=explanation))
+        later = parse_pulse(_pulse(slot="s@2026-12-22T20:00Z",
+                                   next_at="2026-12-22T21:00Z",
+                                   evidence=""))
+        self.assertNotIn("explained", later)
+        self.assertTrue(is_unchanged(previous, later))
 
 
 class CheckinLintTest(unittest.TestCase):

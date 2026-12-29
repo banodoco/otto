@@ -8,6 +8,7 @@ deliberate new flag is added here and to that table in the same change.
 
 """
 import argparse
+import copy
 import unittest
 
 from otto.cli import _parser
@@ -31,6 +32,40 @@ def _flag_inventory(parser, path=()):
     return inventory
 
 
+def _subparsers(parser):
+    """The parser's verb table — argparse's own ``_SubParsersAction``."""
+    for action in parser._actions:
+        if isinstance(action, argparse._SubParsersAction):
+            return action
+
+
+def _unexpected_flags(inventory, allowlist):
+    """``verb -> sorted flags`` the allowlist does not accept for that verb."""
+    return {verb: sorted(flags - allowlist.get(verb, frozenset()))
+            for verb, flags in inventory.items()
+            if flags - allowlist.get(verb, frozenset())}
+
+
+def _verbs_outside(inventory, allowlist):
+    """The verb spellings (a public alias is one) the allowlist does not record."""
+    return sorted(set(inventory) - set(allowlist))
+
+
+def _parser_with_injected_flag(flag="--frobnicate"):
+    """The live parser with one unlisted flag added to ``plan``."""
+    parser = copy.deepcopy(_parser())
+    _subparsers(parser).choices["plan"].add_argument(flag, action="store_true")
+    return parser
+
+
+def _parser_with_injected_alias(alias="plan-alias"):
+    """The live parser with one extra public spelling for ``plan``."""
+    parser = copy.deepcopy(_parser())
+    choices = _subparsers(parser).choices
+    choices[alias] = choices["plan"]
+    return parser
+
+
 #: verb -> the exact set of flags P3-2 accepts for it.
 ALLOWLIST = {
     '(root)': frozenset({'--root', '--version'}),
@@ -46,6 +81,9 @@ ALLOWLIST = {
     'work event': frozenset({'--actor', '--apply', '--at', '--event-id', '--evidence', '--json',
                             '--offer', '--recorded-at', '--source', '--subject', '--zone'}),
     'work portfolio': frozenset({'--at', '--audience', '--day', '--json', '--week', '--zone'}),
+    'accounting': frozenset({}),
+    'accounting ingest-local': frozenset({'--json', '--sessions', '--store'}),
+    'accounting session-usage': frozenset({'--json'}),
     'adherence': frozenset({'--artifact-windows', '--json', '--lane', '--now', '--record', '--window-seconds', '--windows'}),
     'agent-test': frozenset({}),
     'agent-test checkout': frozenset({'--artifact-boundary', '--blinded', '--no-prior-artifacts'}),
@@ -60,8 +98,9 @@ ALLOWLIST = {
     'board outstanding': frozenset({'--board', '--cache-dir', '--fixture', '--issue', '--json', '--missing-source', '--now', '--repo', '--run', '--settings', '--snapshot', '--source', '--to', '--to-session', '--trusted-author'}),
     'board post': frozenset({'--actor', '--actor-session', '--board', '--interrupt', '--issue', '--json', '--message-file', '--project', '--reason', '--reconcile', '--repo', '--run'}),
     'board read': frozenset({'--actionable-type', '--board', '--cache-dir', '--fail-on-unparsed-requests', '--issue', '--json', '--repo', '--run', '--scan', '--tail', '--to', '--to-session', '--trusted-author', '--watermark'}),
-    'board repair-root': frozenset({'--dry-run', '--issue', '--json', '--repo', '--run'}),
+    'board repair-root': frozenset({'--dry-run', '--issue', '--json', '--poster', '--repo', '--run'}),
     'board reset-reserved': frozenset({'--attempt-id', '--dry-run', '--evidence', '--json', '--operation-id'}),
+    'board sender': frozenset({'--actor-session', '--for', '--initialize', '--install', '--json'}),
     'board watch': frozenset({'--actionable-type', '--binding-id', '--board', '--cache-dir', '--capture-watermark', '--generation', '--issue', '--json', '--repo', '--run', '--state-dir', '--to', '--to-session', '--trusted-author', '--watermark'}),
     'board watermark': frozenset({'--board', '--cache-dir', '--issue', '--json', '--repo', '--run'}),
     'broker': frozenset({}),
@@ -87,14 +126,14 @@ ALLOWLIST = {
     'chat': frozenset({}),
     'chat attach': frozenset({'--coordination', '--expected-generation', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'chat directory': frozenset({'--assignments', '--json', '--liveness', '--out'}),
-    'chat next': frozenset({'--comments', '--cursor', '--issue', '--json', '--owner-id', '--repo-id', '--routes', '--timeout', '--wait'}),
+    'chat next': frozenset({'--comments', '--cursor', '--cursor-file', '--issue', '--json', '--owner-id', '--repo-id', '--routes', '--timeout', '--wait'}),
     'chat start': frozenset({'--coordination', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'chat take-over': frozenset({'--coordination', '--expected-generation', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'check': frozenset({'--base', '--body-file', '--event'}),
     'claim': frozenset({'--appointment', '--claimant', '--json', '--receipt-file', '--state-dir'}),
     'comms': frozenset({}),
     'comms ack': frozenset({'--issue', '--json', '--repo', '--run', '--session', '--state-dir'}),
-    'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to'}),
+    'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to', '--to-session'}),
     'comms dive-brief': frozenset({'--board', '--json', '--pass', '--scope', '--window'}),
     'comms dive-record': frozenset({'--actor', '--actor-session', '--body-file', '--json', '--role', '--run', '--slot', '--to'}),
     'comms inbox': frozenset({'--issue', '--json', '--repo', '--role', '--run', '--session', '--state-dir'}),
@@ -130,6 +169,10 @@ ALLOWLIST = {
     'host stop': frozenset({'--adapter', '--base-url', '--binding-id', '--generation', '--json', '--session', '--state-dir'}),
     'host-profile': frozenset({}),
     'host-profile resolve': frozenset({'--json', '--profile'}),
+    'ci': frozenset(),
+    'ci plan': frozenset({'--github'}),
+    'ci run': frozenset({'--base', '--projects', '--receipt', '--scope', '--tree'}),
+    'ci audit': frozenset({'--github', '--receipt'}),
     'impact': frozenset({'--base', '--candidate', '--full', '--groups'}),
     'lanes': frozenset({'--alert-command', '--config', '--control', '--dry-run', '--free-disk-gib', '--json', '--lane', '--launch', '--model', '--resume', '--session-root', '--timeout', '--workspace'}),
     'launch': frozenset({'--assignment', '--backend', '--board', '--cadence', '--claimant', '--dispatcher-command', '--dry-run', '--fallback', '--focus', '--host', '--json', '--lane', '--lane-mode', '--lead-board', '--model', '--owner-hold', '--profile', '--project', '--project-mode', '--reference-doc', '--release', '--repo', '--role', '--role-guidance', '--route', '--run-id', '--size', '--state-dir', '--target', '--test-cmd', '--ttl-seconds', '--workspace', '--workspace-name'}),
@@ -157,6 +200,8 @@ ALLOWLIST = {
     'pipeline': frozenset({}),
     'pipeline list': frozenset({}),
     'pipeline show': frozenset({}),
+    'pin-instructions': frozenset({'--ack', '--actor-session', '--for', '--json'}),
+    'pulse': frozenset({'--actor-session', '--at', '--because', '--by', '--did', '--expect', '--for', '--full', '--interventions', '--json', '--managed', '--possible-systemic', '--proof', '--recheck', '--reviews', '--window'}),
     'routing': frozenset({}),
     'routing clear': frozenset({'--json', '--project', '--routing', '--state', '--state-dir', '--workspace'}),
     'routing override': frozenset({'--for', '--json', '--project', '--reason', '--routing', '--state', '--state-dir', '--until', '--workspace'}),
@@ -191,6 +236,11 @@ ALLOWLIST = {
     'task pulse': frozenset({'--at', '--full', '--hours', '--json', '--window-seconds'}),
     'task queue': frozenset({'--at', '--json', '--owed-by', '--window-seconds'}),
     'task ready': frozenset({'--at', '--free', '--json', '--window-seconds'}),
+    'task-events': frozenset({}),
+    'task-events emit': frozenset({'--actor', '--board', '--commit', '--json', '--kind', '--meta',
+                                   '--plan', '--reason', '--remote', '--repo', '--route', '--task'}),
+    'task-events show': frozenset({'--json', '--plan', '--repo'}),
+    'task-events sync': frozenset({'--json', '--plan', '--remote', '--repo'}),
     'tool': frozenset({'--input-root', '--json', '--out'}),
     'transition': frozenset({'--dry-run'}),
     'transitions': frozenset({}),
@@ -209,15 +259,19 @@ ALLOWLIST = {
 
 class FlagAllowlistTests(unittest.TestCase):
     def test_no_flag_outside_the_allowlist(self):
-        inventory = _flag_inventory(_parser())
-        unexpected = {}
-        for verb, flags in inventory.items():
-            extra = flags - ALLOWLIST.get(verb, frozenset())
-            if extra:
-                unexpected[verb] = sorted(extra)
+        unexpected = _unexpected_flags(_flag_inventory(_parser()), ALLOWLIST)
         self.assertEqual(
             unexpected, {},
             f"flags outside the P3-2 allowlist: {unexpected}")
+
+    def test_no_verb_spelling_outside_the_allowlist(self):
+        # argparse records a public alias as its own verb spelling, so a rename
+        # that silently adds or drops one is refused here, not only by the
+        # per-flag comparison above.
+        outside = _verbs_outside(_flag_inventory(_parser()), ALLOWLIST)
+        self.assertEqual(
+            outside, [],
+            f"verb spellings outside the P3-2 allowlist: {outside}")
 
     def test_the_allowlist_names_no_retired_verb(self):
         inventory = _flag_inventory(_parser())
@@ -225,6 +279,21 @@ class FlagAllowlistTests(unittest.TestCase):
         self.assertEqual(
             stale, [],
             f"allowlist names verbs the parser no longer has: {stale}")
+
+    def test_an_injected_unlisted_flag_is_refused(self):
+        inventory = _flag_inventory(_parser_with_injected_flag())
+        self.assertEqual(
+            {"plan": ["--frobnicate"]}, _unexpected_flags(inventory, ALLOWLIST),
+            "the check must name the flag and the verb that carries it")
+        self.assertEqual([], _verbs_outside(inventory, ALLOWLIST),
+                         "a new flag does not invent a verb")
+
+    def test_an_injected_public_alias_is_refused(self):
+        inventory = _flag_inventory(_parser_with_injected_alias())
+        self.assertEqual(["plan-alias"], _verbs_outside(inventory, ALLOWLIST),
+                         "an unrecorded spelling of a verb is refused by name")
+        self.assertEqual(["plan-alias"], sorted(_unexpected_flags(inventory, ALLOWLIST)),
+                         "the alias's own row is not in the allowlist")
 
     def test_synonym_clusters_are_pinned_for_the_rename_plan(self):
         """A silent collapse of a synonym cluster is caught; see the mapping table."""
@@ -234,7 +303,7 @@ class FlagAllowlistTests(unittest.TestCase):
             ['schedules', 'workstreams'])
         self.assertEqual(
             sorted(v for v, f in inventory.items() if {'--to', '--to-session'} <= f),
-            ['board outstanding', 'board read', 'board watch'])
+            ['board outstanding', 'board read', 'board watch', 'comms check-in'])
 
 
 if __name__ == "__main__":

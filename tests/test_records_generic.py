@@ -5,7 +5,8 @@ import unittest
 
 from otto.config import load_workspace
 from otto.ids import LocatedError, RecordRef, SourceLocation
-from otto.records import Record, RecordBatch, RelationshipRow, load_records, read_record
+from otto.core.records import Record, RelationshipRow
+from otto.records import RecordBatch, load_records, read_record
 
 
 BASE = '''version = 1
@@ -85,7 +86,8 @@ class RecordsTests(unittest.TestCase):
         self.write("items/strategy.txt", "First line\nSecond line\nThird line\n")
         self.write("reader.py", (
             "from otto.ids import RecordRef, SourceLocation\n"
-            "from otto.records import Record, RecordBatch, RelationshipRow\n"
+            "from otto.core.records import Record, RelationshipRow\n"
+            "from otto.records import RecordBatch\n"
             "def checks(workspace): raise AssertionError('factory not called by reader')\n"
             "def views(workspace): raise AssertionError('factory not called by reader')\n"
             + source

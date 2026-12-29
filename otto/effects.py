@@ -10,15 +10,17 @@ GitHub writes use the safe-send attempt fence. The deployment must supply
 one durable authoritative operation database shared by every caller; a
 marker scan is discovery only, never proof that an attempt did not occur.
 
-The board grammar itself lives in exactly one place: the ``otto.boards``
-codec owns parsing, formatting and validation of a board message, and this
-module imports its canonical markers and continuation grammar rather than
-re-deriving them. The public transport/credential seam for board I/O is
+The board grammar itself lives in exactly one place: :mod:`otto.core.board_codec`
+owns parsing, formatting and validation of a board message and
+:mod:`otto.core.board_reader` owns the canonical markers and continuation
+grammar; this module imports them rather than re-deriving them, and owns the
+board write transport (:func:`post_message`). The public transport/credential
+seam for board I/O is
 :func:`github_api`, :func:`github_cli_api`, :func:`board_transport_mode`,
 :func:`board_credentials`, :func:`gh_board_credentials` and
 :func:`board_binding`; no ``_``-private transport or binding is reached.
 """
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from contextlib import closing, contextmanager
 import hashlib
 import http.client
@@ -37,6 +39,9 @@ from .templates import TASK_ID
 from .transitions import Effect, ResourceKey
 from .send import (Confirmation, Credentials, Destination, SendEffect, SendError,
                    SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
+from .core.board_codec import (BoardFormatError, BoardMessage, _validate_header_value,
+                               format_message, validate_body_form, validate_task_field)
+from .core.board_reader import message_marker
 
 __all__ = [
     "board_binding",
@@ -49,6 +54,7 @@ __all__ = [
     "github_api",
     "github_cli_api",
     "logical_board_comment",
+    "post_message",
     "record_from_template",
     "record_revision",
     "software_run_citation",
@@ -346,7 +352,8 @@ def _row_effect(root, path, header, key, key_column, task_id, columns, change, v
             header=header, heading=section, heading_level=heading_level,
             match=match, layout="omit",
             key_column=None if compound_form else key_columns[0],
-            leading_token=bool(task_id))
+            leading_token=bool(task_id),
+            key_value=None if compound_form else key)
         selected = (located.row_matching(compound_pairs) if compound_form
                     else located.row(key))
         line_number = selected.source.line
@@ -423,7 +430,7 @@ def software_run_citation(target, merged, receipt, original):
     A corrected readback must still identify the original operation and
     content. Never reissue the operation or copy a writer's proposed Progress.
     """
-    from .dispatch_capacity import _promotion_outcome
+    from .packs.delivery.dispatch_capacity import _promotion_outcome
 
     if _promotion_outcome(target, merged.event_id, receipt.writer) != "confirmed":
         raise ValueError("MERGED requires a confirmed integration readback")
@@ -454,15 +461,18 @@ def tick_table_row(root, path, header: tuple[str, ...], key: str, *,
         _cell_value(suffix)
 
     def change(cells):
-        value = cells[column]
-        if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
-            raise ValueError("tick requires a leading [ ] or [x]")
-        return {column: ("[x]" + value[3:] if suffix is None
-                         else "[x]" + (" " + suffix if suffix else ""))}
+        return {column: _ticked_cell(cells[column], suffix)}
 
     return _row_effect(root, path, header, key, key_column, task_id, (column,),
                        change, "tick row", section=section,
                        heading_level=heading_level, match=match)
+
+
+def _ticked_cell(value: str, suffix: str | None) -> str:
+    """``value`` with its leading box ticked, keeping the tail unless replaced."""
+    if not re.match(r"^\[(?: |x)\](?:\s|$)", value):
+        raise ValueError("tick requires a leading [ ] or [x]")
+    return "[x]" + value[3:] if suffix is None else "[x]" + (" " + suffix if suffix else "")
 
 
 def _repository_name(repo):
@@ -492,32 +502,10 @@ def _marked_body(body, marker):
     return body + ("\n\n" if body else "") + marker
 
 
-def board_binding():
-    """The deployment's board binding: (absolute operation store, permitted poster).
-
-    The public seam for the deployment-supplied store path and GitHub posting
-    identity. There is no implicit clone-local store or anonymous/default
-    posting identity.
-
-    The deployment provisions one absolute durable database path on a
-    filesystem with SQLite locking/durability, shared by ALL board writers,
-    including declared transitions and CLI callers. Do not reset, copy, or
-    replace it when changing clones. The caller owns that deployment invariant.
-    """
-    raw = os.environ.get("OTTO_BOARD_SEND_STORE", "")
-    poster = os.environ.get("OTTO_BOARD_POSTER", "")
-    if not raw or not Path(raw).is_absolute():
-        raise ValueError("configure OTTO_BOARD_SEND_STORE as the absolute shared operation database")
-    path = Path(raw).resolve()
-    if not path.parent.is_dir() or path.is_dir():
-        raise ValueError("shared board operation database parent is unavailable")
-    # A GitHub App posts as its canonical ``<slug>[bot]`` login, so the poster
-    # may carry that one suffix; every other bracket form is refused. Exact
-    # case-insensitive match in ``_BoardTransport._identity`` still decides, so
-    # a human ``foo`` never silently matches ``foo[bot]`` or vice versa.
-    if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*(?:\[bot\])?", poster):
-        raise ValueError("configure OTTO_BOARD_POSTER as the permitted GitHub login")
-    return path, poster.lower()
+def board_binding(repo=None):
+    """Deployment sender shared by every caller, including fresh role shells."""
+    from .engine.board_sender import resolve
+    return resolve(repo)
 
 
 class _ApiStatus(ValueError):
@@ -547,6 +535,13 @@ def github_api(method, endpoint, payload=None, *, credentials):
     token = dict(credentials.values).get("token")
     if not token:
         raise SendError("credentials")
+    if isinstance(payload, (dict, list)):
+        try:
+            payload = json.dumps(payload, ensure_ascii=True).encode("ascii")
+        except (TypeError, ValueError):
+            raise ValueError("invalid GitHub board request") from None
+    elif payload is not None and not isinstance(payload, (bytes, bytearray, str)):
+        raise ValueError("invalid GitHub board request")
     connection = None
     status = None
     body = None
@@ -639,6 +634,45 @@ def github_cli_api(method, endpoint, payload=None, *, credentials=None):
         return json.loads(out)
     except ValueError:
         raise ValueError("GitHub board request could not be verified") from None
+
+
+def _parse_gh_paginated_pages(out):
+    """Parse one JSON array per response from ``gh api --paginate --jq .``."""
+    decoder = json.JSONDecoder()
+    pages = []
+    index = 0
+    length = len(out)
+    while True:
+        while index < length and out[index].isspace():
+            index += 1
+        if index >= length:
+            break
+        try:
+            page, index = decoder.raw_decode(out, index)
+        except ValueError:
+            raise ValueError("GitHub board request could not be verified") from None
+        if not isinstance(page, list) or len(page) > 100:
+            raise ValueError("GitHub board lookup returned a malformed page")
+        pages.append(page)
+        if len(pages) > 10000:
+            raise ValueError("GitHub board lookup exceeded bounded pagination")
+    if not pages:
+        raise ValueError("GitHub board request could not be verified")
+    return pages
+
+
+def _github_cli_api_pages(endpoint):
+    """Read all pages of one GET endpoint in a single ``gh api --paginate`` call."""
+    if (not isinstance(endpoint, str) or not endpoint.startswith("/")
+            or endpoint.startswith("//") or any(c.isspace() for c in endpoint)):
+        raise ValueError("invalid GitHub board request")
+    # Plain --paginate can join REST arrays on piped stdout. gh evaluates
+    # the identity filter per response, preserving the 100-item page bound.
+    status, out = _gh_run(["api", "--hostname", "github.com", endpoint,
+                           "--paginate", "--jq", "."])
+    if status != 0:
+        raise ValueError("GitHub board request could not be verified")
+    return _parse_gh_paginated_pages(out)
 
 
 @contextmanager
@@ -757,6 +791,20 @@ class _BoardTransport:
         self.api = api or github_api
         self.repository_url = "https://api.github.com/repos/" + repo
 
+    def _collect_candidates(self, items, found):
+        if not isinstance(items, list) or len(items) > 100:
+            raise ValueError("GitHub board lookup returned a malformed page")
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("GitHub board lookup returned a malformed item")
+            if self.issues and "pull_request" in item:
+                continue
+            if "body" not in item or (item["body"] is not None
+                                     and not isinstance(item["body"], str)):
+                raise ValueError("GitHub board lookup returned a malformed body")
+            if self.marker in (item["body"] or "").splitlines():
+                found.append(item)
+
     def candidates(self, credentials):
         found = []
         # A scan is only a discovery hint. Even a complete scan cannot prove
@@ -764,18 +812,7 @@ class _BoardTransport:
         for page in range(1, 10001):
             query = ("state=all&" if self.issues else "") + f"per_page=100&page={page}"
             items = self.api("GET", self.endpoint + "?" + query, credentials=credentials)
-            if not isinstance(items, list) or len(items) > 100:
-                raise ValueError("GitHub board lookup returned a malformed page")
-            for item in items:
-                if not isinstance(item, dict):
-                    raise ValueError("GitHub board lookup returned a malformed item")
-                if self.issues and "pull_request" in item:
-                    continue
-                if "body" not in item or (item["body"] is not None
-                                         and not isinstance(item["body"], str)):
-                    raise ValueError("GitHub board lookup returned a malformed body")
-                if self.marker in (item["body"] or "").splitlines():
-                    found.append(item)
+            self._collect_candidates(items, found)
             if len(items) < 100:
                 return found
         raise ValueError("GitHub board lookup exceeded bounded pagination")
@@ -797,12 +834,23 @@ class _BoardTransport:
             target = item.get("issue_url")
             expected_target = self.repository_url + "/issues/" + issue
         user = item.get("user")
+        login = user.get("login") if isinstance(user, dict) else None
         if (not isinstance(item.get("html_url"), str)
                 or item["html_url"].lower() != url.lower()
                 or not isinstance(target, str) or target.lower() != expected_target.lower()
-                or not isinstance(user, dict) or not isinstance(user.get("login"), str)
-                or user["login"].lower() != spec.destination.poster
                 or item.get("body") != self.payload["body"]):
+            raise SendError("confirmation")
+        if not isinstance(login, str) or login.lower() != spec.destination.poster:
+            # A GitHub App's installation token posts as its canonical
+            # ``<slug>[bot]`` login, so a bare configured poster can never
+            # match. That one misconfiguration names itself across the transport
+            # boundary; the send is still refused, never confirmed for another
+            # identity, and its row stays ``attempted``.
+            poster = spec.destination.poster
+            if (isinstance(poster, str) and isinstance(login, str)
+                    and not poster.endswith("[bot]")
+                    and login.lower() == poster.lower() + "[bot]"):
+                raise SendError("poster-mismatch")
             raise SendError("confirmation")
         if self.issues:
             labels = item.get("labels")
@@ -848,36 +896,57 @@ class _BoardTransport:
         return self._readback(known_id, spec, attempt_id, credentials)
 
 
+def _comment_receipt(output, repo, number):
+    """The Lead overlay returns a JSON receipt. The worker CLI prints a URL.
+
+    Both forms still need an independent GitHub read for the exact body, poster
+    and issue. A bad receipt leaves the attempt uncertain and never resends.
+    """
+    if not output.startswith("{"):
+        return output
+    try:
+        row = json.loads(output)
+    except ValueError:
+        return ""
+    if (row.get("ok") is not True or row.get("operation") != "post_board_comment"
+            or row.get("repo") != repo or type(row.get("issue_number")) is not int
+            or str(row["issue_number"]) != number or type(row.get("comment_id")) is not int):
+        return ""
+    url = f"https://github.com/{repo}/issues/{number}#issuecomment-{row['comment_id']}"
+    return url if row.get("comment_url") == url else ""
+
+
 class _GhCliTransport(_BoardTransport):
     """Board transport over the host's authenticated ``gh`` CLI.
 
     A GitHub App broker host holds no raw token: its ``gh`` mints a short-lived
     installation token per call and serves only a read-only ``gh api`` GET and
     ``gh issue ...``. Posting therefore prints a permalink that IS the provider
-    identity, and readback uses the comments list endpoint the broker permits.
+    identity, and readback reads that issue or comment directly in O(1) while
+    ``_identity()`` verifies ``issue_url`` / ``html_url`` / poster / body.
     """
 
     def __init__(self, repo, endpoint, payload, marker, *, issues):
         super().__init__(repo, endpoint, payload, marker, issues=issues, api=github_cli_api)
 
+    def candidates(self, credentials):
+        # Scan all pages in one broker subprocess (one token mint) instead of
+        # N sequential subprocesses that cross command deadlines under SQLite
+        # reservation on high-volume boards.
+        query = ("state=all&" if self.issues else "") + "per_page=100"
+        found = []
+        for items in _github_cli_api_pages(self.endpoint + "?" + query):
+            self._collect_candidates(items, found)
+        return found
+
     def _item(self, native):
         """The one provider object for this native id, or a refusal."""
         if not isinstance(native, str) or not re.fullmatch(r"[1-9][0-9]*", native):
             raise SendError("confirmation")
-        if self.issues:
-            return github_cli_api("GET", self.repository_url.removeprefix("https://api.github.com")
-                           + "/issues/" + native)
-        # The broker permits this list endpoint; a short page ends the scan.
-        for page in range(1, 10001):
-            items = github_cli_api("GET", f"{self.endpoint}?per_page=100&page={page}")
-            if not isinstance(items, list) or len(items) > 100:
-                raise ValueError("GitHub board lookup returned a malformed page")
-            for item in items:
-                if isinstance(item, dict) and item.get("id") == int(native):
-                    return item
-            if len(items) < 100:
-                break
-        raise SendError("confirmation")
+        prefix = self.repository_url.removeprefix("https://api.github.com")
+        endpoint = (prefix + "/issues/" + native if self.issues
+                    else prefix + "/issues/comments/" + native)
+        return github_cli_api("GET", endpoint)
 
     def _readback(self, native, spec, attempt_id, credentials):
         actual, url = self._identity(self._item(native), spec)
@@ -904,7 +973,10 @@ class _GhCliTransport(_BoardTransport):
                 ["issue", "comment", requested, "--repo", self.repo], _GH_COMMENT_URL)
         with _gh_body_file(self.payload["body"]) as path:
             status, out = _gh_run([*arguments, "--body-file", path])
-        match = pattern.fullmatch(out.strip()) if status == 0 else None
+        receipt = out.strip()
+        if status == 0 and not self.issues:
+            receipt = _comment_receipt(receipt, self.repo, requested)
+        match = pattern.fullmatch(receipt) if status == 0 else None
         if (match is None or match["repo"].lower() != self.repo.lower()
                 or (requested is not None and int(match["number"]) != int(requested))):
             raise ValueError("GitHub board request could not be verified")
@@ -920,7 +992,7 @@ def board_transport(repo, endpoint, payload, marker, *, issues):
 
 
 def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=False):
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = SQLiteStore(path)
     # The marker is the operation identity, NOT a hash of mutable content or
     # target. Its namespace is the single configured store across repositories.
@@ -930,7 +1002,7 @@ def _post_effect(name, repo, endpoint, payload, marker, *, issues, reconcile=Fal
     spec = SendSpec(marker, repo, marker, destination, content_digest(data), marker)
     transport = board_transport(repo, endpoint, payload, marker, issues=issues)
     def binding_matches():
-        return board_binding() == (path, poster)
+        return board_binding(repo) == (path, poster)
 
     def authorize_lookup(candidate, reconciliation):
         # The invoking caller/transition owns workspace/run authority; this
@@ -1202,13 +1274,13 @@ def _body_digest(body):
 def create_issue(repo: str, title: str, body: str, marker: str, *,
                  labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
     """Native issue create; reserved rollover keys belong to the board writer."""
-    from . import boards
+    from .packs.boards import boards
     effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     def guard():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, poster):
             raise SendError("authorization")
         if (boards.is_successor_marker(marker)
                 or store.metadata("message", marker) is not None):
@@ -1234,14 +1306,14 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     A new raw native create must not bypass a registered board's capacity
     reservations. Both paths use the same writer lock and native send fence.
     """
-    from . import boards
+    from .packs.boards import boards
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
     repo = _repository_name(repo).lower()
-    path, poster = board_binding()
+    path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     def guard():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, poster):
             raise SendError("authorization")
         if boards.is_successor_marker(marker):
             raise SendError("operation-collision")
@@ -1268,20 +1340,23 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     return SendEffect(effect.name, effect.kind, needed, apply, effect.confirmed_result)
 
 
-def _root_declared_run(issue) -> str | None:
-    """Return the canonical `run:` header declared by a root board issue body, if any.
+def _root_declared_runs(issue) -> tuple[str, ...]:
+    """Every canonical `run:` value in a root board issue's opening key-value block.
 
     A root board issue opened with a board header (`run: ...` in its opening
     key-value block, optionally preceded by a repeated issue title line) owns
-    its canonical run identity. Returning None for non-header issue bodies keeps
-    unheaded fixtures compatible while preventing an ad-hoc comment carrying a
-    different run from poisoning `board_routing`'s `root` row.
+    its canonical run identity. An empty tuple means the body declares no
+    parseable header at all — a headerless (or non-header) body, or a `run:`
+    value that is not a canonical identity — so the issue owns no run of its
+    own and a repair must fall back to the stored `board_routing` row. A tuple
+    longer than one names a body whose block declares several runs at once; no
+    single one is canonical on the issue's word alone.
     """
-    from . import boards
+    from .packs.boards import boards
 
     body = issue.get("body") if isinstance(issue, dict) else None
     if not isinstance(body, str) or not body.strip():
-        return None
+        return ()
     title = issue.get("title")
     first, newline, rest = body.partition("\n")
     if isinstance(title, str) and newline and first.rstrip("\r") == title:
@@ -1290,28 +1365,41 @@ def _root_declared_run(issue) -> str | None:
     block = body[:separator.start()] if separator is not None else body
     lines = [line for line in re.split(r"\r?\n", block) if line.strip()]
     if not lines:
-        return None
-    found = None
+        return ()
+    found = []
     for line in lines:
         key, colon, value = line.partition(":")
         if not colon or not re.fullmatch(r"[a-z_]+", key):
-            return None
+            return ()
         if key == "run":
-            if found is not None:
-                return None
-            found = value.strip()
-    if not found or any(c.isspace() for c in found):
-        return None
-    try:
-        boards._validate_header_value("run", found)
-    except Exception:
-        return None
-    return found
+            value = value.strip()
+            if not value or any(c.isspace() for c in value):
+                return ()
+            try:
+                boards._validate_header_value("run", value)
+            except Exception:
+                return ()
+            found.append(value)
+    return tuple(found)
+
+
+def _root_declared_run(issue) -> str | None:
+    """Return the one canonical `run:` header declared by a root board issue body.
+
+    A root board issue opened with a board header (`run: ...` in its opening
+    key-value block, optionally preceded by a repeated issue title line) owns
+    its canonical run identity. Returning None for a headerless body, or one
+    whose block declares several runs, keeps unheaded fixtures compatible while
+    preventing an ad-hoc comment carrying a different run from poisoning
+    `board_routing`'s `root` row.
+    """
+    runs = _root_declared_runs(issue)
+    return runs[0] if len(runs) == 1 else None
 
 
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
-        from . import boards
+        from .packs.boards import boards
         self.repo = _repository_name(repo).lower()
         if type(root) is not int or root < 1:
             raise ValueError("GitHub board root issue must be a positive integer")
@@ -1332,12 +1420,12 @@ class _BoardRouter:
             raise SendError("operation-collision")
         self.digest = content_digest(json.dumps({"body": self.body}, sort_keys=True,
                                                separators=(",", ":"), ensure_ascii=True).encode("ascii"))
-        self.path, self.poster = board_binding()
+        self.path, self.poster = board_binding(self.repo)
         self.store = _BoardRoutingStore(self.path)
         self.reconcile = reconcile
 
     def _reader(self, credentials):
-        from .boards import ConditionalBoardReader, FetchResult
+        from .packs.boards.boards import ConditionalBoardReader, FetchResult
         # Fresh reader per observation: never make a routing decision from a
         # memoized pre-mutation count or link. Use the same verified account
         # and fixed HTTPS authority as the native write adapter.
@@ -1383,17 +1471,25 @@ class _BoardRouter:
         return route, row, native
 
     def _snapshot(self):
-        from . import boards
-        if board_binding() != (self.path, self.poster):
+        from .packs.boards import boards
+        if board_binding(self.repo) != (self.path, self.poster):
             raise SendError("authorization")
         route, row, native = self._existing()
         binding = self.store.metadata("root", self.root_key)
         board = self.requested_board
         if binding is not None:
-            if (binding.get("run") != self.run or binding.get("poster") != self.poster
+            if (binding.get("run") != self.run
                     or not isinstance(binding.get("board"), str)
                     or (board is not None and board != binding["board"])):
                 raise SendError("operation-collision")
+            # A stored bare app slug and the configured canonical `<slug>[bot]`
+            # login name the same identity, so accept and canonicalise in place
+            # rather than refusing the write; any other poster is a real
+            # collision and is reported as such.
+            if binding.get("poster") != self.poster:
+                if not can_canonicalise_bot_poster(binding.get("poster"), self.poster):
+                    raise SendError("poster-mismatch")
+                binding = dict(binding, poster=self.poster)
             board = binding["board"]
         creds = board_credentials(Destination("github", _repository(self.repo)
                                                + "/" + str(self.root), self.poster, self.poster))
@@ -1420,7 +1516,7 @@ class _BoardRouter:
         return binding, segments, metadata, creds, route, row, target
 
     def _successor_spec(self, binding, predecessor):
-        from . import boards
+        from .packs.boards import boards
         key = boards.segment_key(self.repo, predecessor)
         marker = boards.successor_marker(self.repo, predecessor)
         back = boards.continuation_line("predecessor", key=key, board=binding["board"],
@@ -1458,13 +1554,25 @@ class _BoardRouter:
         # Reserve each unobserved prior confirmation and every ambiguous
         # native attempt conservatively.
         visible = set()
-        for page in range(1, 10001):
-            items = reader.get_comments_page(self.repo, number, page)
+
+        def collect(items):
             for item in items:
                 native = item.get("id") if isinstance(item, dict) else None
                 if type(native) is not int or native < 1:
                     raise ValueError("malformed native comment during board enrollment")
                 visible.add(str(native))
+
+        if board_transport_mode() == "gh":
+            # Scan all pages in one broker subprocess (one token mint) instead
+            # of N sequential subprocesses that cross command deadlines and
+            # leave board enrollment uncommitted on high-volume boards.
+            for items in _github_cli_api_pages(endpoint + "?per_page=100"):
+                collect(items)
+            return max(issue["comments"], len(visible)) + sum(
+                native is None or native not in visible for native in legacy)
+        for page in range(1, 10001):
+            items = reader.get_comments_page(self.repo, number, page)
+            collect(items)
             if len(items) < 100:
                 return max(issue["comments"], len(visible)) + sum(
                     native is None or native not in visible for native in legacy)
@@ -1472,7 +1580,7 @@ class _BoardRouter:
 
     def _observe(self, binding, segments, reader):
         """Check registered ownership and receipts against the reciprocal chain."""
-        from . import boards
+        from .packs.boards import boards
         metadata = {}
         for index, (number, issue) in enumerate(segments):
             key = boards.segment_key(self.repo, number)
@@ -1523,7 +1631,7 @@ class _BoardRouter:
         return metadata
 
     def _persist_snapshot(self, binding, metadata):
-        from . import boards
+        from .packs.boards import boards
         self.store.publish(("root", self.root_key, binding), *(
             ("segment", boards.segment_key(self.repo, number), record)
             for number, record in metadata.items()))
@@ -1551,7 +1659,7 @@ class _BoardRouter:
 
     def _successor(self, binding, predecessor, metadata, creds):
         """Create/recover one successor, journal its receipt, then link it."""
-        from . import boards
+        from .packs.boards import boards
         key = boards.segment_key(self.repo, predecessor)
         title, back, marker, _ = self._successor_spec(binding, predecessor)
         effect = _native_create_issue(self.repo, title, back, marker)
@@ -1600,7 +1708,7 @@ class _BoardRouter:
         # lost PATCH reply. It marks this prepared receipt linked durably.
 
     def _reserve(self, binding, metadata, issue, *, previous_send=False):
-        from . import boards
+        from .packs.boards import boards
         segment = metadata[issue]
         if not previous_send and segment["floor"] >= boards.COMMENTS_CAP:
             raise ValueError("board segment has no unreserved capacity")
@@ -1613,7 +1721,7 @@ class _BoardRouter:
                             dict(segment, floor=segment["floor"] + (not previous_send))))
 
     def apply(self):
-        from . import boards
+        from .packs.boards import boards
         with self.store.writer():
             binding, segments, metadata, creds, route, row, target = self._snapshot()
             if self.reconcile and row is None:
@@ -1675,15 +1783,64 @@ def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
                       lambda: confirmed)
 
 
+def post_message(repository: str, issue: int, message: BoardMessage, *,
+                 run: str, actor: str, actor_session: str,
+                 extra_types: Mapping[str, str] | None = None,
+                 reconcile: bool = False, logical_board: str | None = None,
+                 task_row_ids: Iterable[str] | None = None):
+    """Prepare a checked logical board comment with a stable message ID.
+
+    The caller supplies its authorized exact board/run and actor binding;
+    the envelope does not itself confer that authority. GitHub account and
+    shared operation-store custody are checked by the board effect. No read
+    or watch operation imports the write/transition implementation.
+    """
+    _validate_header_value("expected run", run)
+    _validate_header_value("expected actor", actor)
+    _validate_header_value("expected actor session", actor_session)
+    body = format_message(message, extra_types=extra_types)
+    fields = validate_body_form(message, extra_types=extra_types)
+    validate_task_field(message, fields, task_row_ids)
+    if message.run != run:
+        raise BoardFormatError("board post run must match the authorized run")
+    if message.from_role != actor or message.from_session != actor_session:
+        raise BoardFormatError("board post from/from_session must match the authorized actor binding")
+    # The canonical envelope already contains this exact marker line.
+    return logical_board_comment(repository, issue, body, message_marker(message),
+                                 run=run, logical_board=logical_board, reconcile=reconcile)
+
+
+def can_canonicalise_bot_poster(stored_poster, poster) -> bool:
+    """True when a stored bare app slug is the canonical form of ``poster``.
+
+    A GitHub App posts as ``<slug>[bot]``, so a stored bare ``<slug>`` is the
+    same identity in its canonical form and may be rewritten in place; any
+    other stored poster is a genuine collision.
+    """
+    return (
+        isinstance(stored_poster, str)
+        and poster.endswith("[bot]")
+        and stored_poster.lower() == poster[:-5]
+    )
+
+
 def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
-                          dry_run: bool = False) -> dict:
+                          poster: str | None = None, dry_run: bool = False) -> dict:
     """Reconcile a conflicting local `board_routing` `root` row to the root issue's `run:`.
 
     Preserves `segment`, prior `message` rows, and `sends` custody records untouched,
     updating only `("root", "<repo>#<root>")["run"]` when the live GitHub root issue
     declares a canonical `run:` header and no continuation chain binds the old run.
+
+    The live header is not the only source of the run. An explicit `run` (and the
+    `poster` it is proved for) is honoured, so a headerless or multi-run root does
+    not refuse an explicit repair; without one, a root whose issue names no single
+    canonical run reconciles to the run the stored `board_routing` row already
+    holds. The run written is always one the issue or the caller proves: a
+    requested run the live header contradicts is still refused, and a multi-run
+    body refuses unless the stored row or the caller names one of its runs.
     """
-    from . import boards
+    from .packs.boards import boards
 
     repo = _repository_name(repo).lower()
     if type(root) is not int or root < 1:
@@ -1692,15 +1849,19 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
         _single_line(run, "board run")
         if any(c.isspace() for c in run):
             raise ValueError("continuation board/run identities cannot contain whitespace")
+    if poster is not None:
+        _single_line(poster, "board poster")
+        poster = poster.lower()
     if type(dry_run) is not bool:
         raise ValueError("dry_run must be boolean")
 
     root_key = boards.segment_key(repo, root)
-    path, poster = board_binding()
+    path, bound_poster = board_binding(repo)
+    poster = bound_poster if poster is None else poster
     store = _BoardRoutingStore(path)
 
     with store.writer():
-        if board_binding() != (path, poster):
+        if board_binding(repo) != (path, bound_poster):
             raise SendError("authorization")
         creds = board_credentials(Destination("github", _repository(repo)
                                               + "/" + str(root), poster, poster))
@@ -1718,18 +1879,32 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             raise ValueError("board issue does not verify its native repository/body")
         if boards.continuation_link(issue.get("body"), "predecessor") is not None:
             raise ValueError("board repair requires the configured root, not a continuation segment")
-        declared_run = _root_declared_run(issue)
-        if declared_run is None:
-            raise ValueError(f"board root {root_key} body declares no canonical run header")
-        if run is not None and run != declared_run:
-            raise ValueError(
-                f"requested run {run!r} disagrees with board root {root_key} header {declared_run!r}")
+        binding = store.metadata("root", root_key)
+        stored_run = binding.get("run") if isinstance(binding, dict) else None
+        declared_runs = _root_declared_runs(issue)
+        if run is not None:
+            if declared_runs and run not in declared_runs:
+                raise ValueError(
+                    f"requested run {run!r} disagrees with board root {root_key} "
+                    f"header {'/'.join(declared_runs)!r}")
+            declared_run = run
+        elif len(declared_runs) == 1:
+            declared_run = declared_runs[0]
+        elif declared_runs:
+            # Several runs named at once: the row must already prove one of them.
+            if stored_run not in declared_runs:
+                raise ValueError(
+                    f"board root {root_key} declares several runs {'/'.join(declared_runs)!r}; "
+                    "pass --run to name the one it proves")
+            declared_run = stored_run
+        else:
+            # Headerless: reconcile to the run the stored row already holds.
+            declared_run = stored_run
         segment = store.metadata("segment", root_key)
         if (boards.continuation_link(issue.get("body"), "successor") is not None
                 or (segment is not None and segment.get("link") is not None)):
             raise ValueError(
                 f"board root {root_key} has a continuation link; refusing to rewrite root run")
-        binding = store.metadata("root", root_key)
         endpoint = _repository(repo) + f"/{root}/comments"
         if poster.endswith("[bot]"):
             bare_poster = poster[:-5]
@@ -1753,15 +1928,17 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             if not isinstance(binding.get("board"), str):
                 raise SendError("operation-collision")
             stored_poster = binding.get("poster")
-            can_canonicalise_bot_poster = (
-                isinstance(stored_poster, str)
-                and poster.endswith("[bot]")
-                and stored_poster.lower() == poster[:-5]
-            )
-            if stored_poster != poster and not can_canonicalise_bot_poster:
+            if (stored_poster != poster
+                    and not can_canonicalise_bot_poster(stored_poster, poster)):
                 raise SendError("operation-collision")
-            root_needs_repair = binding.get("run") != declared_run or stored_poster != poster
-            updated = dict(binding, run=declared_run, poster=poster) if root_needs_repair else binding
+            run_change = declared_run is not None and binding.get("run") != declared_run
+            root_needs_repair = run_change or stored_poster != poster
+            if root_needs_repair:
+                updated = dict(binding, poster=poster)
+                if run_change:
+                    updated["run"] = declared_run
+            else:
+                updated = binding
         else:
             root_needs_repair = False
             updated = None

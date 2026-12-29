@@ -152,6 +152,37 @@ class ShardRoundTripTests(unittest.TestCase):
             verify_shard(parse_shard(tampered))
         self.assertEqual(caught.exception.code, "shard-digest")
 
+    def test_a_shard_whose_digest_line_was_deleted_is_refused(self):
+        """Deleting one line must not delete the integrity check with it.
+
+        ``parse_shard`` defaults the field to ``""``, so a shard that carries no
+        digest was verified as though it had none to check: refuse the absent
+        digest exactly as a mismatched one.
+        """
+        honest = render_shard(self.shard())
+        lines = [line for line in honest.splitlines()
+                 if not line.startswith("digest = ")]
+        self.assertEqual(len(lines), len(honest.splitlines()) - 1)
+        stripped = "\n".join(lines) + "\n"
+        parsed = parse_shard(stripped)
+        self.assertEqual(parsed.digest, "")
+        self.assertEqual(parsed.target_revision, "0f3c")
+        with self.assertRaises(AdaptationRefused) as caught:
+            verify_shard(parsed)
+        self.assertEqual(caught.exception.code, "shard-digest")
+
+    def test_a_shard_read_through_load_shard_cannot_lose_its_digest(self):
+        """``load_shard`` verifies, so a digest-less file on disk is a refusal."""
+        with tempfile.TemporaryDirectory() as tmp:
+            write_shard(tmp, self.shard())
+            path = shard_path(tmp, "cost-accounting", "cost-drivers")
+            path.write_text("\n".join(line for line in path.read_text(encoding="utf-8").splitlines()
+                                      if not line.startswith("digest = ")) + "\n",
+                            encoding="utf-8")
+            with self.assertRaises(AdaptationRefused) as caught:
+                load_shard(tmp, "cost-accounting", "cost-drivers")
+            self.assertEqual(caught.exception.code, "shard-digest")
+
 
 class OverrideTests(unittest.TestCase):
     """Contract §5: a version-stamped override never silently wins."""

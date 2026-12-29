@@ -27,15 +27,13 @@ from .brief import (
     BRANCH_POLICIES,
     DEFAULT_BRANCH_POLICY,
     DEFAULT_COMMANDS,
-    DEFAULT_ROUTE_BY_ROLE,
     DEFAULT_TEST_CMD,
-    FALLBACK_ROLES,
     LAYER_TITLES,
     LAYERS,
     load_model_routes,
     PROJECT_BRANCH_TEMPLATE,
     SAFETY_BOUNDARIES,
-    CANONICAL_TOOLS,
+    TOOL_RULES,
     CONDITION_SECTIONS,
     LANE_RUN_MODES,
     LEAD_MACHINE_CLASS,
@@ -66,19 +64,13 @@ from .brief import (
     resolve_pr_base,
 )
 from .context import (
-    BRIEF_ROLES,
     CHECK_IN_QUESTIONS,
-    CHECK_IN_SCOPE,
     CONTEXT_SCHEMA_VERSION,
-    COORDINATING_ROLES,
-    DEFAULT_CHECK_IN_CADENCE,
     DISK_HYGIENE_CRITICAL_PERCENT,
     DISK_HYGIENE_STEPS,
     DISK_HYGIENE_WARN_PERCENT,
     DISPATCH_MODES,
-    LANE_ROLES,
     PREDICATE_SCOPES,
-    ROLE_ALIASES,
     SCOPE_KEYS,
     CheckInPolicy,
     ExecutionContext,
@@ -232,6 +224,33 @@ from .supervisor import (
     Supervisor,
 )
 
+#: The names this package re-exports from the declared role ladder. They are
+#: *not* imported here: importing ``otto.runtime`` must read no pack (RS3
+#: finding 5), so each resolves through :func:`__getattr__` on first access.
+_LADDER_NAMES = {
+    "DEFAULT_ROUTE_BY_ROLE": brief,
+    "FALLBACK_ROLES": brief,
+    "BRIEF_ROLES": context,
+    "ROLE_ALIASES": context,
+    "LANE_ROLES": context,
+    "COORDINATING_ROLES": context,
+    "DEFAULT_CHECK_IN_CADENCE": context,
+    "CHECK_IN_SCOPE": context,
+    "DEFAULT_BRIEF_ROLE": context,
+    "RELEASE_RUBRIC_CADENCE": context,
+}
+
+
+def __getattr__(name: str):
+    """Resolve a declared-ladder re-export on first access, never at import."""
+    home = _LADDER_NAMES.get(name)
+    if home is None:
+        raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+    value = getattr(home, name)
+    globals()[name] = value
+    return value
+
+
 __all__ = [
     # submodules
     "brief",
@@ -250,7 +269,7 @@ __all__ = [
     "BRANCH_POLICIES",
     "PROJECT_BRANCH_TEMPLATE",
     "SAFETY_BOUNDARIES",
-    "CANONICAL_TOOLS",
+    "TOOL_RULES",
     "FALLBACK_ROLES",
     "DEFAULT_COMMANDS",
     "brief_sha256",

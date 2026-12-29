@@ -3,18 +3,24 @@
 `gh` is always the fake below; no test touches GitHub, and the fake rejects every
 command shape the module is not allowed to build.
 """
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from functools import partial
 import io
 import json
 import os
 from pathlib import Path
+import subprocess
 import tempfile
+import threading
+import time
 import unittest
 from unittest.mock import patch
 
 from otto import gh
 from otto.cli import main
+from otto.pulse_events import _board_comments
 
 ETAG = 'W/"etag-v1"'
 ENDPOINT = "/repos/example/scratch/pulls/1"
@@ -50,6 +56,11 @@ rest = args[3:]
 
 if rest == ["--input", "-", "graphql"]:
     payload = json.load(sys.stdin)
+    save()
+    if state.get("graphql_exit"):
+        # A host whose ``gh`` will not send a query at all refuses it before
+        # looking at it, exactly as the fleet wrapper does.
+        sys.exit(state["graphql_exit"])
     if set(payload) != {"query", "variables"} or payload["variables"].keys() != {"owner", "name", "number"}:
         reject()
     if "statusCheckRollup" not in payload["query"]:
@@ -61,8 +72,6 @@ if rest == ["--input", "-", "graphql"]:
     answer = queue.pop(0)
     state["graphql"] = queue
     save()
-    if state.get("graphql_exit"):
-        sys.exit(state["graphql_exit"])
     print(json.dumps(answer))
     sys.exit(0)
 
@@ -135,6 +144,11 @@ class GhTestCase(unittest.TestCase):
         self.addCleanup(environment.stop)
         os.environ.pop("OTTO_GH_CACHE", None)
         gh.STATS.update({"304": 0, "200": 0})
+        # One probe per credential partition is remembered for the process, which
+        # is the point; each test starts from no verdict of its own.
+        for table in (gh._GRAPHQL_PROBED, gh._GRAPHQL_PROBES, gh._NO_GRAPHQL):
+            table.clear()
+            self.addCleanup(table.clear)
 
     def save(self, data):
         self.state_path.write_text(json.dumps(data), encoding="utf-8")
@@ -216,6 +230,90 @@ class CachedReadTests(GhTestCase):
         status, stdout, stderr = self.invoke("gh", "read", ENDPOINT)
         self.assertEqual((status, stderr), (0, ""))
         self.assertEqual(json.loads(stdout), {"number": 1, "state": "open"})
+
+
+class BoardWalkTests(GhTestCase):
+    """Simulate the broker's gh with an HTTP envelope per --include response."""
+
+    def walk(self, *, count=315, last=True, broken=False, remaining=4900, throttle=False):
+        self.calls = []
+        self.rows = [{"id": i, "body": "HTTP/2 200 OK\n\n[]"} for i in range(count)]
+
+        def response(page):
+            final = (count + 99) // 100
+            links = []
+            if page < final:
+                root = "https://api.github.com/repositories/123/issues/42/comments?per_page=100"
+                links.append(f'<{root}&page={page + 1}>; rel="next"')
+                if last:
+                    links.append(f'<{root}&page={final}>; rel="last"')
+            headers = (f"HTTP/2 200 OK\r\nX-RateLimit-Remaining: {remaining}\r\n"
+                       f"Link: {', '.join(links)}\r\n\r\n")
+            return headers + json.dumps(self.rows[(page - 1) * 100:page * 100])
+
+        def run(command):
+            self.calls.append(command)
+            page = int(command[-1].split("&page=")[1])
+            if "--paginate" in command:
+                self.assertEqual(page, 2)
+                self.assertIn("--include", command)
+                if throttle:
+                    output = "HTTP/2 429 Too Many Requests\nRetry-After: 80\n\n{}"
+                else:
+                    pages = range(page, (count + 99) // 100 + 1)
+                    output = "\n".join(map(response, pages))
+                    if broken:
+                        output = output[:-1]
+            else:
+                output = response(page)
+            return subprocess.CompletedProcess(command, 0, stdout=output)
+
+        scope = self.id()
+        reader = partial(gh.read, operation="pulse", run=run, scope=scope)
+        return _board_comments(reader, "example/scratch#42", "2026-12-26T04:50:00Z")
+
+    def test_many_pages_use_two_processes_and_charge_every_page(self):
+        rows, gap = self.walk()
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(gh._credential(self.id()).deltas()["pulse"]["requests"], 4)
+
+    def test_a_partial_cli_reply_resumes_after_the_first_page(self):
+        rows, gap = self.walk(broken=True)
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertEqual(sum(cmd[-1].endswith("&page=1") for cmd in self.calls), 1)
+
+    def test_unknown_length_does_not_start_an_unbounded_walk(self):
+        rows, gap = self.walk(last=False)
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertFalse(any("--paginate" in cmd for cmd in self.calls))
+
+    def test_over_cap_keeps_a_partial_read_with_a_gap(self):
+        rows, gap = self.walk(count=1100)
+        self.assertIn("truncated", gap)
+        self.assertEqual(rows, self.rows[:1000])
+        self.assertFalse(any("--paginate" in cmd for cmd in self.calls))
+
+    def test_throttled_tail_never_claims_an_answered_board(self):
+        rows, gap = self.walk(throttle=True)
+        self.assertEqual(rows, self.rows[:100])
+        self.assertIn("throttled", gap)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_shared_reserve_blocks_the_whole_tail(self):
+        rows, gap = self.walk(remaining=100)
+        self.assertIn("reserve", gap)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(rows, self.rows[:100])
+
+    def test_stats_disclose_only_fixed_operation_labels(self):
+        error = io.StringIO()
+        with patch.object(gh, "_MEASURE", True), patch.object(gh, "_TIMINGS", {}), \
+                patch.object(subprocess, "run"), redirect_stderr(error):
+            gh._run(["gh", "api", "/repos/private/name/issues/42/comments?since=private"])
+            gh._report()
+        self.assertIn("issues=1 calls/", error.getvalue())
+        self.assertNotIn("private", error.getvalue())
 
 
 class ChecksRollupTests(GhTestCase):
@@ -329,6 +427,370 @@ class WatchTests(GhTestCase):
                 gh.watch(REPOSITORY, 7, sleep=lambda _seconds: None, clock=lambda: 0.0,
                          **arguments)  # type: ignore[arg-type]
         self.assertEqual(self.calls(), [])
+
+
+class RefusingSeam:
+    """A ``gh`` that will not send GraphQL (exit 4) and answers REST with one empty page."""
+
+    def __init__(self):
+        self.calls = []
+
+    def __call__(self, command, text=""):
+        self.calls.append(list(command))
+        if command[-1] == "graphql":
+            return subprocess.CompletedProcess(command, 4, "",
+                                               "gh: set the GH_TOKEN environment variable.\n")
+        return subprocess.CompletedProcess(command, 0, "HTTP/2.0 200\n\n[]", "")
+
+    def graphql(self):
+        return sum(call[-1] == "graphql" for call in self.calls)
+
+
+class GraphQLProbeTests(GhTestCase):
+    def test_after_a_successful_probe_queries_can_run_together(self):
+        gate = threading.Barrier(2, timeout=3)
+        calls = []
+
+        def send(command, text):
+            calls.append(text)
+            if len(calls) > 1:
+                gate.wait()
+            return subprocess.CompletedProcess(command, 0, stdout='{"data":{}}')
+
+        def query(_):
+            return gh._graphql("query { __typename }", {}, "test", run=None, operation=None,
+                               control=False, scope=self.id())
+
+        with patch.object(gh, "_run", send), ThreadPoolExecutor(max_workers=2) as pool:
+            query(0)
+            self.assertEqual(len(list(pool.map(query, (1, 2)))), 2)
+
+    """A ``gh`` that refuses GraphQL is probed once, never once per reader."""
+
+    def test_a_probe_with_a_custom_seam_still_never_repeats(self):
+        seam = RefusingSeam()
+        batch = gh.RepositoryBatch(REPOSITORY, run=seam)
+        with self.assertRaises(gh.GraphQLRefused):
+            batch._query("query { viewer { login } }", {}, "label")
+        self.assertTrue(batch._graphql_refused)
+        gh._NO_GRAPHQL.clear()  # even with no memory of the seam, this batch has its own
+        with self.assertRaises(gh.GraphQLRefused):
+            batch._query("query { viewer { login } }", {}, "label")
+        self.assertEqual(seam.graphql(), 1)
+
+    def test_one_probe_answers_every_batch_and_commit_date_of_the_process(self):
+        seam = RefusingSeam()
+        since = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+        with patch.object(gh, "_run", seam):
+            for _ in range(2):
+                batch = gh.RepositoryBatch(REPOSITORY)
+                batch.pulls(since, 1)
+                batch.open_pulls(1)
+                batch.files([1, 2], 1)
+            gh.commit_dates(REPOSITORY, ["a" * 40])
+        self.assertEqual(seam.graphql(), 1)
+        self.assertTrue(gh._GRAPHQL_PROBED[gh._cache_scope(None)])
+
+    def test_readers_that_start_together_still_probe_once(self):
+        seam = RefusingSeam()
+        since = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+        with patch.object(gh, "_run", seam):
+            batches = [gh.RepositoryBatch(REPOSITORY) for _ in range(4)]
+            with ThreadPoolExecutor(max_workers=4) as pool:
+                list(pool.map(lambda batch: batch.pulls(since, 1), batches))
+        self.assertEqual(seam.graphql(), 1)
+
+
+class ImmutableReadTests(GhTestCase):
+    """A content-addressed read is answered from the cache, with no round trip at all."""
+
+    SHA = "a" * 40
+
+    def endpoint(self):
+        return f"/repos/{REPOSITORY}/git/commits/{self.SHA}"
+
+    def test_a_cached_commit_is_served_without_a_revalidation(self):
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        spent = len(self.calls())
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        self.assertEqual(len(self.calls()), spent)
+        self.assertEqual(gh.STATS["304"], 1)
+
+    def test_a_commit_never_read_before_is_still_fetched(self):
+        self.assertEqual(gh.read(self.endpoint()), {"number": 1, "state": "open"})
+        self.assertEqual(len(self.calls()), 1)
+        self.assertEqual(gh.STATS["200"], 1)
+
+    def test_a_mutable_endpoint_still_revalidates(self):
+        gh.read(ENDPOINT)
+        spent = len(self.calls())
+        gh.read(ENDPOINT)
+        self.assertEqual(len(self.calls()), spent + 1)
+
+    def test_a_merged_pull_requests_files_are_final_and_read_once(self):
+        # A GraphQL-refusing host falls back to the file pages, which are final
+        # for a merged pull request and so never asked for a second time.
+        self.seed(body=[{"filename": "src/a.py"}], graphql=[], graphql_exit=4)
+        listing = {7: ([{"filename": "src/a.py"}], True)}
+        self.assertEqual(gh.RepositoryBatch(REPOSITORY).files([7], 1, immutable={7}), listing)
+        spent = len(self.calls())
+        self.assertEqual(gh.RepositoryBatch(REPOSITORY).files([7], 1, immutable={7}), listing)
+        self.assertEqual(len(self.calls()), spent)
+
+    def test_an_open_pull_requests_files_are_still_revalidated(self):
+        self.seed(body=[{"filename": "src/a.py"}], graphql=[], graphql_exit=4)
+        gh.RepositoryBatch(REPOSITORY).files([7], 1)
+        spent = len(self.calls())
+        gh.RepositoryBatch(REPOSITORY).files([7], 1)
+        self.assertEqual(len(self.calls()), spent + 1)
+
+
+class CheckSeam:
+    """A ``gh`` answering one GraphQL check query, or refusing it and answering REST."""
+
+    def __init__(self, graphql=None, *, rest=None, hang=0.0):
+        self.graphql, self.rest, self.hang = graphql, rest, hang
+        self.queries, self.gets = [], []
+        self.lock = threading.Lock()
+
+    def __call__(self, command, text=""):
+        if command[-1] == "graphql":
+            with self.lock:
+                self.queries.append(json.loads(text)["query"])
+            if self.graphql is None:
+                return subprocess.CompletedProcess(command, 4, "", "refused")
+            body = self.graphql
+            return subprocess.CompletedProcess(command, int("errors" in body), json.dumps(body), "")
+        with self.lock:
+            self.gets.append(command[-1])
+        time.sleep(self.hang)
+        return subprocess.CompletedProcess(
+            command, 0, "HTTP/2.0 200\n\n" + json.dumps(self.rest(command[-1])), "")
+
+
+def check_run(name, conclusion, *, at="2026-12-10T10:00:00Z", status="COMPLETED", workflow=11):
+    return {"__typename": "CheckRun", "name": name, "status": status, "conclusion": conclusion,
+            "startedAt": at, "completedAt": at if status == "COMPLETED" else None,
+            "checkSuite": {"app": {"slug": "github-actions"},
+                           "workflowRun": {"workflow": {"databaseId": workflow, "name": "Tests"}}}}
+
+
+def checked_commit(sha, state, *nodes, more=False):
+    return {"oid": sha, "statusCheckRollup": {
+        "state": state, "contexts": {"pageInfo": {"hasNextPage": more}, "nodes": list(nodes)}}}
+
+
+class BranchCheckTests(GhTestCase):
+    SHA, OTHER = "a" * 40, "b" * 40
+
+    def read_checks(self, refs, seam, seconds=30.0):
+        # A budget is kept per credential scope for the process, so each test has its own.
+        return gh.branch_checks(refs, deadline=time.monotonic() + seconds, run=seam,
+                                scope=self.id())
+
+    def test_one_query_reads_every_repository_and_a_failed_alias_leaves_the_rest(self):
+        legacy = {"__typename": "StatusContext", "context": "cla", "state": "SUCCESS",
+                  "createdAt": "2026-12-10T09:00:00Z"}
+        commit = checked_commit(self.SHA, "SUCCESS", check_run("unit", "SUCCESS"), legacy)
+        seam = CheckSeam({"data": {"rateLimit": {"cost": 1, "remaining": 4999},
+                                   "r0": {"c0": {"target": commit}, "c1": None}, "r1": None},
+                          "errors": [{"path": ["r1"], "message": "not found"}]})
+        answers = self.read_checks([("org/app", "main"), ("org/app", "release/1/gone"),
+                                    ("org/private", self.OTHER), ("not a repo", "main")], seam)
+        self.assertEqual(len(seam.queries), 1)
+        main_head = answers["org/app", "main"]
+        self.assertEqual((main_head.sha, main_head.state, main_head.complete),
+                         (self.SHA, "SUCCESS", True))
+        self.assertEqual([(c.kind, c.app_slug, c.workflow_id, c.name) for c in main_head.contexts],
+                         [("check_run", "github-actions", "11", "unit"), ("status", "", "", "cla")])
+        for key in (("org/app", "release/1/gone"), ("org/private", self.OTHER),
+                    ("not a repo", "main")):
+            with self.subTest(key=key):
+                self.assertEqual((answers[key].state, answers[key].complete), (None, False))
+        self.assertEqual((answers["org/private", self.OTHER].branch,
+                          answers["org/private", self.OTHER].sha), ("", self.OTHER))
+
+    def test_a_truncated_or_partly_denied_list_proves_red_but_never_green(self):
+        green, red = check_run("unit", "SUCCESS"), check_run("lint", "FAILURE")
+        seam = CheckSeam({"data": {"r0": {
+            "c0": checked_commit(self.SHA, "SUCCESS", green, more=True),
+            "c1": checked_commit(self.OTHER, "FAILURE", red, more=True),
+            "c2": checked_commit("c" * 40, "SUCCESS", green, None)}},
+            "errors": [{"path": ["r0", "c2", "statusCheckRollup"], "message": "denied"}]})
+        answers = self.read_checks(
+            [("org/app", self.SHA), ("org/app", self.OTHER), ("org/app", "c" * 40)], seam)
+        self.assertEqual([(a.state, a.complete) for a in answers.values()],
+                         [(None, False), ("FAILURE", False), (None, False)])
+
+    def test_cancelled_and_stale_runs_are_neither_red_nor_green(self):
+        cancelled, stale = check_run("e2e", "CANCELLED"), check_run("docs", "STALE")
+        seam = CheckSeam({"data": {"r0": {
+            "c0": checked_commit(self.SHA, "FAILURE", cancelled, stale,
+                                 check_run("skipped", "SKIPPED")),
+            "c1": checked_commit(self.OTHER, "FAILURE", cancelled,
+                                 check_run("unit", "TIMED_OUT", at="2026-12-10T11:00:00Z"),
+                                 check_run("lint", "FAILURE", at="2026-12-10T08:00:00Z"))}}})
+        answers = self.read_checks([("org/app", self.SHA), ("org/app", self.OTHER)], seam)
+        quiet, red = answers.values()
+        self.assertEqual((quiet.state, quiet.failing, quiet.observed_red_at), (None, (), None))
+        self.assertEqual([c.state for c in quiet.contexts], [None, None, "SUCCESS"])
+        self.assertEqual((red.state, red.failing, red.observed_red_at),
+                         ("FAILURE", ("unit", "lint"), "2026-12-10T08:00:00Z"))
+
+    def rest(self, endpoint):
+        path = endpoint.split("?")[0]
+        sha = self.SHA if "/heads/" in path else path.split("/")[-2]
+        if path.endswith("/status"):
+            return {"sha": sha, "state": "failure", "total_count": 1,
+                    "statuses": [{"context": "deploy", "state": "failure",
+                                  "updated_at": "2026-12-10T09:00:00Z"}]}
+        return {"total_count": 1, "check_runs": [
+            {"name": "unit", "status": "completed", "conclusion": "success",
+             "app": {"slug": "github-actions"}, "completed_at": "2026-12-10T10:00:00Z"}]}
+
+    def test_a_refused_host_reads_both_surfaces_of_one_sha_under_a_hard_cap(self):
+        seam = CheckSeam(rest=self.rest)
+        refs = [("org/app", "release/1/main")] + [("org/app", f"{n:040x}") for n in range(1, 10)]
+        answers = self.read_checks(refs, seam)
+        self.assertEqual((len(seam.queries), len(seam.gets)), (1, 12))
+        base = answers["org/app", "release/1/main"]
+        self.assertEqual((base.sha, base.branch, base.state, base.complete, base.failing),
+                         (self.SHA, "release/1/main", "FAILURE", True, ("deploy",)))
+        self.assertIn(f"/repos/org/app/commits/{self.SHA}/check-runs?per_page=100", seam.gets)
+        self.assertEqual(sum(answer.complete for answer in answers.values()), 6)
+        self.assertEqual([answers[key].state for key in refs[6:]], [None] * 4)
+
+    def test_a_hung_read_answers_unread_at_the_deadline(self):
+        seam = CheckSeam(rest=self.rest, hang=20)
+        started = time.monotonic()
+        answers = self.read_checks([("org/app", n * 40) for n in "abcde"], seam, seconds=1.5)
+        self.assertLess(time.monotonic() - started, 5)
+        self.assertEqual({(a.state, a.complete) for a in answers.values()}, {(None, False)})
+        self.assertEqual(len(seam.gets), 2)  # the two in flight; none is queued behind them
+
+    def test_no_gh_process_outlives_the_deadline(self):
+        (self.root / "gh").write_text("#!/bin/sh\nexec sleep 30\n", encoding="utf-8")
+        gh._DEADLINE.at = time.monotonic() + 1.5
+        self.addCleanup(delattr, gh._DEADLINE, "at")
+        started = time.monotonic()
+        with self.assertRaisesRegex(ValueError, "could not complete"):
+            gh._run(["gh", "api", "--hostname", "github.com", "/x"])
+        self.assertLess(time.monotonic() - started, 5)
+
+
+class ActivityTests(GhTestCase):
+    SINCE = datetime.fromisoformat("2026-12-10T00:00:00+00:00")
+
+    def pages(self, *pages):
+        """A ``gh`` serving ``pages`` of the activity log, each linking the next."""
+        calls = []
+
+        def run(command, text=""):
+            calls.append(command[-1])
+            at = int(command[-1].partition("after=")[2] or 0)
+            link = (f'Link: <https://api.github.com/repositories/1/activity?after={at + 1}>; '
+                    'rel="next"\n' if at + 1 < len(pages) else "")
+            if pages[at] is None:
+                return subprocess.CompletedProcess(command, 1, "HTTP/2.0 502\n\n{}", "")
+            return subprocess.CompletedProcess(
+                command, 0, f"HTTP/2.0 200\n{link}\n{json.dumps(pages[at])}", "")
+        return run, calls
+
+    def event(self, number, ref="refs/heads/task/x", at="10:00", day=10, kind="push"):
+        return {"id": number, "ref": ref, "before": "0" * 40, "after": f"{number:040x}",
+                "activity_type": kind, "timestamp": f"2026-12-{day:02}T{at}:00Z"}
+
+    def test_pages_are_read_back_to_the_window_and_answered_oldest_first(self):
+        run, calls = self.pages(
+            [self.event(5, at="12:00", kind="force_push"), self.event(4, "refs/tags/v1")],
+            [self.event(3, "refs/heads/release/1/main", kind="pr_merge"), self.event(2, day=9)],
+            [self.event(1, day=8)])
+        batch = gh.RepositoryBatch(REPOSITORY, run=run, scope="test")
+        snapshot = batch.activity(self.SINCE, 5)
+        self.assertTrue(snapshot.complete)
+        self.assertEqual([(r.event_id, r.ref, r.activity_type) for r in snapshot.records],
+                         [("3", "release/1/main", "pr_merge"), ("5", "task/x", "force_push")])
+        self.assertEqual(len(calls), 2)
+        # The branch listing reads the same log, and spends nothing more on it.
+        batch.branches(self.SINCE, 5)
+        self.assertEqual(len(calls), 2)
+
+    def test_a_cut_or_failed_log_is_incomplete_and_keeps_what_was_read(self):
+        for pages, cap, expected in (
+                (([self.event(2)], [self.event(1)]), 1, ["2"]),
+                (([self.event(2)], None), 5, ["2"]),
+                ((None,), 5, [])):
+            with self.subTest(cap=cap, expected=expected):
+                run, _ = self.pages(*pages)
+                snapshot = gh.RepositoryBatch(REPOSITORY, run=run, scope="test").activity(
+                    self.SINCE, cap)
+                self.assertFalse(snapshot.complete)
+                self.assertEqual([r.event_id for r in snapshot.records], expected)
+
+
+class ReviewReadTests(GhTestCase):
+    """A review list is complete only when GitHub says nobody is missing from it."""
+
+    def test_teams_are_kept_and_a_cut_or_unnamed_request_list_is_incomplete(self):
+        def node(asked, more):
+            return {"mergeable": "MERGEABLE", "reviewDecision": None, "commits": {"nodes": []},
+                    "reviewRequests": {"pageInfo": {"hasNextPage": more},
+                                       "nodes": [{"requestedReviewer": who} for who in asked]}}
+
+        for label, asked, more, expected in (
+                ("a person and a team", [{"login": "bob"}, {"slug": "core"}], False,
+                 (["bob"], ["core"], True)),
+                ("more pages", [{"login": "bob"}], True, (["bob"], [], False)),
+                ("a team the token cannot see", [{"login": "bob"}, None], False,
+                 (["bob"], [], False))):
+            with self.subTest(label):
+                row = gh._review_fields(node(asked, more))
+                self.assertEqual(([who["login"] for who in row["requested_reviewers"]],
+                                  [team["slug"] for team in row["requested_teams"]],
+                                  row["reviewers_complete"]), expected)
+
+    def test_an_unread_open_listing_raises_rather_than_answering_no_reviews(self):
+        def run(command, text=""):
+            return subprocess.CompletedProcess(command, 1, "", "boom")
+
+        with self.assertRaises(ValueError):
+            gh.RepositoryBatch(REPOSITORY, run=run, scope="test").review_states(1, [1])
+
+
+class PullHeadTests(GhTestCase):
+    def test_graphql_rows_date_their_head_and_name_their_merge_commit(self):
+        node = {"number": 7, "title": "t", "url": "u", "isDraft": False,
+                "createdAt": "2026-12-10T09:00:00Z", "updatedAt": "2026-12-10T10:00:00Z",
+                "closedAt": None, "mergedAt": None, "mergeCommit": {"oid": "c" * 40},
+                "headRefName": "b", "headRefOid": "a" * 40, "baseRefName": "main",
+                "headRepository": None, "author": None, "mergedBy": None, "mergeable": "UNKNOWN",
+                "reviewDecision": None, "reviewRequests": {"nodes": []},
+                "commits": {"nodes": [{"commit": {"committedDate": "2026-12-09T08:00:00Z",
+                                                  "statusCheckRollup": None}}]}}
+        row = gh._pull_row(node)
+        self.assertEqual((row["head_committed_at"], row["head"]["sha"], row["merge_commit_sha"]),
+                         ("2026-12-09T08:00:00Z", "a" * 40, "c" * 40))
+
+    def test_rest_checks_are_read_failure_first_and_only_for_recently_active_pulls(self):
+        rows = [{"number": number, "head": {"sha": letter * 40, "ref": letter},
+                 "updated_at": f"2026-12-{day:02}T10:00:00Z",
+                 "requested_reviewers": [{"login": "owner"}]}
+                for number, letter, day in ((1, "a", 20), (2, "b", 13), (3, "c", 12))]
+        calls = []
+
+        def run(command, text=""):
+            if command[-1] == "graphql":
+                return subprocess.CompletedProcess(command, 4, "", "refused")
+            calls.append(command[-1])
+            body = rows if "/pulls?" in command[-1] else {"total_count": 1, "check_runs": [
+                {"status": "completed", "conclusion": "failure"}]}
+            return subprocess.CompletedProcess(command, 0, f"HTTP/2.0 200\n\n{json.dumps(body)}", "")
+
+        found = gh.RepositoryBatch(REPOSITORY, run=run, scope="test").review_states(1, [1, 2, 3])
+        self.assertEqual([found[n].get("check_state") for n in (1, 2, 3)],
+                         ["FAILURE", "FAILURE", None])
+        self.assertEqual(sorted(path.split("/commits/")[1] for path in calls if "/commits/" in path),
+                         [f"{letter * 40}/check-runs?per_page=100" for letter in "ab"])
 
 
 if __name__ == "__main__":

@@ -14,17 +14,21 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from otto import boards, cli, delivery
+from otto import cli
+from otto.packs.boards import boards
+from otto.packs.delivery import delivery
 from otto.config import load_workspace
 from otto.declarations import StateRead
 from otto.hosts.schedule import plan_schedule
-from otto.skills.documents import read_document
+from otto.skills.documents import discover_documents, qualified_source_target, read_document
+from otto.task_events import TaskEventStore
 from otto.transitions import invoke
 from otto.views import load_views
+from tests.dev_candidate import prepare_candidate_dev
 from test_boards import comment
 from test_delivery_qualification import PUBLICATION, coverage
 from test_dispatch_admission import DISPATCHER, HOLDER, ORCH, WORKER2, admitted, card
-from test_dispatch_commands import Fixture, FIXTURES
+from test_dispatch_commands import Fixture, FIXTURES, init_event_repository
 from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
@@ -94,6 +98,7 @@ class AdoptionTests(unittest.TestCase):
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
         subprocess.run(["git", "init", "-q", str(cls.repo)], check=True)
+        prepare_candidate_dev(cls.root)
         cls.skills = cls.root / ".generated/skills"
         cls.before = cls.records()
         cls.otto("skills", "build")
@@ -155,13 +160,41 @@ class AdoptionTests(unittest.TestCase):
         procedures = {
             "bugfix", "create-an-agent-test", "create-or-update-role",
             "create-or-update-workstream", "gap", "gpu-validate", "green",
-            "improve", "iterate", "land", "merge", "plan",
+            "land", "merge",
             "prepare-a-development-environment", "release", "scope-release",
             "sense-check", "start-session", "take-a-role", "triage",
         }
         for name in roles | procedures | {"start", "stand-up"}:
             with self.subTest(skill=name):
                 self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        inherited_markers = {
+            "improve": "Which layer",
+            "iterate": "Prove and hand off",
+            "plan": "Define the project",
+            "hand-over": "Freeze the boundary",
+            "release-qualification": "Collect the actual join",
+        }
+        config = load_workspace(self.root).skill_config
+        inventory = discover_documents(self.root, config, include_replaced=True)
+        for name, marker in inherited_markers.items():
+            with self.subTest(inherited=name):
+                identity = "otto:workstreams/" + name
+                self.assertFalse((self.root / "agent/shared/workstreams" / (name + ".md")).exists())
+                overlay = (self.root / "overlays" / (name + ".md")).read_text().strip()
+                texts = [self.otto("guidance", "show", identity)]
+                if name in {"improve", "iterate", "plan"}:
+                    self.assertFalse((self.skills / ("otto-dev-" + name)).exists())
+                    texts.append((self.skills / ("otto-" + name) / "SKILL.md").read_text())
+                for text in texts:
+                    self.assertIn(marker, text)
+                    self.assertEqual(text.count(overlay), 1)
+                    self.assertNotIn("Whole-document replacement", text)
+                for target in re.findall(r"\]\(((?:otto|workspace):[^)#]+)(?:#[^)]*)?\)", overlay):
+                    qualified_source_target(inventory, target,
+                                            workspace=("workspace:otto-dev", self.root))
+        self.assertEqual(qualified_source_target(
+            inventory, "workspace:otto-dev:resource/otto.toml",
+            workspace=("workspace:otto-dev", self.root)), self.root / "otto.toml")
         self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
         shared = "workspace:otto-dev:shared/workstreams/"
         for role in roles | {"dispatcher"}:
@@ -169,6 +202,8 @@ class AdoptionTests(unittest.TestCase):
                 rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
                 found = {row["canonical_id"] for row in rows}
                 self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertTrue({"otto:workstreams/" + name for name in inherited_markers} <= found)
+                self.assertFalse({shared + name for name in inherited_markers} & found)
                 self.assertEqual({row["owner"] for row in rows}, {None, role})
                 for source in (self.root / "agent/roles" / role).glob("*.md"):
                     self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)
@@ -190,17 +225,25 @@ class AdoptionTests(unittest.TestCase):
         self.assertEqual(config["delivery"], {
             "planning_ref": "refs/heads/main",
             "planning_origins": ["https://github.com/banodoco/otto.git", "https://github.com/banodoco/otto"]})
-        # M2 attests the historical publication. Otto dev subsequently moved
-        # to v0.5.0. Keep both identities independently pinned in this offline
-        # rehearsal. CI verifies the live tag against dev/otto.toml.
+        # M2 attests the historical publication. Otto dev subsequently moved past
+        # v0.6.0, whose Otto refuses the [[repos]] declaration the workspace now
+        # carries, so its pin is the commit-only local form. Keep both identities
+        # independently pinned in this offline rehearsal. CI resolves the live pin
+        # against the canonical repository.
         closure = json.loads((self.root / "releases/workspace-delivery/evidence/closure.json").read_text())
         published, = [c["publication"] for c in closure["claims"] if "publication" in c]
         self.assertEqual((published["tag"], published["tag_commit"]),
                          ("v0.4.0", "6587318bf07f201d215f6ca859b29c3777e3d076"))
-        pin = {"commit": "31249c4d46c88c55825c4fba2be005d4b02bbcd2", "tag": "v0.5.0"}
-        self.assertEqual(config["otto"], pin)
+        # The pin is the commit-only local form, and its value is the known-good
+        # fallback: assert that shape and the absence of a release tag rather
+        # than a literal commit, so adopting a new fallback never edits a
+        # rehearsal.
+        pin = config["otto"]
+        self.assertEqual(sorted(pin), ["commit"])
+        self.assertRegex(pin["commit"], r"\A[0-9a-f]{40}\Z")
         with patch.object(cli, "_verify_release_pin",
-                          side_effect=lambda commit, tag: self.assertEqual(dict(commit=commit, tag=tag), pin)):
+                          side_effect=lambda commit, tag: self.assertEqual(
+                              (commit, tag), (pin["commit"], None))):
             preview = delivery.delivery_setup(
                 self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
                 owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
@@ -338,8 +381,12 @@ class AdoptionTests(unittest.TestCase):
                                 f"The Templates orchestrator reports at {cadence} under the accepted brief.\n")
             plain.otto("skills", "build")
             changed = plain.role("orchestrator")
-            self.assertIn("(otto:settings#check-in-cadence) (default)", changed)
-            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) (effective workspace override)", changed)
+            # Software selects the packaged setting. Local prose remains
+            # readable but cannot override a selected default or grant a slot.
+            self.assertIn("(otto:settings#check-in-cadence) (default and effective)", changed)
+            self.assertIn("(workspace:otto-dev:settings#check-in-cadence) "
+                          "(not admitted by the selected organisation)", changed)
+            self.assertNotIn("(effective workspace override)", changed)
             self.assertIn(cadence, plain.guide("workspace:otto-dev:settings"))
             self.assertEqual(plan_schedule(binding, json.loads(slots.read_text())), plan)
             self.assertEqual(plan.to_dict()["native_installation"], "unsupported")
@@ -392,6 +439,11 @@ class AdoptionTests(unittest.TestCase):
         # Bind only the disposable copies to the TD-3 fixture ports. Both
         # readers use the same authority outside their workspace directories.
         sandbox = Path(self.enterContext(TemporaryDirectory())).resolve()
+        # A real disposable bare remote the two competing clones share, so a
+        # claim lands as a durable commit on the plan's task event ref rather
+        # than an in-memory projection.
+        origin = sandbox / "origin.git"
+        subprocess.run(["git", "init", "-q", "--bare", str(origin)], check=True)
         primary, clone = sandbox / "primary/dev", sandbox / "other/dev"
         shutil.copytree(plain.root, primary, ignore=shutil.ignore_patterns(".generated"))
         with (primary / "otto.toml").open("a") as declaration:
@@ -399,9 +451,16 @@ class AdoptionTests(unittest.TestCase):
                               'directory = "transitions"\nrules = "rules"\n')
         shutil.copyfile(rig.root / "reader.py", primary / "reader.py")
         shutil.copytree(rig.root / "transitions", primary / "transitions")
+        init_event_repository(primary)
+        subprocess.run(["git", "-C", str(primary), "remote", "add", "origin", str(origin)],
+                       check=True)
         shutil.copytree(primary, clone)
         self.enterContext(patch.dict(FIXTURES, {str(primary): fixture, str(clone): fixture}))
         dispatcher, competitor = load_workspace(primary), load_workspace(clone)
+        event_store = TaskEventStore(primary, "beta")
+        self.assertEqual(event_store.ref, "refs/otto/tasks/beta")
+        self.assertEqual(event_store.read(), [])
+        self.assertEqual(TaskEventStore(clone, "beta").read(), [])
 
         def claim(workspace, operation):
             return invoke(workspace, "task-claim", (SIBLING, "--session", DISPATCHER.ref,
@@ -437,7 +496,10 @@ class AdoptionTests(unittest.TestCase):
             self.assertEqual(admitted(rig.plan(snapshot=snapshot)), [])
             self.assertEqual(rounds(), budget)
             self.assertEqual(len(rig.sent), 1)
-            self.assertEqual(len(fixture.projections), 1)
+            # The claim is durable on the plan's task event ref in the claiming
+            # clone, and the refused competing clone wrote nothing there.
+            self.assertEqual([event.kind for event in event_store.read()], ["claim"])
+            self.assertEqual(TaskEventStore(clone, "beta").read(), [])
 
         # The Lead checks the resulting proof against the original reservation.
         # A request or an admission alone must leave the evidence outstanding.

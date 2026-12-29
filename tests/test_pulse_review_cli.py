@@ -1,0 +1,669 @@
+"""One real parser, managed storage and board codec, with only the providers replaced."""
+from __future__ import annotations
+
+import contextlib
+import io
+import json
+import os
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+from otto import cli
+from otto.config import load_workspace
+from otto.packs.boards.boards import BoardMessage, format_message, parse_message
+from otto.packs.boards import reviews as writer
+from otto.pulse_events import ChildRow, Concern, PulseV2, _Post
+from otto.pulse_review_cli import _routes
+
+
+CONFIG = """version = 1
+
+[workspace]
+name = "sample"
+skill_namespace = "sample-"
+
+[role.lead]
+lines = []
+[role.orchestrator]
+lines = []
+
+[bindings.holder]
+role = "orchestrator"
+scope = "lane:orch"
+run = "r1"
+generation = 2
+session = "h2"
+trusted = ["holder-bot"]
+board = "acme/team#11"
+reports_to = "lead"
+
+[bindings.supervisor]
+role = "lead"
+scope = "workspace:sample"
+run = "r1"
+generation = 1
+session = "l1"
+trusted = ["lead-bot"]
+board = "acme/team#12"
+"""
+
+
+class ManagedReviewTests(unittest.TestCase):
+    def setUp(self):
+        path = tempfile.TemporaryDirectory()
+        self.addCleanup(path.cleanup)
+        self.root = Path(path.name)
+        (self.root / "otto.toml").write_text(CONFIG)
+        self.workspace = load_workspace(self.root)
+        env = patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "state"),
+                                     "OTTO_BOARD_POSTER": "holder-bot",
+                                     "OTTO_BOARD_SEND_STORE": str(self.root / "send.sqlite")})
+        env.start()
+        self.addCleanup(env.stop)
+        self.routes = _routes(self.workspace)
+        self.posts = []
+        self.now = lambda: datetime.now(timezone.utc)
+        self.concerns = [Concern("ownership:project:one", "project:one", "No lane",
+                                 "Restore placement", "holder", ("one/plan.md",))]
+        self.holder = ["--for", "holder", "--actor-session", "h2", "--managed", "S1"]
+        self.checkin = ["comms", "check-in", "--role", "holder", "--actor", "holder",
+                        "--slot", "S1", "--actor-session", "h2", "--to", "supervisor",
+                        "--to-session", "l1", "--run", "r1", "--repo", "acme/team",
+                        "--issue", "11", "--state", "ok", "--next", "2026-12-29T04:00Z"]
+
+    def read(self, workspace, *, scope, viewer, review_reader, **kw):
+        review_reader(self.posts, {"acme/team#11", "acme/team#12"})
+        name = "workspace:sample"
+        row = ChildRow(scope or name, "lane" if scope else "workspace", None, "GATED", (), 0, 0, None)
+        return PulseV2(scope or name, self.now().isoformat(), ("24h",), row,
+                       concerns=tuple(self.concerns), workspace=name, viewer=viewer)
+
+    def invoke(self, *args, error=False):
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr), \
+                patch("otto.cli._read_pulse", side_effect=self.read):
+            result = cli.main(["--root", str(self.root), *args])
+        if error:
+            self.assertNotEqual(result, 0, stdout.getvalue())
+            return stderr.getvalue()
+        self.assertEqual(result, 0, stderr.getvalue())
+        return stdout.getvalue()
+
+    def inspect(self, mode="all"):
+        return json.loads(self.invoke("pulse", "--for", "supervisor", "--reviews", mode, "--json"))
+
+    def post(self):
+        body = []
+        url = "https://github.com/acme/team/issues/11#issuecomment-99"
+
+        def effect(repo, number, text, marker, **kwargs):
+            body.append(text)
+            return adapter
+
+        with patch("otto.cli._comms_records", return_value=[]), \
+                patch("otto.effects.logical_board_comment", side_effect=effect), \
+                patch("otto.effects.Effect") as adapter:
+            adapter.confirmed_result.return_value = {"url": url}
+            self.invoke(*self.checkin)
+        self.assertEqual(len(body), 1)
+        message = parse_message(body[0])
+        self.assertEqual(message.to_session, "l1")
+        self.posts.append(_Post("acme/team#11", 99, url, self.now(),
+                                "holder", message.to_role, "STATUS", "", message.message_id,
+                                "", body[0], "holder-bot", False, "r1", True))
+
+    def test_scoped_delivery_checked_response_and_supervisor_readback(self):
+        self.assertEqual(self.inspect()["rows"][0]["coverage"], "unknown")
+        self.assertFalse((self.root / "state").exists())
+        managed = json.loads(self.invoke("pulse", *self.holder, "--json", "--full"))
+        self.assertEqual(managed["reviews"]["rows"][0]["handle"], "A")
+        answer = ["pulse", "respond", "A", "fixed", *self.holder, "--proof", "acme/team#42",
+                  "--did", "Restored placement", "--possible-systemic", "Lane update omitted"]
+        self.invoke(*answer)
+        self.invoke(*answer)
+        self.assertIsNone(self.inspect()["rows"][0]["response"])
+        self.post()
+        result = self.inspect()
+        self.assertEqual(result["rows"][0]["state"], "contradicted")
+        self.assertEqual(result["rows"][0]["response"]["did"], "Restored placement")
+        self.assertNotIn("Lane update omitted", json.dumps(result))
+        self.assertEqual(self.inspect("systemic")["rows"][0]["systemic"], "Lane update omitted")
+        self.assertEqual(len(self.inspect("fixed")["rows"]), 1)
+        self.assertTrue(result["reports"][0]["last_run"])
+        self.assertEqual(result["reports"][0]["last_action"], "Restored placement")
+        self.posts[0] = self.posts[0]._replace(edited=True)
+        self.assertIsNone(self.inspect()["rows"][0]["response"])
+
+    def test_checked_follow_is_quiet_until_due_then_requires_a_new_delivery(self):
+        base = datetime(2026, 12, 29, 11, 0, tzinfo=timezone.utc)
+        minute = 0
+        self.now = lambda: base + timedelta(minutes=minute)
+        args = ["pulse", "respond", "A", "follow", *self.holder, "--proof", "board:17",
+                "--did", "Asked the owner", "--expect", "Placement decision", "--by", "1h"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *self.holder, "--json")
+            self.invoke(*args)
+            minute = 2
+            self.invoke(*args)
+            self.assertIn("Already answered", self.invoke(*args[:-1], "2h", error=True))
+            self.post()
+            minute = 30
+            view = json.loads(self.invoke("pulse", *self.holder[:-1], "S2", "--json"))["reviews"]
+            waiting, = view["rows"]
+            self.assertEqual((waiting["state"], waiting["response_state"]), ("still-failing", "unverified"))
+            self.assertFalse(waiting["handle"] or waiting["required"] or waiting["verified_at"])
+            self.assertEqual(waiting["due"], (base + timedelta(hours=1)).isoformat())
+            self.assertEqual(len(waiting["responses"]), 1)
+            binding = self.routes["holder"].binding(self.workspace, "S2")
+            self.assertIsNone(writer.freeze(self.root, binding, "same"))
+            writer.settle_silent(self.root, binding)
+            self.assertFalse(self.inspect()["exceptions"])
+
+            minute = 60
+            due = json.loads(self.invoke("pulse", *self.holder[:-1], "S3", "--json"))["reviews"]
+            item, = due["rows"]
+            self.assertEqual((item["handle"], item["response_state"]), ("A", "follow-due"))
+            self.assertNotEqual(item["coverage"], "missed")
+            self.invoke("pulse", "respond", "A", "follow", *self.holder[:-1], "S3",
+                        "--proof", "board:21", "--did", "Checked again", "--expect", "Ruling", "--by", "1h")
+            self.checkin[self.checkin.index("S1")] = "S3"
+            self.post()
+            minute = 70
+            renewed = json.loads(self.invoke("pulse", *self.holder[:-1], "S4", "--json"))["reviews"]
+            self.assertFalse(renewed["rows"][0]["required"])
+            binding = self.routes["holder"].binding(self.workspace, "S4")
+            self.assertIsNone(writer.freeze(self.root, binding, "same"))
+
+    def test_old_check_cannot_mask_a_future_source_deadline(self):
+        now = self.now()
+        binding = self.routes["holder"].binding(self.workspace, "S1")
+        writer.stage_pass(self.root, binding, dict(
+            id="current", at=now.isoformat(), complete=True, items=[dict(
+                handle="A", id="one", occurrence="1", revision="r1",
+                due=(now - timedelta(minutes=5)).isoformat(),
+                spec=dict(deadline=(now + timedelta(hours=1)).isoformat()))]))
+        err = self.invoke("pulse", "respond", "A", "follow", *self.holder,
+                          "--did", "Checked", "--expect", "Decision", "--by", "2h",
+                          "--proof", "board:17", error=True)
+        self.assertIn("extend the source deadline", err)
+
+    def test_missing_proof_of_repair_stays_visible_without_repeating_the_assertion(self):
+        from otto.pulse_reviews import ReviewSpec
+        subject = ReviewSpec("workspace:sample", "r1", "resurfaced_loop", "resurfaced_loop:acme/team#11",
+                             "workspace:sample", "review:resurfaced_loop", "holder", "",
+                             "2026-01-01T00:00:00Z")
+        with patch("otto.pulse_review_sources.collect_sources", return_value=([subject], [], [], [])):
+            self.invoke("pulse", *self.holder, "--json")
+            self.invoke("pulse", "respond", "A", "fixed", *self.holder, "--proof", "board:28",
+                        "--did", "Removed the obsolete loop")
+            self.post()
+            view = json.loads(self.invoke("pulse", *self.holder[:-1], "S2", "--json"))["reviews"]
+            row, = view["rows"]
+            self.assertEqual(row["state"], "reported-fixed")
+            self.assertFalse(row["required"] or row["handle"] or row["verified_at"])
+            self.assertEqual(self.inspect("pending")["rows"][0]["response"]["proof"], "board:28")
+            self.assertIsNone(writer.freeze(self.root, self.routes["holder"].binding(self.workspace, "S2"), "same"))
+
+    def test_no_answer_without_delivery_and_no_role_or_slot_substitution(self):
+        args = ["pulse", "respond", "A", "fixed", "--did", "Restored", "--proof", "p"]
+        self.invoke(*args, *self.holder, error=True)
+        self.invoke("pulse", *self.holder, "--json", "--at", "2026-12-29T00:00Z", error=True)
+        self.invoke("pulse", *self.holder, "--json", "--reviews", "pending", error=True)
+        self.invoke("pulse", *self.holder, "--json")
+        self.invoke(*args, *self.holder[:-1], "S2", error=True)
+        self.invoke(*args, *self.holder, "--actor-session", "l1", error=True)
+        self.invoke(*args, *self.holder, "--for", "supervisor", error=True)
+        self.invoke(*args, *self.holder, "--proof", "", error=True)
+        self.invoke("pulse", "respond", "A", "explained", *self.holder, "--because", "held",
+                    "--proof", "p", "--recheck", "25h", error=True)
+        self.invoke("pulse", *self.holder, "--json", "lane:other", error=True)
+
+    def test_fourth_folded_item_is_unknown_and_handle_does_not_move(self):
+        self.concerns.extend(Concern("ownership:project:" + name, "project:" + name, "No lane",
+                                     "Restore placement", "holder") for name in ("two", "three", "four"))
+        first = json.loads(self.invoke("pulse", *self.holder, "--json"))["reviews"]
+        self.assertEqual(first["folded"], 1)
+        binding = self.routes["holder"].binding(self.workspace, "S1")
+        self.assertFalse(writer.active_pass(self.root, binding)["complete"])
+        self.invoke("pulse", "respond", "D", "fixed", *self.holder, "--proof", "pr",
+                    "--did", "Fixed", error=True)
+        self.concerns.reverse()
+        second = json.loads(self.invoke("pulse", *self.holder, "--json", "--full"))["reviews"]
+        by_id = {row["id"]: row["handle"] for row in second["rows"]}
+        self.assertEqual(len(set(by_id.values())), 4)
+        self.assertTrue(all(by_id[row["id"]] == row["handle"] for row in first["rows"]))
+
+    def test_full_delivered_omission_routes_to_parent_but_interruption_does_not(self):
+        self.invoke("pulse", *self.holder, "--json", "--full")
+        self.assertFalse(self.inspect()["exceptions"])
+        self.post()
+        result = self.inspect()
+        self.assertEqual([x["reason"] for x in result["exceptions"]], ["missed"])
+        self.assertEqual(result["rows"][0]["coverage"], "missed")
+        self.posts[0] = self.posts[0]._replace(run="other")
+        self.assertFalse(self.inspect()["exceptions"])
+
+    def test_carried_lane_keeps_original_mailbox_and_current_parent(self):
+        from otto.pulse_review_cli import _message
+        (self.root / "otto.toml").write_text(CONFIG.split("[role.lead]")[0] + """
+[role.owner]
+lines = []
+[bindings.owner]
+role = "owner"
+trusted = ["human"]
+""")
+        bindings = CONFIG[CONFIG.index("[bindings.holder]"):].replace(
+            '[bindings.holder]', '[bindings.holder]\nboard_run = "old-lane"')
+        pilot = self.root / "pulse-reviews.toml"
+        pilot.write_text('workspace = "sample"\n' + bindings)
+        self.workspace = load_workspace(self.root)
+        route = _routes(self.workspace)["holder"]
+        self.assertTrue(route.host_bound)
+        self.assertEqual(self.workspace.config.comms.bindings["owner"].trusted, ("human",))
+        self.assertEqual(route.mailbox_run, "old-lane")
+        self.assertEqual(route.run, "r1")
+        slot = "slot:holder@" + self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.holder[-1] = self.checkin[self.checkin.index("S1")] = slot
+        with patch("otto.pulse_review_cli._check_session"), \
+                patch("otto.pulse_review_cli._confirm_claim", return_value=33), \
+                patch("otto.pulse_review_cli._recheck_claim"):
+            self.invoke("pulse", *self.holder, "--json", "--full")
+            binding = route.binding(self.workspace, slot)
+            self.assertTrue(writer.active_pass(self.root, binding))
+            self.assertIsNone(writer.active_pass(self.root, dict(binding, board_run="other")))
+            with patch("otto.cli._comms_records", return_value=[]):
+                self.assertIn("destination differ", self.invoke(*self.checkin, error=True))
+            self.checkin[self.checkin.index("r1")] = "old-lane"
+            self.post()
+        post = self.posts[0]
+        self.assertEqual(parse_message(post.body).run, "old-lane")
+        self.assertIsNone(_message(post, route))
+        self.posts[0] = post._replace(run="old-lane")
+        self.assertEqual([x["reason"] for x in self.inspect()["exceptions"]], ["missed"])
+        self.posts[0] = self.posts[0]._replace(body=post.body.replace("run: old-lane", "run: r1"))
+        self.assertFalse(self.inspect()["exceptions"])
+        pilot.write_text(pilot.read_text().replace("old-lane", "bad run"))
+        with self.assertRaisesRegex(ValueError, "board_run"):
+            _routes(self.workspace)
+        pilot.write_text('workspace = "sample"\n[bindings.owner]\nrole = "owner"\n')
+        with self.assertRaisesRegex(ValueError, "cannot replace"):
+            _routes(self.workspace)
+
+    def test_worker_board_requires_direct_trusted_block_and_exact_documented_reply(self):
+        from dataclasses import replace
+        from otto.pulse_review_sources import worker_replies
+        end = self.now()
+        route = replace(self.routes["holder"], board_run="old", worker_boards=("acme/team#18",),
+                        trusted=("holder-bot[bot]",), worker_since=end - timedelta(hours=2))
+        document = {"workspace": "workspace:sample", "generated_at": end.isoformat()}
+
+        def post(number, role, session, to, target, kind, body, reply=None):
+            message = BoardMessage("old", f"m{number}", role, to, kind, reply, body,
+                                   from_session=session, to_session=target)
+            url = f"https://github.com/acme/team/issues/18#issuecomment-{number}"
+            return _Post("acme/team#18", number, url, end - timedelta(minutes=100-number),
+                         role, to, kind, reply or "", message.message_id, "", format_message(message),
+                         "holder-bot", False, "old", True)
+
+        block = post(10, "worker", "attempt", "orchestrator", "holder", "BLOCKED", "Charge uncertain")
+        status = post(11, "holder", "h2", "worker", "attempt", "STATUS", "blocked=0")
+        answer = post(12, "holder", "h2", "worker", "attempt", "STATUS", "Preserved " + block.url, "10")
+        def observe(*posts, whole=route.worker_boards):
+            return list(worker_replies(document, route, posts, whole))
+
+        for bad in (block._replace(edited=True), block._replace(author="unknown"), block._replace(bot=False),
+                    block._replace(at=end - timedelta(hours=3)),
+                    block._replace(board="acme/team#17"), block._replace(run="r1"),
+                    block._replace(body=block.body.replace("to_session: holder", "to_session: elsewhere"))):
+            self.assertEqual(observe(bad), [])
+        self.assertEqual(observe(block, whole=[]), [])
+        for other in (status, answer._replace(edited=True), answer._replace(author="stranger"),
+                      answer._replace(body=answer.body.replace("to_session: attempt", "to_session: other"))):
+            (spec, fact), = observe(block, other)
+            self.assertEqual(spec.assignment, "holder")
+            self.assertEqual(spec.run, "r1")
+            self.assertFalse(fact.met)
+        (spec, fact), = observe(block, answer)
+        self.assertTrue(fact.met)
+        self.assertEqual(fact.outcome, "documented-reply")
+        self.assertEqual(fact.source, answer.url)
+
+    def test_trusted_hold_survives_fresh_unread_start_and_lifts_on_independent_ruling(self):
+        base = datetime(2026, 12, 29, tzinfo=timezone.utc)
+
+        def at(minute):
+            return base + timedelta(minutes=minute)
+
+        minute = 3
+        self.now = lambda: at(minute)
+        self.concerns.clear()
+        instruction = "https://github.com/acme/team/issues/12#issuecomment-1"
+        (self.root / "pulse-reviews.toml").write_text(f'''
+workspace = "sample"
+[[instructions]]
+run = "r1"
+condition = "implementation"
+scope = "project:one"
+target = "task:one/T-1"
+outcome = "implementation-started"
+role = "holder"
+assignment = "holder"
+authority = "{instruction}"
+instruction = "{instruction}"
+issued_at = "{at(0).isoformat()}"
+deadline = "{at(17).isoformat()}"
+action = "Start the authorized implementation"
+success_test = "An attributable code change on T-1"
+future_work = true
+hold_board = "acme/team#12"
+hold_roles = ["supervisor"]
+hold_authors = ["lead-bot"]
+''', encoding="utf-8")
+        hold_fields = dict(instruction=instruction, scope="project:one", target="task:one/T-1",
+                           outcome="implementation-started", reason="Dispatcher holds the lease",
+                           recheck=at(25).isoformat(), next_actor="dispatcher")
+
+        def ruling(number, status, observed, author="lead-bot"):
+            url = f"https://github.com/acme/team/issues/12#issuecomment-{number}"
+            text = "pulse-review-hold-v1: " + json.dumps(dict(hold_fields, status=status))
+            message = BoardMessage("r1", f"hold:{number}", "supervisor", "holder", "STATUS",
+                                   None, text, from_session="l1", to_session="h2")
+            self.posts.append(_Post("acme/team#12", number, url, at(observed), "supervisor",
+                                    "holder", "STATUS", "", message.message_id, "",
+                                    format_message(message), author, False, "r1", True))
+            return url
+
+        hold = ruling(2, "held", 1)
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            delivery = json.loads(self.invoke("pulse", *self.holder, "--json", "--full"))
+            item, = delivery["reviews"]["rows"]
+            self.assertEqual((item["state"], item["handle"]), ("unknown", "A"))
+            minute = 5
+            self.invoke("pulse", "respond", "A", "explained", *self.holder, "--proof", hold,
+                        "--because", "Dispatcher holds the lease", "--recheck", at(17).isoformat())
+            supervisor_state = self.root / "supervisor-state"
+            with patch.dict(os.environ, {"XDG_STATE_HOME": str(supervisor_state)}):
+                unstaged, = self.inspect()["rows"]
+                self.assertIsNone(unstaged["response"])
+            minute = 6
+            self.post()
+
+            with patch.dict(os.environ, {"XDG_STATE_HOME": str(supervisor_state)}):
+                minute = 9
+                readback = self.inspect()
+                waiting, = readback["rows"]
+                self.assertEqual(waiting["state"], "explained")
+                self.assertEqual(waiting["hold"]["source"], hold)
+                self.assertEqual(waiting["hold"]["next_actor"], "dispatcher")
+                self.assertEqual(waiting["due"], at(17).isoformat())
+                self.assertEqual(waiting["evidence"][0]["source"], "unread")
+                self.assertEqual(waiting["verified_at"], "")
+                self.assertFalse(readback["exceptions"])
+
+                minute = 16
+                ruling(3, "lifted", 15, author="holder-bot")
+                self.assertEqual(self.inspect()["rows"][0]["hold"]["source"], hold)
+
+                minute = 22
+                ruling(4, "lifted", 21)
+                resumed = self.inspect()
+                pending, = resumed["rows"]
+                self.assertIsNone(pending["hold"])
+                self.assertEqual(pending["state"], "unknown")
+                self.assertEqual(pending["response_state"], "recheck-due")
+                self.assertEqual((pending["id"], pending["occurrence"]),
+                                 (waiting["id"], waiting["occurrence"]))
+                self.assertFalse(resumed["exceptions"])
+                self.assertFalse(supervisor_state.exists())
+
+            next_slot = [*self.holder[:-1], "S2"]
+            follow = json.loads(self.invoke("pulse", *next_slot, "--json", "--full"))
+            follow_item, = follow["reviews"]["rows"]
+            self.assertEqual(follow_item["id"], item["id"])
+            self.assertTrue(follow_item["required"])
+            self.assertEqual(follow_item["handle"], "A")
+
+    def test_respond_allows_follow_and_explained_once_source_due_has_passed(self):
+        base = datetime(2026, 12, 29, 12, 0, tzinfo=timezone.utc)
+        instruction = "https://github.com/acme/team/issues/12#issuecomment-10"
+        (self.root / "pulse-reviews.toml").write_text(f'''
+workspace = "sample"
+[[instructions]]
+run = "r1"
+condition = "implementation"
+scope = "project:one"
+target = "task:one/T-1"
+outcome = "implementation-started"
+role = "holder"
+assignment = "holder"
+authority = "{instruction}"
+instruction = "{instruction}"
+issued_at = "{(base - timedelta(hours=2)).isoformat()}"
+deadline = "{base.isoformat()}"
+action = "Start the authorized implementation"
+success_test = "An attributable code change on T-1"
+future_work = true
+''', encoding="utf-8")
+        self.concerns.clear()
+
+        # Before the deadline: extending past due is still rejected.
+        self.now = lambda: base - timedelta(minutes=30)
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *self.holder, "--json", "--full")
+            err = self.invoke("pulse", "respond", "A", "follow", *self.holder,
+                              "--did", "Checked", "--expect", "PR merged",
+                              "--by", (base + timedelta(hours=1)).isoformat(),
+                              "--proof", instruction, error=True)
+            self.assertIn("extend the source deadline", err)
+
+        # After the deadline has passed (due <= now): follow and explained within 24h succeed.
+        self.now = lambda: base + timedelta(minutes=12)
+        next_slot = [*self.holder[:-1], "S2"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *next_slot, "--json", "--full")
+            self.invoke("pulse", "respond", "A", "follow", *next_slot,
+                        "--did", "Escalated", "--expect", "Owner reply",
+                        "--by", (base + timedelta(hours=12)).isoformat(),
+                        "--proof", instruction)
+            # Still enforces the 24h ceiling.
+            err25 = self.invoke("pulse", "respond", "A", "explained", *next_slot,
+                                "--because", "External gate", "--recheck", "25h",
+                                "--proof", instruction, error=True)
+            self.assertIn("24 hours", err25)
+
+        third_slot = [*self.holder[:-1], "S3"]
+        with patch("otto.pulse_review_cli.datetime") as clock:
+            clock.now.side_effect = lambda _: self.now()
+            self.invoke("pulse", *third_slot, "--json", "--full")
+            self.invoke("pulse", "respond", "A", "explained", *third_slot,
+                        "--because", "External gate", "--recheck", "12h",
+                        "--proof", instruction)
+
+    def test_shared_login_cannot_invent_a_delivery_on_a_different_host(self):
+        (self.root / "otto.toml").write_text(CONFIG.replace("lead-bot", "holder-bot"))
+        self.invoke("pulse", *self.holder, "--json", "--full")
+        self.post()
+        self.assertEqual(self.inspect()["rows"][0]["coverage"], "missed")
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "remote")}):
+            view = self.inspect()
+            self.assertEqual(view["rows"][0]["coverage"], "unknown")
+            self.assertFalse(view["exceptions"])
+            self.assertEqual(view["reports"][0]["reported"]["url"], self.posts[0].url)
+            self.assertFalse(view["reports"][0]["delivered_at"])
+            self.posts[0] = self.posts[0]._replace(
+                body=self.posts[0].body.replace("to_session: l1", "to_session: stranger"))
+            view = self.inspect()
+            self.assertTrue(view["gaps"])
+            self.assertFalse(view["reports"][0]["reported"])
+
+    def test_failed_preflight_leaves_the_answer_for_the_corrected_send(self):
+        self.invoke("pulse", *self.holder, "--json", "--full")
+        self.invoke("pulse", "respond", "A", "fixed", *self.holder,
+                    "--did", "Restored placement", "--proof", "acme/team#42")
+        binding = self.routes["holder"].binding(self.workspace, "S1")
+        with patch("otto.cli._comms_records", return_value=[]), \
+                patch("otto.effects.logical_board_comment", side_effect=ValueError("poster missing")):
+            self.invoke(*self.checkin, error=True)
+        self.assertFalse(writer.frozen_slot(self.root, binding))
+        self.post()
+        self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
+
+    def test_missing_sender_is_visible_before_respond_and_rolls_over_once(self):
+        for key in ("OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE"):
+            os.environ.pop(key)
+        with patch("otto.effects.board_credentials") as probe:
+            summary = self.invoke("pulse", *self.holder, "--full")
+            self.assertIn("PUBLICATION BLOCKED", summary)
+            probe.assert_not_called()
+        view = json.loads(self.invoke("pulse", *self.holder, "--full", "--json"))["reviews"]
+        self.assertEqual(view["sender"]["state"], "blocked")
+        for key in ("OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE"):
+            self.assertIn(key, view["sender"]["reason"])
+        self.invoke("pulse", "respond", "A", "fixed", *self.holder,
+                    "--did", "Restored placement", "--proof", "acme/team#42")
+        with patch("otto.cli._comms_records", return_value=[]), \
+                patch("otto.effects.logical_board_comment") as post:
+            self.assertIn("OTTO_BOARD_SEND_STORE", self.invoke(*self.checkin, error=True))
+            post.assert_not_called()
+        self.assertFalse(self.inspect()["reports"][0]["last_run"])
+        os.environ.update(OTTO_BOARD_POSTER="holder-bot",
+                          OTTO_BOARD_SEND_STORE=str(self.root / "send.sqlite"))
+        self.holder[-1] = "S2"
+        self.checkin[self.checkin.index("S1")] = "S2"
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        decoded = writer.decode_reviews(self.posts[0].body)
+        self.assertEqual(len(decoded["responses"]), 1)
+        self.assertEqual(decoded["receipt"]["prior"][0]["binding"]["slot"], "S1")
+        self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
+        self.assertEqual(len(self.posts), 1)
+
+    def test_fallback_is_one_publication_fault_until_a_checked_status(self):
+        from otto.packs.boards.checkin import render_checkin
+        def add(at, i, suffix, author="holder-bot"):
+            msg = BoardMessage("r1", f"checkin:sample:holder:X{i}", "holder", "supervisor",
+                               "STATUS", None, render_checkin(slot=f"X{i}", state="ok")
+                               + "\n" + suffix, "h2", "l1")
+            self.posts.append(_Post("acme/team#11", i, f"https://example.test/{i}", at,
+                              "holder", "supervisor", "STATUS", "", msg.message_id,
+                              "", format_message(msg), author, False, "r1", True))
+        add(self.now(), 1, "pulse-sender: blocked", "other")
+        self.assertFalse(self.inspect()["exceptions"])
+        add(self.now(), 2, "WRONG: comms check-in pre-send blocked (OTTO_BOARD_POSTER)")
+        fault = self.inspect()["exceptions"][0]
+        self.assertEqual(fault["reason"], "publication-blocked")
+        add(self.now(), 3, "pulse-sender: blocked")
+        add(self.now(), 4, "ordinary status")
+        view = self.inspect()
+        self.assertEqual([x["id"] for x in view["exceptions"]], [fault["id"]])
+        self.assertFalse(view["reports"][0]["last_run"])
+        self.invoke("pulse", *self.holder, "--full")
+        self.invoke("pulse", "respond", "A", "fixed", *self.holder,
+                    "--did", "Restored placement", "--proof", "acme/team#42")
+        self.post()
+        self.assertIsNone(self.inspect()["reports"][0]["sender_fault"])
+
+    def test_deployment_enrollment_and_fresh_role_shell_without_exports(self):
+        from otto.engine import board_sender
+        from otto.effects import board_binding
+        from otto.send import SendError
+        host = self.root / "home"
+        host.mkdir()
+        (self.root / "otto.toml").write_text(CONFIG.replace("holder-bot", "worker[bot]"))
+        cmd = ["board", "sender", "--for", "holder", "--actor-session", "h2", "--json"]
+        with patch.dict(os.environ, {"HOME": str(host)}, clear=True), \
+                patch("otto.effects.board_credentials") as auth:
+            journal = host / ".local/state/otto/board-send.sqlite3"
+            profile = host / ".config/otto/board-senders/holder.toml"
+            self.invoke(*cmd, error=True)
+            auth.assert_not_called()
+            self.assertFalse(journal.exists())
+            auth.side_effect = SendError("credentials")
+            self.invoke(*cmd, "--initialize", error=True)
+            self.assertFalse(journal.exists())
+            auth.side_effect = None
+            self.assertEqual(json.loads(self.invoke(*cmd, "--initialize"))["state"], "ready")
+            self.assertEqual(journal.stat().st_mode & 0o777, 0o600)
+            self.assertEqual(profile.stat().st_mode & 0o777, 0o600)
+            self.invoke(*cmd, "--initialize", error=True)
+            self.assertEqual(json.loads(self.invoke(*cmd))["state"], "ready")
+            with board_sender.assignment("holder", "h2"):
+                self.assertEqual(board_binding("acme/team"), (journal, "worker[bot]"))
+                with self.assertRaises(ValueError):
+                    board_binding("elsewhere/repo")
+            with board_sender.assignment("holder", "new"):
+                with self.assertRaises(ValueError):
+                    board_binding("acme/team")
+            with self.assertRaises(ValueError):
+                board_binding("acme/team")
+            with patch.dict(os.environ, {"OTTO_BOARD_POSTER": "worker"}):
+                self.invoke(*cmd, error=True)
+            self.assertNotIn("OTTO_BOARD_POSTER", os.environ)
+            self.assertNotIn("OTTO_BOARD_SEND_STORE", os.environ)
+            self.assertEqual(json.loads(self.invoke("pulse", *self.holder, "--json"))["reviews"]["sender"]["state"], "ready")
+            journal.rename(journal.with_suffix(".offline"))
+            self.invoke(*cmd, error=True)
+            self.assertFalse(journal.exists())
+
+    def test_quiet_verification_is_presented_once_and_posts_once(self):
+        from otto.pulse_reviews import ReviewSpec, ReviewEvidence
+        subject = ReviewSpec("workspace:sample", "r1", "start", "task:one/A", "project:one",
+                             "implementation", "holder", "ruling", "2026-01-01T00:00:00Z")
+        source = ReviewEvidence("workspace:sample", "r1", "project:one", "task:one/A",
+                                "implementation", "2026-01-01T00:01:00Z", "pr:acme/team#20", True,
+                                revision="current", authoritative=True, complete=True)
+        rows, sends = [], []
+        with patch("otto.pulse_review_sources.collect_sources", return_value=(
+                [subject], [source], [], [])):
+            for slot in ("S1", "S2", "S3"):
+                args = [*self.holder[:-1], slot]
+                view = json.loads(self.invoke("pulse", *args, "--json", "--full"))["reviews"]
+                rows.append(len(view["rows"]))
+                binding = self.routes["holder"].binding(self.workspace, slot)
+                frozen = writer.freeze(self.root, binding, "same")
+                sends.append(bool(frozen))
+                if frozen:
+                    self.posts.append(_Post("acme/team#11", 99, "https://example.test/99",
+                                      datetime.now(timezone.utc), "holder", "supervisor", "STATUS",
+                                      "", f"checkin:sample:holder:{slot}", "", "", "holder-bot",
+                                      False, "r1", True))
+                    from otto.packs.boards.boards import BoardMessage, format_message
+                    from otto.packs.boards.checkin import render_checkin
+                    msg = BoardMessage("r1", self.posts[-1].message_id, "holder", "supervisor",
+                                       "STATUS", None, render_checkin(slot=slot, state="ok")
+                                       + "\n" + frozen["body"], "h2", "l1")
+                    self.posts[-1] = self.posts[-1]._replace(body=format_message(msg))
+                    writer.settle(self.root, binding, "https://example.test/99")
+                else:
+                    writer.settle_silent(self.root, binding)
+        self.assertEqual(rows, [1, 0, 0])
+        self.assertEqual(sends, [True, False, False])
+
+    def test_stale_or_replaced_pilot_claim_cannot_be_used(self):
+        from dataclasses import replace
+        from datetime import timedelta
+        from otto.pulse_review_cli import _recheck_claim, _slot
+        route = replace(self.routes["holder"], host_bound=True)
+        now = datetime.now(timezone.utc)
+        slot = "slot:holder@" + now.isoformat()
+        claim = {"user": {"type": "Bot", "login": "holder-bot[bot]"}, "id": 19,
+                 "body": "CLAIM orchestrator@h2 lane=orch;",
+                 "created_at": now.isoformat(), "updated_at": now.isoformat()}
+        with patch("pathlib.Path.read_text", return_value="h2"), \
+                patch("otto.gh.read", return_value=[claim]):
+            _slot(route, slot, "h2", now)
+            _recheck_claim(route, slot, 19)
+            with self.assertRaises(ValueError):
+                _slot(route, slot, "h2", now + timedelta(hours=4))
+            with self.assertRaises(ValueError):
+                _recheck_claim(route, slot, 18)
+            claim["body"] = "CLAIM orchestrator@other lane=orch;"
+            with self.assertRaises(ValueError):
+                _recheck_claim(route, slot, 19)

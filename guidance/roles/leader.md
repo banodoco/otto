@@ -65,7 +65,7 @@ One `Lead` role covers every delivery lead; only the scope changes. An **Initiat
 
 ## Always: Lead responsibilities
 
-- **Judge results.** Accept a submission or name its rework; landed work shows in `tasks.md`, not a second checklist.
+- **Judge results.** Accept a submission or name its rework; landed work shows on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), not a second checklist, and never as a committed `Progress` column in `tasks.md`.
 
 - **Distinguish a quiet run from a block.** Compare each plan and packet with the last report. Check activity, expected waits and the next due result before intervening. If tools, access, wake support or capacity prevent progress, fix the cause within your delegation or bring the owner the exact step.
 
@@ -90,6 +90,11 @@ Report the machinery failure, not the judgement call: spend, capacity, publicati
 ## Lead check-in
 
 At each check-in boundary, pull **one cross-lane digest** over the agreed window ([cadence](../settings.md#check-in-cadence)) instead of reading every lane: tasks created, started and completed; pull requests opened and landed; structured [asks](../workstreams/boards.md#message-format) addressed to the Lead and still unanswered; and capacity or spend against the approved budget. Compare it with the last digest.
+
+- **Read the pulse before writing the digest.** `<name>` is exactly what you post in `from:`.
+  - Release Lead: `otto pulse release:<id> --for <name>`
+  - Initiative Lead: `otto pulse --for <name>`, for the whole workspace
+  - Add `--full` for a Deep Dive or to open a folded stall. Then [act on what it shows](../workstreams/check-in.md#act-on-what-the-pulse-shows).
 
 - **Post the digest as one delta-only `STATUS`, capped at 15 lines.** Report only what changed since the last window — new rulings, changed blockers, moved pull requests and the next actor. Re-pasting the full open-pull-request table, or any list the board already holds, is not a check-in and is banned; link the board instead. A window with nothing new posts the one-line "no change" the [check-in rules](../workstreams/check-in.md#report-by-role) allow, never a re-paste. The [status size](../settings.md#status-size) is the ceiling, not a target.
 

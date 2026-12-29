@@ -21,8 +21,10 @@ import os
 import tempfile
 import unittest
 
+from otto import adaptations as A
 from otto import checks, permissions
-from otto.checks import (BAD_RESULT, BELOW_FLOOR, CandidateRounds, MISSING_BACKEND,
+from otto.checks import (BAD_RESULT, BELOW_FLOOR, CandidateRounds, FOREIGN_SPAN,
+                         FORGED_FACTS, MISSING_BACKEND, OUT_OF_TARGET, SHARD_TRANSITION,
                          TIMEOUT, evaluate_document, evaluate_for_each, import_scores,
                          select_results)
 from otto.cli import main
@@ -687,6 +689,316 @@ class ManifestReaderTests(unittest.TestCase):
             (decl,) = declared_checks(manifest.contributes, pack=manifest.id)
             self.assertEqual(decl.floor, 80.0)
             self.assertEqual(decl.operation, "compare-windows")
+
+
+
+# --------------------------------------------------------------------------- #
+# PK-12: ``packs-isolation`` and ``adapt-facts`` — the Semantic-PR checks
+# --------------------------------------------------------------------------- #
+#
+# Both are `pr` checks judged against a base revision from the tracked
+# provenance shards a pass records. Every fixture below is a throwaway Git
+# repository: a base commit, then the candidate commit that carries the shard,
+# the Semantic PR document and the adapted target. Nothing spawns a provider or
+# reaches the network.
+
+PACK_ID = "demo-pack"
+PASS_ID = "guide-tone"
+DOCUMENT = f"semantic-prs/{PACK_ID}/{PASS_ID}.md"
+
+
+class _PackPrFixture(unittest.TestCase):
+    """One throwaway workspace with a base commit and a candidate commit."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve() / "workspace"
+        (self.root / "docs").mkdir(parents=True)
+        (self.root / "otto.toml").write_text(WORKSPACE, encoding="utf-8")
+        self.target = self.root / "docs" / "guide.md"
+        self.target.write_text(self.BEFORE, encoding="utf-8")
+        _git(self.root, "init", "-q")
+        _git(self.root, "config", "user.email", "t@example.com")
+        _git(self.root, "config", "user.name", "t")
+        self.base = self.commit("base")
+
+    BEFORE = "# Guide\nkept\n"
+    AFTER = "# Guide\nowned\n"
+
+    def commit(self, message: str) -> str:
+        _git(self.root, "add", "-A")
+        _git(self.root, "commit", "--no-gpg-sign", "-qm", message)
+        return _git(self.root, "rev-parse", "HEAD").strip()
+
+    def span(self, start: int, end: int, target: str = "docs/guide.md"):
+        return A.OwnedSpan(
+            A.OwnershipKey(PACK_ID, PASS_ID, "main", "1", "1"), target,
+            start, end, self.BEFORE, self.AFTER, "markdown")
+
+    def write_shard(self, spans=(), triggers=("select",)) -> A.Shard:
+        shard = A.Shard(pack=PACK_ID, semantic=PASS_ID, state="applied",
+                        prior_revision="origin@v1", prior_digest="d" * 64,
+                        target_revision="origin@v2", approval="review:1",
+                        spans=tuple(spans), triggers=tuple(triggers))
+        A.write_shard(self.root, shard)
+        return shard
+
+    def document(self) -> str:
+        return (self.root / DOCUMENT).read_text(encoding="utf-8")
+
+    def isolation(self, base=None) -> list:
+        workspace = load_workspace(self.root, validate_registrations=False)
+        chosen = self.base if base is None else base
+        return checks._packs_isolation_findings(workspace, chosen)
+
+    def facts(self, base=None) -> list:
+        workspace = load_workspace(self.root, validate_registrations=False)
+        chosen = self.base if base is None else base
+        return checks._adapt_facts_findings(workspace, chosen)
+
+    def invoke(self, *args):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            try:
+                status = main(["--root", str(self.root), *args])
+            except SystemExit as exc:
+                status = exc.code
+        return status, out.getvalue(), err.getvalue()
+
+    def event(self) -> Path:
+        """A minimal ``pull_request`` event, so a `pr` check is dispatched."""
+        path = self.root / "event.json"
+        path.write_text(json.dumps({"pull_request": {"body": ""}}), encoding="utf-8")
+        return path
+
+    def cli(self) -> str:
+        """Run the whole registry as CI does, and return its output."""
+        status, out, err = self.invoke("check", "--base", self.base,
+                                       "--event", str(self.event()))
+        self.assertEqual(status, 1)
+        return out + err
+
+
+class PackIsolationCheckTests(_PackPrFixture):
+    """``packs-isolation``: foreign-span, out-of-target and shard-transition."""
+
+    def test_an_edit_inside_the_owned_span_passes(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertEqual(self.isolation(), [])
+
+    def test_a_foreign_span_edit_fails(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        findings = self.isolation()
+        self.assertTrue(findings, "the stray edit must be refused")
+        self.assertTrue(all(FOREIGN_SPAN in finding for finding in findings), findings)
+
+    def test_an_out_of_target_edit_fails(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        (self.root / "docs" / "other.md").write_text("stray\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        findings = self.isolation()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(OUT_OF_TARGET, findings[0])
+        self.assertIn("docs/other.md", findings[0])
+
+    def test_a_shard_transition_without_a_trigger_is_refused(self):
+        self.write_shard((), triggers=())
+        self.commit("flip")
+        findings = self.isolation()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(SHARD_TRANSITION, findings[0])
+
+    def test_the_semantic_pr_document_and_its_shard_are_allowed(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        shard = self.write_shard((self.span(0, len(self.AFTER)),))
+        A.record(self.root, shard, upstream="origin@v1 -> origin@v2")
+        self.commit("adapt")
+        self.assertEqual(self.isolation(), [])
+
+    def test_a_pin_pr_may_not_carry_an_unrelated_file(self):
+        vendor = self.root / ".otto" / "packs" / PACK_ID
+        vendor.mkdir(parents=True)
+        (vendor / "pack.toml").write_text(PACK, encoding="utf-8")
+        (self.root / "guidance").mkdir()
+        (self.root / "guidance" / "note.md").write_text("stray\n", encoding="utf-8")
+        self.commit("pin")
+        findings = self.isolation()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(OUT_OF_TARGET, findings[0])
+        self.assertIn("guidance/note.md", findings[0])
+
+    def test_an_unrelated_pr_is_not_this_checks_concern(self):
+        (self.root / "guidance").mkdir()
+        (self.root / "guidance" / "note.md").write_text("note\n", encoding="utf-8")
+        self.commit("docs")
+        self.assertEqual(self.isolation(), [])
+
+    def test_without_a_base_the_check_is_silent(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertEqual(self.isolation(base=""), [])
+
+    def test_the_registry_dispatches_both_pk12_checks_on_a_base(self):
+        workspace = load_workspace(self.root, validate_registrations=False)
+        triggers = {entry.id: entry.trigger for entry in checks.workspace_registry(workspace)}
+        self.assertEqual(triggers.get("packs-isolation"), "pr")
+        self.assertEqual(triggers.get("adapt-facts"), "pr")
+
+    def test_the_cli_dispatches_the_check_against_a_base(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertIn("ERROR packs-isolation:", self.cli())
+
+
+class AdaptFactsCheckTests(_PackPrFixture):
+    """``adapt-facts``: an edited Facts block and a false fact branch."""
+
+    def recorded(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        shard = self.write_shard((self.span(0, len(self.AFTER)),))
+        return shard, A.record(self.root, shard, upstream="origin@v1 -> origin@v2")
+
+    def test_a_byte_faithful_block_passes(self):
+        self.recorded()
+        self.commit("adapt")
+        self.assertEqual(self.facts(), [])
+        self.assertIn(A.FACTS_START, self.document())
+
+    def test_an_edited_facts_block_fails(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        findings = self.facts()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(FORGED_FACTS, findings[0])
+
+    def test_a_false_fact_branch_fails_even_when_rehashed(self):
+        shard, packet = self.recorded()
+        forged = replace(packet, facts=replace(packet.facts, chunk="0" * 64))
+        document = A.render_packet(forged)
+        (self.root / DOCUMENT).write_text(document, encoding="utf-8")
+        # Rehash the shard so the block's *bytes* are the ones it records: the
+        # false branch is then the only thing left for the check to contradict.
+        A.write_shard(self.root, replace(
+            A.load_shard(self.root, PACK_ID, PASS_ID),
+            facts=(A.Input(A.FACTS_FACT, A.facts_digest(A.facts_block(document))),
+                   A.Input(A.CHUNK_FACT, forged.facts.chunk)), digest=""))
+        self.commit("forge")
+        self.assertEqual(shard.triggers, ("select",))
+        findings = self.facts()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(FORGED_FACTS, findings[0])
+        self.assertIn("chunk", findings[0])
+
+    def test_a_record_that_makes_no_facts_claim_is_left_alone(self):
+        self.write_shard((self.span(0, len(self.AFTER)),), triggers=("reopen",))
+        self.commit("reopen")
+        self.assertEqual(self.facts(), [])
+
+    def test_without_a_base_the_check_is_silent(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        self.assertEqual(self.facts(base=""), [])
+
+    def test_the_cli_dispatches_adapt_facts_against_a_base(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        self.assertIn("ERROR adapt-facts:", self.cli())
+
+
+# --------------------------------------------------------------------------- #
+# Nested workspace: the same checks with the workspace at ``<repo>/dev``
+# --------------------------------------------------------------------------- #
+#
+# This project's workspace is ``dev/`` inside the repository, so Git reports a
+# diff path repository-relative (``dev/otto.toml``) while every name the two
+# PK-12 checks compare against is workspace-relative. Each refusal below is a
+# regression control: it fires only once the diff paths and the base blob names
+# are normalised to the workspace root, and passes vacuously when they are not.
+
+
+class _NestedPackPrFixture(_PackPrFixture):
+    """A throwaway Git repository whose workspace root is nested under ``dev/``."""
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.repo = Path(temporary.name).resolve() / "repo"
+        self.root = self.repo / "dev"
+        (self.root / "docs").mkdir(parents=True)
+        (self.root / "otto.toml").write_text(WORKSPACE, encoding="utf-8")
+        self.target = self.root / "docs" / "guide.md"
+        self.target.write_text(self.BEFORE, encoding="utf-8")
+        _git(self.repo, "init", "-q")
+        _git(self.repo, "config", "user.email", "t@example.com")
+        _git(self.repo, "config", "user.name", "t")
+        self.base = self.commit("base")
+
+
+class NestedPackIsolationTests(_NestedPackPrFixture):
+    """``packs-isolation`` refuses on a workspace nested inside the repository."""
+
+    def test_a_pin_pr_carrying_an_unrelated_file_is_refused(self):
+        vendor = self.root / ".otto" / "packs" / PACK_ID
+        vendor.mkdir(parents=True)
+        (vendor / "pack.toml").write_text(PACK, encoding="utf-8")
+        (self.root / "guidance").mkdir()
+        (self.root / "guidance" / "note.md").write_text("stray\n", encoding="utf-8")
+        self.commit("pin")
+        findings = self.isolation()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(OUT_OF_TARGET, findings[0])
+        self.assertIn("guidance/note.md", findings[0])
+
+    def test_a_foreign_span_edit_is_refused(self):
+        self.target.write_text(self.AFTER + "unowned\n", encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        findings = self.isolation()
+        self.assertTrue(findings, "the stray edit must be refused")
+        self.assertTrue(all(FOREIGN_SPAN in finding for finding in findings), findings)
+
+    def test_an_edit_inside_the_owned_span_passes(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        self.write_shard((self.span(0, len(self.AFTER)),))
+        self.commit("adapt")
+        self.assertEqual(self.isolation(), [])
+
+
+class NestedAdaptFactsTests(_NestedPackPrFixture):
+    """``adapt-facts`` refuses on a workspace nested inside the repository."""
+
+    def recorded(self):
+        self.target.write_text(self.AFTER, encoding="utf-8")
+        shard = self.write_shard((self.span(0, len(self.AFTER)),))
+        return shard, A.record(self.root, shard, upstream="origin@v1 -> origin@v2")
+
+    def test_an_edited_facts_block_is_refused(self):
+        self.recorded()
+        (self.root / DOCUMENT).write_text(
+            self.document().replace("facts = 1", "facts = 2"), encoding="utf-8")
+        self.commit("edit")
+        findings = self.facts()
+        self.assertEqual(len(findings), 1, findings)
+        self.assertIn(FORGED_FACTS, findings[0])
+
+    def test_a_byte_faithful_block_passes(self):
+        self.recorded()
+        self.commit("adapt")
+        self.assertEqual(self.facts(), [])
 
 
 if __name__ == "__main__":

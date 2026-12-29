@@ -15,7 +15,7 @@
 
 **Estimate:** Size after GH-1 identifies the high-volume operations.
 
-**Waiting on:** FQ-0 readback and GH-1 integration. GH-2 also needs the receiver shutdown and resume checks. GH-3 can use the [GH-1 measurements](https://github.com/banodoco/otto/issues/424#issuecomment-7784691800) after integration. Resolve the [operating choices](inputs.md#owner-decisions) at their gates.
+**Waiting on:** the owner's ruling at [#174/8168726741](https://github.com/banodoco/otto/issues/174#issuecomment-8168726741) — holder `@peteromallet`, acted on by `fleet-orchestrator`, expiry 2026-12-30T00:00Z. FQ-0 readback and GH-1 integration. GH-2 also needs the receiver shutdown and resume checks. GH-3 can use the [GH-1 measurements](https://github.com/banodoco/otto/issues/424#issuecomment-7784691800) after integration. Resolve the [operating choices](inputs.md#owner-decisions) at their gates.
 
 ## Outcome and scope
 

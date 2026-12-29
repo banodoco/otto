@@ -1,0 +1,134 @@
+# ``delivery`` — the first-party delivery pack (P3-4).
+#
+# The delivery guards, the contribution/release machinery and the whole
+# ``dispatch_*`` family are co-located here by P3-4. The pack is the software
+# and hub base pack: a workspace names it in its own ``[[packs]]`` selection and
+# nothing in it activates before that. Every declaration below is inert data read
+# through the one PK-S loader (``otto/pack_manifest.py`` + ``otto/inventory.py``);
+# nothing here starts a host, reads the network or spends money.
+#
+# P3-4a lands the ``software`` starter values as this pack's template
+# contribution; P3-4b only co-locates the family and wires it to the loader.
+version = 1
+id = "delivery"
+name = "Delivery"
+
+# The software and hub organisation templates host the delivery base pack.
+applies_to = ["software", "hub"]
+
+[requires]
+# The capabilities a delivery host must provide: declared boards for the checked
+# send, the declared check registry for the guards, and release records for the
+# gates. A host that cannot provide one is refused by name at selection time.
+capabilities = ["boards", "checks", "releases"]
+
+[contributes.roles.delivery-lead]
+description = "Owns the delivery guards, dispatch capacity and the release gates."
+
+# --- The ``software`` and ``hub`` workspace templates (P3-4a) ----------------
+#
+# The two selections this pack hosts are **named pack selections plus starter
+# values**: their documents, declarations, copies, replaceable inventory,
+# settings and seeds live here, and Core reads them through the one PK-S loader
+# (``otto/pack_manifest.py``) instead of holding the values itself. Nothing here
+# activates on load. Selecting the template (``[organisation] name = ...``)
+# installs the packaged lifecycle this pack owns — the declarations, the
+# pipeline copy, the declared dispatch transitions and the inherited guidance —
+# rather than dropping the workspace to a skeleton.
+#
+# Paths resolve against the composed layers — this pack's own tree first, then
+# the wheel's resource root — so a third-party ``git`` pack that declares the
+# same contribution ships its own template and its own bytes with zero Core
+# change. The per-operation override inventory is declared in full: the narrow
+# inherited pair (plan, iterate) caused eleven hard refusals on astrid-dev.
+
+[contributes.organisation_templates.software]
+version = "1"
+project_templates = ["standard", "loop"]
+starter_paths = [
+    "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+    "agent-tests/README.md", "agent-tests/golden-path.md",
+    "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+]
+# The inherited operating procedures this selection reads: the shared guidance,
+# the contribution forms, the delivery pack's own documents and the dispatch
+# manifests. Each is digested, so a pin bump that changes an inherited procedure
+# is always visible to ``otto upgrade``.
+documents = ["guidance/**/*.md", "templates/contribution/*",
+             "templates/delivery/*", "templates/dispatch/*"]
+replaceable = [
+    "otto:roles/leader", "otto:roles/manager", "otto:roles/orchestrator",
+    "otto:roles/worker",
+    "otto:workstreams/check-in", "otto:workstreams/green",
+    "otto:workstreams/hand-over", "otto:workstreams/improve",
+    "otto:workstreams/iterate", "otto:workstreams/merge",
+    "otto:workstreams/plan", "otto:workstreams/release-qualification",
+    "otto:workstreams/start-session", "otto:workstreams/switching-models",
+]
+# The packaged TOML fragments composed into a freshly created workspace's
+# ``otto.toml``: the delivery declarations and the declared dispatch transitions.
+declarations = ["templates/delivery/declarations.toml",
+                "templates/delivery/transitions.toml"]
+
+# The resources written verbatim to a workspace path, in declaration order: the
+# inherited delivery pipeline and the transitions this selection installs. Each
+# manifest declares ``[state] reader = "software.lifecycle"`` and binds only the
+# record kinds the software organisation declares (project, lane); a manifest
+# that bound anything else would strand a dangling binding, so ``chunk-admit``
+# — which binds a ``chunk`` kind this organisation does not declare — ships
+# uninstalled until that ownership lands.
+[contributes.organisation_templates.software.copies]
+"templates/delivery/delivery.toml" = "pipelines/delivery.toml"
+"templates/dispatch/project-claim.toml" = "transitions/project-claim.toml"
+"templates/dispatch/project-complete.toml" = "transitions/project-complete.toml"
+"templates/dispatch/project-move.toml" = "transitions/project-move.toml"
+"templates/dispatch/project-new.toml" = "transitions/project-new.toml"
+"templates/dispatch/project-ready.toml" = "transitions/project-ready.toml"
+"templates/dispatch/review-start.toml" = "transitions/review-start.toml"
+"templates/dispatch/review-verdict.toml" = "transitions/review-verdict.toml"
+"templates/dispatch/task-close.toml" = "transitions/task-close.toml"
+"templates/dispatch/task-new.toml" = "transitions/task-new.toml"
+
+# The workspace-owned navigation a fresh selection is seeded with: the strategy
+# brief the delivery opt-in reads, and the release index standing beside it.
+[contributes.organisation_templates.software.seeds]
+"templates/delivery/strategy.md" = "strategy.md"
+"templates/delivery/navigation.md" = "releases/README.md"
+
+# The prose a selection appends to its own documents. The block markers are the
+# pack's own (``otto.packs.delivery.delivery_navigation``); the workspace owns
+# the prose around them and membership is read from the declared records.
+[contributes.organisation_templates.software.appends]
+"README.md" = "\nSee the [strategy and releases](strategy.md) for the delivery plan.\n"
+"projects/README.md" = "\n## Project allocation\n\n[Strategy](../strategy.md)\n\n<!-- block:delivery-projects:start -->\n<!-- block:delivery-projects:end -->\n"
+"releases/README.md" = "\n## Release map\n\n[Strategy](../strategy.md)\n\n<!-- block:delivery-map:start -->\n<!-- block:delivery-map:end -->\n"
+
+# The portfolio hub: the control plane for many repositories. It declares which
+# workspaces exist, which channel carries a workspace's reports, which schedule
+# fires, which protocol governs it and which role list operates it, so oversight
+# is read from declarations instead of reconstructed from memory. It binds the
+# same project manifests and inherits the packaged guidance, but ships no
+# delivery pipeline and copies no host binding: the owner login, inbox identity,
+# alert destinations, credentials and fleet ceilings stay on the host, outside
+# the agent-writable workspace.
+[contributes.organisation_templates.hub]
+version = "1"
+project_templates = ["standard", "loop"]
+starter_paths = [
+    "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+    "agent-tests/README.md", "agent-tests/golden-path.md",
+    "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+]
+documents = ["guidance/**/*.md", "templates/hub/*", "templates/hub/roles/*"]
+replaceable = ["otto:workstreams/plan", "otto:workstreams/iterate"]
+declarations = ["templates/hub/declarations.toml"]
+
+# The record template and the role list are the two authored sources a Hub
+# workspace owns; each is written verbatim and names its guidance home.
+[contributes.organisation_templates.hub.copies]
+"templates/hub/workspace.md" = "workspaces/templates/workspace.md"
+"templates/hub/roles/chairman.md" = "roles/chairman.md"
+"templates/hub/roles/leader.md" = "roles/leader.md"
+"templates/hub/roles/orchestrator.md" = "roles/orchestrator.md"
+"templates/hub/roles/manager.md" = "roles/manager.md"
+"templates/hub/roles/worker.md" = "roles/worker.md"

@@ -57,6 +57,7 @@ import hashlib
 import json
 
 from . import __version__
+from .core.resources import PACKS_ROOT
 from .outcomes import Refused
 from .pack_manifest import (BindingDecl, PackManifest, PackRefusal, PackRefused,
                             contribution_entries, contribution_name_key,
@@ -389,25 +390,48 @@ class ComposedInventory:
                      if c.pack == pack_id)
 
 
+def _wheel_pack_root(package_root: Path, pack_id: str, wheel_packs_root: Path) -> Path:
+    """The directory one ``wheel`` pack's bytes live under — one resolver, two homes.
+
+    The four first-party families ship *beside the modules*
+    (``otto/packs/<id>``, :data:`otto.core.resources.PACKS_ROOT`) in a checkout
+    and in an installed wheel alike, because the wheel keeps ``otto.packs``
+    package data where the modules are. That is the release's own location, so
+    it wins; the caller's asset root (``<package_root>/packs/<id>``, the
+    checkout's authored ``packs/`` collection) stays reachable as the fallback,
+    so no existing pack moves and this stays one resolver rather than two.
+    """
+    shipped = wheel_packs_root / pack_id
+    pack_root = shipped
+    if not shipped.exists() and not shipped.is_symlink():
+        pack_root = package_root / "packs" / pack_id
+    if pack_root.is_symlink():
+        raise PackRefused("symlink", f"{pack_id}: wheel pack directory is a symlink")
+    return pack_root
+
+
 def resolve_pack(root: Path | str, selection: Any, *,
-                 package_root: Path | None = None) -> ResolvedPack:
+                 package_root: Path | None = None,
+                 wheel_packs_root: Path | None = None) -> ResolvedPack:
     """Resolve one ``[[packs]]`` entry to the pack directory it names.
 
-    ``selection`` is an ``otto.config.PackSelection``, read by attribute so this
+    ``selection`` is an ``otto.core.workspace.PackSelection``, read by attribute so this
     engine layer never imports the workspace layer. A ``wheel`` pack's bytes are
-    pinned by Otto's own release and live under ``<package_root>/packs/<id>``, so
-    that origin always needs its caller to name the Otto package root; a ``git``
-    or ``local`` pack's bytes are vendored under its recorded workspace-relative
-    path. The tree is loaded and (for a ``git`` pack) digest-verified here, so a
-    missing, malformed or tampered pack is refused by name rather than composing
-    silently.
+    pinned by Otto's own release and live under ``otto/packs/<id>`` beside this
+    module's package — ``<package_root>/packs/<id>`` is the fallback for the
+    checkout's authored collection (:func:`_wheel_pack_root`) — so a caller
+    names the Otto asset root and can also supply the colocated packs from a prior
+    package via ``wheel_packs_root``. A ``git`` or ``local`` pack's bytes are
+    vendored under its recorded workspace-relative path. The tree is loaded and (for a
+    ``git`` pack) digest-verified here, so a missing, malformed or tampered pack
+    is refused by name rather than composing silently.
     """
     root = Path(root)
     if selection.origin == "wheel":
         if package_root is None:
             raise PackRefused("origin", f"{selection.id}: a wheel pack needs the "
                                        "Otto package root to resolve against")
-        pack_root = Path(package_root) / "packs" / selection.id
+        pack_root = _wheel_pack_root(Path(package_root), selection.id, wheel_packs_root or PACKS_ROOT)
         version = __version__
     else:
         pack_root = root / selection.vendor
@@ -425,6 +449,7 @@ def resolve_pack(root: Path | str, selection: Any, *,
 
 def compose_workspace(root: Path | str, workspace: Any, *,
                       package_root: Path | None = None,
+                      wheel_packs_root: Path | None = None,
                       core: Iterable[tuple[str, str]] = ()) -> ComposedInventory:
     """Compose the workspace's ``[[packs]]`` into the one reader inventory.
 
@@ -435,7 +460,8 @@ def compose_workspace(root: Path | str, workspace: Any, *,
     yields the same layers, the same digest and the same refusal set.
     """
     root = Path(root)
-    pairs = [(resolve_pack(root, entry, package_root=package_root), entry.select)
+    pairs = [(resolve_pack(root, entry, package_root=package_root,
+                           wheel_packs_root=wheel_packs_root), entry.select)
              for entry in workspace.config.packs]
     pairs.sort(key=lambda item: (_ORIGIN_ORDER[item[0].origin], item[0].id))
     selections = tuple(

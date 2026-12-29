@@ -6,14 +6,10 @@ import json
 import unittest
 
 from otto.config import DeclarationSourceMap
-from otto.dispatch_config import parse_pools, parse_routes
-from otto.dispatch_holders import (
-    LimitedStreak, charge_totals, count_served_slots, elapsed_opportunities,
-    is_stale, pool_lane_limit, pool_new_starts, project_holder, route_admits_start,
-    two_slot_obligation_open,
-)
-from otto.dispatch_ports import HB3SchedulePort
-from otto.dispatch_types import Card, TaskState, utc
+from otto.packs.delivery.dispatch_config import parse_pools, parse_routes
+from otto.packs.delivery.dispatch_holders import LimitedStreak, charge_totals, count_served_slots, elapsed_opportunities, is_stale, pool_lane_limit, pool_new_starts, project_holder, route_admits_start, two_slot_obligation_open
+from otto.packs.delivery.dispatch_ports import HB3SchedulePort
+from otto.packs.delivery.dispatch_types import Card, TaskState, utc
 from test_dispatch_events import SRC, actor_key
 
 FIXTURE = json.loads((Path(__file__).parent / "fixtures/task_dispatch/td-2a/holders.json").read_text())

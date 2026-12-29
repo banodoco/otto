@@ -224,22 +224,33 @@ class PurityTests(PackCase):
                                          f"{name} reaches outside otto: level {node.level}")
 
     def test_core_path_imports_no_packs_module(self):
-        # otto/packs/ is reserved for pack content; a module here would shadow it.
-        self.assertFalse((OTTO / "packs").exists())
+        # otto/packs/ is the first-party pack tree (P3-4): pack content and the
+        # modules the pack loader composes. The one shape that would shadow it is
+        # a sibling ``otto/packs.py``, which would bind the *directory* name to a
+        # module for every ``from otto import packs``; an ``__init__.py`` would
+        # invent a package the loader never opens. Neither exists.
         self.assertFalse((OTTO / "packs.py").exists())
+        self.assertFalse((OTTO / "packs" / "__init__.py").exists())
+        # And the core path never imports a pack: a pack is named by a workspace
+        # and reached through ``otto.pack_manifest``/``otto.inventory``, so a
+        # pack import here would make pack code part of the engine stratum
+        # (Strata §2). The scan runs over the layers that carry that rule rather
+        # than the whole tree, because the packs themselves legitimately sit in
+        # ``otto/packs/`` and import each other.
         offenders = []
-        for path in OTTO.rglob("*.py"):
-            tree = ast.parse(path.read_text(encoding="utf-8"))
-            for node in ast.walk(tree):
-                names = []
-                if isinstance(node, ast.Import):
-                    names = [alias.name for alias in node.names]
-                elif isinstance(node, ast.ImportFrom):
-                    module = "." * node.level + (node.module or "")
-                    names = [f"{module}.{alias.name}" for alias in node.names]
-                for name in names:
-                    if name == "packs" or name.endswith(".packs") or ".packs." in f".{name}":
-                        offenders.append((path.name, name))
+        for folder in ("core", "workspace", "engine"):
+            for path in (OTTO / folder).rglob("*.py"):
+                tree = ast.parse(path.read_text(encoding="utf-8"))
+                for node in ast.walk(tree):
+                    names = []
+                    if isinstance(node, ast.Import):
+                        names = [alias.name for alias in node.names]
+                    elif isinstance(node, ast.ImportFrom):
+                        module = "." * node.level + (node.module or "")
+                        names = [f"{module}.{alias.name}" for alias in node.names]
+                    for name in names:
+                        if name == "packs" or ".packs" in f".{name}":
+                            offenders.append((str(path.relative_to(OTTO)), name))
         self.assertEqual(offenders, [])
 
 
@@ -294,8 +305,9 @@ import json
 import os
 import subprocess
 
-from otto.chunks import matches_protected_path
-from otto.config import load_workspace, PackSelection
+from otto.packs.delivery.chunks import matches_protected_path
+from otto.config import load_workspace
+from otto.core.workspace import PackSelection
 from otto.outcomes import Refused
 from otto.pack_manifest import plan_remove, verify_selection
 
@@ -440,6 +452,82 @@ class VerifySelectionTests(SelectionCase):
 
     def test_a_wheel_pack_is_not_reread(self):
         self.assertEqual(verify_selection(self.workspace(), PackSelection("delivery", "wheel")), ())
+
+
+# --- §3/§11: one canonical resolver for a ``wheel`` pack's bytes -------------
+
+from otto import checks, pack_cli
+from otto.inventory import compose_workspace, resolve_pack
+from otto.templates import PACKAGE_ROOT
+
+
+class WheelResolutionTests(SelectionCase):
+    """A ``wheel`` selection resolves to the bytes the release ships — everywhere.
+
+    ``<otto package dir>/otto/packs/<id>`` names nothing in any tree. The pack
+    verb and the ratchet check must read ``<PACKAGE_ROOT>/packs/<id>`` — the same
+    directory :func:`otto.inventory.resolve_pack` hands every reader — so ``otto
+    packs status`` raises the pack's own obligations and ``_pack_revision``
+    reports an unchanged pack as unchanged rather than ``""``.
+    """
+
+    WHEEL = BASE + '[[packs]]\nid = "cost-accounting"\norigin = "wheel"\n'
+
+    def wheel(self):
+        root = self.workspace(self.WHEEL)
+        workspace = load_workspace(root, validate_registrations=False)
+        return root, workspace, workspace.config.packs[0]
+
+    def test_the_wheel_pack_resolves_to_the_release_directory(self):
+        root, workspace, entry = self.wheel()
+        expected = PACKAGE_ROOT / "packs" / "cost-accounting"
+        self.assertTrue(expected.is_dir(), f"the release ships no pack at {expected}")
+        # The one canonical resolver, and the readers that compose through it...
+        self.assertEqual(resolve_pack(root, entry, package_root=PACKAGE_ROOT).root, expected)
+        composed = compose_workspace(root, workspace, package_root=PACKAGE_ROOT)
+        self.assertEqual([pack.root for pack in composed.packs], [expected])
+        # ...then the pack verb and the ratchet check, which used to look in a
+        # directory that exists nowhere.
+        self.assertEqual(pack_cli._pack_bytes_root(root, entry, workspace.config), expected)
+        self.assertEqual(checks._pack_bytes_root(root, entry), expected)
+
+    def test_the_status_queue_and_the_revision_read_those_same_bytes(self):
+        root, workspace, entry = self.wheel()
+        expected = PACKAGE_ROOT / "packs" / "cost-accounting"
+        manifest = load_pack(expected)
+        raised = pack_cli._raised_obligations(root, workspace.config.packs, workspace.config)
+        self.assertEqual(sorted(item.semantic for item in raised),
+                         sorted(row["id"] for row in manifest.contributes["obligations"]))
+        self.assertNotEqual(raised, [])
+        self.assertEqual(pack_cli._pack_revision(root, entry, workspace.config),
+                         pack_digest(expected))
+        status, out, err = self.invoke(root, "status", "--json")
+        self.assertEqual(status, 0, err)
+        entries = json.loads(out)["entries"]
+        self.assertEqual(len(entries), len(raised))
+        self.assertEqual({row["owner_role"] for row in entries}, {"accountant"})
+
+    def test_an_unresolvable_wheel_pack_fails_the_ratchet_loudly(self):
+        """The ratchet gate names the pack it cannot read; it never skips it."""
+        root = self.workspace(BASE + '[[packs]]\nid = "ghost-pack"\norigin = "wheel"\n')
+        workspace = load_workspace(root, validate_registrations=False)
+        findings = checks._packs_ratchet_findings(workspace)
+        self.assertEqual(len(findings), 1)
+        self.assertIn("ghost-pack", findings[0])
+        self.assertIn("manifest", findings[0])
+
+    def test_a_git_pack_still_reads_its_vendored_bytes(self):
+        """The local/git side of the one resolver is unchanged by the wheel fix."""
+        root = self.workspace(_entry(id='"mine"', origin='"local"',
+                                     path='".otto/packs/mine"'))
+        vendored = self.pack(root, "mine")
+        workspace = load_workspace(root, validate_registrations=False)
+        (entry,) = workspace.config.packs
+        self.assertEqual(entry.origin, "local")
+        self.assertEqual(pack_cli._pack_bytes_root(root, entry, workspace.config), vendored)
+        self.assertEqual(checks._pack_bytes_root(root, entry), vendored)
+        self.assertEqual(pack_cli._pack_revision(root, entry, workspace.config),
+                         pack_digest(vendored))
 
 
 class GitFixture(SelectionCase):

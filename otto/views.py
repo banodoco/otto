@@ -669,7 +669,7 @@ def plan(target) -> Outcome:
     """
     workspace = target
     if isinstance(target, (str, Path)):
-        from .workspace import resolve
+        from .config import resolve
         resolution = resolve(target)
         if not resolution.ok:
             return resolution
@@ -788,7 +788,7 @@ def workstream_index_views(root: Path, config, *, marker_prefix: str | None = No
     expose the same sections through guidance show and generated skills.
     """
     from .skills.documents import discover_documents
-    from .workstreams import role_sections
+    from .packs.guidance.workstreams import role_sections
 
     root = Path(root).resolve()
     source = root / config.source_root
@@ -898,7 +898,102 @@ def _now_label(value: str) -> str:
                    for char in escaped)
 
 
-def _open_decisions(text: str) -> list[str]:
+# The one neutral decision row (LS-1). A row may bind its actor, the card,
+# phase or scope it holds (``blocks``) and its ``status`` in one leading
+# directive::
+#
+#     - [ ] [actor: <role>, blocks: <target>, status: <status>] <the decision>
+#
+# The actor is any role of the declared role vocabulary, resolved through the
+# existing known-actor helper, so Core names no role and every organisation
+# type reads the row the same way. A row with no directive keeps reading
+# exactly as it always has -- the migration until it is typed -- and a typed
+# row whose actor binding is missing or unknown is refused at its own line.
+_DECISION_BINDINGS = ("actor", "blocks", "status")
+
+# One ``blocks`` target: an optional ``namespace:`` prefix and an identity
+# token. A directive part that is not a binding key continues the preceding
+# ``blocks`` value only when it is itself a target, so ``blocks: a, b`` names
+# two targets while prose still leaves the row untyped rather than silently
+# giving it a binding it never declared.
+_TARGET = re.compile(r"^(?:[a-z0-9]+(?:-[a-z0-9]+)*:)?[A-Za-z0-9][A-Za-z0-9._/-]*$")
+
+
+@dataclass(frozen=True)
+class DecisionRow:
+    """One open row under ``## Owner decisions``.
+
+    ``actor``, ``blocks`` and ``status`` carry the typed binding when the row
+    declares one; all three are ``None`` for a legacy untyped row, which keeps
+    rendering as it always has.
+    """
+
+    text: str
+    actor: str | None = None
+    blocks: str | None = None
+    status: str | None = None
+
+    @property
+    def typed(self) -> bool:
+        return self.actor is not None
+
+
+def _read_decision_row(text: str, line: int) -> DecisionRow:
+    """Read one authored row, refusing a malformed or unbound typed directive."""
+    from . import permissions
+
+    directive = re.match(r"^\[([^\[\]]*)\][ \t]*(.*)$", text, re.DOTALL)
+    if directive is None:
+        return DecisionRow(text)
+    pairs = []
+    for part in directive.group(1).split(","):
+        key, colon, value = part.partition(":")
+        binding = key.strip().lower()
+        if colon and binding in _DECISION_BINDINGS:
+            pairs.append((binding, value.strip()))
+        elif pairs and pairs[-1][0] == "blocks" and _TARGET.match(part.strip()):
+            # A further target in the same ``blocks`` binding: the neutral
+            # grammar's ``<card, phase or scope>`` list form is authored with
+            # commas, so ``blocks: a, b`` must not degrade the row to untyped.
+            pairs[-1] = ("blocks", f"{pairs[-1][1]}, {part.strip()}")
+        elif pairs:
+            # A directive that starts as a binding and then degrades into prose
+            # is refused where it is written: reading it as untyped would
+            # silently widen it into the owner's blanket hold.
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding and then "
+                f"{part.strip()!r}, which is neither a binding nor a ``blocks`` "
+                "target; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+        else:
+            # A Markdown link or plain prose, never a decision directive.
+            return DecisionRow(text)
+    if not pairs:
+        return DecisionRow(text)
+    bound: dict[str, str] = {}
+    for key, value in pairs:
+        if key in bound:
+            raise ValueError(f"line {line}: decision row repeats the {key!r} binding")
+        bound[key] = value
+    for key in _DECISION_BINDINGS:
+        if key not in bound:
+            raise ValueError(
+                f"line {line}: decision row declares a typed binding but no "
+                f"{key!r}; write '[actor: <role>, blocks: <target>, "
+                "status: <status>]' or leave the row untyped")
+    if not bound["actor"]:
+        raise ValueError(f"line {line}: decision row declares no actor binding")
+    try:
+        permissions._known_actor(bound["actor"])
+    except permissions.PermissionError as exc:
+        raise ValueError(
+            f"line {line}: decision row actor binding {bound['actor']!r}: {exc}"
+        ) from exc
+    return DecisionRow(directive.group(2).strip(), bound["actor"], bound["blocks"],
+                       bound["status"])
+
+
+def _open_decisions(text: str) -> list[DecisionRow]:
     """The starter's Owner decisions section uses open/closed Markdown boxes."""
     from .markdown import _heading_spans
     from .records import live_lines
@@ -912,11 +1007,27 @@ def _open_decisions(text: str) -> list[str]:
     start = headings[index][2]
     end = headings[index + 1][1] if index + 1 < len(headings) else len(text)
     body = text[start:end]
+    first_line = text.count("\n", 0, start) + 1
     # Only top-level authored decision rows, not examples or nested subtasks.
-    return [match[1].strip()
-            for line in live_lines(body)
-            if (match := re.fullmatch(r"[-*+] \[ \] (.+)", line))
-            and match[1].strip()]
+    rows = []
+    for number, line in enumerate(live_lines(body)):
+        match = re.fullmatch(r"[-*+] \[ \] (.+)", line)
+        if match and match[1].strip():
+            rows.append(_read_decision_row(match[1].strip(), first_line + number))
+    return rows
+
+
+def _decision_line(link: str, row: DecisionRow) -> str:
+    """One generated ``### Open decisions`` bullet.
+
+    A legacy row renders exactly as it always has. A typed row keeps its prose
+    and shows the binding it declared, so the type is observable in the view.
+    """
+    parts = [_now_label(row.text)] if row.text else []
+    if row.typed:
+        parts.append(f"actor {_now_label(row.actor)}, blocks {_now_label(row.blocks)},"
+                     f" status {_now_label(row.status)}")
+    return f"- {link}:" + (" " + " — ".join(parts) if parts else "")
 
 
 def _render_now(workspace, root: Path) -> str:
@@ -949,7 +1060,7 @@ def _render_now(workspace, root: Path) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active projects\n\n"
         + ("\n".join(active) if active else "None.")
@@ -983,7 +1094,7 @@ def chronological_key(raw, *, unset=None, allow_empty_unset=False, location=None
     import datetime as _dt
 
     from .ids import LocatedError
-    from .lifecycle import parse_declared_date
+    from .core.lifecycle import parse_declared_date
 
     unset_key = (1, _dt.datetime.max.replace(tzinfo=_dt.timezone.utc))
     text = raw.strip() if isinstance(raw, str) else raw
@@ -1188,7 +1299,7 @@ def calendar_entries(items, *, date_of, unset=None, allow_empty_unset=False,
     supply the canonical batch; the context-free chronology primitive
     remains available without it.
     """
-    from .records import Record
+    from .core.records import Record
     from .tables import LocatedRow
 
     entries = []
@@ -1337,7 +1448,7 @@ def render_now_lifecycle(workspace, root: Path, batch=None) -> str:
             raise ValueError(f"{inputs}: {exc}") from exc
         for decision in open_items:
             link = f"[{label}]({quote(inputs, safe='/')}#owner-decisions)"
-            decisions.append(f"- {link}: {_now_label(decision)}")
+            decisions.append(_decision_line(link, decision))
     generated = (
         "\n### Active\n\n"
         + ("\n".join(active) if active else "None.")
@@ -1449,10 +1560,17 @@ def load_views(workspace, *, composed=None, inventory=None,
     index views that read guidance; without it those readers take the
     wheel-plus-workspace path. ``inventory`` is an already-composed
     :class:`otto.inventory.Inventory` and ``dispatch`` its built queue
-    snapshot; both default to ``None`` so a workspace with no pack selection
-    keeps today's registry byte for byte.
+    snapshot. A caller that holds the composition already carries its
+    ``inventory``, so ``inventory=None`` falls back to ``composed.inventory``:
+    the ``block:packs`` region then renders from the same composition every
+    other reader consumes, and a stale or hand-edited pack block fails
+    ``generated-views`` instead of being invisible. With no composition at all
+    both stay ``None``, so a workspace with no pack selection keeps today's
+    registry byte for byte.
     """
     registration = workspace.config.views
+    if inventory is None and composed is not None:
+        inventory = getattr(composed, "inventory", None)
     provider = getattr(workspace, "_declared_provider", None)
 
     def bind(views):
@@ -1464,7 +1582,7 @@ def load_views(workspace, *, composed=None, inventory=None,
         marker_prefix=registration.marker_prefix if registration else None,
         composed=composed)
     from .templates import vision_summary_view
-    from .delivery_navigation import delivery_views
+    from .packs.delivery.delivery_navigation import delivery_views
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
                 + delivery_views(workspace)
                 + pack_views(workspace, inventory=inventory, dispatch=dispatch))

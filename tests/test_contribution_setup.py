@@ -10,12 +10,9 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto.contribution import EvidenceError
-from otto.contribution_auto_merge import PlanningActor
-from otto.contribution_setup import (
-    CALLER_PATH, FUTURE_CREDENTIAL_NAMES, WORKFLOW, SettingsObservation,
-    preview_contribution_setup, render_caller,
-)
+from otto.packs.delivery.contribution import EvidenceError
+from otto.packs.delivery.contribution_auto_merge import PlanningActor
+from otto.packs.delivery.contribution_setup import CALLER_PATH, FUTURE_CREDENTIAL_NAMES, WORKFLOW, SettingsObservation, preview_contribution_setup, render_caller
 
 
 COMMIT = "a" * 40
@@ -76,7 +73,7 @@ class SetupPreviewTests(unittest.TestCase):
                     editorial_sections={"docs/guide.md": ("Editorial",)}, actor=ACTOR,
                     expected_checks=CHECKS, settings=SETTINGS)
         args.update(overrides)
-        with patch("otto.cli._setup_package", return_value=args["package"]) as observed:
+        with patch("otto.engine.repo_setup._setup_package", return_value=args["package"]) as observed:
             result = preview_contribution_setup(repo, root, **args)
             observed.assert_called_once_with(args["package"]["declared_pin"], candidate=True)
         return result
@@ -178,7 +175,7 @@ class SetupPreviewTests(unittest.TestCase):
             preview_contribution_setup(repo, root, repository_id=REPOSITORY_ID,
                 repository=REPOSITORY, base_ref="main", owner="owner.md", intake="intake.md",
                 package=bad)
-        with patch("otto.cli._setup_package", return_value={**PACKAGE, "qualification": "candidate"}):
+        with patch("otto.engine.repo_setup._setup_package", return_value={**PACKAGE, "qualification": "candidate"}):
             with self.assertRaisesRegex(ValueError, "package evidence has changed"):
                 preview_contribution_setup(repo, root, repository_id=REPOSITORY_ID,
                     repository=REPOSITORY, base_ref="main", owner="owner.md", intake="intake.md",

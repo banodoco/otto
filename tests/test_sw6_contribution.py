@@ -8,8 +8,8 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from otto import contribution_auto_merge as planning
-from otto.config import ContributionConfig
+from otto.packs.delivery import contribution_auto_merge as planning
+from otto.core.workspace import ContributionConfig
 from test_contribution import (
     BASE, BASE_TREE, DOC, EDIT, HEAD, HEAD_TREE, FakeRead, changed, fixture, permission, tree_response,
 )
@@ -329,8 +329,8 @@ class ScopedCallerTests(unittest.TestCase):
             "OTTO_EXPECTED_HEAD": HEAD, "OTTO_REQUIRED_CHECKS": json.dumps(CHECKS),
             "GH_TOKEN": "fixture-only",
         }
-        self.enterContext(patch.object(planning.cli, "_setup_git", return_value="c" * 40))
-        self.pin = self.enterContext(patch.object(planning.cli, "_verify_release_pin"))
+        self.enterContext(patch.object(planning.repo_setup, "_setup_git", return_value="c" * 40))
+        self.pin = self.enterContext(patch.object(planning.repo_setup, "_verify_release_pin"))
         self.project = self.enterContext(patch.object(planning, "_trusted_target", return_value=self.venue.target))
 
     def call(self, **kwargs):

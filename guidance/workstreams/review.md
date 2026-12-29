@@ -24,6 +24,8 @@ Accepted review stage, exact candidate/range, scope, required proof, remaining a
 
 Record the verdict, exact scope and candidate, findings, consumed rounds and remaining claims. No unresolved blocker passes; review itself grants no promotion permission.
 
+At the existing review, compare the actual base-to-head diff with the task outcome and Scope. For each unexpected area check why it was needed and what proves it. Flag unrelated work, missing evidence or a breached restriction. An unlisted file alone is no reason to reject the candidate or start another round.
+
 ## Exact-range review
 
 For an independent review of another contributor's pull request:
@@ -58,7 +60,7 @@ Never [weaken or skip a failing check](../operating-contract.md#preserve-checks)
 
 ## Findings and dispositions
 
-**For the Lead's packet Review:** accept, merge within existing authority, open the `tasks.md` progress PR and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [route families](../settings.md#route-model-families).
+**For the Lead's packet Review:** accept, merge within existing authority, record the verdict on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`) and post DONE; or list the rework on the PR and post a DECISION. Accept a gate only after the reviewer injects the realistic failures in its brief and sees the gate reject them. Judge against that threat model and leave crafted bypasses out of the findings. Route each reviewer by the [route families](../settings.md#route-model-families).
 
 One of three outcomes, said plainly on the PR: **merged**, **changes requested** (each finding with its file and line and what would fix it), or **brought to the owner** with a recommendation. Review alone never authorizes merge; the authorized integrator follows [merge and report](merge.md#integrate-and-report), and any hold retains its actual owner and next action. Do not let unrelated optional findings or process friction block a contribution whose own evidence is sufficient.
 

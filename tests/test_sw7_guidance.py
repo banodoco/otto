@@ -7,7 +7,8 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from otto import boards, delivery
+from otto.packs.boards import boards
+from otto.packs.delivery import delivery
 from otto.config import load_skill_config, load_workspace
 from otto.ids import RecordRef
 from otto.records import load_records

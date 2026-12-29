@@ -13,11 +13,7 @@ import tomllib
 import unittest
 from pathlib import Path
 
-from otto.chunks import (CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS,
-                         ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256,
-                         classify_chunk, matches_protected_path, recheck_pr_diff,
-                         recheck_pr_scope,
-                         resolve_protected_paths, verify_chunk_admission)
+from otto.packs.delivery.chunks import CHUNK_COMPLEX, CHUNK_ROUTINE, DEFAULT_PROTECTED_PATHS, ROUTINE_DELETION_LIMIT, canonical_chunk_text, chunk_sha256, classify_chunk, matches_protected_path, recheck_pr_diff, recheck_pr_scope, resolve_protected_paths, verify_chunk_admission
 from otto.config import load_workspace
 from otto.declarations import (EFFECT_BUILTINS, GUARD_BUILTINS, discover_declarations,
                                validate_declarations)
@@ -305,8 +301,8 @@ class ChunkTemplateTests(unittest.TestCase):
 
     def test_both_the_before_and_after_checks_require_the_layer_boundary(self):
         boundary = text(BOUNDARY)
-        self.assertIn("| **Otto core** |", boundary)
-        self.assertIn("| **Template** |", boundary)
+        self.assertIn("| **Core** |", boundary)
+        self.assertIn("| **Packs** |", boundary)
         self.assertIn("| **Workspace** |", boundary)
         for relative in ("guidance/workstreams/sense-check.md", "guidance/workstreams/plan.md",
                          REVIEW_FORM):
@@ -411,21 +407,32 @@ class RecheckPrScopeTests(unittest.TestCase):
         result = recheck_pr_scope({REPO: ["otto/chunks.py", "tests/test_chunks.py"],
                                    "banodoco/astrid-dev": ["scripts/dev.py"]},
                                   declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
-        self.assertEqual(result, {"escalated": False, "requires_review": False, "reasons": []})
+        self.assertEqual(result, {"escalated": False, "requires_review": False, "reasons": [], "advisories": []})
 
-    def test_a_path_outside_the_declaration_in_one_repository_escalates_naming_it(self):
+    def test_a_path_outside_the_declaration_in_one_repository_is_for_the_reviewer(self):
         result = recheck_pr_scope({REPO: ["otto/chunks.py"], "banodoco/astrid-dev": ["README.md"]},
                                   declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
-        self.assertTrue(result["escalated"])
-        self.assertIn("banodoco/astrid-dev", result["reasons"][0])
-        self.assertIn("README.md", result["reasons"][0])
+        self.assertFalse(result["escalated"])
+        self.assertFalse(result["requires_review"])
+        self.assertIn("banodoco/astrid-dev", result["advisories"][0]["reason"])
+        self.assertIn("README.md", result["advisories"][0]["reason"])
 
     def test_a_path_declared_in_one_repository_never_passes_in_another(self):
         result = recheck_pr_scope({REPO: ["scripts/dev.py"], "banodoco/astrid-dev": []},
                                   declared_scope=self.SCOPE, admitted_class=CHUNK_COMPLEX)
-        self.assertTrue(result["escalated"])
-        self.assertIn(REPO, result["reasons"][0])
-        self.assertIn("scripts/dev.py", result["reasons"][0])
+        self.assertFalse(result["escalated"])
+        self.assertFalse(result["requires_review"])
+        self.assertIn(REPO, result["advisories"][0]["reason"])
+        self.assertIn("scripts/dev.py", result["advisories"][0]["reason"])
+
+    def test_advisory_does_not_mask_repository_or_protected_path_checks(self):
+        for changed in ({REPO: ["templates/x.toml"]},
+                        {REPO: ["src/new.py"], "other": ["src/app.py"]}):
+            result = recheck_pr_scope(changed, declared_scope={REPO: ["src/app.py"]},
+                                      admitted_class=CHUNK_ROUTINE)
+            self.assertTrue(result["escalated"])
+            self.assertTrue(result["reasons"])
+            self.assertEqual(result["advisories"][0]["repo"], REPO)
 
     def test_a_routine_admission_that_touched_a_protected_path_in_any_repository_escalates(self):
         result = recheck_pr_scope({REPO: ["src/app.py"],

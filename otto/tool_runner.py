@@ -55,6 +55,7 @@ __all__ = [
     "parse_trust",
     "load_trust",
     "child_environment",
+    "pack_executable",
     "build_argv",
     "run_tool",
 ]
@@ -282,11 +283,47 @@ def child_environment(environ: Mapping[str, str] | None = None) -> dict[str, str
     return {name: source[name] for name in sorted(ENV_ALLOWLIST) if name in source}
 
 
+def pack_executable(grant: ToolGrant, pack_root) -> str:
+    """The granted executable, resolved against the **byte-checked** pack root.
+
+    The digest check above hashes ``pack_root``, so a granted executable that
+    names a *path* must resolve inside those same bytes — never against the
+    workspace input root, whose same-named file the byte check never approved.
+    Three cases, and only three: an **absolute** path is used exactly as given
+    (a system interpreter is not pack content); a **bare** name — one with no
+    path separator at all — is left for ``PATH`` lookup, because it names no
+    pack-relative file; and a relative *path* (``tools/reconcile``, ``./x``)
+    resolves under ``pack_root``. ``./x`` is a path, not a bare name:
+    ``PurePosixPath("./x").parent`` normalizes away the ``./`` and would
+    otherwise be mistaken for ``PATH`` lookup, running the workspace's
+    same-named decoy instead of the bytes the check approved. A path that
+    climbs out of ``pack_root`` is refused, since it would execute bytes the
+    check approved only by trying to escape them.
+    """
+    executable = str(grant.executable)
+    path = PurePosixPath(executable)
+    bare = "/" not in executable and "\\" not in executable
+    if path.is_absolute() or bare:
+        return executable
+    if ".." in path.parts:
+        raise ToolRefused(
+            ESCAPE,
+            f"the grant's executable must stay inside the pack: {executable!r}")
+    return str(Path(pack_root) / path)
+
+
 def build_argv(grant: ToolGrant, operation: str, *, root: str,
-               outputs: Iterable[str] = ()) -> tuple[str, ...]:
+               outputs: Iterable[str] = (), executable: str | None = None
+               ) -> tuple[str, ...]:
     """The one argv shape a tool runs: the trusted executable, the operation, the
-    declared input root and the declared output paths — and nothing else."""
-    argv = [grant.executable, operation, "--root", str(root)]
+    declared input root and the declared output paths — and nothing else.
+
+    ``executable`` overrides the grant's own string with the already-resolved
+    path :func:`pack_executable` returns, so the program executed is the one the
+    byte check approved; without it the grant's executable is used verbatim.
+    """
+    argv = [executable if executable is not None else grant.executable,
+            operation, "--root", str(root)]
     for output in outputs:
         argv += ["--out", str(output)]
     return tuple(argv)
@@ -355,6 +392,7 @@ def run_tool(tool: str, operation: str, *, declared: ToolDecl, pack_root,
             f"but the grant approves {grant.sha256}")
     declared_root = declared_path(workspace, root, "root")
     declared_outputs = tuple(declared_path(workspace, output, "output") for output in outputs)
-    argv = build_argv(grant, operation, root=declared_root, outputs=declared_outputs)
+    argv = build_argv(grant, operation, root=declared_root, outputs=declared_outputs,
+                      executable=pack_executable(grant, pack_root))
     runtime = _run_process if spawn is None else spawn
     return runtime(argv, env=child_environment(environ), cwd=str(Path(workspace) / declared_root))

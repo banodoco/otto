@@ -23,22 +23,33 @@ from types import SimpleNamespace
 
 from otto.config import load_workspace
 from otto.declarations import Invocation, StateRead, load_rule_registry
-from otto.dispatch_commands import CommandInputs, role_pair
-from otto.dispatch_types import ActorBinding, ActorKey
+from otto.packs.delivery.dispatch_commands import CommandInputs, role_pair
+from otto.packs.delivery.dispatch_types import ActorBinding, ActorKey
 from otto.ids import RecordRef, SourceLocation
-from otto.records import Record
-from otto.software_lifecycle import (_STARTER_BOILERPLATE, bold_fields,
-                                     is_placeholder, normalise_pack,
-                                     owner_decision_findings, pack_revision,
-                                     read_lifecycle, software_lifecycle_reader)
-from otto.templates import (ORGANISATION_CATALOGUE, _SOFTWARE_TRANSITION_EXCLUSIONS,
-                            _SOFTWARE_TRANSITIONS, create_project,
+from otto.core.records import Record
+from otto.packs.delivery.software_lifecycle import _STARTER_BOILERPLATE, bold_fields, is_placeholder, normalise_pack, owner_decision_findings, pack_revision, read_lifecycle, software_lifecycle_reader
+from otto.templates import (ORGANISATION_CATALOGUE, create_project,
                             organisation_selection)
 from otto.transitions import invoke
 from otto import cli
 
 REPO = Path(__file__).resolve().parent.parent
 STARTER = REPO / "templates" / "project"
+
+#: The packaged ``software.lifecycle`` manifests a selection does **not**
+#: install. ``chunk-admit`` declares ``software.lifecycle`` but binds a ``chunk``
+#: record kind the software organisation does not declare, so installing it
+#: would strand a dangling binding; the exclusion is the selection's declaration
+#: in ``otto/packs/delivery/pack.toml`` (P3-4a), and the test below proves no
+#: other lifecycle manifest can ship unaccounted for.
+TRANSITION_EXCLUSIONS = ("chunk-admit",)
+
+
+def installed_transitions() -> tuple[str, ...]:
+    """The lifecycle manifests the ``software`` selection installs, from its declaration."""
+    return tuple(target.removeprefix("transitions/").removesuffix(".toml")
+                 for _, target in ORGANISATION_CATALOGUE["software"].copies
+                 if target.startswith("transitions/"))
 
 
 def _authored(starter: Path, name: str, **values) -> str:
@@ -239,7 +250,7 @@ class InstalledSelectionTests(unittest.TestCase):
     TASKS = _authored(STARTER, "tasks.md", **{
         "Critical path": "A-1",
         "Test inventory": "unit tests",
-    }).replace("| | | | | | |", "| A-1 Build | N | — | lib | test build | [ ] |")
+    }).replace("| | | | | |", "| A-1 Build | N | — | lib | test build |")
 
     def setUp(self):
         self._dir = tempfile.TemporaryDirectory()
@@ -269,7 +280,7 @@ class InstalledSelectionTests(unittest.TestCase):
         # The bound reader is the packaged composition (``software_lifecycle``),
         # never a fixture reader registered by the test.
         self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
-                         "otto.software_lifecycle")
+                         "otto.packs.delivery.software_lifecycle")
 
     def test_populated_pack_passes_the_declared_readiness(self):
         self.write_pack(self.PLAN, self.INPUTS, self.TASKS)
@@ -356,7 +367,7 @@ class CanonicalRowTests(unittest.TestCase):
         self.assertNotIn("dispatch.command", registry.readers)
         self.assertNotIn("dispatch.snapshot", registry.readers)
         for custody in ("task-claim", "task-accept", "task-release"):
-            self.assertNotIn(custody, _SOFTWARE_TRANSITIONS)
+            self.assertNotIn(custody, installed_transitions())
 
 class LifecyclePackFactTests(unittest.TestCase):
     """SW R1.1: the reader supplies the pack-local facts the manifests guard.
@@ -570,19 +581,21 @@ class SoftwareSelectionBindingTests(unittest.TestCase):
         for path in sorted((REPO / "templates/dispatch").glob("*.toml")):
             reader = tomllib.loads(path.read_text(encoding="utf-8"))["state"]["reader"]
             manifests.setdefault(reader, set()).add(path.stem)
-        self.assertEqual(
-            set(_SOFTWARE_TRANSITIONS) | set(_SOFTWARE_TRANSITION_EXCLUSIONS),
-            manifests["software.lifecycle"])
-        self.assertFalse(set(_SOFTWARE_TRANSITIONS) & set(_SOFTWARE_TRANSITION_EXCLUSIONS))
-        for name in _SOFTWARE_TRANSITIONS:
+        installed = installed_transitions()
+        # Every packaged lifecycle manifest is installed or explicitly excluded,
+        # so a new one cannot ship uninstalled and unaccounted for.
+        self.assertEqual(set(installed) | set(TRANSITION_EXCLUSIONS),
+                         manifests["software.lifecycle"])
+        self.assertFalse(set(installed) & set(TRANSITION_EXCLUSIONS))
+        for name in installed:
             self.assertTrue((self.root / "transitions" / f"{name}.toml").is_file(), name)
-        for name in _SOFTWARE_TRANSITION_EXCLUSIONS:
+        for name in TRANSITION_EXCLUSIONS:
             self.assertFalse((self.root / "transitions" / f"{name}.toml").exists(), name)
 
     def test_installed_selection_binds_the_packaged_reader(self):
         registry = load_rule_registry(self.workspace)
         self.assertEqual(registry.readers["software.lifecycle"].func.__module__,
-                         "otto.software_lifecycle")
+                         "otto.packs.delivery.software_lifecycle")
 
     def test_installed_selection_refuses_absent_evidence(self):
         receipt = invoke(self.workspace, "project-ready", ("alpha",))
@@ -621,7 +634,7 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
             self.assertEqual(workspace.config.transitions.packaged, "software")
             self.assertEqual(
                 load_rule_registry(workspace).readers["software.lifecycle"].func.__module__,
-                "otto.software_lifecycle")
+                "otto.packs.delivery.software_lifecycle")
 
     def test_selection_bundle_declares_the_transitions_binding_and_manifests(self):
         # #587 composes the [transitions] table as a default and shipments the
@@ -630,7 +643,7 @@ class OrganisationSelectionInterfaceTests(unittest.TestCase):
         self.assertIn("templates/delivery/transitions.toml",
                       ORGANISATION_CATALOGUE[selection.name].declarations)
         targets = {target for _, target in ORGANISATION_CATALOGUE[selection.name].copies}
-        for name in _SOFTWARE_TRANSITIONS:
+        for name in installed_transitions():
             self.assertIn(f"transitions/{name}.toml", targets)
 
 
@@ -669,7 +682,7 @@ class TaskCloseJoinTests(unittest.TestCase):
         return Invocation(command, self.root, arguments, workspace=self.workspace)
 
     def test_the_join_is_bound_by_packaged_code(self):
-        self.assertEqual(self.reader().__module__, "otto.software_lifecycle")
+        self.assertEqual(self.reader().__module__, "otto.packs.delivery.software_lifecycle")
 
     def test_task_close_without_dispatch_refuses_closure(self):
         state = self.reader()(self.invocation("task-close", project="alpha", task="A-1"))
@@ -679,7 +692,7 @@ class TaskCloseJoinTests(unittest.TestCase):
         self.assertNotIn("merged", state.values)
 
     def test_task_close_without_the_proofs_export_refuses_closure(self):
-        from otto.software_lifecycle import software_lifecycle_reader
+        from otto.packs.delivery.software_lifecycle import software_lifecycle_reader
         # A bound snapshot with no ``software_proofs`` export still fails closed.
         reader = software_lifecycle_reader(self.workspace, snapshot_reader=lambda _: None)
         state = reader(self.invocation("task-close", project="alpha", task="A-1"))
@@ -701,7 +714,7 @@ class InstalledReleaseCompositionTests(unittest.TestCase):
     """
 
     BINDING = (
-        "from otto.delivery import software_release_transitions\n\n\n"
+        "from otto.packs.delivery.delivery import software_release_transitions\n\n\n"
         "def commands(workspace):\n"
         "    return software_release_transitions(workspace, evidence='local:observe',\n"
         "                                        publication='local:verify')\n\n\n"
@@ -730,8 +743,7 @@ class InstalledReleaseCompositionTests(unittest.TestCase):
 
     def test_sw4_checks_and_sw5_release_compose_with_the_reader(self):
         from otto import checks, transitions
-        from otto.delivery_guards import (delivery_selected, register_checks,
-                                          register_transitions)
+        from otto.packs.delivery.delivery_guards import delivery_selected, register_checks, register_transitions
         self.assertTrue(delivery_selected(self.workspace))
         # SW-4 decision checks are automatically active through the delivery seam.
         self.assertLessEqual({"delivery-invariants", "delivery-qualification-policy"},
@@ -877,7 +889,7 @@ class AttestedSourceTests(unittest.TestCase):
         self.pack.mkdir(parents=True)
         for name in ("plan.md", "inputs.md", "tasks.md"):
             (self.pack / name).write_text(f"# alpha {name}\n", encoding="utf-8")
-        from otto.dispatch_capacity import CapacityStore
+        from otto.packs.delivery.dispatch_capacity import CapacityStore
         # The policy export is called with a TD ``Session``; only the store
         # port's type identity is read here, so an uninitialised instance is
         # enough to satisfy ``command_port``'s isinstance check.
@@ -954,16 +966,16 @@ class SoftwareBoardReaderSeamTests(unittest.TestCase):
     def captured_reader(self, module):
         from unittest.mock import patch
 
-        from otto import declarations
+        from otto.bootstrap import packaged_rules
         seen = {}
 
         def fake_bind(workspace, registry, **kwargs):
             seen.update(kwargs)
             return registry
 
-        with patch("otto.dispatch_ports.bind_dispatch_rules", fake_bind), \
-             patch("otto.dispatch_commands.bind_command_rules", lambda registry: registry):
-            declarations._packaged_software_rules(self.workspace(module))
+        with patch("otto.bootstrap.packaged_rules.bind_dispatch_rules", fake_bind), \
+             patch("otto.bootstrap.packaged_rules.bind_command_rules", lambda registry: registry):
+            packaged_rules._packaged_software_rules(self.workspace(module))
         return seen.get("hb_reader")
 
     def test_exported_board_reader_is_forwarded_as_hb_reader(self):

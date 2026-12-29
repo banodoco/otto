@@ -49,12 +49,14 @@ import tarfile
 import tempfile
 
 from . import adaptations, tool_runner
-from .inventory import compose_workspace as _compose_workspace
+from .core.resources import PACKAGE_ROOT
+from .inventory import compose_workspace as _compose_workspace, resolve_pack
 from .pack_manifest import (PACK_BYTES_SCHEMA, FileStep, PackRefused, PackTransaction,
                             RATCHET_APPROVAL_ACTION, RATCHET_PATH, SELECTION_SCHEMA,
-                            declared_items, diff_pack_trees, file_digest, load_pack,
-                            pack_digest, plan_remove, ratchet_scope, ratchet_state,
-                            refused_review_operation, verify_selection)
+                            contribution_entries, declared_items, diff_pack_trees,
+                            file_digest, load_pack, pack_digest, plan_remove,
+                            ratchet_scope, ratchet_state, refused_review_operation,
+                            verify_selection)
 
 __all__ = ["add_arguments", "add_tool_arguments", "compose_workspace", "run",
            "run_tool", "plan_update", "pack_inputs", "remove_transaction",
@@ -128,9 +130,11 @@ def add_arguments(parser) -> None:
         description="Preview what removing a pack would touch and refuse, or "
                     "--apply it. The apply is one multi-file transaction through "
                     "the commit boundary: deselect (drop the [[packs]] table), "
-                    "regenerate the derived state and release the pack's bytes "
-                    "land together, and the bytes go last, only while no pass "
-                    "still owes unwinding.")
+                    "regenerate the derived state, unwind every pass that still "
+                    "owns workspace bytes and release the pack's bytes land "
+                    "together, in that order — the bytes go last, and a span "
+                    "that is not yet unwound is refused by name rather than "
+                    "released.")
     remove.add_argument("id", help="the pack id")
     remove.add_argument("--apply", action="store_true",
                         help="commit the transaction (default: preview only)")
@@ -296,14 +300,14 @@ def _declared_tool(root: Path, workspace, tool_id: str, config):
     """
     found = []
     for selection in workspace.config.packs:
-        pack_root = _pack_bytes_root(root, selection, config)
         try:
-            manifest = load_pack(pack_root)
+            resolved = resolve_pack(root, selection, package_root=PACKAGE_ROOT)
         except PackRefused:
             continue  # a bad or unvendored pack is reported by `otto packs check`
-        for declaration in tool_runner.declared_tools(manifest.contributes, pack=manifest.id):
+        for declaration in tool_runner.declared_tools(resolved.manifest.contributes,
+                                                      pack=resolved.manifest.id):
             if declaration.id == tool_id:
-                found.append((declaration, pack_root))
+                found.append((declaration, resolved.root))
     if not found:
         raise tool_runner.ToolRefused(
             tool_runner.UNKNOWN_TOOL,
@@ -315,18 +319,34 @@ def _declared_tool(root: Path, workspace, tool_id: str, config):
     return found[0]
 
 
-def _pack_bytes_root(root: Path, selection, config) -> Path:
-    """Where one selected pack's bytes live: vendored, local, or in the wheel."""
-    if selection.origin == "wheel":
-        return Path(__file__).resolve().parent / "packs" / selection.id
-    vendor = selection.vendor or config.pack_vendor_path(selection.id)
+def _pack_bytes_root(root: Path, selection, config=None) -> Path:
+    """Where one selected pack's bytes live — the one canonical resolver's answer.
 
-    return root / vendor
+    :func:`otto.inventory.resolve_pack` is the resolver every reader uses
+    (PK-5b): a ``wheel`` pack's bytes are ``<package_root>/packs/<id>`` and a
+    ``git``/``local`` pack's are vendored under its recorded workspace-relative
+    path. ``<otto package dir>/otto/packs/<id>`` names nothing and is never
+    consulted, so ``otto packs status``, ``otto tool`` and the ratchet check
+    read exactly the bytes a reader composes.
+    """
+    return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
 
 def _bytes_roots(root: Path, selections, config) -> dict[str, Path]:
-    """Every selection's bytes root, by the one resolver ``otto tool`` uses."""
-    return {entry.id: _pack_bytes_root(root, entry, config) for entry in selections}
+    """Every selection's bytes root, by the one resolver ``otto tool`` uses.
+
+    A selection whose bytes cannot be resolved is *absent* from the map rather
+    than raising mid-preview: ``plan_update`` already names "no bytes root" as a
+    blocker and ``otto packs list`` refuses the pack by name, so nothing is
+    silently downgraded here and a partially installed workspace still previews.
+    """
+    roots: dict[str, Path] = {}
+    for entry in selections:
+        try:
+            roots[entry.id] = _pack_bytes_root(root, entry, config)
+        except PackRefused:
+            continue
+    return roots
 
 
 def _check(root: Path, args) -> int:
@@ -657,23 +677,55 @@ def _declared_rows(manifest) -> tuple:
     return tuple(contributes.get("obligations") or ())
 
 
-def _declared_obligations(entry, manifest) -> list["adaptations.QueueItem"]:
+def _activated(select, names) -> set[str]:
+    """The declared ids one ``[[packs]].select`` activates (contract §3).
+
+    The composer's own rule (:func:`otto.inventory._activate`), restated here so
+    ``otto packs status`` narrows exactly as the readers do: an empty ``select``
+    activates the whole pack, and a named list activates only the ids it names.
+    """
+    chosen = set(select or ())
+    return set(names) if not chosen else {name for name in names if name in chosen}
+
+
+def _contributed_roles(manifest, select) -> set[str]:
+    """Every role id this pack contributes and ``select`` activates (§3/§14)."""
+    entry = (getattr(manifest, "contributes", None) or {}).get("roles")
+    names = [name for name, _body, _where in contribution_entries("roles", entry)
+             if isinstance(name, str) and name]
+    return _activated(select, names)
+
+
+def _declared_obligations(entry, manifest, roles) -> list["adaptations.QueueItem"]:
     """The obligations one selected pack declares (contract §15), as queue records.
 
     A declared obligation is the pack's own schedule — a role, a period and the
     condition that clears it — so it is raised by the selection itself and its
-    owner is the role the pack names, not the generic adaptation owner.
+    owner is the role the pack names, not the generic adaptation owner. Two
+    rules narrow the declaration. ``[[packs]].select`` activates only the ids it
+    names (contract §3), so a workspace selecting just ``capture-receipts``
+    schedules no portfolio Accountant (contract §15). An obligation whose
+    ``role`` no selected pack contributes has no owner to route to — contract
+    §14's "absent role binding" — so it is raised ``held`` rather than routed
+    with empty ownership (plan: an unbound route enters ``held``, never a silent
+    downgrade).
     """
-    items = []
-    for row in _declared_rows(manifest):
+    rows = _declared_rows(manifest)
+    for row in rows:
         missing = [key for key in ("id", "role", "due", "clear") if not row.get(key)]
         if missing:
             raise PackRefused(
                 "obligation", f"{entry.id}: a declared obligation is missing "
                 f"{', '.join(missing)}")
+    activated = _activated(entry.select, [str(row["id"]) for row in rows])
+    items = []
+    for row in rows:
+        if str(row["id"]) not in activated:
+            continue  # unselected data contributes nothing (contract §3)
         items.append(adaptations.QueueItem(
             pack=entry.id, semantic=str(row["id"]), role=str(row["role"]),
-            due=str(row["due"]), clear=str(row["clear"]), causes=("select",)))
+            due=str(row["due"]), clear=str(row["clear"]), causes=("select",),
+            state="selected" if str(row["role"]) in roles else "held"))
     adaptations.check_schedules(
         [{"id": item.semantic, "role": item.role, "due": item.due} for item in items])
     return items
@@ -689,9 +741,21 @@ def _recorded_shards(root: Path, entry) -> list["adaptations.Shard"]:
 
 
 def _recorded_inputs(shard) -> tuple:
-    """Every input one shard's pass relied on (contract §6)."""
-    return shard.facts + tuple(item for binding in shard.bindings
-                               for item in binding.inputs)
+    """Every input one shard's pass relied on, canonically named (contract §6).
+
+    A shard's ``facts`` table records its facts *unprefixed* — ``name = "facts"``,
+    ``name = "chunk"`` (§12) — while its bindings' inputs already carry their
+    ``binding:`` class. Every name is resolved through
+    :func:`otto.adaptations.canonical_input_name`, so the pass and the trusted
+    state it is evaluated against (:func:`_update_workspace`) spell the same
+    inputs the same way; left bare, those two facts land in no table and read as
+    a permanent ``drift`` obligation for an already-applied pass.
+    """
+    recorded = shard.facts + tuple(item for binding in shard.bindings
+                                   for item in binding.inputs)
+    return tuple(adaptations.Input(adaptations.canonical_input_name(item.name),
+                                   item.digest)
+                 for item in recorded)
 
 
 def _reopened_item(shard) -> "adaptations.QueueItem":
@@ -708,15 +772,22 @@ def _reopened_item(shard) -> "adaptations.QueueItem":
 def _pack_revision(root: Path, entry, config) -> str:
     """One selected pack's current revision: its pin, else the digest of its bytes.
 
-    A pinned (``git``/``wheel``) pack is identified by the revision it is pinned
-    to; a ``local`` pack has no pin, so its revision is the digest of the bytes
-    on disk. Either way a shard's ``pack:<id>`` input compares equal while the
-    pack is unchanged, and a pin move is exactly what re-opens a pass.
+    A pinned ``git`` pack is identified by the commit it is pinned to; a
+    ``local`` or ``wheel`` pack has no commit pin, so its revision is the digest
+    of the bytes :func:`otto.inventory.resolve_pack` names — read through that
+    one resolver, so a ``wheel`` pack's digest comes from
+    ``<package_root>/packs/<id>`` rather than from a path that exists nowhere,
+    which would report an unchanged pack as permanently moved. Either way a
+    shard's ``pack:<id>`` input compares equal while the pack is unchanged, and
+    a pin move is exactly what re-opens a pass. A pack whose bytes cannot be
+    resolved has no revision to compare and reads ``""``.
     """
-    directory = _pack_bytes_root(root, entry, config)
     if entry.commit:
         return entry.commit
-    return pack_digest(directory) if directory.is_dir() else ""
+    try:
+        return resolve_pack(root, entry, package_root=PACKAGE_ROOT).digest
+    except PackRefused:
+        return ""
 
 
 def _raised_obligations(root: Path, selections, config) -> list["adaptations.QueueItem"]:
@@ -740,11 +811,21 @@ def _raised_obligations(root: Path, selections, config) -> list["adaptations.Que
     does not invent them. A pack whose bytes the workspace cannot read
     contributes nothing here; ``packs list`` already refuses it by name.
     """
+    manifests: dict[str, object] = {}
+    roles: set[str] = set()
+    for entry in selections:
+        try:
+            manifest = load_pack(_pack_bytes_root(root, entry, config))
+        except PackRefused:
+            manifest = None  # ``packs list`` already refuses it by name
+        manifests[entry.id] = manifest
+        if manifest is not None:
+            roles |= _contributed_roles(manifest, entry.select)
     raised: list[adaptations.QueueItem] = []
     for entry in selections:
-        manifest = _safe_manifest(_pack_bytes_root(root, entry, config))
+        manifest = manifests[entry.id]
         if manifest is not None:
-            raised.extend(_declared_obligations(entry, manifest))
+            raised.extend(_declared_obligations(entry, manifest, roles))
         revision = _pack_revision(root, entry, config)
         for shard in _recorded_shards(root, entry):
             if shard.state in ("declined", "superseded"):
@@ -804,7 +885,9 @@ def _queue_status(root: Path, args, config) -> int:
     (:func:`otto.adaptations.route_adaptation_queue`): exactly one owner per
     obligation, the 24-hour ``daily`` boundary marked, and the next role up the
     declared chain seeing the same identity once it escalates. Declines are read
-    from their tracked shards, so a skip stays visible until it is reopened.
+    from their tracked shards, so a skip stays visible until it is reopened, and
+    an obligation whose role no contribution provides is shown ``held`` rather
+    than routed to nobody (contract §14, "absent role binding").
     """
     workspace = _workspace(root, config)
     moment = _clock(args)
@@ -823,6 +906,8 @@ def _queue_status(root: Path, args, config) -> int:
         "clock": view.now.isoformat(),
         "entries": [entry.to_dict() for entry in view.entries],
         "escalated": [copy.to_dict() for copy in view.escalations()],
+        "held": [{"pack": item.pack, "obligation": item.semantic, "role": item.role}
+                 for item in queue.held()],
         "declined": [{"pack": shard.pack, "pass": shard.semantic,
                       "authority": shard.approval, "triggers": list(shard.triggers)}
                      for shard in declined],
@@ -847,6 +932,11 @@ def _print_status(payload: dict) -> None:
     for entry in payload["escalated"]:
         print(f"  escalated to {entry['escalated_from']}'s next role: "
               f"{entry['obligation_id']} (owner {entry['owner_role']})")
+    if payload["held"]:
+        print("held (no contribution provides the named role):")
+    for row in payload["held"]:
+        print(f"  {row['pack']}/{row['obligation']} names role {row['role']!r}: "
+              "not routed")
     if payload["declined"]:
         print("declined (visible until reopened):")
     for row in payload["declined"]:
@@ -1084,8 +1174,7 @@ def _reopened_passes(root: Path, entry, candidates) -> list[dict]:
     rows = []
     for path in sorted(directory.glob("*.toml")):
         shard = adaptations.load_shard(root, entry.id, path.name[: -len(".toml")])
-        recorded = shard.facts + tuple(
-            item for binding in shard.bindings for item in binding.inputs)
+        recorded = _recorded_inputs(shard)
         pass_ = adaptations.Pass(shard.pack, shard.semantic, shard.state, recorded)
         due = adaptations.evaluate(pass_, _update_workspace(entry, recorded, candidates))
         if due.due and set(due.triggers) & {"update", "base"}:
@@ -1095,16 +1184,24 @@ def _reopened_passes(root: Path, entry, candidates) -> list[dict]:
 
 
 def _update_workspace(entry, recorded, candidates) -> "adaptations.Workspace":
-    """The trusted state a pin move is evaluated against: recorded inputs, moved pin."""
+    """The trusted state a pin move is evaluated against: recorded inputs, moved pin.
+
+    Names are read through :func:`otto.adaptations.canonical_input_name`, the one
+    spelling :meth:`otto.adaptations.Workspace.current` keys the trusted state by,
+    so an input a shard records unprefixed (its ``facts`` and ``chunk``, §12)
+    lands in the ``fact:`` table beside every other recorded fact instead of in
+    none at all.
+    """
     by_prefix = {
         "fact:": {},
         "target:": {},
         "binding:": {},
     }
     for item in recorded:
+        name = adaptations.canonical_input_name(item.name)
         for prefix, table in by_prefix.items():
-            if item.name.startswith(prefix):
-                table[item.name[len(prefix):]] = item.digest
+            if name.startswith(prefix):
+                table[name[len(prefix):]] = item.digest
     return adaptations.Workspace(
         revisions={entry.id: candidates[entry.id]},
         facts=by_prefix["fact:"], targets=by_prefix["target:"],
@@ -1231,11 +1328,14 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
 # different steps: a set of files, each bound to its canonical target and to the
 # content identity either side of the change, committed once through
 # ``application.apply`` — P2's commit boundary — and never by a second writer.
-# A removal's three phases land together and in this order: **deselect** (drop
+# A removal's four phases land together and in this order: **deselect** (drop
 # the ``[[packs]]`` table from ``otto.toml``), **regenerate** the derived state
-# the composition recomputes, and **finalize** (release the pack's bytes). The
-# bytes are released only while no pass still owes unwinding, so the vendor tree
-# stays present until the last provenance shard is empty (plan principle 9).
+# the composition recomputes, **unwind** every pass that still owns workspace
+# bytes (revert its owned intent spans and release it), and **finalize**
+# (release the pack's bytes). The unwind is what lets the bytes go: the vendor
+# tree stays present until the last provenance shard is empty (plan principle
+# 9), and a span the record cannot prove reverted is refused by name rather than
+# released — a retirement never releases a span that is not yet unwound.
 #
 # Nothing here re-implements staging, identity recheck, atomic replacement or
 # recovery: a step's probe is re-read from the tree, each write lands through
@@ -1248,8 +1348,8 @@ def _fetch(root: Path, pack_id: str, repo: str, commit: str, *,
 SELECTION_PATH = "otto.toml"
 #: The schema of the runtime state a transaction regenerates.
 QUEUE_SCHEMA = "queue-toml-v1"
-#: Pass states that still owe unwinding: they hold their pack's bytes (Stage A
-#: refuses them until ``PK-4b-semantic`` can release the spans).
+#: Pass states that still own workspace bytes, so a removal must unwind them
+#: before it releases anything (contract §12; plan principle 9).
 OWING_STATES = ("selected", "applied", "retiring")
 #: The workspace's reserved namespace (``otto.config.RESERVED_NAMESPACE``). A
 #: transaction may leave it empty but never removes it: ``.otto/`` holds the
@@ -1259,7 +1359,7 @@ RESERVED_NAMESPACE = ".otto"
 
 
 def remove_transaction(root: Path, plan: dict, config) -> PackTransaction:
-    """The one removal transaction: deselect, regenerate, then release the bytes.
+    """The one removal transaction: deselect, regenerate, unwind, release the bytes.
 
     ``plan`` is :func:`otto.pack_manifest.plan_remove`'s preview — the one
     description of what a removal touches — so the steps and the preview cannot
@@ -1276,9 +1376,10 @@ def remove_transaction(root: Path, plan: dict, config) -> PackTransaction:
         steps.append(_write_step(root, "deselect", SELECTION_PATH, edited.encode("utf-8"),
                                  schema=SELECTION_SCHEMA, span=f"packs/{pack_id}"))
     steps.extend(_regenerate_steps(root, pack_id))
-    steps.extend(_release_steps(root, plan))
-    return PackTransaction("remove", pack_id, tuple(steps),
-                           tuple(_adaptation_refusals(root, pack_id)))
+    unwind, released, refusals = _unwind_steps(root, pack_id)
+    steps.extend(unwind)
+    steps.extend(_release_steps(root, plan, released=released))
+    return PackTransaction("remove", pack_id, tuple(steps), tuple(refusals))
 
 
 def update_transaction(root: Path, selections, config, *, pack_id: str, commit: str,
@@ -1341,7 +1442,7 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     """
     root = Path(root)
     if transaction.refusals:
-        raise PackRefused("semantic-adaptation", "; ".join(transaction.refusals))
+        raise PackRefused("semantic-unwind", "; ".join(transaction.refusals))
     if expect is not None and expect != transaction.preview:
         raise PackRefused(
             "stale-preview",
@@ -1444,26 +1545,112 @@ def _regenerate_steps(root: Path, pack_id: str) -> list[FileStep]:
                         schema=QUEUE_SCHEMA)]
 
 
-def _release_steps(root: Path, plan: dict) -> list[FileStep]:
+def _release_steps(root: Path, plan: dict, *, released: tuple[str, ...] = ()) -> list[FileStep]:
     """The ``finalize`` phase: release the shards, then the pack's own bytes.
 
     The order is the plan's: a released (``superseded``) span is no longer
     evidence and goes first, the vendored tree follows, and the pack's override
-    file last. ``bindings/<pack>/`` is the workspace's own answer and is never
+    file last. ``released`` names the shards the ``unwind`` phase has just
+    emptied, so they leave in the same commit as the prose they described —
+    only after the unwind lands may the shard file and the pack's bytes be
+    released. ``bindings/<pack>/`` is the workspace's own answer and is never
     released; a ``declined`` shard is a visible skip, not work owed, so it stays.
     """
     steps = [_delete_step(root, "finalize", _relative(root, path))
              for path in _released_shards(root, plan["id"])]
+    steps.extend(_delete_step(root, "finalize", path) for path in released)
     steps.extend(_delete_step(root, "finalize", path) for path in plan["would_delete"])
     if plan["would_delete_override"]:
         steps.append(_delete_step(root, "finalize", plan["would_delete_override"]))
     return steps
 
 
+def _unwind_steps(root: Path, pack_id: str) -> tuple[list[FileStep], tuple[str, ...], list[str]]:
+    """The ``unwind`` phase: revert every pass that still owns workspace bytes (§12).
+
+    Each provenance shard whose state still owns workspace bytes (``selected``,
+    ``applied``, ``retiring``) has its owned intent spans reverted to their
+    ``before`` bytes in every target it edited, and only then is the pass
+    released — ``retiring --release--> superseded`` — so the ``finalize`` phase
+    that follows may release the shard file and the pack's bytes. Only bytes
+    *inside* an owned span move, so human prose and a sibling pack's spans are
+    byte-identical afterwards.
+
+    Returns the steps, the shard files this phase released, and any refusal. A
+    span the record cannot prove — its target absent, or its live bytes matching
+    neither the recorded edit nor its prior bytes — is refused by name: a
+    retirement never releases a span that is not yet unwound, and never partly.
+    """
+    root = Path(root)
+    owing = _owing_shards(root, pack_id)
+    targets: dict[str, list["adaptations.OwnedSpan"]] = {}
+    for shard in owing:
+        for owned in shard.spans:
+            targets.setdefault(owned.target, []).append(owned)
+    steps: list[FileStep] = []
+    refusals: list[str] = []
+    for target in sorted(targets):
+        reverted, failure = _reverted_target(root, pack_id, target, targets[target])
+        if failure is not None:
+            refusals.append(failure)
+        elif reverted is not None:
+            steps.append(_write_step(root, "unwind", target, reverted, span=f"packs/{pack_id}"))
+    released: list[str] = []
+    for shard in owing:
+        failure = _releasable(pack_id, shard)
+        if failure is not None:
+            refusals.append(failure)
+            continue
+        released.append(_relative(root, adaptations.shard_path(root, pack_id, shard.semantic)))
+    return steps, tuple(released), refusals
+
+
+def _reverted_target(root: Path, pack_id: str, target: str,
+                     spans: list["adaptations.OwnedSpan"]) -> tuple[bytes | None, str | None]:
+    """One target's unwound bytes — ``(None, None)`` when it is already unwound.
+
+    A refusal keeps the pack's bytes in place: the whole transaction is refused,
+    so nothing is released even partly.
+    """
+    path = root / target
+    if not path.is_file():
+        return None, (f"{pack_id}: {target} still owns intent spans and the target is "
+                      "absent; refusing to release a span that is not yet unwound")
+    text = path.read_text(encoding="utf-8")
+    try:
+        reverted = adaptations.unwind_text(text, spans)
+    except adaptations.AdaptationRefused as exc:
+        return None, (f"{pack_id}: {exc.detail}; refusing to release a span that is "
+                      "not yet unwound")
+    return (reverted.encode("utf-8") if reverted != text else None), None
+
+
+def _releasable(pack_id: str, shard: "adaptations.Shard") -> str | None:
+    """Why one shard may not be released, or ``None``.
+
+    A removal *retires* the pass and *releases* its spans — ``retiring --release
+    --> superseded`` — and the closed machine refuses a state that can reach
+    neither, so a shard whose record is not a pass state is named here rather
+    than left behind beside the deleted bytes.
+    """
+    try:
+        adaptations.released_state(shard.state)
+    except adaptations.AdaptationRefused as exc:
+        return f"{pack_id}/{shard.semantic}: {exc.detail}"
+    return None
+
+
 def _released_shards(root: Path, pack_id: str) -> list[Path]:
     """The pack's released (``superseded``) provenance shards, in stable order."""
     return [path for path in _shard_paths(root, pack_id)
             if _shard_state(root, pack_id, path) == "superseded"]
+
+
+def _owing_shards(root: Path, pack_id: str) -> list["adaptations.Shard"]:
+    """The pack's provenance shards whose state still owns workspace bytes (§12)."""
+    return [adaptations.load_shard(root, pack_id, path.name[: -len(".toml")])
+            for path in _shard_paths(root, pack_id)
+            if _shard_state(root, pack_id, path) in OWING_STATES]
 
 
 def _shard_paths(root: Path, pack_id: str) -> list[Path]:
@@ -1474,25 +1661,6 @@ def _shard_paths(root: Path, pack_id: str) -> list[Path]:
 def _shard_state(root: Path, pack_id: str, path: Path) -> str:
     """One shard's recorded state, verified the way every reader verifies it."""
     return adaptations.load_shard(root, pack_id, path.name[: -len(".toml")]).state
-
-
-def _adaptation_refusals(root: Path, pack_id: str) -> list[str]:
-    """Why a pack with unwound work outstanding may not release its bytes.
-
-    A pass that has not been released still owns prose in the workspace, and
-    releasing its pack's bytes before ``PK-4b-semantic`` exists would leave
-    links into an absent tree. The refusal names the pack and the passes, so the
-    operator sees exactly what Stage B must unwind.
-    """
-    states = {path.name[: -len(".toml")]: _shard_state(root, pack_id, path)
-              for path in _shard_paths(root, pack_id)}
-    outstanding = sorted(name for name, state in states.items() if state in OWING_STATES)
-    if not outstanding:
-        return []
-    owing = ", ".join(sorted({states[name] for name in outstanding}))
-    return [f"{pack_id}: pass(es) {', '.join(outstanding)} still owe unwinding "
-            f"(states {owing}); a pack that needs Semantic adaptation is refused "
-            "until PK-4b-semantic exists"]
 
 
 def _transaction_keys(name: str, pack_id: str, steps, commit_boundary) -> tuple:

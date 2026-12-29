@@ -10,21 +10,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from otto.snapshot import (
-    ENV_EXIT_CODE,
-    InvalidShaError,
-    SnapshotEnvironmentError,
-    capture_workspace,
-    checkout_commands,
-    checkout_plan,
-    detect_drift,
-    dumps,
-    loads,
-    read_snapshot,
-    resolve_head_sha,
-    validate_sha,
-    write_snapshot,
-)
+from otto.packs.delivery.snapshot import ENV_EXIT_CODE, InvalidShaError, SnapshotEnvironmentError, capture_workspace, checkout_commands, checkout_plan, detect_drift, dumps, loads, read_snapshot, resolve_head_sha, validate_sha, write_snapshot
 
 IDENTITY = {
     "GIT_AUTHOR_NAME": "Snapshot Test",

@@ -33,6 +33,25 @@ PENDING = 3   # the command did not complete; a gated prerequisite is outstandin
 CODES = frozenset({OK, FAILURE, USAGE, PENDING})
 
 
+class InternalFailure(RuntimeError):
+    """An Otto defect or a broken invariant — never a user refusal.
+
+    A refusal (``otto.outcomes.Refused``, or the ``ValueError``/``OSError`` a
+    command raises about its caller's input and environment) tells the caller
+    what to change. This is the opposite: the input was acceptable and Otto
+    itself failed, so the CLI reports it under its own ``otto: internal
+    failure`` diagnostic rather than as an ordinary message. The status is
+    still ``FAILURE``: the canonical codes are a closed set.
+    """
+
+
+#: The exception classes that are programming errors by construction. No
+#: command raises one on purpose to refuse an input, so the CLI reports each as
+#: an internal failure alongside :class:`InternalFailure`.
+DEFECTS: tuple[type[BaseException], ...] = (
+    InternalFailure, AssertionError, AttributeError, IndexError, KeyError, NameError, TypeError)
+
+
 def run(main: Callable[[], int]) -> NoReturn:
     """Run ``main()`` and exit with the status it returns.
 

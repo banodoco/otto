@@ -17,9 +17,7 @@ import tempfile
 from pathlib import Path
 import unittest
 
-from otto.health import (
-    HealthError, board_health, health_settings, read_ledger_receipts,
-)
+from otto.packs.boards.health import HealthError, board_health, health_settings, read_ledger_receipts
 
 NOW = datetime(2026, 12, 22, 18, 10, tzinfo=timezone.utc)
 RUN = "run-1"

@@ -37,7 +37,17 @@
  * 13. a pull request GitHub reports as already clean is merged directly at the
  *     pinned commit, and one that merely queues says so;
  * 14. a merged or closed pull request is refused before any mutation;
- * 15. every refusal carries `retryable` and `next_action`.
+ * 15. every refusal carries `retryable` and `next_action`;
+ * 16. verbs and bases are scoped per role: a role that does not list
+ *     `comment_pr` never holds it, and per-repository rules never leak to
+ *     another repository or role;
+ * 17. on a base GitHub does not gate, a merge needs at least one check and
+ *     none failing or pending.
+ * 18. an installation that was never granted `checks: read` still merges a
+ *     public repository whose checks are green -- the mint is refused 422 and
+ *     retried with the write scopes -- while a private repository whose checks
+ *     cannot be read with those scopes fails closed, and a 422 that is not the
+ *     unpermitted-scopes refusal is never retried.
  */
 
 import test from "node:test";
@@ -46,6 +56,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
+  basesFor,
   callerArn,
   createHandler,
   normalizeRoleArn,
@@ -80,6 +91,7 @@ const ASSUMED_B = `arn:aws:sts::${ACCOUNT}:assumed-role/otto-lead-b/i-0abcde1234
 const REPO = "example-org/example-repo";
 const OTHER_REPO = "example-org/other-repo";
 const SHA = "a".repeat(40);
+const BASE_SHA = "b".repeat(40);
 const MOVED_SHA = "c".repeat(40);
 const TOKEN = `ghs_${"0".repeat(36)}`;
 /** One board issue the fixture's lead role may comment on. */
@@ -93,6 +105,14 @@ const GRAPHQL = "https://api.github.example/graphql";
 const APP_SLUG = "otto-lead-broker";
 const APP_LOGIN = `${APP_SLUG}[bot]`;
 const AUTHOR = "some-human";
+/** A release lead: planning repository `main`, product `release/19/*` only. */
+const ROLE_C = `arn:aws:iam::${ACCOUNT}:role/release-lead-19`;
+const ASSUMED_C = `arn:aws:sts::${ACCOUNT}:assumed-role/release-lead-19/i-0abcde1234567890`;
+/** The previous release's lead: flat bases, on the same product repository. */
+const ASSUMED_D = `arn:aws:sts::${ACCOUNT}:assumed-role/release-lead-18/i-0abcde1234567890`;
+const PLANNING = "example-org/planning";
+const PRODUCT = "example-org/product";
+const GREEN_RUN = { name: "unit", status: "completed", conclusion: "success" };
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PRIVATE_KEY_PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
@@ -122,6 +142,14 @@ function baseEnv(extra = {}) {
         slug: "otto-lead-a",
       },
       [ROLE_B]: { repositories: [OTHER_REPO], base_branches: ["main", "release"], slug: "Otto-Lead/B" },
+      [ROLE_C]: {
+        repositories: [PLANNING, PRODUCT],
+        allowed_actions: ["approve_and_automerge", "close_pr", "ready_pr", "comment_pr"],
+        allowed_repo_bases: { [PLANNING]: ["main"], [PRODUCT]: ["release/19/*"] },
+        require_green_checks: ["release/19/*"],
+        slug: "release-lead-19",
+      },
+      "release-lead-18": { repositories: [PRODUCT], base_branches: ["release/18/main"] },
     }),
     ...extra,
   };
@@ -215,7 +243,14 @@ function world(opts = {}) {
     },
   };
 
+  // The scopes of the last token GitHub actually minted, so a test can model
+  // GitHub's own rule: a read of a private repository's checks needs
+  // `checks: read` on the token, while a public repository's checks are
+  // readable with the write scopes alone.
+  let mintedPermissions = null;
+  let pullReads = 0;
   function pullBody() {
+    pullReads += 1;
     return {
       number: 7,
       node_id: "PR_kwDOexample",
@@ -223,7 +258,12 @@ function world(opts = {}) {
       draft: opt(opts, "draft", false),
       user: { login: opt(opts, "author", AUTHOR) },
       head: { sha: opt(opts, "headSha", SHA) },
-      base: { ref: opt(opts, "baseRef", "main") },
+      base: {
+        ref: pullReads > 1 && opts.rereadBaseRef ? opts.rereadBaseRef : opt(opts, "baseRef", "main"),
+        // The base commit is returned too, and can move between the two reads
+        // so a test can prove the merge compares commits rather than names.
+        sha: pullReads > 1 && opts.rereadBaseSha ? opts.rereadBaseSha : opt(opts, "baseSha", BASE_SHA),
+      },
     };
   }
 
@@ -234,11 +274,21 @@ function world(opts = {}) {
       body: opts.installationStatus ? { message: "Resource not accessible by integration" } : { id: 4242 },
     },
     token: { status: 200, body: { token: TOKEN, expires_at: "2026-01-02T04:04:05Z" } },
-    pull: { status: opts.pullStatus ?? 200, body: opts.pullStatus ? { message: "Not Found" } : pullBody() },
+    pull: {
+      status: opts.pullStatus ?? 200,
+      // Built per read, so a test can move the pull request between two reads.
+      get body() {
+        return opts.pullStatus ? { message: "Not Found" } : pullBody();
+      },
+    },
     review: { status: opts.reviewStatus ?? 200, body: opts.reviewStatus ? { message: "Unprocessable" } : { id: 999, state: "APPROVED" } },
     merge: {
       status: opts.mergeStatus ?? 200,
-      body: opts.mergeStatus ? { message: "Pull Request is not mergeable" } : { sha: SHA, merged: true, message: "Pull Request successfully merged" },
+      body:
+        opts.mergeBody ??
+        (opts.mergeStatus
+          ? { message: "Pull Request is not mergeable" }
+          : { sha: SHA, merged: true, message: "Pull Request successfully merged" }),
     },
     close: { status: 200, body: { state: "closed" } },
     automerge: {
@@ -277,6 +327,17 @@ function world(opts = {}) {
     },
   };
 
+  /** One page of a `{total_count, [field]: []}` listing, as GitHub paginates it. */
+  function listing(url, field, items) {
+    const page = Number(new URL(url).searchParams.get("page"));
+    return {
+      status: opts.checksStatus ?? 200,
+      body: opts.checksStatus
+        ? { message: "Resource not accessible by integration" }
+        : { total_count: items.length, [field]: items.slice((page - 1) * 100, page * 100) },
+    };
+  }
+
   const fetch = async (url, init = {}) => {
     const method = init.method ?? "GET";
     const body = typeof init.body === "string" ? init.body : null;
@@ -301,7 +362,40 @@ function world(opts = {}) {
       // a 404. Fail closed, so a regression to the old path cannot pass.
       throw new Error(`singular /access_token path invoked: ${url}`);
     } else if (url.endsWith("/access_tokens")) {
-      route = routes.token;
+      if (opts.tokenFails) {
+        route = {
+          status: opts.tokenFails.status ?? 422,
+          body: { message: opts.tokenFails.message ?? "Unprocessable Entity" },
+        };
+      } else {
+        const asked = body ? JSON.parse(body).permissions ?? {} : {};
+        const wantsChecks = asked.checks === "read" || asked.statuses === "read";
+        if (opts.tokenRejectsChecksScopes && wantsChecks) {
+          // What an installation holding only the write scopes answers when a
+          // mint asks for `checks: read`/`statuses: read` (live: 422).
+          route = {
+            status: 422,
+            body: { message: "The permissions requested are not granted to this installation." },
+          };
+        } else {
+          mintedPermissions = asked;
+          route = routes.token;
+        }
+      }
+    } else if (/\/commits\/[0-9a-f]{40}\/check-(runs|suites)\?/.test(url) || /\/commits\/[0-9a-f]{40}\/status\?/.test(url)) {
+      // A private repository refuses a checks read to a token without
+      // `checks: read`; a public repository does not (proven live against
+      // banodoco/astrid-dev and banodoco/otto on installation 195918172).
+      const lacksChecks = opts.checkReadsRequireChecksScope && mintedPermissions?.checks !== "read";
+      if (lacksChecks) {
+        route = { status: 403, body: { message: "Resource not accessible by integration" } };
+      } else if (url.includes("/check-runs?")) {
+        route = listing(url, "check_runs", opt(opts, "checkRuns", [GREEN_RUN]));
+      } else if (url.includes("/check-suites?")) {
+        route = listing(url, "check_suites", opt(opts, "checkSuites", []));
+      } else {
+        route = listing(url, "statuses", opt(opts, "statuses", []));
+      }
     } else if (url.endsWith("/reviews")) {
       // A transport failure after the review POST left the host: GitHub may
       // still have recorded it, which is the unacknowledged-write case.
@@ -556,12 +650,13 @@ test("the bare-role-name spelling of the map is honoured", async () => {
  * 3. Request shape and the commit pin
  * ------------------------------------------------------------------ */
 
-test("the operation set is exactly the four broker verbs", () => {
+test("the operation set is exactly the five broker verbs", () => {
   assert.deepEqual([...OPERATIONS], [
     "approve_and_automerge",
     "close_pr",
     "ready_pr",
     "post_board_comment",
+    "comment_pr",
   ]);
 });
 
@@ -639,7 +734,9 @@ test("the token that mints the review is scoped to the one repository", async ()
   assert.match(tokenCall.url, /\/app\/installations\/4242\/access_tokens$/);
   assert.deepEqual(JSON.parse(tokenCall.body), {
     repositories: [REPO.split("/")[1]],
-    permissions: { contents: "write", pull_requests: "write" },
+    // The merge-capable verb reads the commit's checks, so its token carries
+    // the read scopes that a private repository refuses to do without.
+    permissions: { contents: "write", pull_requests: "write", checks: "read", statuses: "read" },
   });
   const review = stores.githubCalls.find((call) => call.url.endsWith("/reviews"));
   assert.equal(JSON.parse(review.body).commit_id, SHA);
@@ -687,6 +784,66 @@ test("readying requests contents:write and pull_requests:write", async () => {
     contents: "write",
     pull_requests: "write",
   });
+});
+
+test("an installation without checks:read falls back to the write scopes and still merges", async () => {
+  // Live #1114: the App installation (banodoco-otto-lead, 195918172) holds only
+  // `contents`, `pull_requests` and `issues` write, so asking for `checks:
+  // read`/`statuses: read` is a 422 ("The permissions requested are not granted
+  // to this installation") and *every* merge failed terminally. The mint must
+  // retry once with the reduced write set, which still reads a public
+  // repository's checks, and the merge must complete.
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenRejectsChecksScopes: true, checkRuns: [GREEN_RUN] },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.green_checks_merge, true);
+  const mints = stores.githubCalls.filter((call) => call.url.endsWith("/access_tokens"));
+  assert.equal(mints.length, 2, "the mint is refused once and retried once");
+  assert.deepEqual(JSON.parse(mints[0].body).permissions, {
+    contents: "write",
+    pull_requests: "write",
+    checks: "read",
+    statuses: "read",
+  });
+  assert.deepEqual(JSON.parse(mints[1].body).permissions, {
+    contents: "write",
+    pull_requests: "write",
+  });
+  // The checks are read with the token that was actually minted, and the merge
+  // is pinned to the reviewed commit.
+  const reads = stores.githubCalls.filter((call) => call.url.includes("/check-runs?"));
+  assert.equal(reads.length, 1);
+  assert.equal(reads[0].headers.authorization, `Bearer ${TOKEN}`);
+  const merge = stores.githubCalls.find((call) => call.method === "PUT");
+  assert.equal(JSON.parse(merge.body).sha, SHA);
+});
+
+test("a private repository's unreadable checks fail closed when the scopes are absent", async () => {
+  // The reduced write set only reads a *public* repository's checks. On a
+  // private one GitHub answers 403, and nothing may be written: the merge is
+  // refused rather than approved unseen.
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenRejectsChecksScopes: true, checkReadsRequireChecksScope: true },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "github_error");
+  assert.equal(mutated(stores), false);
+});
+
+test("a 422 that is not the unpermitted-scopes refusal is never retried", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", tokenFails: { status: 422, message: "Validation Failed" } },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "github_error");
+  assert.equal(
+    stores.githubCalls.filter((call) => call.url.endsWith("/access_tokens")).length,
+    1,
+    "only the unpermitted-scopes 422 is retried",
+  );
+  assert.equal(mutated(stores), false);
 });
 
 /* ------------------------------------------------------------------ *
@@ -1490,4 +1647,252 @@ test("a closed kill switch is terminal and says so", async () => {
   assert.equal(payload.error, "kill_switch_closed");
   assert.equal(payload.retryable, false);
   assert.equal(payload.next_action, "stop and wait for operator to open kill switch");
+});
+
+/* ------------------------------------------------------------------ *
+ * Per-role verbs, per-repository bases and the green-checks guard
+ * ------------------------------------------------------------------ */
+
+/** Whether any call changed something on GitHub (the token mint does not). */
+function mutated(stores) {
+  return stores.githubCalls.some((call) => call.method !== "GET" && !call.url.endsWith("/access_tokens"));
+}
+
+async function send(opts, caller, body) {
+  const world_ = world(opts);
+  const response = await world_.handler(iamEvent(caller, body));
+  return { ...world_, response, payload: JSON.parse(response.body) };
+}
+
+const prComment = (repo) => ({ operation: "comment_pr", repo, pull_number: 7, comment: "superseded" });
+
+test("a role that lists no allowed_actions never holds comment_pr", async () => {
+  const { response, payload, stores, quota } = await send({}, ASSUMED_A, prComment(REPO));
+  assert.equal(response.statusCode, 403);
+  assert.equal(payload.error, "operation_not_allowed");
+  assert.equal(stores.githubCalls.length, 0);
+  assert.equal(quota.size, 0);
+});
+
+test("a flat role's close_pr is still held to its base list", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/plan-75" }, ASSUMED_A, request({ operation: "close_pr" }));
+  assert.equal(response.statusCode, 403);
+  assert.equal(payload.error, "base_branch_not_allowed");
+  assert.equal(mutated(stores), false);
+});
+
+test("a per-repository role merges the planning repository's main by auto-merge", async () => {
+  const { response, payload, stores } = await send({}, ASSUMED_C, request({ repo: PLANNING }));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "queued_waiting_on_required_reviews_or_checks");
+  assert.equal(stores.githubCalls.some((call) => call.url.includes("/check-runs")), false);
+});
+
+test("a green release/19/* product pull request is merged directly at the pinned commit", async () => {
+  for (const baseRef of ["release/19/main", "release/19/plan-91"]) {
+    const checkRuns = [GREEN_RUN, { name: "skipped", status: "completed", conclusion: "skipped" }];
+    const { response, payload, stores, events } = await send(
+      {
+        baseRef,
+        checkRuns,
+        statuses: [{ context: "ci/legacy", state: "success" }],
+        // A dormant app (Claude Code) leaves a queued, run-less suite behind
+        // forever; only an app on the dormant list is ignored this way.
+        checkSuites: [{ app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
+      },
+      ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(payload.github.state, "merged");
+    assert.equal(payload.github.green_checks_merge, true);
+    assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+    const merge = stores.githubCalls.find((call) => call.method === "PUT" && call.url.endsWith("/pulls/7/merge"));
+    assert.equal(JSON.parse(merge.body).sha, SHA);
+    // The checks are read before anything is written.
+    const firstCheck = events.findIndex((event) => event.includes("/check-runs"));
+    const review = events.findIndex((event) => event.endsWith("/reviews"));
+    assert.ok(firstCheck !== -1 && firstCheck < review, events.join("\n"));
+  }
+});
+
+test("a release/19/* merge is refused unless every check is finished and green", async () => {
+  const pending = { name: "slow", status: "in_progress", conclusion: null };
+  const late = Array.from({ length: 100 }, (_, i) => ({ ...GREEN_RUN, name: `ok-${i}` }));
+  const cases = [
+    { checkRuns: [GREEN_RUN, { name: "unit", status: "completed", conclusion: "failure" }], retryable: false },
+    { checkRuns: [GREEN_RUN, { name: "t", status: "completed", conclusion: "timed_out" }], retryable: false },
+    { checkRuns: [GREEN_RUN, pending], retryable: true },
+    { statuses: [{ context: "deploy", state: "error" }], retryable: false },
+    { statuses: [{ context: "deploy", state: "pending" }], retryable: true },
+    { checkRuns: [], retryable: true },
+    // A workflow still running, whose next job has no check run yet.
+    { checkSuites: [{ app: { slug: "actions" }, status: "in_progress", latest_check_runs_count: 1 }], retryable: true },
+    // A workflow that never started has a red suite and no check run.
+    { checkSuites: [{ app: { slug: "actions" }, status: "completed", conclusion: "startup_failure", latest_check_runs_count: 0 }], retryable: false },
+    // A failure past the first page still counts.
+    { checkRuns: [...late, { name: "last", status: "completed", conclusion: "failure" }], retryable: false },
+  ];
+  for (const { retryable, ...opts } of cases) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 409, response.body);
+    assert.equal(payload.error, "checks_not_green");
+    assert.equal(payload.retryable, retryable, response.body);
+    assert.equal(mutated(stores), false);
+  }
+});
+
+test("an unfinished github-actions suite is never ignored, even with no runs", async () => {
+  // Astra P0 #3: a suite that is not `completed` blocks the merge. A run-less
+  // suite is only ignorable for an explicitly dormant, non-CI app, so an
+  // `in_progress` or `queued` `github-actions` suite with zero (or a missing)
+  // run count must be refused, and so must an app nobody has vetted.
+  const cases = [
+    // green run + in_progress github-actions suite with zero runs
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "in_progress", latest_check_runs_count: 0 }] },
+    // green run + queued github-actions suite with the count missing entirely
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "queued" }] },
+    // green run + queued suite from an app that is not on the dormant list
+    { checkSuites: [{ app: { slug: "some-unvetted-app" }, status: "queued", latest_check_runs_count: 0 }] },
+    // a running github-actions suite that does carry pending runs
+    { checkSuites: [{ app: { slug: "github-actions" }, status: "in_progress", latest_check_runs_count: 2 }] },
+    // the dormant app is only exempt while `queued`: once it is running, stop
+    { checkSuites: [{ app: { slug: "claude" }, status: "in_progress", latest_check_runs_count: 0 }] },
+  ];
+  for (const opts of cases) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", checkRuns: [GREEN_RUN], ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 409, JSON.stringify(opts) + response.body);
+    assert.equal(payload.error, "checks_not_green", JSON.stringify(opts));
+    assert.equal(payload.retryable, true, JSON.stringify(opts));
+    assert.equal(mutated(stores), false, JSON.stringify(opts));
+  }
+});
+
+test("only a dormant app's run-less queued suite is ignored", async () => {
+  const { response, payload } = await send(
+    {
+      baseRef: "release/19/main",
+      checkRuns: [GREEN_RUN],
+      checkSuites: [
+        { app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 },
+        { app: { slug: "github-actions" }, status: "completed", conclusion: "success", latest_check_runs_count: 3 },
+      ],
+    },
+    ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.green_checks_merge, true);
+});
+
+test("a base that moved or is unreadable after the checks were read stops the merge", async () => {
+  // Astra P2 #29: the base commit is re-read and compared, not just its name.
+  for (const opts of [{ rereadBaseSha: MOVED_SHA }, { baseSha: null }]) {
+    const { response, payload, stores } = await send(
+      { baseRef: "release/19/main", ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+    assert.equal(response.statusCode, 502, JSON.stringify(opts) + response.body);
+    assert.equal(payload.error, "automerge_failed", JSON.stringify(opts));
+    assert.equal(stores.githubCalls.some((call) => call.method === "PUT"), false, JSON.stringify(opts));
+  }
+});
+
+test("a merge GitHub does not confirm is never reported as merged", async () => {
+  // Astra P2 #29: `merged: true` and the resulting commit sha are both
+  // required. A 200 without them fails closed, and the pull request head sha is
+  // never substituted for a merge commit GitHub did not return.
+  for (const mergeBody of [
+    { merged: false, message: "Pull Request is not mergeable" },
+    { merged: true, message: "GitHub did not name a commit" },
+    { sha: MOVED_SHA, message: "GitHub did not say it merged" },
+  ]) {
+    const { handler } = world({
+      automergeErrors: [{ message: "Pull request is in clean status" }],
+      mergeBody,
+    });
+    const response = await handler(iamEvent(ASSUMED_A, request()));
+    assert.equal(response.statusCode, 502, JSON.stringify(mergeBody) + response.body);
+    const payload = JSON.parse(response.body);
+    assert.equal(payload.error, "automerge_failed", JSON.stringify(mergeBody));
+    // The falsy/unconfirmed response never produces a merge outcome at all.
+    assert.equal(payload.github, undefined, JSON.stringify(mergeBody));
+    assert.equal(payload.merge_sha, undefined, JSON.stringify(mergeBody));
+  }
+});
+
+test("unreadable checks refuse a release/19/* merge", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", checksStatus: 403 }, ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502);
+  assert.equal(payload.error, "github_error");
+  assert.equal(mutated(stores), false);
+});
+
+test("a pull request retargeted after its checks were read is not merged", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/main", rereadBaseRef: "main" }, ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 502);
+  assert.equal(payload.error, "automerge_failed");
+  assert.equal(stores.githubCalls.some((call) => call.method === "PUT"), false);
+});
+
+test("product main and other release lines are refused for every pull request verb", async () => {
+  const sha = { expected_head_sha: SHA, pull_number: 7, repo: PRODUCT };
+  for (const baseRef of ["main", "release/18/main", "release/20/main", "release/19/a/b"]) {
+    for (const body of [
+      request({ repo: PRODUCT }),
+      { operation: "ready_pr", ...sha },
+      { operation: "close_pr", ...sha },
+      prComment(PRODUCT),
+    ]) {
+      const { response, payload, stores } = await send({ baseRef, draft: true }, ASSUMED_C, body);
+      assert.equal(response.statusCode, 403, `${body.operation} ${baseRef}`);
+      assert.equal(payload.error, "base_branch_not_allowed", `${body.operation} ${baseRef}`);
+      assert.equal(mutated(stores), false);
+    }
+  }
+});
+
+test("a stale release/19 plan pull request is closed only by the release/19 lead", async () => {
+  const body = request({ operation: "close_pr", repo: PRODUCT });
+  const own = await send({ baseRef: "release/19/plan-75" }, ASSUMED_C, body);
+  assert.equal(own.response.statusCode, 200, own.response.body);
+  const other = await send({ baseRef: "release/19/plan-75" }, ASSUMED_D, body);
+  assert.equal(other.response.statusCode, 403);
+  assert.equal(mutated(other.stores), false);
+});
+
+test("comment_pr comments on a pull request with pull request scope only", async () => {
+  const { response, payload, stores } = await send(
+    { baseRef: "release/19/plan-75" }, ASSUMED_C, prComment(PRODUCT));
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.pull_number, 7);
+  const mint = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens"));
+  assert.deepEqual(JSON.parse(mint.body).permissions, { pull_requests: "write" });
+  const post = stores.githubCalls.find((call) => call.url.endsWith("/issues/7/comments"));
+  assert.equal(JSON.parse(post.body).body, "superseded");
+});
+
+test("comment_pr refuses a number that is not a pull request", async () => {
+  const { response, stores } = await send({ pullStatus: 404 }, ASSUMED_C, prComment(PRODUCT));
+  assert.equal(response.statusCode, 404);
+  assert.equal(mutated(stores), false);
+});
+
+test("base rules are exact names or a one-segment prefix wildcard, and fail closed", () => {
+  const map = parseLeadRoleMap(JSON.stringify({
+    wild: { repositories: [REPO], allowed_repo_bases: { [REPO]: ["*", "/*", "release*", "release/*/main"] } },
+    flat: { repositories: [REPO], base_branches: ["release/*", "main"] },
+    unreadableGuard: { repositories: [REPO], base_branches: ["main"], require_green_checks: "release/19/*" },
+    unreadableActions: { repositories: [REPO], base_branches: ["main"], allowed_actions: "close_pr" },
+    unlisted: { repositories: [REPO], allowed_repo_bases: { [OTHER_REPO]: ["main"] } },
+    perRepo: { repositories: [REPO, OTHER_REPO], base_branches: ["main"], allowed_repo_bases: { [REPO]: ["x"] } },
+  }));
+  assert.equal(map.wild, undefined);
+  assert.equal(map.unreadableGuard, undefined);
+  assert.equal(map.unlisted, undefined);
+  assert.deepEqual(map.flat.base_branches, ["main"]);
+  assert.deepEqual(map.unreadableActions.actions, []);
+  assert.equal(map.flat.actions.includes("comment_pr"), false);
+  // Once per-repository bases are stated, the flat list grants nothing.
+  assert.deepEqual(basesFor(map.perRepo, "approve_and_automerge", OTHER_REPO), []);
 });

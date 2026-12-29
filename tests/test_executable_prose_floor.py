@@ -11,7 +11,9 @@ import json
 import tempfile
 
 from otto import checks
+from otto.bootstrap import command_tree, workspace_registry
 from otto.templates import PACKAGE_ROOT
+from tests.dev_candidate import load_candidate_dev
 
 
 class CommandDriftTests(unittest.TestCase):
@@ -19,7 +21,7 @@ class CommandDriftTests(unittest.TestCase):
 
     @classmethod
     def setUpClass(cls):
-        parser = checks._otto_parser()
+        parser = command_tree._parser()
         cls.verbs = checks._subcommands(parser)
         cls.global_options = checks._options(parser)
         assert cls.verbs, "the live parser must expose top-level verbs"
@@ -63,7 +65,7 @@ class ShippedProseTests(unittest.TestCase):
     """The shipped tree itself is the green case."""
 
     def test_the_shipped_prose_resolves_against_the_live_parser(self):
-        self.assertEqual(checks.prose_floor(checks.Context(Path.cwd())), [])
+        self.assertEqual(checks.prose_floor(checks.Context(Path.cwd()), command_tree._parser()), [])
 
     def test_the_registry_runs_the_executable_prose_check(self):
         self.assertIn("executable-prose",
@@ -71,7 +73,7 @@ class ShippedProseTests(unittest.TestCase):
 
     def test_the_operating_contract_names_no_dead_command(self):
         contract = PACKAGE_ROOT / "guidance" / "operating-contract.md"
-        parser = checks._otto_parser()
+        parser = command_tree._parser()
         self.assertEqual(checks.command_drift(contract.read_text(encoding="utf-8"),
                                               contract.as_posix(),
                                               verbs=checks._subcommands(parser),
@@ -135,9 +137,8 @@ class CoverageFloorTests(unittest.TestCase):
 
 
 def _dev_registry():
-    from otto.config import load_workspace
-    workspace = load_workspace(Path("dev"))
-    return checks.workspace_registry(workspace, listing=True)
+    workspace = load_candidate_dev()
+    return workspace_registry.workspace_registry(workspace, listing=True)
 
 
 if __name__ == "__main__":

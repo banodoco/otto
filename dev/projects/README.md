@@ -24,10 +24,11 @@ The directory uses the project status and every declared release and lane, inclu
 | [Declared transitions](declared-transitions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Declared workspace shapes](declared-workspace-shapes/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Astrid Dev implementation and fleet qualification](fleet-qualification/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
+| [GitHub identity consolidation](github-identity-consolidation/plan.md) (queued) | No lane declared |
 | [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
 | [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (active) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (active) |
-| [Lead work supply](lead-work-supply/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Lead work supply](lead-work-supply/plan.md) (done) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Live improvement loop](live-improvement-loop/plan.md) (active) | No lane declared |
 | [Managed worker retirement](managed-worker-retirement/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -37,15 +38,16 @@ The directory uses the project status and every declared release and lane, inclu
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Operational issues](operational-issues/plan.md) (queued) | No lane declared |
 | [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
-| [Organisational communication](organisational-communication/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
+| [Organisational communication](organisational-communication/plan.md) (done) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Otto Controller](otto-controller/plan.md) (queued) | No lane declared |
-| [Otto Hub Chat](otto-hub-chat/plan.md) (active) | No lane declared |
+| [Otto Hub Chat](otto-hub-chat/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 | [Read model and document spine](p1-read-model-and-document-spine/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Decision and commit boundary](p2-decision-and-commit-boundary/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
-| [Strata, CLI and pack composition](p3-strata-cli-and-pack-composition/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
+| [Strata, CLI and pack composition](p3-strata-cli-and-pack-composition/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Headless runtime and relay boundary](p4-headless-runtime-and-relay-boundary/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Pluggable CLI executors](pluggable-cli-executors/plan.md) (queued) | No lane declared |
+| [Pluggable measurement for &#96;otto pulse&#96;](pulse-units/plan.md) (queued) | No lane declared |
 | [Reusable release and lane delivery](release-lane-delivery/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -55,9 +57,10 @@ The directory uses the project status and every declared release and lane, inclu
 | [Stateless role jobs](stateless-role-jobs/plan.md) (queued) | No lane declared |
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Unified pulse and task events](unified-pulse-and-task-events/plan.md) (active) | No lane declared |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
-| [First-class workspace operating foundations and development-template pack](workspace-operating-practices/plan.md) (queued) | No lane declared |
+| [Workspace operating practices and the software template](workspace-operating-practices/plan.md) (queued) | No lane declared |
 | [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 <!-- block:delivery-projects:end -->
 

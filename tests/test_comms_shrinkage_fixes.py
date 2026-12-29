@@ -23,10 +23,10 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from otto.boards import BoardMessage
-from otto.checkin import is_unchanged, parse_evidence, parse_pulse, render_checkin
-from otto.health import session_activity_findings
-from otto.health import health_settings, board_health, load_fixture
+from otto.packs.boards.boards import BoardMessage
+from otto.packs.boards.checkin import is_unchanged, parse_evidence, parse_pulse, render_checkin
+from otto.packs.boards.health import session_activity_findings
+from otto.packs.boards.health import health_settings, board_health, load_fixture
 from otto.hosts.worker_health import (Child, HealthState, Observation, RoleWait,
                                       Source, assess)
 from otto.idle_detection import (ActivityState, PROGRESS_OUTPUT_KINDS,
@@ -34,8 +34,7 @@ from otto.idle_detection import (ActivityState, PROGRESS_OUTPUT_KINDS,
                                  RECORDS_OUTPUT_KINDS, assess_session_activity,
                                  material_delta, records_delta)
 from otto.shrinkage import analyze_diff, render_report
-from otto.comms import (RESOLUTION_MESSAGE_TYPES, AskRecord, CommsError,
-                        build_ask_index, check_silence_escalation)
+from otto.packs.boards.comms import RESOLUTION_MESSAGE_TYPES, AskRecord, CommsError, build_ask_index, check_silence_escalation
 
 NOW = 1_700_000_000.0
 HOUR = 3600.0
@@ -169,13 +168,13 @@ class InboxOrderingAndWiringTest(unittest.TestCase):
     """Fix 2: resolved rows dropped, overdue->oldest ordering, inbox_view wired."""
 
     def _row(self, mid, *, mtype="STATUS", state="unread", posted_at=None, due_at=None):
-        from otto.comms_inbox import InboxRow
+        from otto.packs.boards.comms_inbox import InboxRow
         return InboxRow(message_id=mid, message_type=mtype, sender="lead",
                         posted_at=posted_at, state=state, due_at=due_at)
 
     def test_overdue_rows_come_first_then_oldest_never_by_uuid(self):
         from datetime import datetime, timezone
-        from otto.comms_inbox import render_inbox
+        from otto.packs.boards.comms_inbox import render_inbox
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
         rows = [
             # A newer interrupt with a UUID that sorts before the older one.
@@ -187,7 +186,7 @@ class InboxOrderingAndWiringTest(unittest.TestCase):
 
     def test_overdue_rank_beats_age(self):
         from datetime import datetime, timezone
-        from otto.comms_inbox import render_inbox
+        from otto.packs.boards.comms_inbox import render_inbox
         now = datetime(2026, 1, 2, tzinfo=timezone.utc)
         rows = [
             self._row("m-fresh", mtype="REQUEST", posted_at="2026-01-01T23:59:00Z",
@@ -201,7 +200,7 @@ class InboxOrderingAndWiringTest(unittest.TestCase):
 
     def test_a_resolution_typed_reply_drops_the_ask_and_inbox_view_projects(self):
         import tempfile
-        from otto.comms_inbox import inbox_view, project_inbox
+        from otto.packs.boards.comms_inbox import inbox_view, project_inbox
         from otto.hosts.base import BindingStore
         with tempfile.TemporaryDirectory() as tmp:
             store = BindingStore(Path(tmp))
@@ -217,7 +216,7 @@ class InboxOrderingAndWiringTest(unittest.TestCase):
 
     def test_inbox_view_projects_open_mail(self):
         import tempfile
-        from otto.comms_inbox import inbox_view
+        from otto.packs.boards.comms_inbox import inbox_view
         from otto.hosts.base import BindingStore
         with tempfile.TemporaryDirectory() as tmp:
             store = BindingStore(Path(tmp))
@@ -387,14 +386,14 @@ class DueAtDerivationTest(unittest.TestCase):
         return BindingStore(Path(tmp.name))
 
     def test_due_at_is_the_ask_own_declared_deadline(self):
-        from otto.comms_inbox import project_inbox
+        from otto.packs.boards.comms_inbox import project_inbox
         rows = project_inbox(_records(_Msg("ask-1", body="@line: ask\n@interrupt: interrupt\nx")),
                              self._store(), role="worker", session="s-1", generation=1,
                              reply_windows={"ask": "3h"})
         self.assertEqual(rows[0].due_at, "2026-01-01T03:00:00Z")
 
     def test_no_window_or_unknown_line_leaves_due_at_none(self):
-        from otto.comms_inbox import project_inbox
+        from otto.packs.boards.comms_inbox import project_inbox
         for windows in ({}, {"other": "3h"}):
             rows = project_inbox(_records(_Msg("ask-1")), self._store(),
                                  role="worker", session="s-1", generation=1,
@@ -403,7 +402,7 @@ class DueAtDerivationTest(unittest.TestCase):
 
     def test_declared_deadline_escalates_rather_than_the_stale_window(self):
         from datetime import datetime, timezone
-        from otto.comms_inbox import project_inbox, render_inbox
+        from otto.packs.boards.comms_inbox import project_inbox, render_inbox
         rows = project_inbox(_records(_Msg("ask-1", body="@line: ask\n@interrupt: interrupt\nx")),
                              self._store(), role="worker", session="s-1", generation=1,
                              reply_windows={"ask": "3h"})

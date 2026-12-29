@@ -15,7 +15,7 @@ Run: python3 -m unittest discover -s tests -p test_dispatch_queue_duties.py
 from dataclasses import replace
 import unittest
 
-from otto.dispatch_queues import build_queue, role_queue
+from otto.packs.delivery.dispatch_queues import build_queue, role_queue
 from test_dispatch_admission import Rig, card, raw_manifest
 from test_dispatch_events import CASES, FakeProofs, FakeAuthority
 from test_dispatch_join import _retask, OWNER_KEY, OWNER_REF

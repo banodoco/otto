@@ -11,7 +11,7 @@ import venv
 
 from otto import cli
 from otto.config import load_workspace
-from otto.delivery import delivery_setup
+from otto.packs.delivery.delivery import delivery_setup
 from otto.pipelines import show_pipeline
 from otto.records import load_records
 from otto.templates import create_project
@@ -158,7 +158,9 @@ class DeliverySetupTests(unittest.TestCase):
         self.write(root, "releases/archive/briefs/continuing.md", lane)
         self.write(root, "releases/README.md", b"# Authored local navigation\n")
         tasks = root / "projects/first/tasks.md"
-        tasks.write_bytes(tasks.read_bytes().replace(b"| | | | | | |",
+        tasks.write_bytes(tasks.read_bytes().replace(
+            b"| Focused proof |\n| --- | --- | --- | --- | --- |\n| | | | | |",
+            b"| Focused proof | Progress |\n| --- | --- | --- | --- | --- | --- |\n"
             b"| **A-1** Retain historic evidence | N | \xe2\x80\x94 | Existing evidence | Observe unchanged receipt | [ ] Held; receipt 17 |"))
         self.commit(repo)
         before = self.snapshot(repo)
@@ -259,7 +261,7 @@ class InstalledDeliveryTests(unittest.TestCase):
             run(python, "-I", "-c", """
 import runpy, sys, unittest
 from pathlib import Path
-from otto.delivery import RESOURCES
+from otto.packs.delivery.delivery import RESOURCES
 assert RESOURCES.resolve().is_relative_to(Path(sys.prefix).resolve()), RESOURCES
 fixture = runpy.run_path(sys.argv[1])
 suite = unittest.defaultTestLoader.loadTestsFromTestCase(fixture['DeliverySetupTests'])

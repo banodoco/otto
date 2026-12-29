@@ -3,6 +3,7 @@ HB-2a: board read/watch transport (cursor, wake filter, watermark, journal,
 continuation, conditional cache) over a fake GitHub transport."""
 
 from dataclasses import replace
+from datetime import datetime, timezone
 import io
 import json
 import os
@@ -13,20 +14,14 @@ import time
 import unittest
 from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
-from otto import boards
-from otto.checkin import render_checkin
-from otto.boards import (
-    ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
-    FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-    INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage,
-    BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult,
-    RecipientState, acknowledge, board_types, capture_watermark, drift_warning,
-    format_message, initial_delivery_state, interrupt_gate, issue_types,
-    load_delivery_state, parse_message, read_board, recipient_state,
-    save_delivery_state, validate_body_form, wake_decision, watch_board,
-)
+from otto.core import board_reader
+from otto.packs.boards import boards
+from otto.packs.boards.checkin import render_checkin
+from otto.packs.boards.boards import ACTIONABLE, FILTERED_BROADCAST, FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNKNOWN_TYPE, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN, INFORMATIONAL, INTERRUPT_CAP, INTERRUPT_TYPES, UNKNOWN, BoardFormatError, BoardMessage, BoardReadError, ConditionalBoardReader, DeliveryOutcome, FetchResult, MalformedComment, RecipientState, acknowledge, attempts_board_message, board_types, capture_watermark, drift_warning, format_message, initial_delivery_state, interrupt_gate, issue_types, load_delivery_state, parse_message, read_board, read_messages, read_messages_with_findings, recipient_state, save_delivery_state, validate_body_form, wake_decision, watch_board
+from tests.dev_candidate import candidate_dev
 
 
 MESSAGE = (
@@ -48,7 +43,8 @@ class BoardTests(unittest.TestCase):
         self.assertEqual(parse_message(MESSAGE), message)
         self.assertEqual(format_message(message), MESSAGE)
         self.assertEqual(set(board_types()),
-                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "DEEP"})
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "DEEP",
+                          "INTERVENTION"})
         for name in board_types():
             with self.subTest(name=name):
                 candidate = replace(message, message_type=name)
@@ -82,7 +78,7 @@ class BoardTests(unittest.TestCase):
                     validate_body_form(replace(message,
                                                body=body.replace(f"{field}: ", "unknown: ", 1)))
         self.assertEqual(set(board_types()) - {"DEEP"},
-                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED"})
+                         {"STATUS", "REQUEST", "DECISION", "DONE", "BLOCKED", "INTERVENTION"})
 
     def test_extended_type_round_trips(self):
         extra = {"READY-PROOF": "The author's exact candidate and proof."}
@@ -143,9 +139,27 @@ class BoardTests(unittest.TestCase):
         message = parse_message(MESSAGE)
         self.assertIsNone(message.generation)
         self.assertIsNone(message.seen_through)
+        # Each header is optional on its own: one may be present without the other.
         seen = parse_message(MESSAGE.replace(
-            "reply_to: none\n", "reply_to: none\nseen_through: cursor-9\n"))
-        self.assertEqual((seen.generation, seen.seen_through), (None, "cursor-9"))
+            "reply_to: none\n", "reply_to: none\nseen_through: 7\n"))
+        self.assertEqual((seen.generation, seen.seen_through), (None, "7"))
+        # Both trim to the canonical decimal: ``0`` means never claimed and
+        # round-trips byte for byte.
+        zero = parse_message(MESSAGE.replace(
+            "reply_to: none\n", "reply_to: none\ngeneration: 0\nseen_through: 0\n"))
+        self.assertEqual((zero.generation, zero.seen_through), ("0", "0"))
+        self.assertEqual(format_message(zero).count("generation: 0"), 1)
+        self.assertEqual(parse_message(format_message(zero)), zero)
+        # The one wire contract: canonical decimal only -- no leading zeros, no
+        # ``none``, no opaque routing labels (HC-4c.1).
+        for bad in ("seen_through: cursor-9", "generation: 01",
+                    "seen_through: 01", "generation: none",
+                    "seen_through: none"):
+            with self.subTest(bad=bad):
+                field = bad.split(":")[0]
+                with self.assertRaisesRegex(BoardFormatError, field):
+                    parse_message(MESSAGE.replace(
+                        "reply_to: none\n", f"reply_to: none\n{bad}\n"))
 
     def test_generation_must_be_a_nonnegative_integer(self):
         for bad in ("generation: -1", "generation: 1.0", "generation: three",
@@ -332,8 +346,8 @@ class BoardReadWatchTests(unittest.TestCase):
         from otto.cli import main
 
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out), redirect_stderr(err):
             code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                          "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -669,8 +683,8 @@ class BoardReadWatchTests(unittest.TestCase):
             comment(1, board_text("m-other", to_role="lead")),
             comment(2, board_text("m-2"))]})
         out = io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out):
             status = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                            "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -681,8 +695,8 @@ class BoardReadWatchTests(unittest.TestCase):
                          [FILTERED_WRONG_RECIPIENT, ACTIONABLE])
         state_path = Path(self.tmp.name) / "cli-state.json"
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out), redirect_stderr(err), self.assertRaises(SystemExit) as stopped:
             main(["board", "watch", "--repo", "example/board-repo", "--issue", "1",
                   "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",
@@ -958,8 +972,8 @@ class BoardReadWatchTests(unittest.TestCase):
         transport = FakeTransport({1: issue(1, 1)}, {1: [comment(1, board_text())]})
         for output in ([], ["--json"]):
             with self.subTest(output=output), \
-                    patch.object(boards, "_gh_transport", transport), \
-                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+                    patch.object(board_reader, "_gh_transport", transport), \
+                    patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                     redirect_stdout(io.StringIO()) as out:
                 status = main(["board", "read", "--repo", "example/board-repo",
                                "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -1201,16 +1215,17 @@ class BoardReadWatchTests(unittest.TestCase):
     def test_cli_uses_declared_vocabulary_and_explicit_wake_and_author_filters(self):
         from otto.cli import main
         from otto.config import load_workspace
-        root = Path(__file__).resolve().parents[1] / "dev"
-        self.assertIn("READY-PROOF", load_workspace(root).config.board_type_extensions)
+        root = candidate_dev(self)
+        extensions = load_workspace(root).config.board_type_extensions
+        self.assertIn("READY-PROOF", extensions)
         # Preserve the routing/author assertion using the now-declared form.
-        form = boards.body_form_registry(load_workspace(root).config.board_type_extensions)
+        form = boards.body_form_registry(extensions)
         body = "\n".join(f"{field}: supplied" for field in form["READY-PROOF"].required_fields)
         text = board_text(body=body).replace("type: REQUEST", "type: READY-PROOF")
         transport = FakeTransport({1: issue(1, 2)}, {1: [
             comment(1, text), comment(2, board_text("m-other"), author="outsider")]})
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                 redirect_stdout(io.StringIO()) as out:
             code = main(["--root", str(root), "board", "read", "--repo", "example/board-repo",
                          "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -1999,8 +2014,8 @@ class BoardReadWatchTests(unittest.TestCase):
         transport = FakeTransport({1: issue(1, 2)}, {1: [
             comment(1, board_text("original")),
             comment(2, board_text("edited"), updated_at=EDIT_TIME)]})
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                 redirect_stdout(io.StringIO()) as out:
             code = main(["board", "read", "--repo", "example/board-repo",
                          "--issue", "1", "--run", "run-1", "--to", "manager",
@@ -2017,8 +2032,8 @@ class BoardReadWatchTests(unittest.TestCase):
         from otto.cli import main
         transport = FakeTransport({1: issue(1, 1)}, {1: []})
         for args in (["--scan", "0:1"], ["--scan", "1:1", "--scan", "1:2"], []):
-            with self.subTest(args=args), patch.object(boards, "_gh_transport", transport), \
-                    patch.object(boards, "board_credential_scope", return_value="cli"), \
+            with self.subTest(args=args), patch.object(board_reader, "_gh_transport", transport), \
+                    patch.object(board_reader, "board_credential_scope", return_value="cli"), \
                     redirect_stdout(io.StringIO()) as out, redirect_stderr(io.StringIO()) as err:
                 code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                              "--run", "run-1", "--to", "manager", "--cache-dir", str(self.cache),
@@ -2087,7 +2102,8 @@ print("HTTP/2 200 OK\nETag: W/" + opaque + "\n\n" + json.dumps(payload))
             self.command = [entry]
         else:
             self.command = [sys.executable, "-c", "from otto.cli import main; raise SystemExit(main())"]
-            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parent.parent)
+            # otto/packs/boards/boards.py: parents[3] is the repository root.
+            self.env["PYTHONPATH"] = str(Path(boards.__file__).resolve().parents[3])
 
     def text(self, logical_id, **kwargs):
         return board_text(logical_id, **({"run": self.b.run, "to_role": self.b.actor,
@@ -2388,7 +2404,7 @@ sys.stdout.write('HTTP/2 200 OK\r\nETag: "v1"\r\n\r\n' + json.dumps(payload))
         self.env = {**os.environ,
                     "PATH": str(self.root) + os.pathsep + os.environ.get("PATH", ""),
                     "BROKER_BOARD_FIXTURE": str(self.board_file),
-                    "PYTHONPATH": str(Path(boards.__file__).resolve().parent.parent)}
+                    "PYTHONPATH": str(Path(boards.__file__).resolve().parents[3])}
         for name in ("GH_TOKEN", "GITHUB_TOKEN"):
             self.env.pop(name, None)
 
@@ -2507,6 +2523,124 @@ class RecipientLiveness(unittest.TestCase):
                 self.assertIsNone(interrupt_gate(message_type, interrupt=True, reason=None))
         # A genuinely non-interrupt type still needs a reason to be promoted.
         self.assertIsNotNone(interrupt_gate("STATUS", interrupt=True, reason=None))
+
+
+class BoardReaderFindingTests(unittest.TestCase):
+    """RM#22: the raw reader reports a malformed board post, never drops it silently.
+
+    ``read_messages`` skips any comment it cannot parse. A headerless human
+    comment is not a board message and stays silent; a comment laid out in the
+    board's own header grammar that fails to parse is a real malformed post and
+    must be surfaced as a finding (the incident: an otherwise canonical post
+    carrying a non-canonical ``cc:`` header vanished from the read).
+    """
+
+    CC = ("run: run-1\n"
+          "message_id: m-cc\n"
+          "from: author\n"
+          "to: manager\n"
+          "type: STATUS\n"
+          "cc: reviewer\n"
+          "\n"
+          "A STATUS the board never read.\n")
+    MISSING_TYPE = ("run: run-1\n"
+                    "message_id: m-missing\n"
+                    "from: author\n"
+                    "to: manager\n"
+                    "\n"
+                    "Missing the required type field.\n")
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.cache = Path(self.tmp.name) / "cache"
+
+    def read(self, transport, **kwargs):
+        kwargs.setdefault("repository", "example/board-repo")
+        kwargs.setdefault("root_issue", 1)
+        kwargs.setdefault("run", "run-1")
+        reader = ConditionalBoardReader(transport, scope="scope-findings", cache_dir=self.cache)
+        return reader, read_messages_with_findings(reader, **kwargs)
+
+    def test_attempts_board_message_separates_a_header_from_prose(self):
+        self.assertTrue(attempts_board_message(self.CC))
+        self.assertTrue(attempts_board_message("run: run-1\nmessage_id: m\nnotice"))
+        self.assertFalse(attempts_board_message("Great work everyone -- merging now.\n"))
+        # A leading field the board never declared is prose, not a board header.
+        self.assertFalse(attempts_board_message("cc: reviewer\n\nnote\n"))
+        self.assertFalse(attempts_board_message("TL;DR: all green, no action needed.\n"))
+        self.assertFalse(attempts_board_message(None))
+
+    def test_a_malformed_board_post_is_reported_as_a_finding(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, board_text("m-ok")),
+            comment(2, self.CC),
+            comment(3, self.MISSING_TYPE)]})
+        _reader, (records, findings) = self.read(transport)
+        self.assertEqual([message.message_id for message, _ in records], ["m-ok"])
+        self.assertEqual([finding.comment_id for finding in findings], [2, 3])
+        self.assertEqual([finding.error for finding in findings],
+                         ["unknown board header field 'cc'",
+                          "missing board header field 'type'"])
+        cc = findings[0]
+        self.assertIsInstance(cc, MalformedComment)
+        self.assertEqual((cc.segment_issue, cc.author, cc.url),
+                         (1, "sender", "https://example.test/c/2"))
+        self.assertEqual(cc.to_dict(), {
+            "comment_id": 2, "segment_issue": 1, "author": "sender",
+            "url": "https://example.test/c/2", "error": "unknown board header field 'cc'"})
+
+    def test_a_headerless_human_comment_stays_silently_skipped(self):
+        transport = FakeTransport({1: issue(1, 3)}, {1: [
+            comment(1, "Great work everyone -- merging now.\n"),
+            comment(2, "TL;DR: all green, no action needed.\n"),
+            comment(3, board_text("m-ok"))]})
+        _reader, (records, findings) = self.read(transport)
+        self.assertEqual([message.message_id for message, _ in records], ["m-ok"])
+        self.assertEqual(findings, ())
+
+    def test_read_messages_keeps_its_bare_tuple_contract(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-ok")), comment(2, self.CC)]})
+        reader, (records, _findings) = self.read(transport)
+        self.assertEqual(
+            read_messages(reader, repository="example/board-repo", root_issue=1, run="run-1"),
+            records)
+
+
+class PulseCodecFindingTests(unittest.TestCase):
+    """The pulse codec applies the same headerless-vs-malformed distinction."""
+
+    def setUp(self):
+        from otto.cli import _board_codec
+
+        self.codec = _board_codec
+        self.workspace = SimpleNamespace(config=SimpleNamespace(board_type_extensions=None))
+        self.now = datetime(2026, 12, 28, 18, 0, tzinfo=timezone.utc)
+
+    def post(self, comment_id, body):
+        return SimpleNamespace(comment_id=comment_id, body=body, board="example/board-repo#1",
+                               author="sender", url=f"https://example.test/c/{comment_id}",
+                               at=self.now)
+
+    def test_a_malformed_post_is_a_finding_and_prose_is_not(self):
+        findings = []
+        waiting = self.codec(self.workspace, findings=findings).waiting
+        waiting([self.post(1, board_text("m-ok")),
+                 self.post(2, BoardReaderFindingTests.CC),
+                 self.post(3, "Great work -- merging now.\n")],
+                role="manager", run="run-1", now=self.now)
+        self.assertEqual([finding["comment_id"] for finding in findings], [2])
+        self.assertEqual(findings[0]["error"], "unknown board header field 'cc'")
+        self.assertEqual((findings[0]["board"], findings[0]["author"], findings[0]["url"]),
+                         ("example/board-repo#1", "sender", "https://example.test/c/2"))
+
+    def test_a_caller_without_a_finding_sink_is_unaffected(self):
+        waiting = self.codec(self.workspace).waiting
+        self.assertEqual(
+            waiting([self.post(2, BoardReaderFindingTests.CC)], role="manager", run="run-1",
+                    now=self.now),
+            {})
 
 
 if __name__ == "__main__":

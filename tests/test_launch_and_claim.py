@@ -889,12 +889,17 @@ class LeadLaunchRubricTests(LaunchCase):
             "programmatic-dispatcher")
 
     def test_the_real_organisations_release_resolves_all_six_rubric_items(self):
+        from tests.dev_candidate import candidate_dev
+
         release_page = (REPO_ROOT / "dev" / "releases" / "organisations.md")
         self.assertTrue(release_page.is_file(), release_page)
+        root = candidate_dev(self)
+        self.assertEqual((root / "releases/organisations.md").read_bytes(),
+                         release_page.read_bytes())
         self.write_profile()
         payload = launch_role(
             role="lead", target="organisations", release="organisations",
-            workspace=REPO_ROOT / "dev", workspace_name="otto", backend="manual",
+            workspace=root, workspace_name="otto", backend="manual",
             profile_path=self.profile_path, state_dir=self.state,
             owner_holds=["owner hold: no migration"], stream=io.StringIO())
         self.assertTrue(payload["ok"], payload["reasons"])

@@ -73,6 +73,7 @@ from .ec2_fleet_transport import (
     ValidationError,
     codex_models,
     compute_inner_job_timeout,
+    compute_remaining_job_timeout,
     detect_aws_bin,
     session_provider,
     workspace_readiness,
@@ -263,6 +264,13 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--inner-timeout", type=float, default=None,
                      help="explicit worker-side deadline seconds; the inner deadline "
                           "derived from --minutes is used when unset")
+    run.add_argument("--setup-elapsed", type=float, default=0.0,
+                     help="seconds already spent waiting on host setup before worker start; "
+                          "refused if remaining worker time falls below the safe minimum")
+    run.add_argument("--task-id", default=None,
+                     help="logical task/card identity for single-writer next-wake recovery")
+    run.add_argument("--writer-id", default=None,
+                     help="writer/session identity recorded alongside --task-id")
 
     messages = commands.add_parser("messages", parents=[config], help="Read a job's messages.")
     messages.add_argument("--job-id", required=True)
@@ -300,6 +308,16 @@ def build_parser() -> argparse.ArgumentParser:
         help="Detect a pushed branch with a read-only git ls-remote.")
     reconcile.add_argument("--repo-url", required=True)
     reconcile.add_argument("--branch", required=True)
+
+    reconcile_task = commands.add_parser(
+        "reconcile-task", parents=[config],
+        help="Reconcile a task's prior jobs before relaunch (single-writer recovery).")
+    reconcile_task.add_argument("--task-id", required=True)
+    reconcile_task.add_argument("--writer-id", default="")
+    reconcile_task.add_argument("--jobs-file", default=None,
+                                help="local job-metadata store (env OTTO_AWS_JOBS_FILE)")
+    reconcile_task.add_argument("--poll", action="store_true",
+                                help="poll the fleet for the latest non-terminal job first")
 
     return parser
 
@@ -383,8 +401,9 @@ def _guard_resume(args: argparse.Namespace, provider: str, store: JobStore | Non
 
 
 def _record_job(store: JobStore | None, job: Mapping[str, Any], *, model: str,
-                provider: str, args: argparse.Namespace) -> None:
-    """Best-effort: remember which client launched ``job`` for a later resume.
+                provider: str, args: argparse.Namespace,
+                remaining_budget_s: float | None = None) -> None:
+    """Best-effort: remember launched job metadata for resume safety and recovery.
 
     The job is already running by the time this is called, so a store that cannot
     be written is a warning, never a failed launch.
@@ -395,13 +414,75 @@ def _record_job(store: JobStore | None, job: Mapping[str, Any], *, model: str,
     job_id = job.get("job_id")
     if not job_id:
         return
-    started = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    now = datetime.datetime.now(datetime.timezone.utc)
+    started = now.isoformat()
+    deadline_epoch = int(now.timestamp()) + int(args.minutes) * 60
+    command_id = str(getattr(args, "command_id", None) or job.get("command_id") or "")
+    task_id = str(getattr(args, "task_id", None) or "")
+    writer_id = str(getattr(args, "writer_id", None) or "")
     try:
-        store.record(JobRecord(job_id=str(job_id), model=model, provider=provider,
-                               instance_id=str(args.instance_id),
-                               workspace=str(args.workspace), started=started))
+        store.record(JobRecord(
+            job_id=str(job_id),
+            model=model,
+            provider=provider,
+            instance_id=str(args.instance_id),
+            workspace=str(args.workspace),
+            started=started,
+            command_id=command_id,
+            task_id=task_id,
+            writer_id=writer_id,
+            deadline_epoch=deadline_epoch,
+            remaining_budget_s=remaining_budget_s,
+        ))
     except (OSError, ValueError) as exc:
         print(f"warning: could not record job {job_id} locally: {exc}", file=sys.stderr)
+
+
+def _record_terminal_best_effort(
+    store: JobStore | None,
+    job_id: str,
+    *,
+    status: str,
+    reason: str = "",
+    upload_failed: bool = False,
+) -> None:
+    if store is None or not job_id:
+        return
+    at = datetime.datetime.now(datetime.timezone.utc).isoformat()
+    try:
+        store.record_terminal(
+            str(job_id),
+            status=status,
+            reason=reason,
+            at=at,
+            upload_failed=upload_failed,
+        )
+    except (OSError, ValueError) as exc:
+        print(f"warning: could not record terminal outcome for {job_id}: {exc}", file=sys.stderr)
+
+
+def _reconcile_task(
+    store: JobStore,
+    fleet: Ec2FleetTransport | None,
+    task_id: str,
+    *,
+    writer_id: str = "",
+    poll: bool = False,
+) -> Mapping[str, Any]:
+    poll_reply: Mapping[str, Any] | None = None
+    history = store.for_task(task_id)
+    if poll and fleet is not None and history:
+        latest = history[-1]
+        if not latest.terminal_status and latest.instance_id and latest.command_id:
+            poll_reply = fleet.poll_result(latest.job_id, latest.instance_id, latest.command_id)
+    now_dt = datetime.datetime.now(datetime.timezone.utc)
+    return store.reconcile_for_wake(
+        task_id,
+        poll_result=poll_reply,
+        now_epoch=now_dt.timestamp(),
+        next_writer_id=writer_id,
+        at=now_dt.isoformat(),
+    )
 
 
 def _receipt_state(result: Mapping[str, Any]) -> str | None:
@@ -475,10 +556,28 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
     provider = session_provider(model, codex=codex_models())
     if args.resume_job is not None:
         _guard_resume(args, provider, store)
-    if getattr(args, "inner_timeout", None) is not None:
-        # An explicit inner deadline is validated against the outer lease, so a
-        # job never asks to run past the lease that funds it.
-        compute_inner_job_timeout(args.minutes, args.inner_timeout)
+    setup_elapsed = getattr(args, "setup_elapsed", 0.0) or 0.0
+    remaining_budget_s = compute_remaining_job_timeout(
+        args.minutes,
+        setup_elapsed,
+        requested_timeout=getattr(args, "inner_timeout", None),
+    )
+    task_id = getattr(args, "task_id", None)
+    if task_id and store is not None:
+        verdict = _reconcile_task(
+            store,
+            fleet,
+            str(task_id),
+            writer_id=str(getattr(args, "writer_id", None) or ""),
+            poll=True,
+        )
+        if not verdict.get("allow_launch"):
+            raise ValidationError(
+                f"refusing overlapping launch for task {task_id!r}: "
+                f"{verdict.get('action')} ({verdict.get('reason') or verdict.get('status') or 'active'})",
+                field="task_id",
+                reconciliation=dict(verdict),
+            )
     job = fleet.submit_job(
         instance_id=args.instance_id,
         prompt=_read_run_prompt(args),
@@ -490,7 +589,14 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
         resume_job=args.resume_job,
         owner=args.owner,
     )
-    _record_job(store, job, model=model, provider=provider, args=args)
+    _record_job(
+        store,
+        job,
+        model=model,
+        provider=provider,
+        args=args,
+        remaining_budget_s=remaining_budget_s,
+    )
     if args.detach:
         return _await_receipt(args, fleet, job)
     job_id = job.get("job_id")
@@ -500,7 +606,25 @@ def _run(args: argparse.Namespace, fleet: Ec2FleetTransport,
     deadline = time.monotonic() + poll_deadline_seconds(args.minutes, args.timeout)
     while True:
         result = fleet.poll_result(str(job_id), args.instance_id, str(command_id))
-        if result.get("status") in TERMINAL_STATES or time.monotonic() >= deadline:
+        status = result.get("status")
+        if status in TERMINAL_STATES:
+            has_output = bool(_captured_output(result) or result.get("outputs"))
+            _record_terminal_best_effort(
+                store,
+                str(job_id),
+                status=str(status),
+                reason=str(result.get("reason") or status),
+                upload_failed=(status != "Success" and not has_output),
+            )
+            return result
+        if time.monotonic() >= deadline:
+            _record_terminal_best_effort(
+                store,
+                str(job_id),
+                status="TimedOut",
+                reason="poll deadline elapsed without terminal reply",
+                upload_failed=True,
+            )
             return result
         time.sleep(args.interval)
 
@@ -584,6 +708,15 @@ def _dispatch(args: argparse.Namespace, fleet: Ec2FleetTransport, parser: argpar
         return fleet.poll_result(args.job_id, args.instance_id, args.command_id)
     if command == "reconcile-branch":
         return fleet.reconcile_branch(args.repo_url, args.branch)
+    if command == "reconcile-task":
+        assert store is not None
+        return _reconcile_task(
+            store,
+            fleet if args.poll else None,
+            args.task_id,
+            writer_id=args.writer_id,
+            poll=bool(args.poll),
+        )
     if command == "collect":
         return _collect(args, fleet)
     if command == "run":
@@ -603,9 +736,12 @@ def main(
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
-        store = _job_store(args) if args.command == "run" else None
-        fleet = transport if transport is not None else Ec2FleetTransport(
-            config_from_args(args, env), retry=retry_policy_from_args(args, env))
+        store = _job_store(args) if args.command in ("run", "reconcile-task") else None
+        if args.command == "reconcile-task" and not args.poll and transport is None:
+            fleet = None
+        else:
+            fleet = transport if transport is not None else Ec2FleetTransport(
+                config_from_args(args, env), retry=retry_policy_from_args(args, env))
         result = _dispatch(args, fleet, parser, store=store)
     except FleetError as exc:
         print(f"error: {exc}", file=sys.stderr)

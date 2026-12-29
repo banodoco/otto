@@ -1,15 +1,7 @@
-"""MR-3: repo-qualified landing scope.
-
-A card declares, per repository, the paths its pull request may touch. The
-proof is exercised in both directions: a change whose paths match its
-declaration in every repository passes, and a path outside the declaration in
-any one repository is refused at its line, naming the repository. Every
-fail-closed case is proved too, since an unprovable path must never pass.
-"""
+"""Repository authority and advisory file comparisons for delivery."""
 import unittest
 
-from otto.landing_scope import (ScopeError, matches_scope, prove_scope,
-                                resolve_changes, resolve_scope)
+from otto.packs.delivery.landing_scope import ScopeError, matches_scope, prove_scope, resolve_changes, resolve_scope
 
 
 class MatchesScopeTests(unittest.TestCase):
@@ -69,25 +61,27 @@ class ProveScopeTests(unittest.TestCase):
         self.assertEqual(result["refusals"], [])
         self.assertEqual(result["changed_repos"], ["banodoco/astrid-dev", "banodoco/otto"])
 
-    def test_a_path_outside_the_declaration_in_one_repository_is_refused_at_its_line(self):
+    def test_a_path_outside_the_declaration_in_one_repository_is_reported_at_its_line(self):
         result = prove_scope(self.DECLARED,
                              {"banodoco/otto": ("otto/chunks.py", "docs/contract.md"),
                               "banodoco/astrid-dev": ("scripts/dev.py",)})
         self.assertFalse(result["in_scope"])
-        self.assertEqual([refusal["repo"] for refusal in result["refusals"]], ["banodoco/otto"])
-        refusal, = result["refusals"]
+        self.assertEqual(result["reasons"], [])
+        self.assertEqual(result["refusals"], [])
+        self.assertEqual([refusal["repo"] for refusal in result["advisories"]], ["banodoco/otto"])
+        refusal, = result["advisories"]
         self.assertEqual(refusal["path"], "docs/contract.md")
         self.assertEqual(refusal["line"], 2)
-        self.assertIn("banodoco/otto", result["reasons"][0])
-        self.assertIn("docs/contract.md", result["reasons"][0])
+        self.assertIn("banodoco/otto", refusal["reason"])
+        self.assertIn("docs/contract.md", refusal["reason"])
 
     def test_a_path_permitted_in_one_repository_does_not_pass_in_another(self):
         inside = prove_scope(self.DECLARED, {"banodoco/astrid-dev": ("scripts/dev.py",)})
         self.assertTrue(inside["in_scope"])
         flattened = prove_scope(self.DECLARED, {"banodoco/otto": ("scripts/dev.py",)})
         self.assertFalse(flattened["in_scope"])
-        self.assertIn("banodoco/otto", flattened["reasons"][0])
-        self.assertIn("scripts/dev.py", flattened["reasons"][0])
+        self.assertIn("banodoco/otto", flattened["advisories"][0]["reason"])
+        self.assertIn("scripts/dev.py", flattened["advisories"][0]["reason"])
 
     def test_a_change_in_an_undeclared_repository_is_refused(self):
         result = prove_scope(self.DECLARED, {"banodoco/other": ("src/app.py",)})
@@ -100,12 +94,12 @@ class ProveScopeTests(unittest.TestCase):
         self.assertTrue(result["in_scope"])
         self.assertEqual(result["declared_repos"], ["banodoco/astrid-dev", "banodoco/otto"])
 
-    def test_several_out_of_scope_paths_are_each_refused_in_repository_order(self):
+    def test_several_out_of_scope_paths_are_advisory_in_repository_order(self):
         result = prove_scope(self.DECLARED,
                              {"banodoco/otto": ("docs/a.md", "docs/b.md"),
                               "banodoco/astrid-dev": ("README.md",)})
         self.assertEqual([(refusal["repo"], refusal["path"], refusal["line"])
-                          for refusal in result["refusals"]],
+                          for refusal in result["advisories"]],
                          [("banodoco/astrid-dev", "README.md", 1),
                           ("banodoco/otto", "docs/a.md", 1),
                           ("banodoco/otto", "docs/b.md", 2)])

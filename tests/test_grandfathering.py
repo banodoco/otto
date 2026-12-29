@@ -293,7 +293,7 @@ class GrandfatheringDeclaredIntegrationTests(unittest.TestCase):
         return self.entry(self.registry(tables, boundary)).run(checks.Context(self.root))
 
     def table(self, name, document, *, group=None, heading=None, gate=None):
-        from otto.config import FieldBinding
+        from otto.core.workspace import FieldBinding
         return checks.DeclaredTable(
             name=name, header=("Item", "Status"), owner_kind="project",
             document=document, heading=heading, gate=gate,

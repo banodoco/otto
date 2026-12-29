@@ -47,6 +47,7 @@ The examples under `tests/fixtures/dev/` and `tests/fixtures/marketing/` are **T
 | `link_anchors` | Optional closed table with optional `target_pattern` | Narrow the built-in Markdown anchor target scope |
 | `issues` | Optional closed table with optional `types` string map | Add workspace issue intake types (see §19) |
 | `boards` | Optional closed table with optional `types` string map | Add workspace board message types (see §19) |
+| `task_events` | Optional closed table with `remote` (default `origin`) or `local = true` | Where task event refs publish (see "Task event publication" in §20) |
 | `views` | Optional table with `register`, `marker_prefix`, `hint` | Export returning views/preflight errors; presentation parameters |
 
 `otto.commit` is exactly 40 lowercase hex characters. `tag`, if present, is a nonempty tag string and requires `commit`. Pin metadata records identity; it does not fetch, install, or prove the tag's referent. The orchestrator verifies tag-to-commit equality against the requirement pin at OT-23. The example commit is the real starting skeleton, not a claim that it implements this contract. No invented release tag is supplied.
@@ -627,11 +628,11 @@ Every manifest contains `version`, `name`, `workstream` and optional `documents`
 | `documents[].path` | Unique pack-relative file path; cannot collide with `plan.md`, `inputs.md` or `tasks.md` |
 | `documents[].source` | File path relative to the manifest directory, used as the new-document example; containment required |
 | `documents[].headings` | Nonempty array of unique required H2 headings, in order; extra headings are allowed |
-| `documents[].task_reference_field` | Optional bold header field whose value names a real standing task in this pack's `tasks.md` |
+| `documents[].task_reference_field` | Optional bold header field whose value names a real standing task in this pack's `tasks.md`. Such a document covers one task: each optional `<stem>-<name>` sibling with the same suffix must meet the same requirement and name a different task |
 
 The referenced workstream and optional anchor must exist when the manifest is loaded; its selection never authorizes execution. The source document must exist and satisfy its declared heading shape. There is no mandatory content assertion about baseline results: a draft may say its baseline is pending.
 
-Common pack shape comes from `plan.md` and `inputs.md` H2 headings and the first `tasks.md` table header in the configured common templates, as in Plan 48. A manifest is **one additive level** on that common pack. The standard manifest has no additional documents. The loop manifest adds `rounds.md` with `Baseline`, `Method`, `Stop rule`, `Rounds` and `task_reference_field = "Standing task"`. The field is authored in `rounds.md` as, for example, `**Standing task:** LOOP-1`. The value must be an actual unique task ID in this pack, not a generic word like “loop”. The release-train manifest adds `manifest.md` with `Frozen`, `Repositories`, `Readiness`, `Chokepoints` and `Approval`; a project selects it deliberately with `**Template:** release-train`, nothing selects it by default, and a project that selects another template or none is unchanged.
+Common pack shape comes from `plan.md` and `inputs.md` H2 headings and the first `tasks.md` table header in the configured common templates, as in Plan 48. A manifest is **one additive level** on that common pack. The standard manifest has no additional documents. The loop manifest adds `rounds.md` with `Baseline`, `Method`, `Stop rule`, `Rounds` and `task_reference_field = "Standing task"`. The field is authored in `rounds.md` as, for example, `**Standing task:** LOOP-1`. The value must be an actual unique task ID in this pack, not a generic word like “loop”. A project with another loop adds `rounds-<name>.md` beside `rounds.md`. Only `rounds.md` is required and created. Order between loops is the task table's `Depends on`. The release-train manifest adds `manifest.md` with `Frozen`, `Repositories`, `Readiness`, `Chokepoints` and `Approval`; a project selects it deliberately with `**Template:** release-train`, nothing selects it by default, and a project that selects another template or none is unchanged.
 
 The generic task reference reader takes the first token of the first cell of a live tasks-table data row, allowing an enclosing code or bold span; IDs match `[A-Za-z][A-Za-z0-9]*(?:[.-][A-Za-z0-9]+)*`. It ignores fenced examples and header/separator rows. An adapter can retain a stricter existing task parser, but cannot satisfy a reference with a nonexistent row. The loop reference accommodates Dev's actual `SL-4` (Plan 77) and `ER-L` (Plan 94) without renaming their tasks or putting project-specific IDs in the common manifest.
 
@@ -944,6 +945,8 @@ Unknown-key, missing-key and wrong-type fixtures are parameterized over **every 
 | `loop-stop-rule-missing` | Remove Stop rule H2 | `template loop: rounds.md is missing heading '## Stop rule'` | OT-11/12 |
 | `loop-heading-order` | Put Method before Baseline | `template loop: rounds.md heading '## Method' is out of order` | OT-11/12 |
 | `loop-standing-task-missing` | Remove Standing task header or its task row | `template loop: rounds.md needs **Standing task:** naming one existing task` | OT-11/12 |
+| `loop-sibling-shape` | `rounds-live.md` lacks a heading or a real task | The same heading or standing-task message, naming `rounds-live.md` | OT-11/12 |
+| `loop-sibling-shared-task` | `rounds-live.md` and `rounds.md` name one task | `template loop: rounds-live.md and rounds.md both name LOOP-1 as **Standing task:**; give each its own task` | OT-11/12 |
 | `loop-draft-baseline` | Valid headings, real standing row, baseline text Pending | PASS; no fabricated measurement required | OT-12 |
 | `template-downgrade` | Delete explicit loop selector against base | `explicit Template field removed from <ref>; write **Template:** standard to select standard deliberately` | OT-11 |
 | `template-switch` | Explicit loop -> research or standard against base | Selected template and common pack fully checked; former extra files remain untouched | OT-11 |
@@ -1373,6 +1376,39 @@ admitted built-in operations live in `otto/builtins.py` and the
 safe-send helper in `otto/send.py` when those cards land. Consumer
 policy and providers stay in their trusted modules.
 
+### Task event publication
+
+A task card's execution state lives on `refs/otto/tasks/<plan>`, shared
+through one authoritative remote: `[task_events] remote`, `origin` when
+undeclared. Card writes, dispatch records and `otto task-events emit` read the
+remote tip, swap against it and succeed only once the remote accepted the
+write. An unreachable or missing remote refuses; a reachable remote without the
+ref is an empty log. `[task_events] local = true` keeps writes in one checkout
+for offline work.
+
+Every command that records card state checks the repository, the remote and its
+push access before its first effect, so a command that cannot record posts
+nothing. A write is bound to the card as the command observed it: any other
+write on that card since refuses it, even one of the same kind and metadata,
+while other cards may move. A claim over another claimer or on a held card, and
+a release naming someone who no longer holds it, refuse.
+
+A card's review round is consumed once: by any recorded verdict or receipt, or
+by its committed review badge. Later status wording never returns it, so
+`review-start` and delivery readiness refuse the card. Whether the card releases
+its dependents follows its current completion instead, so a reopened card
+releases nobody.
+
+Events held only by one checkout block its shared writes until `otto task-events
+sync --plan <plan>` publishes them. `sync` never publishes a change to a card the
+remote has moved since; it keeps that history under `refs/otto/superseded/` and
+reports it.
+
+If a dispatch command's board record is confirmed and its task event cannot be
+appended, run the same command with a new `--request`: it verifies the original
+board evidence, posts nothing and appends the missing event once. Repeating the
+old request still refuses with `lost-ack`.
+
 ## Task dispatch and flow
 
 Task dispatch is opt-in. The workspace declares `[dispatch]` in `otto.toml`, pointing
@@ -1609,8 +1645,9 @@ and `task-release.toml` are installed as ordinary DT declarations by the
 workspace. There is no separate runner. The workspace registers the command
 decision adapters before `bind_dispatch_rules`, then calls
 `bind_command_rules` on that registry. Its manifest names distinct trusted
-`command_inputs`, `command_store`, `projection`, `promotion`, and
-`decision_authority` bindings. The command reader composes the existing
+`command_inputs`, `command_store`, `promotion`, and
+`decision_authority` bindings (a `projection` binding from an earlier release
+is accepted and never called). The command reader composes the existing
 `dispatch.snapshot`; fresh reads under the shared guard use the same
 invocation-local factory. Command arguments name the exact task, session,
 operation or attempt, and a workspace request reference. Arguments do not
@@ -1632,9 +1669,9 @@ The Card adapter supplies any full pre-claim note as opaque
 payload, followed by a blank line and the entire note, before hashing and
 preparing the HB request. A reservation without a note is byte-identical.
 The shared reader strictly validates the typed portion and does not
-interpret the prose as policy. The generated progress projection may
-reference the exact reservation rather than copying the note into the cell.
-All note bytes remain on the verified original board post.
+interpret the prose as policy. The task event references the exact
+reservation rather than copying the note. All note bytes remain on the
+verified original board post.
 
 Release names the exact held actor, generation and attempt, verified stop
 or authorized-transfer evidence, all repository branch/head facts (or
@@ -1642,9 +1679,13 @@ explicit no branch), reason, and complete current holder notes. The
 existing public held guard authorizes the checked RELEASE; transfer uses
 the same release identity and requires a later ordinary claim. A removed
 row can release its retained board reservation without creating or changing
-a nonexistent row. Projection is a registered workspace effect prepared
-before writes, executed only after the exact event is observed, and
-must not overwrite a later holder's projection.
+a nonexistent row.
+
+After the exact board event is observed, each command appends it to the
+plan's task event ref `refs/otto/tasks/<plan>` (`claim`, `release`, or a
+`tick` carrying the landed head and closure receipt) — never to `tasks.md`.
+The event id derives from the board event, so a replay records nothing new,
+and a replayed older event never overrides a later holder's state.
 
 Accept requires the current held proof, exact original receipt per
 repository, current authority and review requirements, verified base,
@@ -1809,3 +1850,105 @@ the public type of a resolved root, re-exported from `otto.workspace`.
 built-in and declared views without writing them; `workspace.resolve` is the
 one entry to the read model; `application.describe` is the facade that composes
 the two.
+
+## Reading the pulse: `otto pulse`, `[[repos]]`, `[[surfaces]]` and the task event ref
+
+`otto pulse [scope] [--window <duration>] [--at <ISO>] [--json]` is the one
+read-only projection over output, flow, cause and effort. It writes nothing:
+no claim, resume, wake, close or publication follows from a read. It reduces
+evidence per scope and never sums a child's totals, so `children` carries one
+already-reduced report per child. `--window` is a positive duration (`30m`,
+`24h`, `7d`), `24h` by default; `--json` emits the same document the human
+render reads, at schema `otto.pulse/1`; `--at` reads that instant and, because
+every source is then asked to prove it, reports `historical_unavailable` for
+any source that cannot reconstruct it rather than today's state. A scope the
+workspace does not declare is refused before any read is spent.
+
+**Five zooms, one parser.** `workspace:<name>` (the default), `release:<id>`,
+`lane:<id>`, `project:<slug>` and `task:<project-slug>/<card-id>`. Grouping
+coarser than the scope is refused and a leaf scope returns itself.
+
+**Four axes.** *Output* is the deliverable lifecycle `in-progress`,
+`in-review`, `accepted`, `live`; *Flow* counts each card's readiness `READY`,
+`HELD`, `WAITING`, `CHECK`; *Cause* resolves the wait graph to roots with an
+`owner`, an `action`, their `holds` and their `frees_now`; *Effort* reports
+`wakes`, `cost_usd`, `control_accepted`, `served`, `missed`, `unscheduled` and
+`dark` as a denominator only, so an unattributable number is `null` and never
+`0`.
+
+**One verdict per scope, first-match-wins:** `UNKNOWN`, `JAMMED`, `MOVING`,
+`DRY`, `GATED`, `QUIET`, `DARK`, `SPINNING`. A scope whose required sources are
+incomplete reads `UNKNOWN`, never `MOVING` or `DRY`, and `coverage.reasons`
+names the axis, the source, its owner and the repair action.
+
+### `[[repos]]` and `[[surfaces]]`
+
+Two optional top-level keys decide what counts as product output.
+
+`repos` is an array of `owner/name` strings or closed tables with exactly
+`ref`, `role` and `control`. `role` is `deliverable` (the default) or
+`control`. `control` is a list of relative globs; a repository declared with
+`control` is classified per change — mixed changes ship product, and a change
+whose paths cannot be read is never proof of control. Only deliverable changes
+advance the output axis, so records, docs and planning churn never read as
+product progress. A workspace that declares nothing keeps today's behaviour,
+and a workspace that declares no deliverable source reads `UNKNOWN`.
+
+`surfaces` is an array of closed tables that bind a record kind or a registered
+read-only reader to the four lifecycle steps: `{kind, steps}` for a declared
+record kind whose statuses map onto `in-progress`, `in-review`, `accepted` and
+`live`, or `{reader = "<registered name>"}` for a surface reader that returns
+`StateRead({'changes': [...]})`. A duplicate `kind` and an unknown status or
+step are refused at their declaration line. A surface reader is invoked, never
+imported by core; a repository the registry does not name is refused.
+
+### Attribution and `.otto/branch-policy.toml`
+
+Output is attributed by a change's own branches, never its title. A branch
+names a scope when it begins with `<slug>`, `lane/<slug>`, `project/<slug>`,
+`task/<slug>`, `records/<slug>` or `review/<slug>`; an exact name outranks mere
+nesting, so `task/<project-slug>/<card>` is that card's work and not only its
+project's. A change several scopes claim is attributed to none of them and
+reports its candidates; a change that names no scope stays unattributed and is
+disclosed rather than assigned to the scope being read.
+
+A project may also declare the base branch its pull requests target in
+`.otto/branch-policy.toml`, read **only** from the trusted ref (`origin/main`,
+or the remote default branch), never from a pull-request head:
+
+| Key | Meaning |
+| --- | --- |
+| `schema` | Exactly `1`; any other value is refused |
+| `trunk` | The trunk branch name, `main` by default |
+| `default` | The policy every project without its own entry resolves; absent means no default |
+| `projects` | A table of project slug to policy |
+
+Each policy names exactly one `kind`: `direct-to-main` (base `trunk`);
+`project-branch` (base `project/<slug>`, or `project/<slug>` derived from the
+project key in a `default` entry); or `release-train`, naming `release` and
+`plan` (base `release/<n>/plan-<nn>`) or a `pattern` (base any matching
+branch). An unknown field, an unknown kind, an invalid branch name, a
+non-positive release or plan, a slug that disagrees with its project key, and a
+declaration that cannot be read are each refused rather than defaulted. A
+declared base claims a pull request by its base or head, `integrates` names the
+bases a merge may legitimately target, and a merge into an undeclared base is
+reported rather than silently counted. `python3 -m otto.policies check-pr
+--repo . --project <slug> --base <ref>` resolves one verdict without the
+command surface.
+
+### `otto task-events`
+
+Execution state — a claim, a tick, an untick, a hold, a release, a route
+override, a board reference, evidence — is appended to one Git ref per plan,
+`refs/otto/tasks/<plan>`, under compare-and-swap. It is never a pull request and
+never a committed `tasks.md` cell, so routine progress opens no review and
+cancels no `main` CI. `otto pulse` folds exactly these events.
+
+`otto task-events emit|sync|show` is the whole command surface: `emit` appends
+one typed event (`--plan`, `--task`, `--kind`, `--actor`, with `--commit`,
+`--route`, `--reason`, `--board`, `--meta` carrying the kind's payload), `sync`
+brings the remote ref into the local one and pushes nothing, and `show` prints
+the projected per-task state, with `--json` adding the raw events on every verb.
+`--repo` selects the repository holding the ref (`--root` by default).
+Publication, authority and the refusal rules are "Task event publication" in
+§20 above; the kinds are declared in `otto/task_events.py`.

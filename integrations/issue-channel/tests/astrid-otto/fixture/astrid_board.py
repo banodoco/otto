@@ -2,7 +2,7 @@
 """Shared helpers for the Astrid-Dev / Otto board fixture (pinned Otto).
 
 These build genuine Astrid board envelopes with the *pinned* Otto vocabulary
-(``otto.boards``) and write them into the same fake-GitHub JSON state the
+(``otto.packs.boards.boards``) and write them into the same fake-GitHub JSON state the
 Astrid Dev plan-claim transition uses. Nothing here re-implements Otto's
 parser or grammar; it calls it.
 """
@@ -23,7 +23,7 @@ def save_state(state_file: Path, state: dict) -> None:
 
 def board_run(workspace, board_body: str) -> str:
     """The run recorded in the board issue body, read with the pinned parser."""
-    from otto.boards import parse_message
+    from otto.packs.boards.boards import parse_message
 
     extra = workspace.config.board_type_extensions
     return parse_message(board_body, extra_types=extra).run
@@ -35,7 +35,7 @@ def message_id(run: str, kind: str, marker: str) -> str:
 
 def envelope(workspace, *, run, kind, from_role, from_session, to_role, to_session,
              body, reply_to=None, logical_id=None) -> str:
-    from otto.boards import BoardMessage, format_message
+    from otto.packs.boards.boards import BoardMessage, format_message
 
     extra = workspace.config.board_type_extensions
     return format_message(BoardMessage(

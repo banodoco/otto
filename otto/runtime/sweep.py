@@ -23,8 +23,12 @@ from __future__ import annotations
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 
-from .. import boards
-from ..boards import BoardMessage
+from ..core.board_codec import (
+    BoardFormatError,
+    BoardMessage,
+    EXPECT_MESSAGE_TYPES,
+    FAULT_MESSAGE_TYPE,
+)
 
 #: The machinery owner: a typed ``TOOL-FAULT`` is routed here.
 CHAIRMAN = "chairman"
@@ -73,10 +77,10 @@ def route_faults(messages: Iterable[BoardMessage]) -> tuple[SweepAction, ...]:
     actions: list[SweepAction] = []
     seen: set[str] = set()
     for message in messages:
-        if message.message_type == boards.FAULT_MESSAGE_TYPE:
+        if message.message_type == FAULT_MESSAGE_TYPE:
             key = message.fault_key
             if key is None:
-                raise boards.BoardFormatError(
+                raise BoardFormatError(
                     "a TOOL-FAULT must carry fault_key so repeats deduplicate")
             if key in seen:
                 continue
@@ -103,7 +107,7 @@ def verify_receipts(decisions: Iterable[BoardMessage],
             answered.setdefault(receipt.reply_to, []).append(receipt)
     actions: list[SweepAction] = []
     for decision in decisions:
-        if decision.message_type not in boards.EXPECT_MESSAGE_TYPES or decision.expect is None:
+        if decision.message_type not in EXPECT_MESSAGE_TYPES or decision.expect is None:
             continue
         got = answered.get(decision.message_id, [])
         if any(receipt.message_type == "NACK" for receipt in got):
@@ -146,7 +150,7 @@ def sweep(messages: Sequence[BoardMessage], *, store=None, now: float | None = N
     messages = tuple(messages)
     actions = list(route_faults(messages))
     actions += list(verify_receipts(
-        (m for m in messages if m.message_type in boards.EXPECT_MESSAGE_TYPES),
+        (m for m in messages if m.message_type in EXPECT_MESSAGE_TYPES),
         (m for m in messages if m.message_type in _RECEIPT_TYPES)))
     if store is not None:
         if now is None or fallback is None:

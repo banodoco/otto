@@ -15,11 +15,13 @@ import subprocess
 import sys
 import tarfile
 import tempfile
+import tomllib
 import unittest
 import venv
 import zipfile
 
 from otto import __version__
+from tests.dev_candidate import prepare_candidate_dev
 from test_starter_upgrade import (FRONT_DOOR_SETUP, LOCAL_FRONT_DOOR_RULE, PRE_F6_START,
                                   PROJECT_PROBE, digest, exercise_pre_f6_front_door,
                                   seed_pre_catalogue_declaration, snapshot)
@@ -76,7 +78,7 @@ SOURCE_CLI = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
 CREATE = ("import sys; from otto.config import load_workspace; "
           "from otto.templates import create_project; "
           "create_project(load_workspace('.'), sys.argv[1], template=sys.argv[2])")
-HANDOFF = """from otto.boards import BoardMessage, format_message, parse_message
+HANDOFF = """from otto.packs.boards.boards import BoardMessage, format_message, parse_message
 message = BoardMessage(run='fixture', message_id='f5-1', from_role='worker',
     to_role='manager', message_type='STATUS', reply_to=None,
     from_session='worker-fixture', to_session='manager-fixture',
@@ -105,8 +107,8 @@ class FoundationAcceptanceTests(unittest.TestCase):
                                  f"{command}\n{result.stdout}\n{result.stderr}")
                 return result
 
-            # The real nested dev consumer is the exact tracked candidate,
-            # not a copy of the user's mutable workspace or an approximation.
+            # Keep the exact tracked export separate from the nested consumer
+            # that will exercise the candidate catalogue.
             head = run("git", "-C", SOURCE, "rev-parse", "HEAD").stdout.strip()
             tree = run("git", "-C", SOURCE, "rev-parse", "HEAD^{tree}").stdout.strip()
             run("git", "-C", SOURCE, "diff", "--quiet", "HEAD", "--",
@@ -117,10 +119,10 @@ class FoundationAcceptanceTests(unittest.TestCase):
             checkout.mkdir()
             with tarfile.open(fileobj=BytesIO(archive)) as exported:
                 exported.extractall(checkout, filter="data")
-            dev = checkout / "dev"
-            self.assertTrue((dev / "otto.toml").is_file())
+            exported_dev = checkout / "dev"
+            self.assertTrue((exported_dev / "otto.toml").is_file())
             self.assertTrue((checkout / "pyproject.toml").is_file())
-            dev_pin = (dev / "otto.toml").read_bytes()
+            dev_pin = (exported_dev / "otto.toml").read_bytes()
             print(f"F-5 exact checkout HEAD={head} tree={tree}")
 
             # Build the unmodified candidate and a deliberately synthetic
@@ -232,6 +234,22 @@ class FoundationAcceptanceTests(unittest.TestCase):
                 return json.loads(installed(root, "guidance", "show", identity, "--json").stdout)
 
             assets = install(new_wheel, new_sha, __version__)
+            # Keep all relative link targets. The installed reader must reject
+            # a different catalogue before we exercise the candidate selection.
+            dev = shutil.copytree(checkout, scratch / "candidate-consumer", symlinks=True) / "dev"
+            prepare_candidate_dev(dev)
+            candidate_pin = (dev / "otto.toml").read_bytes()
+            pinned = tomllib.loads(dev_pin.decode())
+            selected_dev = tomllib.loads(candidate_pin.decode())
+            for key in ("version", "sha256"):
+                pinned["organisation"][key] = selected_dev["organisation"][key]
+            self.assertEqual(pinned, selected_dev)
+            if candidate_pin != dev_pin:
+                before = snapshot(exported_dev)
+                refused = installed(exported_dev, "skills", "build", code=1)
+                self.assertRegex(refused.stderr, "organisation 'software' (version|sha256) "
+                                                 "does not match the installed catalogue")
+                self.assertEqual(snapshot(exported_dev), before)
             engineering = scratch / "engineering"
             run(otto, "new", engineering, "--name", "engineering", "--template", "projects")
             local_engineer(engineering)
@@ -293,11 +311,12 @@ class FoundationAcceptanceTests(unittest.TestCase):
                             root, "workstreams", "--role", role, "--json").stdout))
                         self.assertTrue(selection["workstreams"])
                     if root == dev:
-                        # The dev workspace replaces Otto's plan workstream with
-                        # its own, so the inherited package is masked and the
-                        # local package links to the authored workspace.
-                        self.assertFalse((root / ".generated/skills/otto-plan").exists())
-                        self.assertEqual((root / ".generated/skills/otto-dev-plan/repo").resolve(), root)
+                        # The inherited plan carries Otto dev's additive rules;
+                        # the skill's repository remains the installed assets.
+                        skill = root / ".generated/skills/otto-plan"
+                        self.assertEqual((skill / "repo").resolve(), assets)
+                        self.assertIn("refs/otto/tasks/<plan>", (skill / "SKILL.md").read_text())
+                        self.assertFalse((root / ".generated/skills/otto-dev-plan").exists())
                     elif root == marketing:
                         # An unmanaged empty-base workspace keeps inherited
                         # guidance available (stand-up) but activates no inherited
@@ -310,7 +329,8 @@ class FoundationAcceptanceTests(unittest.TestCase):
                     self.assertEqual(authored(root), before, "discovery rewrote local source")
                     print(f"F-5 {root.name}: {len(rows)} exact source/wheel inventory rows; "
                           f"{len(common)} inherited, {len(rows) - len(common)} local")
-            self.assertEqual((dev / "otto.toml").read_bytes(), dev_pin)
+            self.assertEqual((dev / "otto.toml").read_bytes(), candidate_pin)
+            self.assertEqual((exported_dev / "otto.toml").read_bytes(), dev_pin)
             self.assertIn("project:complete-workspace-foundation", installed(
                 dev, "pipeline", "show", "delivery", "release:workspace-delivery").stdout)
             selected = json.loads(installed(

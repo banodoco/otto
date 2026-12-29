@@ -10,7 +10,7 @@ from otto.config import load_workspace
 from otto.dated_calendar import compare_calendar, render_calendar
 from otto.dated_work import snapshot
 from otto.records import load_records
-from otto.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
+from otto.packs.delivery.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
 
 EXAMPLE = Path(__file__).resolve().parents[1] / "examples" / "dated-work"
 REVISION = "ab" * 20  # fictional source revision shared by the two reads

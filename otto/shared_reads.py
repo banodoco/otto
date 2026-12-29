@@ -33,11 +33,7 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
-from .boards import (
-    ACTIONABLE, INFORMATIONAL, BoardDeliveryState, BoardReadError,
-    ConditionalBoardReader, NoBoardAdapter, WatchResult, _DELIVERED_STATES,
-    initial_delivery_state, watch_board,
-)
+from .packs.boards.boards import ACTIONABLE, INFORMATIONAL, BoardDeliveryState, BoardReadError, ConditionalBoardReader, NoBoardAdapter, WatchResult, _DELIVERED_STATES, initial_delivery_state, watch_board
 
 
 # The one representation `ConditionalBoardReader` requests; it is part of the
@@ -474,7 +470,7 @@ def shared_board_reader(coordinator: SharedReadCoordinator, *,
     account; the returned reader is the same `ConditionalBoardReader` every
     caller already uses.
     """
-    from .boards import default_board_reader
+    from .packs.boards.boards import default_board_reader
     return default_board_reader(cache_dir=cache_dir, scope=scope,
                                 coordinator=coordinator,
                                 repository=repository, cwd=cwd)

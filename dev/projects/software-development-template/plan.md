@@ -20,7 +20,11 @@ It needs no file from astrid-dev. A fresh development workspace started from the
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:** The SW-1 contract stage is complete. SW-7 can prepare independently under the accepted contract. Integration requires D1. SW-2 also needs its upstream joins. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+**Waiting on:** The owner holds the `T1-SW` tag and live switch. `SW-11` belongs to the owner’s next project. The [clean-room rehearsal](https://github.com/banodoco/otto/pull/831) has already landed. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+
+**Astrid-dev adoption (SW-9).** The receiving Lead [merged the software selection](https://github.com/banodoco/astrid-dev/pull/6563) at [`bb3fb776`](https://github.com/banodoco/astrid-dev/commit/bb3fb7762a5a7bb3e03663d30d0a177e79d3aa71) under Astrid's release schedule and [acknowledged the comparison and HB-9 handoff](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8174100866). The [workspace receipt](https://github.com/banodoco/astrid-dev/blob/19f3a2a9df9bc634242b3f50c0b783ed2ad14051/env/software-adoption.md), merged in [#6569](https://github.com/banodoco/astrid-dev/pull/6569) at `19f3a2a9`, maps the local adapters, including all thirteen registered entries. The same 46 checks passed on four disposable copies covering ordinary work, carried Plan 38, refusal, replay and rollback. Astrid keeps its numbered plans, release decisions and existing writers. TD-5b owns the [separate dispatch comparisons](https://github.com/banodoco/otto/issues/168#issuecomment-7524466805) and HB-9 owns live board and host verification.
+
+**Dispatcher handoff.** The installed [fresh-clone setup](#what-a-fresh-clone-inherits) supports inspection without a grant. [Astrid’s one-pass dispatcher](https://github.com/banodoco/astrid-dev/blob/bb3fb7762a5a7bb3e03663d30d0a177e79d3aa71/docs/task-dispatch.md) reads the lane’s State, Go, Roles and dispatch setting. Its preview starts zero workers. Execution needs the named dispatcher, current brief, unexpired permit, repository limits and host routes. The consumer keeps its attempt ledger, receipts and sibling capacity accounting. Otto’s shared guards still govern claims, review, release and acceptance. Ten [isolated dispatcher checks](https://github.com/banodoco/astrid-dev/blob/bb3fb7762a5a7bb3e03663d30d0a177e79d3aa71/scripts/test_task_dispatch.py) passed at the accepted pin, including refusal on stale authority, uncertain claims, proof-only and review stops. No live family changed hands.
 
 ## Outcome and scope
 
@@ -84,7 +88,7 @@ Use the selected team’s planning thresholds. In the [Astrid development exampl
 
 SW-7 uses the current role and session guides while TM-5 is pending. The orchestrator resolves local waits and follows the original request. The dispatcher checks all assigned projects against grants, reservations and the journal before reporting idle. The Lead settles cross-lane decisions, checks whether the intervention worked and takes new scope to the owner.
 
-SW-8 joins those procedures with the generated links in Otto dev. Rehearse a stopped project beside an independent grant. At SW-10 a fresh user finds the effective check-in across an upgrade. SW-9 remains a separate consumer decision after T1.
+SW-8 joins those procedures with the generated links in Otto dev. Rehearse a stopped project beside an independent grant. At SW-10 a fresh user finds the effective check-in across an upgrade. Astrid’s Lead accepts SW-9 independently under its own release schedule.
 
 ### Shared check-ins
 
@@ -156,7 +160,7 @@ Any step that needs astrid-dev is a failure.
 3. **SW-7** can use TM-1’s guidance placement before D1 after both contract reviews and repairs. **SW-2** waits for TM-4 and TM-5 on the organisation-templates project branch, declared workspace shapes R, DT-2, DT-3a/b/c and TD-3 on main, with D1 gating main only. SW-3 to SW-6 follow their task dependencies.
 4. **SW-8** stages Otto dev’s adoption and proves the candidate.
 5. **R** evaluates it. T1 requires both projects’ final verdicts, qualification and the owner’s publication decision.
-6. After T1, record Otto dev’s live adoption. **SW-9** runs in astrid-dev’s own release and supplies HB-9’s handoff. **SW-10** can run independently on a supported HB-3 host.
+6. Record Otto dev’s live adoption after the owner approves the T1-SW release. **SW-9** and **SW-10** run against main ahead of that tag. Astrid owns SW-9 and supplies HB-9’s handoff. SW-10 uses a supported HB-3 host.
 7. **SW-11** starts when the owner names the next development workspace after SW-10.
 
 Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.

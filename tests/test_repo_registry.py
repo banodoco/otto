@@ -11,8 +11,10 @@ from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from otto import boards, contribution
-from otto.boards import FetchResult
+from otto.core import board_reader
+from otto.packs.boards import boards
+from otto.packs.delivery import contribution
+from otto.packs.boards.boards import FetchResult
 from otto.repos import (
     REF_PATTERN,
     RepositoryRegistry,
@@ -209,8 +211,8 @@ class UnparsedRequestTests(unittest.TestCase):
         from otto.cli import main
 
         out, err = io.StringIO(), io.StringIO()
-        with patch.object(boards, "_gh_transport", transport), \
-                patch.object(boards, "board_credential_scope", return_value="cli-scope"), \
+        with patch.object(board_reader, "_gh_transport", transport), \
+                patch.object(board_reader, "board_credential_scope", return_value="cli-scope"), \
                 redirect_stdout(out), redirect_stderr(err):
             code = main(["board", "read", "--repo", "example/board-repo", "--issue", "1",
                          "--run", "run-1", "--to", "manager", "--to-session", "mgr-1",

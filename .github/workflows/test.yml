@@ -15,11 +15,51 @@ permissions:
   contents: read
 
 jobs:
-  # The suite CI must run is ~4000 tests and was the long pole: one interpreter
+  classify:
+    runs-on: ubuntu-latest
+    outputs:
+      focused: >-
+        ${{ github.event_name == 'pull_request' && github.base_ref == 'main'
+            && (vars.OTTO_PROJECT_CI == '' || vars.OTTO_PROJECT_CI == 'enabled')
+            && (steps.diff.outputs.scope == 'tasks' || steps.diff.outputs.scope == 'project') }}
+      scope: ${{ steps.diff.outputs.scope }}
+      projects: ${{ steps.diff.outputs.projects }}
+      tree: ${{ steps.diff.outputs.tree }}
+    steps:
+      - name: Full census on main
+        if: github.event_name != 'pull_request'
+        run: echo "Full census required"
+      - uses: actions/checkout@v4
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Identify project edits using the first parent's policy
+        id: diff
+        if: github.event_name == 'pull_request'
+        env:
+          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(git rev-parse HEAD^2)" = "$PR_HEAD_SHA"
+          if git show HEAD^1:otto/project_ci.py > "$RUNNER_TEMP/scope.py" 2>/dev/null; then
+            python3 -I "$RUNNER_TEMP/scope.py" plan --github | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "scope=full" | tee -a "$GITHUB_OUTPUT"
+          fi
+
+  # The full suite has thousands of tests and was the long pole: one interpreter
   # ran all of them per Python version. Split it into eight disjoint,
   # deterministic shards (scripts/ci_unittest_shards.py) so the same suite runs
   # eight ways in parallel.
   unittest-shard:
+    permissions:
+      contents: read
+      actions: read
+    needs: classify
+    if: needs.classify.outputs.focused != 'true'
     runs-on: ubuntu-latest
     strategy:
       # Every shard reports, so one failing shard never masks another's result.
@@ -30,6 +70,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
@@ -53,17 +95,20 @@ jobs:
       # in RELEASING.md (Package identities).
       - run: python3 -m pip install "setuptools==84.2.1"
       - name: Run unittest shard ${{ matrix.shard }} of 8
+        id: suite
+        env:
+          OTTO_CI_FAILURES: ${{ runner.temp }}/failures.json
         run: python3 scripts/ci_unittest_shards.py --shards 8 --shard ${{ matrix.shard }}
+      - name: Compare main failures to the focused PR receipt
+        if: failure() && github.event_name == 'push' && steps.suite.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -m otto.project_ci audit "$RUNNER_TEMP/failures.json" --github "${{ matrix.python-version }}"
 
-  # The main ruleset requires the check names "unittest (3.11)" and
-  # "unittest (3.13)" verbatim, so this job keeps that id and its single-key
-  # matrix (which is what makes those exact names) and is now a fast aggregate
-  # that runs no tests: it always reports (even when a shard fails) and passes
-  # only when every shard passed, then re-proves on its own Python version that
-  # the shards are still a complete, balanced, disjoint eight-way split of the
-  # discovered suite.
+  # Preserve both required check names. Only a verified project PR can
+  # substitute the focused tests for the full shard census.
   unittest:
-    needs: [unittest-shard]
+    needs: [classify, unittest-shard]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     strategy:
@@ -72,21 +117,58 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-      - name: Require every shard to have passed
+      - name: Require the expected route
         env:
+          CLASSIFY_RESULT: ${{ needs.classify.result }}
+          FOCUSED: ${{ needs.classify.outputs.focused }}
+          SCOPE: ${{ needs.classify.outputs.scope }}
+          TREE: ${{ needs.classify.outputs.tree }}
+          OTTO_CI_PROJECTS: ${{ needs.classify.outputs.projects }}
           SHARD_RESULT: ${{ needs.unittest-shard.result }}
         run: |
           set -euo pipefail
-          echo "unittest-shard overall result: $SHARD_RESULT"
-          test "$SHARD_RESULT" = "success"
+          test "$CLASSIFY_RESULT" = success
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          if [ "$FOCUSED" = true ]; then
+            test "$GITHUB_EVENT_NAME" = pull_request
+            test -n "$OTTO_CI_PROJECTS"
+            [[ "$SCOPE" = tasks || "$SCOPE" = project ]]
+            test "$(git rev-parse HEAD^{tree})" = "$TREE"
+            test "$SHARD_RESULT" = skipped
+          else
+            test "$SHARD_RESULT" = success
+          fi
+      - name: Check changed tables, review contracts and workspace relationships
+        if: needs.classify.outputs.focused == 'true'
+        env:
+          OTTO_CI_PROJECTS: ${{ needs.classify.outputs.projects }}
+          SCOPE: ${{ needs.classify.outputs.scope }}
+          TREE: ${{ needs.classify.outputs.tree }}
+        run: |
+          python3 -m otto.project_ci run --scope "$SCOPE" --projects "$OTTO_CI_PROJECTS" \
+            --tree "$TREE" --receipt "$RUNNER_TEMP/project-ci.json"
+      - name: Save the exact focused test IDs for main controls
+        if: needs.classify.outputs.focused == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-ci-${{ needs.classify.outputs.tree }}-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/project-ci.json
+          if-no-files-found: error
+          overwrite: true
       - name: Re-prove the eight-way census
+        if: needs.classify.outputs.focused != 'true'
         run: python3 scripts/ci_unittest_shards.py --census --shards 8
 
   starter:
+    # No package, template or starter source can change on a focused PR.
+    needs: classify
+    if: needs.classify.outputs.focused != 'true'
     runs-on: ubuntu-latest
     strategy:
       matrix:
