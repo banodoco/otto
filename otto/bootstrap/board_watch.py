@@ -78,6 +78,13 @@ def run(args, *, out) -> int:
             raise Refused("board-refused", f"unknown actionable board types: {', '.join(sorted(unknown))}")
     policy = {"extra_types": extra_types, "actionable_types": args.actionable_type,
               "trusted_authors": args.trusted_author}
+    from .board_receipts import configured_reader
+    try:
+        receipts = configured_reader()
+    except ValueError as exc:
+        raise Refused("board-refused", str(exc)) from exc
+    if receipts is not None:
+        policy["receipt_policy"] = receipts
     if args.board_command == "read":
         if args.tail < 0:
             raise Refused("board-refused", "--tail must be zero or greater")

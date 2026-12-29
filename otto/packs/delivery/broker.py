@@ -31,6 +31,7 @@ Standard library only.
 """
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -78,6 +79,8 @@ __all__ = [
     "CustodyRequest",
     "decision_schema",
     "verify",
+    "verify_capability",
+    "verify_board_comment",
     "render_decision",
 ]
 
@@ -399,3 +402,85 @@ def render_decision(verdict: Mapping) -> str:
     if verdict["ok"]:
         return f"admitted: {head} (owner {verdict['owner']})\n"
     return f"refused [{verdict['reason']}]: {head}\n  {verdict['detail']}\n"
+
+
+# This is an upper bound on a verified session's powers. The per-repository
+# standing permission and current generation are checked by the broker again
+# before each effect. A request never selects its principal or capability.
+_AUTHOR = frozenset((PUSH, OPEN_PULL_REQUEST))
+_MERGER = frozenset((REQUEST_MERGE, MERGE))
+_PRINCIPAL_ACTIONS = {
+    WORKER: (WORKER, {"author": _AUTHOR}),
+    LEAD: (LEAD, {"author": _AUTHOR, "merge": _MERGER}),
+    "chairman": (LEAD, {"author": _AUTHOR, "merge": _MERGER}),
+    "pin-author": (LEAD, {"author": _AUTHOR}),
+    "pin-merge": (LEAD, {"merge": _MERGER}),
+}
+
+
+def _short_branch(value: str | None) -> bool:
+    """Conservative subset of git-check-ref-format --branch for custody."""
+    if not value or value.startswith(("refs/", "-", "/")) or value.endswith(("/", ".")):
+        return False
+    if value in ("@", "HEAD") or any(s in value for s in ("..", "@{", "//")):
+        return False
+    if any(c in "~^:?*[\\" or ord(c) < 33 or ord(c) == 127 for c in value):
+        return False
+    return all(not p.startswith(".") and not p.endswith(".lock") for p in value.split("/"))
+
+
+def verify_capability(decision, *, principal: str, capability: str,
+                      repository: str) -> dict:
+    """Check a server-assembled C12 decision against a trusted identity binding.
+
+    The repository comes from the verified installation policy. A request-merge
+    admission records intent only. Rebuild a fresh merge decision at execution.
+    Neither display names nor the caller's JSON can supply the trusted arguments.
+    """
+    verdict = verify(decision)
+    if not verdict["ok"]:
+        return verdict
+    request = decision["request"]
+    if not isinstance(principal, str) or principal not in _PRINCIPAL_ACTIONS:
+        return _refused("unknown-principal", "Verify this session's broker binding.", request)
+    role, grants = _PRINCIPAL_ACTIONS[principal]
+    if (request["role"] != role or request["actor"] != principal
+            or not isinstance(capability, str)
+            or request["action"] not in grants.get(capability, ())):
+        return _refused("capability-refused", "Use the assigned principal and operation.", request)
+    if request["repository"] != repository:
+        return _refused("repository-mismatch", "Verify the selected installation.", request)
+    if request["base"] not in decision["allowlist"]:
+        return _refused(BASE_NOT_ALLOWLISTED, "Choose an authorized base branch.", request)
+    if (not _short_branch(request.get("head")) or not _short_branch(request["base"])
+            or request["head"] == request["base"] or not request.get("commit")):
+        return _refused("target-mismatch", "Pin a distinct source branch and commit.", request)
+    return verdict
+
+def verify_board_comment(*, principal: str, capability: str, requested_repository: str,
+                         allowed_repository: str, board_issues: list[int],
+                         issue_number: int, body: str, job_board_issue: int,
+                         job_board_body_sha256: str, commit: str, job_board_commit: str) -> bool:
+    """Check the separate board grant after verifying the current session.
+
+    A C12 pull request decision never confers issue write permission. The
+    trusted job supplies the pre-authorized body digest and the board number.
+    The broker independently checks that the issue is open and is not a PR.
+    """
+    if (principal not in (LEAD, "chairman") or capability != "merge"
+            or commit != job_board_commit
+            or requested_repository != allowed_repository or not isinstance(requested_repository, str)
+            or not isinstance(board_issues, list)
+            or any(type(n) is not int or n <= 0 for n in board_issues)
+            or type(issue_number) is not int or type(job_board_issue) is not int
+            or issue_number not in board_issues or job_board_issue != issue_number
+            or not isinstance(body, str) or not body.strip()):
+        return False
+    try:
+        repository(requested_repository, "/repository")
+        sha(commit, "/commit")
+        if len(body.encode("utf-16-le")) > 2 * 65536:
+            return False
+        return hashlib.sha256(body.encode("utf-8")).hexdigest() == job_board_body_sha256
+    except (ValueError, TypeError, FormError):
+        return False

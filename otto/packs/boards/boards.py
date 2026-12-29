@@ -28,6 +28,8 @@ from ...core.board_vocabulary import (
     FILTERED_BROADCAST, FILTERED_UNKNOWN_TYPE, EDIT_CONFLICT, UNVERIFIED_ORIGINAL,
     LOGICAL_CONFLICT, DUPLICATE_LOGICAL, FILTERED_EDIT, _NON_AUTHORITATIVE,
 )
+from ...core.trusted_receipts import ReceiptUnavailableError
+from .receipt_reader import BoardCommentLocation, BoardReceiptPolicy
 
 
 DEFAULT_ISSUE_TYPES = MappingProxyType({
@@ -989,6 +991,14 @@ class ConditionalBoardReader:
             raise BoardReadError(f"board issue {repository}#{number} returned a malformed issue")
         return payload
 
+    def get_repository_id(self, repository: str) -> int:
+        payload = self.get_json(f"/repos/{repository}")
+        if (not isinstance(payload, dict) or type(payload.get("id")) is not int
+                or payload["id"] < 1 or not isinstance(payload.get("full_name"), str)
+                or payload["full_name"].casefold() != repository.casefold()):
+            raise BoardReadError(f"board repository {repository} returned a malformed identity")
+        return payload["id"]
+
     def get_comments_page(self, repository: str, number: int, page: int) -> list:
         endpoint = (f"/repos/{repository}/issues/{number}/comments"
                     f"?per_page={_PAGE_SIZE}&page={page}")
@@ -1029,6 +1039,7 @@ class ClassifiedComment:
     body: str
     message: BoardMessage | None = None
     provenance: "OriginalProvenance | None" = None
+    attribution_key: str | None = None
 
     @property
     def logical_id(self) -> str | None:
@@ -1082,6 +1093,15 @@ def _original_provenance(repository, segment, comment_id, author, digest, create
 
 def _payload_digest(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
+
+
+def _board_attribution(reader, policy, repository, segment, comment_id, body, message, provenance):
+    if provenance.status != "verified_original":
+        raise ValueError(f"receipt refused: {provenance.reason}")
+    repository_id = reader.get_repository_id(repository)
+    return policy.validate(BoardCommentLocation(repository_id, segment, comment_id),
+                           transport_scope=reader.scope, body=body,
+                           visible_role=message.from_role)
 
 
 def _classify(body: str, *, run: str, recipient_role: str,
@@ -1318,13 +1338,17 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                extra_types: Mapping[str, str] | None = None,
                actionable_types=None, informational_types=None,
                trusted_authors=None, known_comments=None, known_conflicts=None,
-               known_logical=None, known_unrelated=None, known_filtered_edits=None) -> BoardRead:
+               known_logical=None, known_unrelated=None, known_filtered_edits=None,
+               receipt_policy: BoardReceiptPolicy | None = None,
+               hold_for_receipts: bool = False) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
     This never acknowledges delivery, launches anything, or mutates a cursor.
     A failed page or an unverifiable continuation raises BoardReadError, so
     an incomplete observation is never reported as a healthy empty board.
+    A receipt policy validates new authority without consuming evidence.
+    Durable watches hold the poll when required evidence is unavailable.
     """
     scan = _validate_marks(scan, "scan")
     watermark = _validate_marks(watermark, "watermark")
@@ -1366,6 +1390,10 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             # the provider still reports equal timestamps.
             if recorded_conflict and already_scanned:
                 continue
+            if receipt_policy is not None and already_scanned:
+                # Durable attributed history already seeded the logical map.
+                # A watermark without history cannot establish authority.
+                continue
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
                 recipient_session=recipient_session, author=author,
@@ -1379,6 +1407,19 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                     validate_body_form(message, extra_types=extra_types)
                 except BoardFormatError as exc:
                     classification, reason = FILTERED_MALFORMED, str(exc)
+            attribution_key = None
+            if receipt_policy is not None and classification in (ACTIONABLE, INFORMATIONAL):
+                try:
+                    attribution_key = _board_attribution(reader, receipt_policy, repository,
+                        segment, comment_id, body, message, provenance)
+                except ReceiptUnavailableError as exc:
+                    if hold_for_receipts:
+                        raise BoardReadError(f"board comment {comment_id}: {exc}") from exc
+                    classification, reason, message = FILTERED_UNTRUSTED_AUTHOR, str(exc), None
+                except BoardReadError:
+                    raise
+                except ValueError as exc:
+                    classification, reason, message = FILTERED_UNTRUSTED_AUTHOR, str(exc), None
             was_filtered = native in (known_unrelated or ())
             still_filtered = was_filtered and classification in _NON_AUTHORITATIVE
             recorded_filtered_edit = (segment, comment_id, digest) in (known_filtered_edits or ())
@@ -1426,7 +1467,9 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             if not already_scanned:
                 messages.append(ClassifiedComment(
                     comment_id, segment, author, url, classification, reason,
-                    digest, body, message, provenance))
+                    digest, body, message, provenance,
+                    attribution_key if classification in (ACTIONABLE, INFORMATIONAL,
+                                                          DUPLICATE_LOGICAL) else None))
         proposed[segment] = highest
     return BoardRead(tuple(messages), proposed, tuple(n for n, _ in segments), True,
                      {"segments": len(segments), "comments_seen": seen,
@@ -1482,6 +1525,7 @@ def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: s
                                 root_issue: int, run: str,
                                 logical_board: str | None = None,
                                 extra_types: Mapping[str, str] | None = None,
+                                receipt_policy: BoardReceiptPolicy | None = None,
                                 ) -> tuple[tuple, tuple[MalformedComment, ...]]:
     """``read_messages`` plus a structured finding for every malformed post.
 
@@ -1496,7 +1540,7 @@ def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: s
                                      run=run, logical_board=logical_board)
     records, findings = [], []
     for segment, _issue in segments:
-        for (comment_id, body, author, url, created, _updated), _page in _iter_segment_comments(
+        for (comment_id, body, author, url, created, updated), _page in _iter_segment_comments(
                 reader, repository, segment, expected_count=_issue["comments"]):
             try:
                 message = parse_message(body, extra_types=extra_types)
@@ -1504,13 +1548,25 @@ def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: s
                 if attempts_board_message(body):
                     findings.append(MalformedComment(comment_id, segment, author, url, str(exc)))
                 continue
+            if receipt_policy is not None:
+                try:
+                    provenance = _original_provenance(repository, segment, comment_id, author,
+                                                      _payload_digest(body), created, updated)
+                    _board_attribution(reader, receipt_policy, repository, segment, comment_id,
+                                       body, message, provenance)
+                except BoardReadError:
+                    raise
+                except ValueError as exc:
+                    findings.append(MalformedComment(comment_id, segment, author, url, str(exc)))
+                    continue
             records.append((message, created))
     return tuple(records), tuple(findings)
 
 
 def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
                   run: str, logical_board: str | None = None,
-                  extra_types: Mapping[str, str] | None = None) -> tuple:
+                  extra_types: Mapping[str, str] | None = None,
+                  receipt_policy: BoardReceiptPolicy | None = None) -> tuple:
     """Every parsed board message in chain order, with its native ``created_at``.
 
     A read-only, recipient-unfiltered view over the same transport
@@ -1521,10 +1577,11 @@ def read_messages(reader: ConditionalBoardReader, *, repository: str, root_issue
     parse as a message is skipped rather than failing the read -- it is not an
     ask. A caller that must tell a skipped *board* post from a plain human
     comment reads :func:`read_messages_with_findings` instead, which reports
-    every header-shaped comment that failed to parse."""
+    every header-shaped comment that failed to parse. A configured receipt
+    policy also omits messages that cannot establish broker attribution."""
     return read_messages_with_findings(
         reader, repository=repository, root_issue=root_issue, run=run,
-        logical_board=logical_board, extra_types=extra_types)[0]
+        logical_board=logical_board, extra_types=extra_types, receipt_policy=receipt_policy)[0]
 
 
 def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
@@ -1570,9 +1627,11 @@ class JournalEntry:
     body: str = ""
     receipt: str | None = None
     reason: str | None = None
+    attribution_key: str | None = None
 
     def to_dict(self) -> dict:
-        return {name: getattr(self, name) for name in self.__dataclass_fields__}
+        return {name: getattr(self, name) for name in self.__dataclass_fields__
+                if name != "attribution_key" or self.attribution_key is not None}
 
     @classmethod
     def from_dict(cls, data) -> "JournalEntry":
@@ -1596,6 +1655,8 @@ class JournalEntry:
                 raise BoardReadError("delivery journal entry is malformed")
         if entry.state in _DELIVERED_STATES and not (entry.receipt or "").strip():
             raise BoardReadError("delivery acceptance has no receipt")
+        if entry.attribution_key is not None and not _is_attribution_key(entry.attribution_key):
+            raise BoardReadError("delivery journal has malformed broker attribution")
         return entry
 
 
@@ -1619,6 +1680,7 @@ class BoardDeliveryState:
     frontier_comment_id: int = 0
     journal: tuple[JournalEntry, ...] = ()
     acknowledged: tuple[str, ...] = ()
+    receipt_scope: str | None = None
 
     def to_dict(self) -> dict:
         return {"version": 1, "repository": self.repository,
@@ -1632,7 +1694,8 @@ class BoardDeliveryState:
                 "frontier_segment": self.frontier_segment,
                 "frontier_comment_id": self.frontier_comment_id,
                 "journal": [entry.to_dict() for entry in self.journal],
-                "acknowledged": list(self.acknowledged)}
+                "acknowledged": list(self.acknowledged),
+                **({"receipt_scope": self.receipt_scope} if self.receipt_scope is not None else {})}
 
     @classmethod
     def from_dict(cls, data) -> "BoardDeliveryState":
@@ -1665,13 +1728,18 @@ class BoardDeliveryState:
                        frontier_comment_id=data.get("frontier_comment_id", 0),
                        journal=tuple(JournalEntry.from_dict(e)
                                      for e in data.get("journal", [])),
-                       acknowledged=tuple(data.get("acknowledged", [])))
+                       acknowledged=tuple(data.get("acknowledged", [])),
+                       receipt_scope=data.get("receipt_scope"))
             _validate_delivery_state(state)
             return state
         except BoardReadError:
             raise
         except (KeyError, TypeError, ValueError) as exc:
             raise BoardReadError("delivery state is malformed") from exc
+
+
+def _is_attribution_key(value) -> bool:
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
 
 
 def _validate_delivery_state(state: BoardDeliveryState) -> None:
@@ -1700,6 +1768,8 @@ def _validate_delivery_state(state: BoardDeliveryState) -> None:
             raise BoardReadError("delivery state frontier is outside its scan")
     elif state.frontier_comment_id:
         raise BoardReadError("delivery state frontier has no segment")
+    if state.receipt_scope is not None and not _is_attribution_key(state.receipt_scope):
+        raise BoardReadError("delivery state has a malformed receipt reader scope")
     keys = set()
     for entry in state.journal:
         JournalEntry.from_dict(entry.to_dict())
@@ -1717,6 +1787,10 @@ def _validate_delivery_state(state: BoardDeliveryState) -> None:
                 or entry.comment_id > state.scan.get(entry.segment_issue, -1)
                 or entry.segment_issue not in state.segments):
             raise BoardReadError("delivery journal does not match its binding and scan")
+        if (entry.attribution_key is not None and state.receipt_scope is None
+                or state.receipt_scope is not None and entry.state not in ("filtered", "conflict")
+                and entry.attribution_key is None):
+            raise BoardReadError("delivery journal is missing its exact receipt reader or attribution")
         keys.add(entry.key)
     if any(not isinstance(lid, str) or not lid for lid in state.acknowledged):
         raise BoardReadError("delivery state acknowledgements are malformed")
@@ -1804,7 +1878,8 @@ def save_delivery_state(path, state: BoardDeliveryState) -> None:
 
 
 def watch_board_file(reader: ConditionalBoardReader, path, initial: BoardDeliveryState, *,
-                     capture: bool = False, **watch_options) -> "WatchResult":
+                     capture: bool = False, receipt_policy: BoardReceiptPolicy | None = None,
+                     **watch_options) -> "WatchResult":
     """One durable watch poll: hold a single-writer guard from load to receipt.
 
     A new binding's watermark is saved before observation/delivery begins.
@@ -1816,7 +1891,8 @@ def watch_board_file(reader: ConditionalBoardReader, path, initial: BoardDeliver
     path.parent.mkdir(parents=True, exist_ok=True)
     _validate_delivery_state(initial)
     with _state_lock(path):
-        if path.exists():
+        existing = path.exists()
+        if existing:
             state = load_delivery_state(path)
             binding_fields = ("repository", "root_issue", "logical_board", "run",
                               "recipient_role", "recipient_session", "binding_generation")
@@ -1836,8 +1912,10 @@ def watch_board_file(reader: ConditionalBoardReader, path, initial: BoardDeliver
                     recipient_role=state.recipient_role,
                     recipient_session=state.recipient_session,
                     binding_generation=state.binding_generation, watermark=marks)
-            _write_delivery_state(path, state)
-        return watch_board(reader, state,
+        bound_state = _bound_receipt_state(reader, state, receipt_policy)
+        if not existing or bound_state != state:
+            _write_delivery_state(path, bound_state)
+        return watch_board(reader, bound_state, receipt_policy=receipt_policy,
                            persist=lambda new: _write_delivery_state(path, new),
                            **watch_options)
 
@@ -1905,7 +1983,8 @@ def _entry_for(state: BoardDeliveryState, comment: ClassifiedComment,
         logical_id=logical_id, digest=comment.digest,
         message_type=comment.message.message_type if comment.message else None,
         classification=comment.classification, state=entry_state,
-        body=comment.body, reason=reason or comment.reason)
+        body=comment.body, reason=reason or comment.reason,
+        attribution_key=comment.attribution_key if original is None else None)
 
 
 def _retry_comment(entry: JournalEntry, extra_types=None) -> ClassifiedComment:
@@ -1915,7 +1994,8 @@ def _retry_comment(entry: JournalEntry, extra_types=None) -> ClassifiedComment:
         message = None
     return ClassifiedComment(entry.comment_id, entry.segment_issue, None, None,
                              ACTIONABLE, entry.reason or "retry after refusal",
-                             entry.digest, entry.body, message)
+                             entry.digest, entry.body, message,
+                             attribution_key=entry.attribution_key)
 
 
 def _advance_frontier(state: BoardDeliveryState, segments: tuple[int, ...]):
@@ -1935,11 +2015,21 @@ def _advance_frontier(state: BoardDeliveryState, segments: tuple[int, ...]):
     return frontier_segment, frontier_id
 
 
+def _bound_receipt_state(reader, state, receipt_policy):
+    scope = receipt_policy.scope_key(reader.scope) if receipt_policy is not None else None
+    if state.receipt_scope == scope:
+        return state
+    if state.receipt_scope is not None or state.journal:
+        raise BoardReadError("receipt reader scope differs from the durable board watch")
+    return replace(state, receipt_scope=scope)
+
+
 def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                 adapter=None, persist: Callable[[BoardDeliveryState], None] | None = None,
                 extra_types: Mapping[str, str] | None = None,
                 actionable_types=None, informational_types=None,
                 trusted_authors=None, known_logical: Mapping[str, str | None] | None = None,
+                receipt_policy: BoardReceiptPolicy | None = None,
                 ) -> WatchResult:
     """One watch poll (section 5.2 steps 2-6) for one recipient binding.
 
@@ -1959,8 +2049,17 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
     `known_logical` seeds identities already woken elsewhere (another binding
     on the same account, say) so this binding records them as duplicates
     instead of signalling them again.
+    A receipt policy binds the journal to the configured reader and records
+    verified native events durably before any adapter call. Use a fresh watch
+    binding or an empty journal when enabling the policy.
     """
     _validate_delivery_state(state)
+    if receipt_policy is not None and persist is None:
+        raise BoardReadError("receipt-authorized watches require a durable delivery journal")
+    bound_state = _bound_receipt_state(reader, state, receipt_policy)
+    if persist is not None and bound_state != state:
+        persist(bound_state)
+    state = bound_state
     adapter = adapter or NoBoardAdapter()
     known_native, known_conflicts, original_native = {}, set(), {}
     known_logical = dict(known_logical or {})
@@ -1991,7 +2090,8 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
                       informational_types=informational_types,
                       trusted_authors=trusted_authors, known_comments=known_native,
                       known_conflicts=known_conflicts, known_logical=known_logical,
-                      known_unrelated=known_unrelated, known_filtered_edits=known_filtered_edits)
+                      known_unrelated=known_unrelated, known_filtered_edits=known_filtered_edits,
+                      receipt_policy=receipt_policy, hold_for_receipts=True)
     if state.segments and read.segments[:len(state.segments)] != state.segments:
         raise BoardReadError("verified board continuation chain changed under the delivery binding")
     journal = list(state.journal)
@@ -2162,7 +2262,8 @@ def watch_board(reader: ConditionalBoardReader, state: BoardDeliveryState, *,
 def watch_board_binding(reader: ConditionalBoardReader, store, binding,
                         initial: BoardDeliveryState, *, capture: bool = False,
                         extra_types=None, actionable_types=None,
-                        informational_types=None, trusted_authors=None) -> WatchResult:
+                        informational_types=None, trusted_authors=None,
+                        receipt_policy: BoardReceiptPolicy | None = None) -> WatchResult:
     """Poll an exact binding through the production OMP controller adapter.
 
     BindingStore's host journal is the ONLY delivery ledger. The controller
@@ -2307,6 +2408,8 @@ def watch_board_binding(reader: ConditionalBoardReader, store, binding,
                         if host is not None:
                             native = {"repository": view.repository, "root_issue": view.root_issue,
                                       **{k: fact[k] for k in ("segment_issue", "comment_id", "digest", "classification")}}
+                            if fact.get("attribution_key") is not None:
+                                native["attribution_key"] = fact["attribution_key"]
                             if native not in host.setdefault("observations", []):
                                 host["observations"].append(native)
                     watches[key] = {"version": 1, "binding": identity,
@@ -2342,11 +2445,13 @@ def watch_board_binding(reader: ConditionalBoardReader, store, binding,
                 result = adapter.reconcile(binding, entry.logical_id, entry.digest)
                 return self.result(result, entry.logical_id, entry.digest, entry.body)
 
-        if saved is None:
-            persist(state)  # the launch watermark precedes observation/effects
-        result = watch_board(reader, state, adapter=ControllerDelivery(), persist=persist,
+        bound_state = _bound_receipt_state(reader, state, receipt_policy)
+        if saved is None or bound_state != state:
+            persist(bound_state)  # launch watermark and reader scope precede observation/effects
+        result = watch_board(reader, bound_state, adapter=ControllerDelivery(), persist=persist,
                              extra_types=extra_types, actionable_types=actionable_types,
-                             informational_types=informational_types, trusted_authors=trusted_authors)
+                             informational_types=informational_types, trusted_authors=trusted_authors,
+                             receipt_policy=receipt_policy)
         if result.pending:
             result = replace(result, next_mover=(
                 f"governing owner {binding.governing_owner}: reconcile binding "

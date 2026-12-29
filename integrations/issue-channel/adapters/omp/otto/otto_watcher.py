@@ -246,6 +246,13 @@ def main() -> int:
     except ModuleNotFoundError as exc:
         _fail(f"cannot import otto from ottoPath {otto_path}: {exc}")
 
+    receipt_options = {}
+    if "OTTO_BOARD_RECEIPTS" in os.environ:
+        try:
+            from otto.bootstrap.board_receipts import configured_reader
+            receipt_options["receipt_policy"] = configured_reader()
+        except (ImportError, ValueError):
+            _fail("Cannot load trusted board receipts. Check the controller binding and Otto pin.")
     extra_types = _board_type_extensions(config["workspace"])
     known_types = set(boards.board_types(extra_types))
     actionable = config.get("actionableTypes")
@@ -288,7 +295,7 @@ def main() -> int:
             result = boards.watch_board_file(
                 new_reader(), delivery_path, initial, capture=capture,
                 adapter=adapter, extra_types=extra_types,
-                actionable_types=actionable, trusted_authors=config["trusted"])
+                actionable_types=actionable, trusted_authors=config["trusted"], **receipt_options)
         except boards.BoardReadError as exc:
             emit_error(f"board poll failed: {exc}")
             if first:

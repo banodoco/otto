@@ -46,7 +46,9 @@ import json
 import re
 import tomllib
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timedelta
+
+from .trusted_receipts import AttributionContext, ReceiptStore, verify_trusted_receipt
 
 from .schedules import _OPEN as _SCHEDULE_OPEN
 from .schedules import SCHEMA_VERSION as SCHEDULE_SCHEMA_VERSION
@@ -84,7 +86,7 @@ _REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
 _ROUTE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+#[1-9][0-9]*$")
 
 #: The shared fleet identities a ``chairman`` may never borrow.
-SHARED_BOT_IDENTITIES = frozenset({"banodoco-otto-lead", "astrid-worker"})
+SHARED_BOT_IDENTITIES = frozenset({"banodoco-otto-lead", "astrid-worker", "astrid-worker-c954b8f9"})
 
 #: ``workspace`` lives on :class:`HostSpec` under this name; ``home`` is the default.
 DEFAULT_WORKSPACE = "home"
@@ -327,7 +329,7 @@ def parse_host_spec(text: str, *, role: str | None = None) -> HostSpec:
     if role == "chairman":
         if github_app is None:
             raise ValueError("a chairman host must declare a dedicated github_app identity")
-        if github_app in SHARED_BOT_IDENTITIES:
+        if github_app.casefold().removesuffix("[bot]") in SHARED_BOT_IDENTITIES:
             raise ValueError(
                 f"a chairman host may not share the fleet identity {github_app!r}")
     spec = HostSpec(
@@ -519,7 +521,7 @@ def verify_handshake(challenge: HandshakeChallenge,
     * the posted comment carries the exact
       ``(binding_id, generation, spec_digest, nonce)`` the challenge issued.
     """
-    if not isinstance(evidence.exit_code, int) or evidence.exit_code != 0:
+    if type(evidence.exit_code) is not int or evidence.exit_code != 0:
         raise ValueError(f"handshake refused: controller exit_code is {evidence.exit_code!r}, not 0")
     if evidence.instance_id != challenge.instance_id:
         raise ValueError(
@@ -543,6 +545,29 @@ def verify_handshake(challenge: HandshakeChallenge,
     }
     body = evidence.posted_comment_body or ""
     for name, value in expected.items():
-        if f"{name}={value}" not in body:
+        fields = [token for token in body.split() if token.startswith(f"{name}=")]
+        if fields != [f"{name}={value}"]:
             raise ValueError(
                 f"handshake refused: posted comment does not carry {name}={value}")
+
+
+def verify_principal_handshake(challenge: HandshakeChallenge,
+                               evidence: ControllerHandshakeEvidence,
+                               expected_author: str, *, store: ReceiptStore,
+                               receipt_id: str, reader_id: str,
+                               expected: AttributionContext, now: datetime,
+                               max_age: timedelta) -> None:
+    """Verify a handshake and its independent principal-bound broker record.
+
+    The caller must independently resolve ``expected`` from trusted job and
+    GitHub data. This opt-in verifier does not authorize shared Chairman
+    identity or change the dedicated-identity deployment rule.
+    """
+    verify_handshake(challenge, evidence, expected_author)
+    if expected.operation != "post_board_comment":
+        raise ValueError("handshake refused: require a verified comment receipt")
+    if expected.job_id != evidence.job_id or expected.generation != challenge.generation:
+        raise ValueError("handshake refused: receipt job or generation mismatch")
+    verify_trusted_receipt(store, receipt_id, reader_id=reader_id, expected=expected,
+                           content=evidence.posted_comment_body.encode("utf-8"),
+                           now=now, max_age=max_age)

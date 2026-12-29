@@ -1,0 +1,45 @@
+{
+  "schema": "otto.github-identity-setup.v1",
+  "repositories": [
+    {"repository_id": 700, "repository": "sample-org/project"}
+  ],
+  "capabilities": {
+    "author": {
+      "account": "sample-org", "account_id": 100,
+      "app_id": 110, "installation_id": 210, "bot_user_id": 310,
+      "bot_login": "sample-author-bot",
+      "selected_repository_ids": [700], "installation_repository_ids": [700],
+      "repository_names": {"700": "sample-org/project"},
+      "suspended": false, "identity_verified": true,
+      "install_url": "https://github.com/apps/sample-author-bot/installations/new"
+    },
+    "merge": {
+      "account": "sample-org", "account_id": 100,
+      "app_id": 111, "installation_id": 211, "bot_user_id": 311,
+      "bot_login": "sample-merge-bot",
+      "selected_repository_ids": [700], "installation_repository_ids": [700],
+      "repository_names": {"700": "sample-org/project"},
+      "suspended": false, "identity_verified": true,
+      "install_url": "https://github.com/apps/sample-merge-bot/installations/new"
+    }
+  },
+  "capability_matrix": [
+    {
+      "account": "sample-org", "account_id": 100,
+      "account_type": "organization", "visibility": "private",
+      "plan": "Team", "rule_profile": "branch-review-v2",
+      "private_repo_protections": true,
+      "checks": {
+        "bot_authored_pr": true,
+        "self_approval_denied": true,
+        "last_pusher_refused": true,
+        "stale_approval_dismissed": true,
+        "human_owned_paths_enforced": true,
+        "missing_checks_blocked": true,
+        "multiple_reviews_enforced": true,
+        "human_authored_pr_supported": true,
+        "draft_pull_request": true
+      }
+    }
+  ]
+}
