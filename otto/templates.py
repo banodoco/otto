@@ -7,7 +7,7 @@ override package manifests. Historical adapters are never imported.
 from __future__ import annotations
 
 from collections import Counter
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 import errno
 import hashlib
 import html
@@ -1309,6 +1309,9 @@ class OrganisationBundle:
     resources: Mapping[str, str]
     contents: Mapping[str, str]
     manifests: Mapping[str, dict]
+    #: The publisher, revision and selection this resolution came from (PK-20).
+    #: ``None`` only for a historical description resolved outside any pack.
+    identity: TemplateIdentity | None = None
 
     def resolve_settings(self, overrides: Mapping) -> Mapping[str, EffectiveSetting]:
         definitions = {setting.anchor: setting for setting in self.entry.settings}
@@ -1363,6 +1366,102 @@ DIGESTED_FIELDS = ("version", "project_templates", "starter_paths", "settings",
 #: in a checkout and in an installed wheel alike. The one directory lives in
 #: :mod:`otto.core.resources` (imported above), so the template walk, the
 #: inventory resolver and the runtime context cannot drift apart.
+
+
+# --- Template identity and the selection a template proposes (PK-20) ---------
+#
+# A template is a **named pack selection plus starter values** (contract §11).
+# The selection is the pack that declares the template: :func:`template_preset`
+# reads the publisher back from the same composition that resolves the pin, so a
+# fresh workspace carries exactly what an upgraded equivalent resolves and there
+# is no second record to drift. :func:`compare_templates` then classifies a
+# candidate against the prior it was pinned to: a same-version change to
+# required inputs, defaults or ownership is never cleared by the version stamp.
+
+#: The declared fields a template's identity covers: its required inputs
+#: (project templates, starter paths, documents, declarations, copies, seeds and
+#: appends), its defaults (``settings``) and its ownership (``replaceable``).
+IDENTITY_FIELDS = ("project_templates", "starter_paths", "settings", "replaceable",
+                   "documents", "declarations", "copies", "seeds", "appends")
+
+
+@dataclass(frozen=True)
+class TemplatePreset:
+    """The ``[[packs]]`` entry a workspace template proposes (contract §11).
+
+    ``id`` is the publishing pack, ``origin`` where its bytes came from,
+    ``select`` the template's own contribution and ``requires`` the companion
+    packs the publisher names — reported, never auto-activated.
+    """
+
+    id: str
+    origin: str
+    select: tuple[str, ...]
+    requires: tuple[str, ...] = ()
+
+    def to_toml(self) -> str:
+        """The ``[[packs]]`` block a fresh workspace carries for this preset."""
+        lines = ["[[packs]]", f'id = "{self.id}"', f'origin = "{self.origin}"']
+        if self.select:
+            lines.append("select = [" + ", ".join(json.dumps(name) for name in self.select) + "]")
+        return "\n".join(lines) + "\n"
+
+    def to_dict(self) -> dict:
+        return {"id": self.id, "origin": self.origin, "select": list(self.select),
+                "requires": list(self.requires)}
+
+
+@dataclass(frozen=True)
+class TemplateIdentity:
+    """Who publishes a workspace template, at which revision, with which bytes.
+
+    ``pack``, ``origin`` and ``revision`` name the publisher and the exact
+    source revision its bytes were read from; ``name``, ``version`` and
+    ``digest`` are the pin's own fields (contract §11). Nothing here is a second
+    record: the publisher is read back from the same composition that resolves
+    the pin, and ``preset`` is the selection a fresh workspace writes.
+    """
+
+    pack: str
+    origin: str
+    revision: str
+    name: str
+    version: str
+    digest: str
+    preset: tuple[TemplatePreset, ...] = ()
+
+    def to_dict(self) -> dict:
+        return {"pack": self.pack, "origin": self.origin, "revision": self.revision,
+                "name": self.name, "version": self.version, "digest": self.digest,
+                "preset": [entry.to_dict() for entry in self.preset]}
+
+
+@dataclass(frozen=True)
+class TemplateComparison:
+    """What an upgrade changes between two resolved template identities (§11).
+
+    ``changed`` names the declared fields that moved. ``incompatible`` is a
+    same-version change to required inputs, defaults or ownership (or a changed
+    publisher): the version stamp alone cannot clear it. ``breaking`` is a
+    version that moved, which needs the reviewed migration the caller resolves
+    field by field. ``fix`` is a same-version content change the template may
+    keep its version across, and ``same`` is no change at all.
+    """
+
+    status: str
+    version_changed: bool
+    publisher_changed: bool
+    changed: tuple[str, ...]
+
+    @property
+    def requires_migration(self) -> bool:
+        """Whether the candidate may not be applied as a routine update."""
+        return self.status in ("incompatible", "breaking")
+
+    def to_dict(self) -> dict:
+        return {"status": self.status, "version_changed": self.version_changed,
+                "publisher_changed": self.publisher_changed, "changed": list(self.changed),
+                "requires_migration": self.requires_migration}
 
 
 def _template_names(body, key: str, where: str) -> tuple[str, ...]:
@@ -1427,18 +1526,34 @@ def _template_entry(name: str, body, pack: Path) -> OrganisationTemplate:
         appends=_template_pairs(body, "appends", where))
 
 
-def _selected_templates(composed: ComposedInventory) -> dict[str, tuple[OrganisationTemplate, Path, str]]:
-    """The workspace templates one composition *activates*: name -> entry, pack root, pack id.
+@dataclass(frozen=True)
+class DeclaredTemplate:
+    """One declared workspace template and the pack that publishes it.
+
+    ``pack`` is ``None`` only for a historical description resolved outside any
+    pack (the pre-conversion ``projects@1``), which therefore names no publisher
+    and no source revision.
+    """
+
+    entry: OrganisationTemplate
+    pack: ResolvedPack | None = None
+
+
+def _selected_templates(composed: ComposedInventory) -> dict[str, DeclaredTemplate]:
+    """The workspace templates one composition *activates*, with their publisher.
 
     The only reader of ``contributes.organisation_templates``. It consumes the
     composed inventory — the one effective PK-S selection — so a template a pack
     declares but ``select`` left out is never offered, and two selected packs that
     declare one name are refused by the composer, not resolved by overlay order.
-    Nothing here walks a pack directory to find templates.
+    Nothing here walks a pack directory to find templates: the resolved pack is
+    carried alongside the entry, so a template's publisher, its origin and its
+    exact source revision come from the same composition that resolves the pin
+    (PK-20).
     """
     composed.require_composable()
     packs = {pack.id: pack for pack in composed.packs}
-    entries: dict[str, tuple[OrganisationTemplate, Path, str]] = {}
+    entries: dict[str, DeclaredTemplate] = {}
     for contribution in composed.inventory.contributions(TEMPLATE_CAPABILITY):
         pack = packs[contribution.pack]
         name = contribution.id
@@ -1448,7 +1563,7 @@ def _selected_templates(composed: ComposedInventory) -> dict[str, tuple[Organisa
         declaration = pack.manifest.contributes[TEMPLATE_CAPABILITY]
         body = next(body for declared, body, _ in contribution_entries(TEMPLATE_CAPABILITY, declaration)
                     if declared == name)
-        entries[name] = (_template_entry(name, body, pack.root), pack.root, pack.id)
+        entries[name] = DeclaredTemplate(_template_entry(name, body, pack.root), pack)
     return entries
 
 
@@ -1491,7 +1606,7 @@ def _composed(packs) -> ComposedInventory | None:
     return ComposedInventory(compose(selections), resolved)
 
 
-def _layered(base: Mapping[str, tuple], packs) -> dict[str, tuple]:
+def _layered(base: Mapping[str, DeclaredTemplate], packs) -> dict[str, DeclaredTemplate]:
     """``base`` templates with the effective selection layered over them.
 
     A pack the workspace selects governs what it offers: its shipped default
@@ -1504,11 +1619,13 @@ def _layered(base: Mapping[str, tuple], packs) -> dict[str, tuple]:
         return dict(base)
     selected = _selected_templates(composed)
     chosen = {pack.id for pack in composed.packs}
-    declared = {name: value for name, value in base.items() if value[2] not in chosen}
+    declared = {name: value for name, value in base.items()
+                if value.pack is None or value.pack.id not in chosen}
     for name, value in selected.items():
         if name in declared:
+            published = declared[name].pack
             raise ValueError(f"organisation template {name!r} is declared by both pack "
-                             f"{declared[name][2]!r} and pack {value[2]!r}")
+                             f"{published.id if published else None!r} and pack {value.pack.id!r}")
     declared.update(selected)
     return declared
 
@@ -1521,19 +1638,19 @@ def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
     ``[[packs]]``). Nothing is written or pinned until a workspace declares
     ``[organisation]`` naming one.
     """
-    base = {name: value for name, value in _selected_templates(_wheel_base()).items()}
+    base = _selected_templates(_wheel_base())
     if len(packs) == 1 and isinstance(packs[0], ComposedInventory):
         packs = packs[0]
-    return MappingProxyType({name: entry for name, (entry, _, _) in _layered(base, packs).items()})
+    return MappingProxyType({name: value.entry for name, value in _layered(base, packs).items()})
 
 
 _TEMPLATE_ENTRIES = _selected_templates(_wheel_base())
-#: The pack that declares each shipped template, so a declared path resolves
-#: against its own bytes before the wheel's resource root.
-_TEMPLATE_PACKS = MappingProxyType({name: root for name, (_, root, _) in _TEMPLATE_ENTRIES.items()})
-_TEMPLATE_PACK_IDS = MappingProxyType({name: pack for name, (_, _, pack) in _TEMPLATE_ENTRIES.items()})
+#: The pack that publishes each shipped template, so a declared path resolves
+#: against its own bytes before the wheel's resource root, and its identity can
+#: name the exact revision those bytes came from.
+_TEMPLATE_PACKS = MappingProxyType({name: value.pack for name, value in _TEMPLATE_ENTRIES.items()})
 ORGANISATION_CATALOGUE = MappingProxyType(
-    {name: entry for name, (entry, _, _) in _TEMPLATE_ENTRIES.items()})
+    {name: value.entry for name, value in _TEMPLATE_ENTRIES.items()})
 #: Only known, shipped descriptions can interpret an earlier pin. Old package
 #: bytes may be supplied for comparison, never as executable catalogue code.
 _HISTORICAL_ENTRIES = MappingProxyType({(name, entry.version): entry
@@ -1717,8 +1834,8 @@ def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     return name == "projects" and entry == _PROJECTS_V1
 
 
-def _resolve_declared(name: str, packs: Iterable = (), *, catalogue=None):
-    """The entry one template name resolves to, and the pack that declares it.
+def _declared_template(name: str, packs: Iterable = (), *, catalogue=None) -> DeclaredTemplate:
+    """The declared workspace template one name resolves to, and its publisher.
 
     The shipped catalogue is the base — it is data, not code: each name is the
     pack selection its pack's ``contributes.organisation_templates`` entry
@@ -1728,14 +1845,128 @@ def _resolve_declared(name: str, packs: Iterable = (), *, catalogue=None):
     no Core change, and an item the selection leaves out is never resolved.
     """
     if catalogue is None:
-        catalogue = {key: (entry, _TEMPLATE_PACKS.get(key), _TEMPLATE_PACK_IDS.get(key))
+        catalogue = {key: DeclaredTemplate(entry, _TEMPLATE_PACKS.get(key))
                      for key, entry in ORGANISATION_CATALOGUE.items()}
     declared = _layered(catalogue, packs)
     resolved = declared.get(name)
     if resolved is None:
         raise ValueError(f"unknown organisation template {name!r}; "
                          f"choose from {', '.join(declared)}")
-    return resolved[:2]
+    return resolved
+
+
+def _resolve_declared(name: str, packs: Iterable = (), *, catalogue=None):
+    """The entry one template name resolves to, and the pack root that ships it."""
+    resolved = _declared_template(name, packs, catalogue=catalogue)
+    return resolved.entry, (resolved.pack.root if resolved.pack else None)
+
+
+def _template_preset(name: str, declared: DeclaredTemplate) -> tuple[TemplatePreset, ...]:
+    """The ``[[packs]]`` selection a template proposes: its publisher and companions.
+
+    A template *is* a named pack selection (contract §11), so the selection is
+    derived, never hand-written: the pack that declares the template names
+    itself, ``select`` activates this template's own contribution, and the
+    companions it ``requires`` are reported for the caller to resolve rather
+    than activated here. A historical description resolved outside any pack
+    proposes nothing, because it has no publisher to name.
+    """
+    pack = declared.pack
+    if pack is None:
+        return ()
+    return (TemplatePreset(pack.id, pack.origin, (name,), pack.manifest.requires_packs),)
+
+
+def _template_identity(name: str, declared: DeclaredTemplate,
+                       digest: str) -> TemplateIdentity | None:
+    """The publisher and revision ``name`` came from, or ``None`` outside a pack."""
+    pack = declared.pack
+    if pack is None:
+        return None
+    # A ``wheel`` pack's bytes travel with the Otto release version, a ``git``
+    # pack pins one exact commit and a ``local`` pack a tree digest, so the
+    # source revision is recoverable for all three origins without inventing an
+    # order between them.
+    revision = pack.digest if pack.origin == "local" else pack.version
+    return TemplateIdentity(pack.id, pack.origin, revision, name, declared.entry.version,
+                            digest, _template_preset(name, declared))
+
+
+def template_identity(name: str, **resolved) -> TemplateIdentity:
+    """Who publishes ``name``, at which revision, and the selection it proposes.
+
+    One answer for creation, the pin's own reader and the rolling comparison
+    (contract §11): the publisher comes from the same composition that resolves
+    the pin, and the digest is the pin's own. A historical description resolved
+    outside any pack has no publisher, so it is refused by name rather than
+    reported as a template some pack ships.
+    """
+    identity = organisation_bundle(name, **resolved).identity
+    if identity is None:
+        raise ValueError(f"organisation template {name!r} is not published by a pack")
+    return identity
+
+
+def template_preset(name: str, **resolved) -> tuple[TemplatePreset, ...]:
+    """The ``[[packs]]`` selection a fresh workspace carries for ``name``.
+
+    The same selection an upgraded equivalent resolves, because both read the
+    publisher from the one composition (contract §11).
+    """
+    return template_identity(name, **resolved).preset
+
+
+def compare_templates(prior: OrganisationBundle,
+                      candidate: OrganisationBundle) -> TemplateComparison:
+    """Classify a candidate template against the pin it upgrades (contract §11).
+
+    ``prior`` and ``candidate`` are resolved bundles, so the comparison sees the
+    declarations and digests both readers already verified. A version that moved
+    is ``breaking`` and keeps its ``changed`` fields for the caller's reviewed
+    migration. A declaration that moved *under one version* — or a different
+    publisher — is ``incompatible``: the version stamp alone cannot clear it and
+    :func:`require_compatible` refuses it. A same-version content-only change is
+    ``fix`` and ``same`` is no change at all.
+    """
+    if prior.selection.name != candidate.selection.name:
+        raise ValueError(f"cannot compare organisation {prior.selection.name!r} "
+                         f"with {candidate.selection.name!r}")
+    changed = tuple(field for field in IDENTITY_FIELDS
+                    if getattr(prior.entry, field) != getattr(candidate.entry, field))
+    version_changed = prior.entry.version != candidate.entry.version
+    publisher_changed = bool(prior.identity and candidate.identity
+                             and (prior.identity.pack, prior.identity.origin)
+                             != (candidate.identity.pack, candidate.identity.origin))
+    if publisher_changed or (changed and not version_changed):
+        status = "incompatible"
+    elif version_changed:
+        status = "breaking"
+    elif (prior.identity and candidate.identity
+          and prior.identity.digest != candidate.identity.digest):
+        status = "fix"
+    else:
+        status = "same"
+    return TemplateComparison(status, version_changed, publisher_changed, changed)
+
+
+def require_compatible(prior: OrganisationBundle,
+                       candidate: OrganisationBundle) -> TemplateComparison:
+    """Refuse a same-version change to required inputs, defaults or ownership.
+
+    The version stamp is the promise a pin records, so a declaration that moved
+    under one version must be carried by a migration the owner reviews — never
+    applied silently at the old version number (contract §11).
+    """
+    comparison = compare_templates(prior, candidate)
+    if comparison.status == "incompatible":
+        moved = [*comparison.changed]
+        if comparison.publisher_changed:
+            moved.append("publisher")
+        raise ValueError(f"organisation {candidate.selection.name!r} changed "
+                         f"{', '.join(moved) or 'its declaration'} without a version "
+                         f"increment ({prior.entry.version}); increment the version for "
+                         "a breaking change and record the migration")
+    return comparison
 
 
 def previous_organisation_bundle(root: Path, name: str, version: str, *, package: Path,
@@ -1746,14 +1977,15 @@ def previous_organisation_bundle(root: Path, name: str, version: str, *, package
     if name == "projects" and version == "1":
         # A pre-conversion package supplied the assets but had no pack entry.
         # Treat that one known description as a guidance default, so an
-        # explicit workspace selection can still filter it out.
-        catalogue.setdefault("projects", (_PROJECTS_V1, None, "guidance"))
+        # explicit workspace selection can still filter it out. It names no
+        # publisher, so the comparison never invents one for it.
+        catalogue.setdefault("projects", DeclaredTemplate(_PROJECTS_V1))
     packs = compose_selections(*_workspace_pack_inputs(root), package_root=assets,
                               wheel_packs_root=wheel)
-    entry, pack = _resolve_declared(name, packs, catalogue=catalogue)
-    if version != entry.version:
+    declared = _declared_template(name, packs, catalogue=catalogue)
+    if version != declared.entry.version:
         raise ValueError(f"unavailable pinned organisation {name}@{version}")
-    return _organisation_bundle(name, entry, pack, assets, package / "starter")
+    return _organisation_bundle(name, declared, assets, package / "starter")
 
 
 def organisation_bundle(name: str, *, package_root: Path | None = None,
@@ -1762,22 +1994,27 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
                         packs: Iterable = ()) -> OrganisationBundle:
     """Resolve one workspace template through the packs that ship it.
 
-    ``packs`` are the composed pack directories of the caller's layer (see
-    :func:`_resolve_declared`). A bundle binds the selection's resources
+    ``packs`` is the caller's effective composition (see
+    :func:`workspace_packs`). A bundle binds the selection's resources
     independently of install location, so a caller may resolve the installed
-    entry against another package's bytes.
+    entry against another package's bytes, and it carries the template's
+    :class:`TemplateIdentity`, so the pin, the publisher and the selection a
+    fresh workspace writes are one resolution rather than three.
     """
-    entry, pack = _resolve_declared(name, packs)
-    if version is not None and version != entry.version:
+    declared = _declared_template(name, packs)
+    if version is not None and version != declared.entry.version:
         entry = _HISTORICAL_ENTRIES.get((name, version))
         if entry is None:
             raise ValueError(f"unavailable pinned organisation {name}@{version}")
-    return _organisation_bundle(name, entry, pack, package_root or PACKAGE_ROOT,
-                                 starter_root or _STARTER_ROOT)
+        declared = replace(declared, entry=entry)
+    return _organisation_bundle(name, declared, package_root or PACKAGE_ROOT,
+                                starter_root or _STARTER_ROOT)
 
 
-def _organisation_bundle(name: str, entry: OrganisationTemplate, pack: Path | None,
+def _organisation_bundle(name: str, declared: DeclaredTemplate,
                          package_root: Path, starter_root: Path) -> OrganisationBundle:
+    entry = declared.entry
+    pack = declared.pack.root if declared.pack else None
     root = package_root.resolve()
     layers = _template_layers(root, pack)
     starter = starter_root.resolve()
@@ -1858,9 +2095,11 @@ def _organisation_bundle(name: str, entry: OrganisationTemplate, pack: Path | No
             raise ValueError(f"unavailable setting {setting.anchor!r} or consumer {setting.consumer}")
     manifests = {key: tomllib.loads(contents[f"templates/{key}/template.toml"])
                  for key in entry.project_templates}
-    return OrganisationBundle(OrganisationSelection(name, entry.version, digest.hexdigest()), entry, root,
+    value = digest.hexdigest()
+    return OrganisationBundle(OrganisationSelection(name, entry.version, value), entry, root,
                               MappingProxyType(identities), MappingProxyType(contents),
-                              MappingProxyType(manifests))
+                              MappingProxyType(manifests),
+                              _template_identity(name, declared, value))
 
 
 _VISION_DECLARATIONS = """
