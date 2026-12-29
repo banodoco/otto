@@ -133,3 +133,76 @@ account and effective configuration on a disposable host, including any managed 
 The example is scoped to a verified non-metered installation. API keys, overage billing,
 live watchers and writable role claims require separate arrangements. No machine is
 enrolled by copying a pack.
+
+## Run one dev-only read-only card in the foreground
+
+Use the release dispatch procedure when the card belongs to a release. This
+source-checkout command is for a dev-only card whose owner explicitly appointed
+a standalone operator and approved a single read-only turn. It uses no model
+routing discovery, assignment writer, board, timer or fallback. Run from a
+trusted Otto source checkout on a dedicated Linux operator account. Use a
+dedicated clean project checkout at the exact approved commit. Git ignores
+nothing for the cleanliness check, so remove build products and other ignored
+files from that checkout first.
+
+Enroll the exact [Codex recipe](../packs/codex/executor.toml.in) as
+`[backends.local.executors.codex]` using the host profile above. Change only
+`@VERSION@` to the JSON-quoted output of the approved binary's version command
+and `@ARTIFACT_SHA256@` to the reviewed binary hash. Enroll the actual
+executable as a canonical absolute path. Use a dedicated mode-0700 profile HOME
+with a mode-0700 `.codex` directory and a mode-0600 `.codex/auth.json` from a
+ChatGPT login. The dedicated home uses default Codex configuration and no
+`.codex/config.toml`. The operator must verify the account and selected model
+can run on the subscription without paid overflow. The grant records that
+decision, while the login check establishes the credential mode. Keep the
+grant, profile, pinned manifest, binary and profile HOME outside the project
+checkout.
+
+Write a private operator-owned TOML grant using this shape. Fill in the
+owner's actual decision reference, fully qualified card ID, canonical paths,
+full Git commit, SHA-256 values, approved model and deadline. `source_sha256`
+is the SHA-256 of a real tracked source file the card asks the worker to
+inspect, with bytes matching both the commit and the checkout. The instruction
+specifies the read-only deliverable.
+
+```toml
+schema = "otto-local-task/1"
+owner_decision = "OWNER-DECISION-REFERENCE"
+task = "organisation/project/CARD-1"
+checkout = "/absolute/project-checkout"
+commit = "FULL_COMMIT_SHA"
+source = "src/relevant-file"
+source_sha256 = "SOURCE_SHA256"
+instruction = "Explain how the approved source applies the relevant rule. Cite the file and lines."
+profile = "/absolute/private/host.toml"
+profile_sha256 = "PROFILE_SHA256"
+scope = "read-only"
+billing = "chatgpt-subscription/no-paid-fallback"
+provider = "openai"
+model = "APPROVED_MODEL"
+effort = "high"
+expires_at = "YYYY-MM-DDTHH:MM:SSZ"
+timeout_seconds = 180
+```
+
+```sh
+python3 -B -m tools.local_task_dispatch inspect --grant /absolute/private/grant.toml
+python3 -B -m tools.local_task_dispatch run --grant /absolute/private/grant.toml
+```
+
+`inspect` validates the grant, checkout and pins without starting Codex or
+taking custody. `run` creates durable one-shot custody under the operator's
+actual OS home at `.otto-local-task-dispatch/<sha256-of-task-id>/` before
+starting any Codex process. It checks login status using the pinned binary
+and the same private HOME as dispatch. Reserve time in the grant for login,
+the version probe and process cleanup as well as the model timeout.
+
+The private directory contains `claim.json` and, on settlement,
+`receipt.json`. A successful transport also writes `answer.txt`.
+`reply_received_unverified` means a reviewer can check that answer against the
+source and the card. Only share a reviewed result. The terminal prints
+status and attempt identity, and the receipt holds bindings and redacted
+executor evidence. A claim without a receipt or a reported uncertain status
+requires operator reconciliation. A duplicate invocation stops even if the
+previous receipt is terminal. Preserve custody records and settle any
+exception with the owner before arranging a new attempt.
