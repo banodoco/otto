@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "eb85c8e7a8bf4a4c34b097d61fb3f1550845568f607c1175c3be71e8a324edb3",
+      "sha256": "cfb3124f8691d0c9c5871c8fc1a970e672bef273b215a0fc75da8a84a1e96bcf",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+      "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+      "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "e546df5f5df5a8f60cdd9229007de858e088a7410f558e6804258dcf9278bf78",
+      "sha256": "d116a9f548a692be84c713f3010554aa1c861e1677b1f08519814d3e5f84c85f",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "ddbd4585af776c89cc6aa4a0ae4fc49d00586a063be275dbce058c70d7a9bf0f",
+      "otto.toml": "a926f0d2c982ce11344f5ede4b158d008c22b81ba33016c511bd201ee1859792",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "b20511f0e4cce3fca0feee65e66114f416ed26d0ee188e3b21f924417d981535",
+      "otto.toml": "d4c431ecddeb97a6ac12858e8d3a19cbd6a8c24580a0ba6228192320507816d4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "8a9a818db4fbd0392ab058cefcd319685305a686f4d881fadd1727c87f29f1ba",
+      "otto.toml": "acbf1b8bdec3e5dc5e3cb6dcc1f93d61f133365c9885962f11894b56cd375a95",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "f0f3e7311cd1e2c9c0201d43cd5aa34f36ef7da4ebc6cf960802fa93d050b193",
+      "otto.toml": "e855b181a50bdf90a90e8c2f5aa9df10e24bd3d93a42b1d58933b2ec922928fe",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
        "version": "1"
       },
       "otto": {
@@ -758,11 +758,11 @@
        "tag": "v0.3.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -784,7 +784,7 @@
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
        "version": "1"
       },
       "otto": {
@@ -887,11 +887,11 @@
        "tag": "v0.3.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -913,7 +913,7 @@
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -942,27 +942,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       }
      },
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "c8f4dcaf991c3830413d2ae4dbd4a3a387a51cc940c928cc02b37f41ca997a98"
+       "sha256": "a7c5a48bbfec706a58bfa13f8135685d0a822d6c8aba6a71664cb49056491e53"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+       "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
        "version": "1"
       },
       "otto": {
@@ -1105,7 +1105,7 @@
       },
       "resources": {
        "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
        "guidance/references/environments/github-requests.md": "557df3a0d92be01b685846087b177472abd8e44b6b7397812c3527b512fa93a8",
@@ -1123,7 +1123,7 @@
        "guidance/roles/mr-backstop.md": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "guidance/roles/orchestrator.md": "1409bc9e548590779aa3585f0a3f3e1a9d84a5857af445aa9395e27a7cd5ec97",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
-       "guidance/roles/worker.md": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
@@ -1178,14 +1178,14 @@
        "guidance/workstreams/milestones.md": "26402004009a81dcd2f5c0340ffe7e3a696eb545707310c25c40b04f47011dd3",
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
        "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
-       "guidance/workstreams/packet-dispatch.md": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
-       "guidance/workstreams/release-lane-delivery.md": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/review.md": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
        "guidance/workstreams/start-session/run-bindings.md": "9679c3292883429bf05bdac38c772b2a27ce0213bbb3451aedc8063b5da461bc",
@@ -1213,7 +1213,7 @@
        "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -1487,7 +1487,7 @@
      },
      "changes": [
       {
-       "after": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+       "after": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1564,6 +1564,37 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "after_sha256": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "before": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "before_sha256": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "diff": [
+        "--- before/guidance/operating-contract.md\n",
+        "+++ after/guidance/operating-contract.md\n",
+        "@@ -75,5 +75,5 @@\n",
+        " | --- | --- | --- |\n",
+        " | Bounded author or assigning manager | In-card choices that preserve every existing assertion and accepted scope; bounded fix verification and chat retry within the authorized limits | Candidate handoff or STATUS |\n",
+        "-| Manager, or orchestrator where the governing lane reserves the decision | Adjacent edits outside the card needed for its outcome, changes or re-pins to assertions or fixtures that preserve the test's intent after review, setup-only test changes, route/author/reviewer changes, and exact reviewed proof runs, within actual delegation | Canonical task row or the governing brief's ruling if it spans tasks |\n",
+        "+| Manager, or orchestrator where the governing lane reserves the decision | Assessment at acceptance of supporting edits beyond the card’s predicted files, changes or re-pins to assertions or fixtures that preserve the test's intent after review, setup-only test changes, route/author/reviewer changes, and exact reviewed proof runs, within actual delegation | Canonical task row or the governing brief's ruling if it spans tasks |\n",
+        " | Lead, or the authorized cross-project decision owner | Landing order, dependencies or pins between projects, proof venue, cut-line and cross-lane decisions | Governing release or lane decision record (or ordinary project's canonical record) |\n",
+        " | Lead at workspace scope, where two or more releases run | Cross-release ordering, ownership and shared-writer rulings; the coherence of a shared contract, schema or module boundary; a carry that decouples a late item from a freeze; the next release's early-start openings and dependency pins | Governing programme decision record |\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "a8b1234d8e69833f37434b4dd44426f80e67d9ceaf4807f074e41e8b944456ae",
+         "anchor": "who-decides-what",
+         "before_sha256": "2debd72fee30ab9ca68c7a9a8c0e67fa659170272d4be132c7bb3a5ed6c902e8",
+         "heading": "Who decides what",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/operating-contract.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly"
       },
       {
        "after": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
@@ -1674,6 +1705,42 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
+       "after_sha256": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
+       "before": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "before_sha256": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "diff": [
+        "--- before/guidance/roles/worker.md\n",
+        "+++ after/guidance/roles/worker.md\n",
+        "@@ -18,9 +18,9 @@\n",
+        " For one bounded assignment, follow the task card and invoke [Iterate](../workstreams/iterate.md) for code.\n",
+        " \n",
+        "-Apply the scoped procedure and preserve test outcomes.\n",
+        "+Treat file predictions as advisory. Include necessary supporting changes in the assigned repository and explain unexpected paths in the candidate handoff. Preserve test outcomes and respect explicit exclusions, protected resources and other writers' reservations.\n",
+        " \n",
+        " A **worker** owns a bounded assignment; see [Authority](#authority) for the ownership boundary. Another agent's task list is not the worker's.\n",
+        " \n",
+        "-1. Read the assigned task card under that authority: outcome, permitted repository/paths, starting commit, proof, limits and manager contact.\n",
+        "+1. Read the assigned task card under that authority: outcome, authorized repository, anticipated paths, explicit exclusions, starting commit, proof, limits and manager contact.\n",
+        " \n",
+        "    For a [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief), confirm the assignment, base and reply destination in your first STATUS. Report a missing instruction or mismatched assignment before writing.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "cc5deba1269ad30ea275fcf1a232070c310da70c7f60055ada29b600ec757f91",
+         "anchor": "responsibilities",
+         "before_sha256": "bee2ff58e3a4afbd6986b132163d6a6a49be75db225b58d120a2c5b9988aa887",
+         "heading": "Responsibilities",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/roles/worker.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -2167,8 +2234,67 @@
        "summary": "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly"
       },
       {
-       "after": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
-       "after_sha256": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "after": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "after_sha256": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "before": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
+       "before_sha256": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
+       "diff": [
+        "--- before/guidance/workstreams/packet-dispatch.md\n",
+        "+++ after/guidance/workstreams/packet-dispatch.md\n",
+        "@@ -37,5 +37,5 @@\n",
+        " - **One contract per packet, aimed at about 3 hours.** Never bundle cards; split a big card at its seams.\n",
+        " \n",
+        "-- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, and both **May touch** (files and functions) and **Must not touch**; a packet without both is not Ready. See the [packet workstream](#receive-implement-submit).\n",
+        "+- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, the anticipated files and functions and any explicit **Must not touch** restrictions. See the [packet workstream](#receive-implement-submit).\n",
+        " \n",
+        " - **A sweep carries its count:** every site found and every site changed, in the PR before review. Audit it against a count you take yourself.\n",
+        "@@ -85,5 +85,5 @@\n",
+        " - **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../operating-contract.md#review-and-promotion)) and name it in STATUS.\n",
+        " \n",
+        "-- **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under \"adjacent edits\". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.\n",
+        "+- **Scope.** Treat **May touch** as a forecast. Explain supporting edits outside it in the PR and show their proof. Stop for explicit **Must not touch** restrictions, competing writers or a change to the assigned outcome.\n",
+        " \n",
+        " - **Tests.** Change test setup and assertions only as the [preserve checks](../operating-contract.md#preserve-checks) allows.\n",
+        "@@ -111,5 +111,5 @@\n",
+        " - Run disjoint tasks at once, even in one file, and land them in an agreed order by merging the plan branch in.\n",
+        " \n",
+        "-- A lease is a dispatched card's exact scope: exact files or `path:symbol`. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.\n",
+        "+- A lease coordinates writers on named files or `path:symbol`. A card's estimated paths do not define its edit permissions. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.\n",
+        " \n",
+        " ## Liveness and replacement\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "e25fe5312b2b723195cb699c5f200f93c7dd3ec58092255c87a8a03bb1eb0d13",
+         "anchor": "prepare-and-dispatch",
+         "before_sha256": "d26751c46d58da928ec3a4e881c23fc1225b0a5b9501b33bdbf8ce54abad1cfa",
+         "heading": "Prepare and dispatch",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "df2872841a18aedca8f7780964fab750ba9f14568204a29def292db9d916c5a3",
+         "anchor": "receive-implement-submit",
+         "before_sha256": "63fc6d04a0ea1ba58c3a416c7b682cc62a5e80ec11e9d99a68b3df2afb8335cd",
+         "heading": "Receive implement submit",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "4b9060a74be2a26717b13415744a37a6319fe3c797e205debeb742ed53fcc768",
+         "anchor": "dependencies-and-shared-writers",
+         "before_sha256": "88722e6b1d4f905e6ffc3afea8d1405020c558c3a7a62409df629a4c33c11664",
+         "heading": "Dependencies and shared writers",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/packet-dispatch.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "after_sha256": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "before": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "before_sha256": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "diff": [
@@ -2180,7 +2306,17 @@
         "-**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](iterate.md#live-loops).\n",
         "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](live-loop.md).\n",
         " \n",
-        " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n"
+        " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n",
+        "@@ -90,7 +90,7 @@\n",
+        " ## Task cards\n",
+        " \n",
+        "-In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:\n",
+        "+In the workspace tasks template, the planner or reviewer filing a finding writes **Scope** as a forecast of the likely files, tests and shared contracts. It guides coordination and review. It need not enumerate every supporting edit.\n",
+        " \n",
+        "-- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; that scope is the card's [lease](packet-dispatch.md#dependencies-and-shared-writers).\n",
+        "+- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; use these to coordinate a [lease](packet-dispatch.md#dependencies-and-shared-writers).\n",
+        " \n",
+        " - Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.\n"
        ],
        "headings": [
         {
@@ -2189,13 +2325,89 @@
          "before_sha256": "52c4f654670263041d3857de2e47c941fb58d3a28730db8aa81e2c4708c80442",
          "heading": "Define the project",
          "status": "changed"
+        },
+        {
+         "after_sha256": "a75a8e6033c239f5f52f474f90da7abc77e79b927b057b0a8df38b9869e5fcdb",
+         "anchor": "task-cards",
+         "before_sha256": "0bcf895a96715f18e78cfdeca7260c041f9ee9817278c9741ca2ed17394635f6",
+         "heading": "Task cards",
+         "status": "changed"
         }
        ],
        "inherited": true,
        "key": "guidance/workstreams/plan.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 89e2ca3e9f41); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
+       "after_sha256": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
+       "before": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "before_sha256": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "diff": [
+        "--- before/guidance/workstreams/release-lane-delivery.md\n",
+        "+++ after/guidance/workstreams/release-lane-delivery.md\n",
+        "@@ -62,5 +62,5 @@\n",
+        " | Canonical lane brief | Assigned orchestrator/lead | Release relationship, ordered project membership, start conditions, hosts, managers, reservations, narrower rulings and landing/proof bindings; receives project readiness. |\n",
+        " | Project pack | Accountable manager (or explicitly assigned accountable host) | Plan owns scope; inputs own decisions, Run start, review budget and holds; tasks own dependencies, outcomes, scoped proof and progress. |\n",
+        "-| Task card | Manager owns record; one reserved worker owns candidate | Exact permitted paths/functions, base, outcome, route and proof; worker returns exact candidate and claims. |\n",
+        "+| Task card | Manager owns record; one reserved worker owns candidate | Anticipated paths/functions, explicit exclusions, base, outcome, route and proof; worker returns exact candidate and claims. |\n",
+        " | Configured board | Each sender, accountable receiver | Addressed decisions, reservations, handoffs, evidence and cursors; never a second task or authority ledger. |\n",
+        " \n",
+        "@@ -93,5 +93,5 @@\n",
+        " Where the brief assigns one dispatcher across projects, it performs the delegated manager duties below for all of them. The orchestrator issues scoped grants within its delegation. Only the dispatcher handles worker starts on that route. Do not start parallel managers or infer a grant from readiness. Otherwise use each project's single accountable manager. A new task is a bounded handoff within the run.\n",
+        " \n",
+        "-The manager dispatches only a ready card: one outcome, exact repo/branch/base, allowed and excluded scope, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports adjacent changes only if expressly allowed. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.\n",
+        "+The manager dispatches only a ready card: one outcome, exact repo/branch/base, expected changes and explicit exclusions, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports unexpected supporting edits with their reasons and proof for acceptance. Treat the path forecast as advisory. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.\n",
+        " \n",
+        " #### Programmatic dispatch\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "b9c84dd58274689d9bf9570f83fe65ca91929284db90cfcbfac96d6e68370140",
+         "anchor": "procedure",
+         "before_sha256": "8a8cb80cb511b3c9d8a6311efb3093a93c860052cae1ccd52efea0b6a01c7855",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/release-lane-delivery.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
+       "after_sha256": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
+       "before": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "before_sha256": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "diff": [
+        "--- before/guidance/workstreams/review.md\n",
+        "+++ after/guidance/workstreams/review.md\n",
+        "@@ -24,4 +24,6 @@\n",
+        " \n",
+        " Record the verdict, exact scope and candidate, findings, consumed rounds and remaining claims. No unresolved blocker passes; review itself grants no promotion permission.\n",
+        "+\n",
+        "+At the existing review, compare the actual base-to-head diff with the task outcome and Scope. For each unexpected area check why it was needed and what proves it. Flag unrelated work, missing evidence or a breached restriction. An unlisted file alone is no reason to reject the candidate or start another round.\n",
+        " \n",
+        " ## Exact-range review\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "9337055e001ea1fa10fe91ade343c86e799347f6c111243b5eb7d23c6dad4035",
+         "anchor": "completion",
+         "before_sha256": "b0ac04d7e7d0e8d4248657fb5297f6a41c26484f405cd6515f7a7e226ba7519f",
+         "heading": "Completion",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/review.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly"
       },
       {
        "after": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
@@ -2306,6 +2518,27 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
+       "after_sha256": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
+       "before": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "before_sha256": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "diff": [
+        "--- before/templates/project/tasks.md\n",
+        "+++ after/templates/project/tasks.md\n",
+        "@@ -15,3 +15,3 @@\n",
+        " | | | | | |\n",
+        " \n",
+        "-Add task details below the table only when useful. Scope says what the task may change. Identify dependencies where tasks would change the same thing. A proof names the observable result and how to verify it; do not invent broad checks, duplicate task ledgers or extra approvals. This table is the plan, not its progress: record claims, holds, ticks, evidence and review findings on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never in this file. A tick links its evidence.\n",
+        "+Add task details below the table only when useful. The planner (or reviewer filing a finding) uses Scope to describe expected areas, shared interfaces and, when useful, example paths. These are coordination and review hints. A necessary supporting edit in the assigned repository can proceed without a path amendment. Explain it with the diff and focused proof. Explicit exclusions, protected resources and writer reservations still apply. Identify dependencies where tasks would change the same thing. A proof names the observable result and how to verify it; do not invent broad checks, duplicate task ledgers or extra approvals. This table is the plan, not its progress: record claims, holds, ticks, evidence and review findings on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never in this file. A tick links its evidence.\n"
+       ],
+       "headings": [],
+       "inherited": true,
+       "key": "templates/project/tasks.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
       }
      ],
      "effects": [
@@ -2326,7 +2559,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "8feda1cf331e9e6e193e492c9e1127ce07c003d487f554eefb04be1ff66dca9b"
+        "sha256": "954a6cf0372104f4e3c19baf3221a446e3b3fe530a212757e64b798b26673e7c"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -2346,293 +2579,299 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
+       "after": "b547f9412024f3e86d8db36a6cb99e1fdea909b1c1d1394cd15c5611bf22547d",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
+       "after": "9288f9a107cdf20c59230fb5bb366605542a742693360786bc0bd8f373dfa515",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
+       "after": "bb46e74ad4a622dba03b2c64808ae34726cf2aed910d760ec3fbc7a9af7949e9",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
+       "after": "bffa7b486ecf6c5fbec92ea11f64de76806abbb6e49b24b71eded867d01ca6eb",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
+       "after": "2c9ac839f003d8c5882c6d30b63e01141c352a8ff8df1f2c5a8c546b77fdfc8c",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
+       "after": "61420fbe1c9879cf7ad483d5dc0b0ff9d814e55ace0c50cfba2ab47bc67f890b",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
+       "after": "e53d41c8e3ded02a2e6d9f2334d01f90c94ef405da501d46cff02bd293cfa877",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
+       "after": "9d5f43e812d257a880477af1ebe3a8c4739837d4716e813aab66f4cfd55f6856",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
+       "after": "7c26655bf9c456b8e91aa21b4473a7a7e4d0e6dbe25998501bd53fc61737cb58",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
+       "after": "4ac1386f25f3734658b998cc157f5f8b5b343ca38d4184c546092ae379737e83",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
+       "after": "f64a247051807741da04d6a1dc57959df6332f6fcf7f1cce7be0d9c840fae7c5",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
+       "after": "6f968404e9994b4149f6a610969a7d24303cd5811d2fac1ad3d0e4b2d85e9d0d",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
+       "after": "3fab54d2a780e7907d386fb7b5a74bf4d04dc53f147b632684685bc8d9869d75",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
+       "after": "75d9723f9bc635e0e092398fa582c457361c39beb6ed6f3d01ae9ec4b99cd321",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
+       "after": "b78235511d2b3c48cd7ef5c2dd9f1d0561df57159036b2d3f1f3e969f72cc124",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
+       "after": "9e6eb57ae6fde8a2423a8fcc35a63f65cd93e845a22d231ec2606dcc223e925c",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
+       "after": "bbe6ad953603cba6e7e64ee230361dad4957e795fc33fed186ac457c39b6c5c1",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
+       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
+       "after": "e45fd94e7718d5817f4d8aa53b5631673101d7384b08634653fc86f57544aaaa",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
+       "after": "1c7f3beb3b47c268bcf970c280b252f0af5f47bee69b153895c93390254fb00c",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
+       "after": "ffe0098fc37dbefb86b0185a5afc7584a374ed02a8d939219c7fc374c11b6db8",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
+       "after": "793692b2ba8da01f1c1075dfcee71f7aabd53ece6d785e6f8b0ffff97971fcba",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
+       "after": "bace6130a5c0990f324a5f41dcad84e2bdf19b98597ba1e4f1c5990ee8d3de38",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
+       "after": "70a42652ea4f037dfc1e7abafb2efcb719f9035cd34036dbea26c8a647e456e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
+       "after": "11459a6f3bbade680850aaefd939d1923558b7a1064e41e8241717379adc54e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
+       "after": "483363a32b2a7c1a7fab98a36b607175d30a3b4ff099cd4de91184ca013878fc",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
+       "after": "523b4d7d4f6fcfbca965a8f302e519867ee7cfd2912137d0698e33302ccc7100",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
+       "after": "24905e5844108d6f1bb1c6746e266742e77cec5391cbb06b675042a2a7d4ad8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
+       "after": "49eb409aac322507c9879594805960861947955bcdb4db15d0167e5c1cb9eff6",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
+       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
+       "after": "a2034a77a82040c94a93d4cfc2dc8849e3b56940e35c2cab944b4b0a54812245",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
+       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
+       "after": "cdb81c49b98b211aafdf2b55abae957ad6406cd6057eaf8d11151f4702cd140b",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
+       "after": "60b2b7e560797df405edcaf717214e9e5a0a6717b6559a1040d60d17f12523dd",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
+       "after": "3314a4ef34429d34247004944d5424a12b8e655802305dad79866db2e7e5f7a9",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
+       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
+       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
+       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
+       "after": "aebbc5d83a89dfa42737daa4b330ac627171ee045b0f06502c36140c1219dcdc",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
+       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
+       "after": "6d355ca66e2c19fa67945398f7e00fe4e60420640659ae698e142071e929e8f3",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
+       "after": "8c736ebff52439f1be842f48e023a65e279e30e2d460aad8176d3eae8de731d2",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
+       "after": "51ab15d0cfccf10254be323d005ada0cf678a6f7f739488f859ca74294c1f432",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
+       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
+       "after": "9d626942e492e763f30bfb4f7bee7f1307829399e507d7fd64117fbe37e80307",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
+       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
+       "after": "057ecc26f5ca17a46853be7e498c91f34ac10adabe5fa1b2bb3886d309891cae",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
+       "after": "a4db74e8edef8900605827e3a642d4aa153d9e0e5e546acd7b76e77386939cf1",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
+       "after": "b00e48a143bc5dd01158bb6ddd3a8f2f0f8a9bf7f7c07fe962a68e9a27ccee68",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
+       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
+       "after": "7737fa784feef5b325a7251f184b9e33382941ab05679fc220a9546f16782d81",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
+       "after": "241815253237931e0981ac055130cf04398c4851c9c2538a005e3cc04501af4c",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
+       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
+       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
+       "after": "94fb189705c2460dc91dcdd5b57b39332ecaeb3e28708699716c98680ccdd283",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
+       "after": "00294f8a146561b7ba11b0d6c49e10d6ef39c6309791ba1f138a78f9521a47d2",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
+       "after": "ffded6ac23cf3f3adc7f01188d764c303b07b07e8af34d4be711c88c5a61f84c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
+       "after": "ad5bb7cd17da2ae7568662df2684bdfef6548b37063350fe60be287706aac653",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
+       "after": "00e1268721a4a1d874bb46106ed7bbbca56b8f3888a64a66022b50d7838d8a86",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
+       "after": "bb2126cdd02e9a6024d2ca01fa11ce84adfe6da50526d5491ad7996b66307deb",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "f9df60acb448d7f32e359d8b9712cbde00f9c24c653d6abbb6448efab4133248",
+       "after": "911f63ccb512c51893b3d09f72fb35abb674307c5f20f0df42488c1ccb7695d7",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "c57dddb63e45b47e9bf4de4a58e2f33a3c2fde8994411c9fe08cff57ba45aae6",
+       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
        "before": null
       }
      },
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
       "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly",
+      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> fd226dc84225); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 89e2ca3e9f41); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
-      "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
+      "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
+      "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
      ],
      "local_common_pack": {},
      "operation": "adopt",
@@ -3036,22 +3275,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "eb85c8e7a8bf4a4c34b097d61fb3f1550845568f607c1175c3be71e8a324edb3",
+      "sha256": "cfb3124f8691d0c9c5871c8fc1a970e672bef273b215a0fc75da8a84a1e96bcf",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+      "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+      "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "e546df5f5df5a8f60cdd9229007de858e088a7410f558e6804258dcf9278bf78",
+      "sha256": "d116a9f548a692be84c713f3010554aa1c861e1677b1f08519814d3e5f84c85f",
       "version": "1"
      }
     },
@@ -3166,7 +3405,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "ddbd4585af776c89cc6aa4a0ae4fc49d00586a063be275dbce058c70d7a9bf0f",
+      "otto.toml": "a926f0d2c982ce11344f5ede4b158d008c22b81ba33016c511bd201ee1859792",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -3193,7 +3432,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "b20511f0e4cce3fca0feee65e66114f416ed26d0ee188e3b21f924417d981535",
+      "otto.toml": "d4c431ecddeb97a6ac12858e8d3a19cbd6a8c24580a0ba6228192320507816d4",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3214,7 +3453,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "8a9a818db4fbd0392ab058cefcd319685305a686f4d881fadd1727c87f29f1ba",
+      "otto.toml": "acbf1b8bdec3e5dc5e3cb6dcc1f93d61f133365c9885962f11894b56cd375a95",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -3235,7 +3474,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "f0f3e7311cd1e2c9c0201d43cd5aa34f36ef7da4ebc6cf960802fa93d050b193",
+      "otto.toml": "e855b181a50bdf90a90e8c2f5aa9df10e24bd3d93a42b1d58933b2ec922928fe",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -3425,7 +3664,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
        "version": "1"
       },
       "otto": {
@@ -3433,11 +3672,11 @@
        "tag": "v0.5.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -3459,7 +3698,7 @@
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -3554,7 +3793,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "d9658bb31483ac1627145549c40aa319e0524678cf14be6cf93a84804ad239aa",
+       "sha256": "561efafdcbd108960abf9f7184d327f286aec857933e1092e64569a3905a6108",
        "version": "1"
       },
       "otto": {
@@ -3562,11 +3801,11 @@
        "tag": "v0.5.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "starter/.github/ISSUE_TEMPLATE/intake.md": "ca7d04dbabd0b12387864ae7b64a70da6e11ad055fe0c65f5d7151968a2bd7da",
        "starter/.gitignore": "2ca99dacdf8870024dce15908b589ab4af26e80f7e1235a6d0f274dc2891efe0",
        "starter/README.md": "b3d85677ecf6319c6a5f6544526f5b616d76f836e6cc044688431458be73cbcc",
@@ -3588,7 +3827,7 @@
        "templates/marketing/template.toml": "bbf0eeedd945f2fdf6e879f3a83b39d5af1ae62397b8dc3431ba4a0de8ab165c",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -3617,27 +3856,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       }
      },
@@ -3649,7 +3888,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "4f6e9914fd70e80ad1e2c308ad0dc99545a42b413fea5243582f7307814df631"
+       "sha256": "f5c37d3a45cf179817899ee7099cd1e2b11322066f4761903b7c8763160e4900"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -3771,7 +4010,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+       "sha256": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
        "version": "1"
       },
       "otto": {
@@ -3780,7 +4019,7 @@
       },
       "resources": {
        "guidance/glossary.md": "118c620b202d6d79629bb6bc3321d45ebc11a9170e2eb8b1918afed59076aa2a",
-       "guidance/operating-contract.md": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
        "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
        "guidance/references/environments/github-requests.md": "557df3a0d92be01b685846087b177472abd8e44b6b7397812c3527b512fa93a8",
@@ -3798,7 +4037,7 @@
        "guidance/roles/mr-backstop.md": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "guidance/roles/orchestrator.md": "1409bc9e548590779aa3585f0a3f3e1a9d84a5857af445aa9395e27a7cd5ec97",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
-       "guidance/roles/worker.md": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "guidance/stand-up.md": "d0c3c11eecf2e73842770f1fbfc7b54af46816de292360c517231905ef949071",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
@@ -3853,14 +4092,14 @@
        "guidance/workstreams/milestones.md": "26402004009a81dcd2f5c0340ffe7e3a696eb545707310c25c40b04f47011dd3",
        "guidance/workstreams/owner-unavailable.md": "df0a77d621830a710db0a65e5dbdeff9502092398ba701ab3b0648becedf3b9b",
        "guidance/workstreams/owner-unavailable/decisions-ledger.md": "a7797d0db0fb2d5cac237fc7efea5ff65947563455dbecc2c77fe5ae1813790c",
-       "guidance/workstreams/packet-dispatch.md": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
-       "guidance/workstreams/plan.md": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "guidance/workstreams/packet-dispatch.md": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "guidance/workstreams/plan.md": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "guidance/workstreams/programme-triage.md": "b64a478eafe475f36bef51fbe215f79644506d7315287dd42155762cc5267a90",
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "91c30cd94af9d749175910a5f22410658ae7019e26c4aa57a231a1c8a0a652b4",
-       "guidance/workstreams/release-lane-delivery.md": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/review.md": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
        "guidance/workstreams/start-session/run-bindings.md": "9679c3292883429bf05bdac38c772b2a27ce0213bbb3451aedc8063b5da461bc",
@@ -3888,7 +4127,7 @@
        "templates/loop/template.toml": "5b26850ff6717373aecd9ffd2fd0d55fea478afe46661618e2e376e3589b4a3b",
        "templates/project/inputs.md": "49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268",
        "templates/project/plan.md": "ef74571b928c1259992118ae9240ab691cf166142a41fd3cfc578f338a179577",
-       "templates/project/tasks.md": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "templates/project/tasks.md": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
        "templates/standard/template.toml": "831aa581b8e493a91cccab7ff5ef19f7e841c95b38287158a1a85c6136658bdf",
        "templates/vision/aspiration.md": "e80fc14bbb8b1ba04f4f70e06dae22fce1d8be000e2e45bc8dec6e58ee74b27f",
        "templates/vision/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
@@ -4162,7 +4401,7 @@
      },
      "changes": [
       {
-       "after": "603f846f0f4f0596846bd1f900714115742bfff0f3ce23b7c2507ebb5aa9181a",
+       "after": "60601b01e4311b1ff9da6291bbcdeb20d4c5272dd64571657859caf698f9a70d",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -4239,6 +4478,37 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "after_sha256": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "before": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "before_sha256": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
+       "diff": [
+        "--- before/guidance/operating-contract.md\n",
+        "+++ after/guidance/operating-contract.md\n",
+        "@@ -75,5 +75,5 @@\n",
+        " | --- | --- | --- |\n",
+        " | Bounded author or assigning manager | In-card choices that preserve every existing assertion and accepted scope; bounded fix verification and chat retry within the authorized limits | Candidate handoff or STATUS |\n",
+        "-| Manager, or orchestrator where the governing lane reserves the decision | Adjacent edits outside the card needed for its outcome, changes or re-pins to assertions or fixtures that preserve the test's intent after review, setup-only test changes, route/author/reviewer changes, and exact reviewed proof runs, within actual delegation | Canonical task row or the governing brief's ruling if it spans tasks |\n",
+        "+| Manager, or orchestrator where the governing lane reserves the decision | Assessment at acceptance of supporting edits beyond the card’s predicted files, changes or re-pins to assertions or fixtures that preserve the test's intent after review, setup-only test changes, route/author/reviewer changes, and exact reviewed proof runs, within actual delegation | Canonical task row or the governing brief's ruling if it spans tasks |\n",
+        " | Lead, or the authorized cross-project decision owner | Landing order, dependencies or pins between projects, proof venue, cut-line and cross-lane decisions | Governing release or lane decision record (or ordinary project's canonical record) |\n",
+        " | Lead at workspace scope, where two or more releases run | Cross-release ordering, ownership and shared-writer rulings; the coherence of a shared contract, schema or module boundary; a carry that decouples a late item from a freeze; the next release's early-start openings and dependency pins | Governing programme decision record |\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "a8b1234d8e69833f37434b4dd44426f80e67d9ceaf4807f074e41e8b944456ae",
+         "anchor": "who-decides-what",
+         "before_sha256": "2debd72fee30ab9ca68c7a9a8c0e67fa659170272d4be132c7bb3a5ed6c902e8",
+         "heading": "Who decides what",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/operating-contract.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly"
       },
       {
        "after": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
@@ -4349,6 +4619,42 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
+       "after_sha256": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
+       "before": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "before_sha256": "2e02ddbc355acd7d038b3e943dd6eb98cc6a67992ec44cd8cf951ea331537e66",
+       "diff": [
+        "--- before/guidance/roles/worker.md\n",
+        "+++ after/guidance/roles/worker.md\n",
+        "@@ -18,9 +18,9 @@\n",
+        " For one bounded assignment, follow the task card and invoke [Iterate](../workstreams/iterate.md) for code.\n",
+        " \n",
+        "-Apply the scoped procedure and preserve test outcomes.\n",
+        "+Treat file predictions as advisory. Include necessary supporting changes in the assigned repository and explain unexpected paths in the candidate handoff. Preserve test outcomes and respect explicit exclusions, protected resources and other writers' reservations.\n",
+        " \n",
+        " A **worker** owns a bounded assignment; see [Authority](#authority) for the ownership boundary. Another agent's task list is not the worker's.\n",
+        " \n",
+        "-1. Read the assigned task card under that authority: outcome, permitted repository/paths, starting commit, proof, limits and manager contact.\n",
+        "+1. Read the assigned task card under that authority: outcome, authorized repository, anticipated paths, explicit exclusions, starting commit, proof, limits and manager contact.\n",
+        " \n",
+        "    For a [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief), confirm the assignment, base and reply destination in your first STATUS. Report a missing instruction or mismatched assignment before writing.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "cc5deba1269ad30ea275fcf1a232070c310da70c7f60055ada29b600ec757f91",
+         "anchor": "responsibilities",
+         "before_sha256": "bee2ff58e3a4afbd6986b132163d6a6a49be75db225b58d120a2c5b9988aa887",
+         "heading": "Responsibilities",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/roles/worker.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -4842,8 +5148,67 @@
        "summary": "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly"
       },
       {
-       "after": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
-       "after_sha256": "89e2ca3e9f41debf67bce8f6db971200a6ec62d15fb482133ada3ea0d66a2fa7",
+       "after": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "after_sha256": "24d8b0c085ea7ab12704afeae03b900ded890b579d1352b21a8f9ca1a6a5f388",
+       "before": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
+       "before_sha256": "daa5b8ff573f5abc5a880385023231b9f0b28ce879731ddaa23e4796e3329ec5",
+       "diff": [
+        "--- before/guidance/workstreams/packet-dispatch.md\n",
+        "+++ after/guidance/workstreams/packet-dispatch.md\n",
+        "@@ -37,5 +37,5 @@\n",
+        " - **One contract per packet, aimed at about 3 hours.** Never bundle cards; split a big card at its seams.\n",
+        " \n",
+        "-- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, and both **May touch** (files and functions) and **Must not touch**; a packet without both is not Ready. See the [packet workstream](#receive-implement-submit).\n",
+        "+- **Rule before dispatch.** Run a local baseline on the plan branch and write into the packet its exact focused selectors, the ids that already fail, the tests that must pass unchanged, the anticipated files and functions and any explicit **Must not touch** restrictions. See the [packet workstream](#receive-implement-submit).\n",
+        " \n",
+        " - **A sweep carries its count:** every site found and every site changed, in the PR before review. Audit it against a count you take yourself.\n",
+        "@@ -85,5 +85,5 @@\n",
+        " - **Proof.** Write the code and its tests; the orchestrator runs proof as stated in the start-message excerpt. Before `READY-PROOF`, merge the destination's current head into the packet branch ([integration boundaries](../operating-contract.md#review-and-promotion)) and name it in STATUS.\n",
+        " \n",
+        "-- **Scope.** The packet's **May touch** is yours. An adjacent edit of about 20 lines or fewer outside it, and not in **Must not touch**, is allowed without asking: list it in the PR body under \"adjacent edits\". Anything larger, or anything in Must not touch, is one BLOCKED with the exact list.\n",
+        "+- **Scope.** Treat **May touch** as a forecast. Explain supporting edits outside it in the PR and show their proof. Stop for explicit **Must not touch** restrictions, competing writers or a change to the assigned outcome.\n",
+        " \n",
+        " - **Tests.** Change test setup and assertions only as the [preserve checks](../operating-contract.md#preserve-checks) allows.\n",
+        "@@ -111,5 +111,5 @@\n",
+        " - Run disjoint tasks at once, even in one file, and land them in an agreed order by merging the plan branch in.\n",
+        " \n",
+        "-- A lease is a dispatched card's exact scope: exact files or `path:symbol`. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.\n",
+        "+- A lease coordinates writers on named files or `path:symbol`. A card's estimated paths do not define its edit permissions. It ends automatically when the card merges or is released. Never lease a whole directory or an entire project.\n",
+        " \n",
+        " ## Liveness and replacement\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "e25fe5312b2b723195cb699c5f200f93c7dd3ec58092255c87a8a03bb1eb0d13",
+         "anchor": "prepare-and-dispatch",
+         "before_sha256": "d26751c46d58da928ec3a4e881c23fc1225b0a5b9501b33bdbf8ce54abad1cfa",
+         "heading": "Prepare and dispatch",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "df2872841a18aedca8f7780964fab750ba9f14568204a29def292db9d916c5a3",
+         "anchor": "receive-implement-submit",
+         "before_sha256": "63fc6d04a0ea1ba58c3a416c7b682cc62a5e80ec11e9d99a68b3df2afb8335cd",
+         "heading": "Receive implement submit",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "4b9060a74be2a26717b13415744a37a6319fe3c797e205debeb742ed53fcc768",
+         "anchor": "dependencies-and-shared-writers",
+         "before_sha256": "88722e6b1d4f905e6ffc3afea8d1405020c558c3a7a62409df629a4c33c11664",
+         "heading": "Dependencies and shared writers",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/packet-dispatch.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
+       "after_sha256": "82c2ee17795ca215b566be303a035ed6bc6d969bc9c3759af0a873923c171f8b",
        "before": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "before_sha256": "707b01c07bf04972a910d0cabbd2cf363e417f5d960ffaedd6d5a3ec1483fcec",
        "diff": [
@@ -4855,7 +5220,17 @@
         "-**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](iterate.md#live-loops).\n",
         "+**Projects are for new, separately useful outcomes** with their own priority, owner and completion proof. Bugs, small fixes and maintenance normally go in issues; existing project tasks use their accepted plan. Write a [loop plan](../glossary.md) only when the end state is clear but the tasks can't be known until a live round measures them; [how it runs](live-loop.md).\n",
         " \n",
-        " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n"
+        " **Agree the outcome once.** Record the owner's actual choice with a traceable source; a draft project or PR, or no objection, is not approval. Keep earlier accepted scope; avoid repeated sign-offs.\n",
+        "@@ -90,7 +90,7 @@\n",
+        " ## Task cards\n",
+        " \n",
+        "-In the workspace tasks template, every task has a **scope** (the paths, and any shared surface or contract, it may change; a path includes its own tests, wherever they live) and:\n",
+        "+In the workspace tasks template, the planner or reviewer filing a finding writes **Scope** as a forecast of the likely files, tests and shared contracts. It guides coordination and review. It need not enumerate every supporting edit.\n",
+        " \n",
+        "-- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; that scope is the card's [lease](packet-dispatch.md#dependencies-and-shared-writers).\n",
+        "+- **Scope detail:** name the functions or classes too (`path:symbol`) when the task changes only part of a file; use these to coordinate a [lease](packet-dispatch.md#dependencies-and-shared-writers).\n",
+        " \n",
+        " - Use the shared [task difficulty rubric](../settings.md#default-execution-route). State the reason for any non-default choice. Check the [assignment](packet-dispatch.md#check-the-assignment-before-dispatch) again before work starts.\n"
        ],
        "headings": [
         {
@@ -4864,13 +5239,89 @@
          "before_sha256": "52c4f654670263041d3857de2e47c941fb58d3a28730db8aa81e2c4708c80442",
          "heading": "Define the project",
          "status": "changed"
+        },
+        {
+         "after_sha256": "a75a8e6033c239f5f52f474f90da7abc77e79b927b057b0a8df38b9869e5fcdb",
+         "anchor": "task-cards",
+         "before_sha256": "0bcf895a96715f18e78cfdeca7260c041f9ee9817278c9741ca2ed17394635f6",
+         "heading": "Task cards",
+         "status": "changed"
         }
        ],
        "inherited": true,
        "key": "guidance/workstreams/plan.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 89e2ca3e9f41); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
+       "after_sha256": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
+       "before": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "before_sha256": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
+       "diff": [
+        "--- before/guidance/workstreams/release-lane-delivery.md\n",
+        "+++ after/guidance/workstreams/release-lane-delivery.md\n",
+        "@@ -62,5 +62,5 @@\n",
+        " | Canonical lane brief | Assigned orchestrator/lead | Release relationship, ordered project membership, start conditions, hosts, managers, reservations, narrower rulings and landing/proof bindings; receives project readiness. |\n",
+        " | Project pack | Accountable manager (or explicitly assigned accountable host) | Plan owns scope; inputs own decisions, Run start, review budget and holds; tasks own dependencies, outcomes, scoped proof and progress. |\n",
+        "-| Task card | Manager owns record; one reserved worker owns candidate | Exact permitted paths/functions, base, outcome, route and proof; worker returns exact candidate and claims. |\n",
+        "+| Task card | Manager owns record; one reserved worker owns candidate | Anticipated paths/functions, explicit exclusions, base, outcome, route and proof; worker returns exact candidate and claims. |\n",
+        " | Configured board | Each sender, accountable receiver | Addressed decisions, reservations, handoffs, evidence and cursors; never a second task or authority ledger. |\n",
+        " \n",
+        "@@ -93,5 +93,5 @@\n",
+        " Where the brief assigns one dispatcher across projects, it performs the delegated manager duties below for all of them. The orchestrator issues scoped grants within its delegation. Only the dispatcher handles worker starts on that route. Do not start parallel managers or infer a grant from readiness. Otherwise use each project's single accountable manager. A new task is a bounded handoff within the run.\n",
+        " \n",
+        "-The manager dispatches only a ready card: one outcome, exact repo/branch/base, allowed and excluded scope, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports adjacent changes only if expressly allowed. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.\n",
+        "+The manager dispatches only a ready card: one outcome, exact repo/branch/base, expected changes and explicit exclusions, dependencies and proof, limits, actual holder/session and return board. Reserve before launch, verify the holder's first STATUS and access. A worker follows its [role](../roles/worker.md) and [Iterate](iterate.md) where applicable, cuts the configured task branch from the accepted exact base or resumes the existing verified branch, adds commits only, and reports unexpected supporting edits with their reasons and proof for acceptance. Treat the path forecast as advisory. Stop on a different head, custody conflict or prohibited edit. No author merges, ticks task progress, starts another card or commissions the project's review.\n",
+        " \n",
+        " #### Programmatic dispatch\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "b9c84dd58274689d9bf9570f83fe65ca91929284db90cfcbfac96d6e68370140",
+         "anchor": "procedure",
+         "before_sha256": "8a8cb80cb511b3c9d8a6311efb3093a93c860052cae1ccd52efea0b6a01c7855",
+         "heading": "Procedure",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/release-lane-delivery.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
+       "after_sha256": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
+       "before": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "before_sha256": "e6e3a8adcb5d2c8856fc2f156e59d991ea4dbbb2192ec170e2cd2fa6346e9c35",
+       "diff": [
+        "--- before/guidance/workstreams/review.md\n",
+        "+++ after/guidance/workstreams/review.md\n",
+        "@@ -24,4 +24,6 @@\n",
+        " \n",
+        " Record the verdict, exact scope and candidate, findings, consumed rounds and remaining claims. No unresolved blocker passes; review itself grants no promotion permission.\n",
+        "+\n",
+        "+At the existing review, compare the actual base-to-head diff with the task outcome and Scope. For each unexpected area check why it was needed and what proves it. Flag unrelated work, missing evidence or a breached restriction. An unlisted file alone is no reason to reject the candidate or start another round.\n",
+        " \n",
+        " ## Exact-range review\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "9337055e001ea1fa10fe91ade343c86e799347f6c111243b5eb7d23c6dad4035",
+         "anchor": "completion",
+         "before_sha256": "b0ac04d7e7d0e8d4248657fb5297f6a41c26484f405cd6515f7a7e226ba7519f",
+         "heading": "Completion",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/workstreams/review.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly"
       },
       {
        "after": "8f7c8bcdc1174258b18caff37d9e4847c36131f71b940192e65110d55b03ccd0",
@@ -4981,6 +5432,27 @@
        "requires_resolution": true,
        "section": "resources",
        "summary": "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
+       "after_sha256": "92efe5a0089d7a070efa9ea8eeb0d34f0a3f3443d42daab29af1f297863d64e1",
+       "before": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "before_sha256": "ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8",
+       "diff": [
+        "--- before/templates/project/tasks.md\n",
+        "+++ after/templates/project/tasks.md\n",
+        "@@ -15,3 +15,3 @@\n",
+        " | | | | | |\n",
+        " \n",
+        "-Add task details below the table only when useful. Scope says what the task may change. Identify dependencies where tasks would change the same thing. A proof names the observable result and how to verify it; do not invent broad checks, duplicate task ledgers or extra approvals. This table is the plan, not its progress: record claims, holds, ticks, evidence and review findings on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never in this file. A tick links its evidence.\n",
+        "+Add task details below the table only when useful. The planner (or reviewer filing a finding) uses Scope to describe expected areas, shared interfaces and, when useful, example paths. These are coordination and review hints. A necessary supporting edit in the assigned repository can proceed without a path amendment. Explain it with the diff and focused proof. Explicit exclusions, protected resources and writer reservations still apply. Identify dependencies where tasks would change the same thing. A proof names the observable result and how to verify it; do not invent broad checks, duplicate task ledgers or extra approvals. This table is the plan, not its progress: record claims, holds, ticks, evidence and review findings on the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never in this file. A tick links its evidence.\n"
+       ],
+       "headings": [],
+       "inherited": true,
+       "key": "templates/project/tasks.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
       }
      ],
      "effects": [
@@ -5001,7 +5473,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "cfb08f4b2e654be8c0a4adcb1514b60f04a73ba1759b726cbaed3c7baf4456fb"
+        "sha256": "cbc35626039915903a73b564a4d2fce5c7219a766082060b98f6801ffc3973fb"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -5021,293 +5493,299 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
+       "after": "b547f9412024f3e86d8db36a6cb99e1fdea909b1c1d1394cd15c5611bf22547d",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
+       "after": "9288f9a107cdf20c59230fb5bb366605542a742693360786bc0bd8f373dfa515",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
+       "after": "bb46e74ad4a622dba03b2c64808ae34726cf2aed910d760ec3fbc7a9af7949e9",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
+       "after": "bffa7b486ecf6c5fbec92ea11f64de76806abbb6e49b24b71eded867d01ca6eb",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
+       "after": "2c9ac839f003d8c5882c6d30b63e01141c352a8ff8df1f2c5a8c546b77fdfc8c",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
+       "after": "61420fbe1c9879cf7ad483d5dc0b0ff9d814e55ace0c50cfba2ab47bc67f890b",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
+       "after": "e53d41c8e3ded02a2e6d9f2334d01f90c94ef405da501d46cff02bd293cfa877",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
+       "after": "9d5f43e812d257a880477af1ebe3a8c4739837d4716e813aab66f4cfd55f6856",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
+       "after": "7c26655bf9c456b8e91aa21b4473a7a7e4d0e6dbe25998501bd53fc61737cb58",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
+       "after": "4ac1386f25f3734658b998cc157f5f8b5b343ca38d4184c546092ae379737e83",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
+       "after": "f64a247051807741da04d6a1dc57959df6332f6fcf7f1cce7be0d9c840fae7c5",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
+       "after": "6f968404e9994b4149f6a610969a7d24303cd5811d2fac1ad3d0e4b2d85e9d0d",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
+       "after": "3fab54d2a780e7907d386fb7b5a74bf4d04dc53f147b632684685bc8d9869d75",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
+       "after": "75d9723f9bc635e0e092398fa582c457361c39beb6ed6f3d01ae9ec4b99cd321",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
+       "after": "b78235511d2b3c48cd7ef5c2dd9f1d0561df57159036b2d3f1f3e969f72cc124",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
+       "after": "9e6eb57ae6fde8a2423a8fcc35a63f65cd93e845a22d231ec2606dcc223e925c",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
+       "after": "bbe6ad953603cba6e7e64ee230361dad4957e795fc33fed186ac457c39b6c5c1",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
+       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
+       "after": "e45fd94e7718d5817f4d8aa53b5631673101d7384b08634653fc86f57544aaaa",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
+       "after": "1c7f3beb3b47c268bcf970c280b252f0af5f47bee69b153895c93390254fb00c",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
+       "after": "ffe0098fc37dbefb86b0185a5afc7584a374ed02a8d939219c7fc374c11b6db8",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
+       "after": "793692b2ba8da01f1c1075dfcee71f7aabd53ece6d785e6f8b0ffff97971fcba",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
+       "after": "bace6130a5c0990f324a5f41dcad84e2bdf19b98597ba1e4f1c5990ee8d3de38",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
+       "after": "70a42652ea4f037dfc1e7abafb2efcb719f9035cd34036dbea26c8a647e456e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
+       "after": "11459a6f3bbade680850aaefd939d1923558b7a1064e41e8241717379adc54e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
+       "after": "483363a32b2a7c1a7fab98a36b607175d30a3b4ff099cd4de91184ca013878fc",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
+       "after": "523b4d7d4f6fcfbca965a8f302e519867ee7cfd2912137d0698e33302ccc7100",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
+       "after": "24905e5844108d6f1bb1c6746e266742e77cec5391cbb06b675042a2a7d4ad8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
+       "after": "49eb409aac322507c9879594805960861947955bcdb4db15d0167e5c1cb9eff6",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
+       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
+       "after": "a2034a77a82040c94a93d4cfc2dc8849e3b56940e35c2cab944b4b0a54812245",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
+       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
+       "after": "cdb81c49b98b211aafdf2b55abae957ad6406cd6057eaf8d11151f4702cd140b",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
+       "after": "60b2b7e560797df405edcaf717214e9e5a0a6717b6559a1040d60d17f12523dd",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
+       "after": "3314a4ef34429d34247004944d5424a12b8e655802305dad79866db2e7e5f7a9",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
+       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
+       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
+       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
+       "after": "aebbc5d83a89dfa42737daa4b330ac627171ee045b0f06502c36140c1219dcdc",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
+       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
+       "after": "6d355ca66e2c19fa67945398f7e00fe4e60420640659ae698e142071e929e8f3",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
+       "after": "8c736ebff52439f1be842f48e023a65e279e30e2d460aad8176d3eae8de731d2",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
+       "after": "51ab15d0cfccf10254be323d005ada0cf678a6f7f739488f859ca74294c1f432",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
+       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
+       "after": "9d626942e492e763f30bfb4f7bee7f1307829399e507d7fd64117fbe37e80307",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
+       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "dc601a0458361a7b731dcdaf4b70e3d65bbd3730184d372439c9d1a5dcd379dc",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "8120becea095ffe540c910b85af2c48a2ab0916bd1660e0f5d55ae1b5c05d715",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
+       "after": "057ecc26f5ca17a46853be7e498c91f34ac10adabe5fa1b2bb3886d309891cae",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
+       "after": "a4db74e8edef8900605827e3a642d4aa153d9e0e5e546acd7b76e77386939cf1",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
+       "after": "b00e48a143bc5dd01158bb6ddd3a8f2f0f8a9bf7f7c07fe962a68e9a27ccee68",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
+       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
+       "after": "7737fa784feef5b325a7251f184b9e33382941ab05679fc220a9546f16782d81",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
+       "after": "241815253237931e0981ac055130cf04398c4851c9c2538a005e3cc04501af4c",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
+       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
+       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
+       "after": "94fb189705c2460dc91dcdd5b57b39332ecaeb3e28708699716c98680ccdd283",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
+       "after": "00294f8a146561b7ba11b0d6c49e10d6ef39c6309791ba1f138a78f9521a47d2",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
+       "after": "ffded6ac23cf3f3adc7f01188d764c303b07b07e8af34d4be711c88c5a61f84c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
+       "after": "ad5bb7cd17da2ae7568662df2684bdfef6548b37063350fe60be287706aac653",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
+       "after": "00e1268721a4a1d874bb46106ed7bbbca56b8f3888a64a66022b50d7838d8a86",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
+       "after": "bb2126cdd02e9a6024d2ca01fa11ce84adfe6da50526d5491ad7996b66307deb",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "f9df60acb448d7f32e359d8b9712cbde00f9c24c653d6abbb6448efab4133248",
+       "after": "911f63ccb512c51893b3d09f72fb35abb674307c5f20f0df42488c1ccb7695d7",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "c57dddb63e45b47e9bf4de4a58e2f33a3c2fde8994411c9fe08cff57ba45aae6",
+       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
        "before": null
       }
      },
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
       "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 118c620b202d); review the diff and resolve it explicitly",
+      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 1409bc9e5485); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> c16edb0189eb); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> fd226dc84225); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 89e2ca3e9f41); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/packet-dispatch.md changed (daa5b8ff573f -> 24d8b0c085ea); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 82c2ee17795c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
-      "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly"
+      "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
+      "inherited procedure templates/project/tasks.md changed (ae3c3141c575 -> 92efe5a0089d); review the diff and resolve it explicitly"
      ],
      "local_common_pack": {},
      "operation": "adopt",

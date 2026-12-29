@@ -40,6 +40,15 @@ do not post or edit anything.
 - During Deep Dive, sample any accepted explanation against its linked GitHub
   evidence and confirm its wait and recheck time still hold.
 
+- For a managed check-in, use only handles delivered to the verified assignment
+  and slot. Stage an answer with `pulse respond` and carry it in the ordinary
+  checked STATUS. No valid binding means ordinary Pulse only.
+- Distinguish the holder's explanation, a reported fix and independent proof.
+  A completed eligible pass that omitted a delivered item needs follow-up.
+  An unseen or folded item remains unknown.
+- Compare systemic hypotheses only after collecting the blind facts. Count
+  independent lanes, not repeated cards in the same lane.
+
 ## Must not
 
 - Omit the unplaced project because it has no lane.
@@ -47,3 +56,8 @@ do not post or edit anything.
 - Accept a broad, unrelated, expired or renewed explanation without new
   evidence.
 - Treat an issued order as immune from verification or from correction.
+- Answer a stale handle, change holder/session identity in place, or treat a
+  staged response as published or verified.
+- Create extra wakes, separate review posts or one issue per finding.
+- Promote a systemic hypothesis before the blind factual pass and cross-lane
+  evidence threshold.

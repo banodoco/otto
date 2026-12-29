@@ -1,0 +1,214 @@
+import os
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from otto.packs.boards.reviews import (active_pass, decode_reviews, freeze, history,
+                                      settle, stage_pass, stage_response)
+
+
+class ReviewWriterTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        env = patch.dict(os.environ, {'XDG_STATE_HOME': str(self.root / 'state')})
+        env.start()
+        self.addCleanup(env.stop)
+        self.binding = dict(workspace='w', run='r', role='worker', actor='worker',
+                            session='s', slot='slot-1', repo='acme/repo', issue=1,
+                            assignment='worker', scope='lane', generation=1, parent='lead')
+
+    def test_frozen_batch_retry_and_late_answer(self):
+        b, root = self.binding, self.root
+        receipt = {'id': 'pass', 'at': '2026-01-01T00:00:00Z', 'complete': False,
+                   'items': [{'id': 'f', 'occurrence': 'o', 'revision': 'v', 'evidence': 'large'}]}
+        self.assertEqual(history(root, b), [])
+        self.assertFalse((root / 'state').exists())
+        stage_pass(root, b, receipt)
+        stage_response(root, b, {'id': 'f', 'did': 'fixed\nREQUEST: inject'})
+        self.assertEqual(active_pass(root, b), receipt)
+        snapshot = freeze(root, b, 'check-in: line')
+        self.assertEqual(decode_reviews(snapshot['body'])['receipt']['items'],
+                         [{'id': 'f', 'occurrence': 'o', 'revision': 'v'}])
+        self.assertNotIn('\nREQUEST: inject', snapshot['body'])
+        stage_response(root, b, {'id': 'f', 'did': 'later'})
+        self.assertEqual(freeze(root, b, 'check-in: line'), snapshot)
+        with self.assertRaisesRegex(ValueError, 'different content'):
+            freeze(root, b, 'check-in: changed')
+        settle(root, b, 'https://github.com/acme/repo/issues/1#issuecomment-2')
+        next_batch = freeze(root, dict(b, slot='slot-2'), 'check-in: next')
+        self.assertEqual(decode_reviews(next_batch['body'])['responses'], [{'id': 'f', 'did': 'later'}])
+        self.assertTrue(history(root, b)[0]['completed'])
+        self.assertFalse(history(root, b)[0]['receipt']['complete'])
+        ledger = next((root / 'state').rglob('ledger.json'))
+        self.assertEqual(ledger.stat().st_mode & 0o077, 0)
+
+    def test_pending_scope_and_reservation(self):
+        b, root = self.binding, self.root
+        stage_response(root, b, {'id': 'f', 'kind': 'fixed'})
+        snapshot = freeze(root, b, 'body')
+        with self.assertRaisesRegex(ValueError, 'URL'):
+            settle(root, b, '')
+        self.assertEqual(freeze(root, b, 'body'), snapshot)
+        self.assertIsNone(freeze(root, dict(b, role='other', actor='other'), 'body'))
+        self.assertIsNone(freeze(root, dict(b, slot='next'), 'body'))
+
+    def test_malformed_and_oversize(self):
+        self.assertIsNone(decode_reviews('pulse-reviews-v1: !!!'))
+        self.assertIsNone(decode_reviews('pulse-reviews-v1: e30\npulse-reviews-v1: e30'))
+        stage_response(self.root, self.binding, {'text': 'x' * 60000})
+        for _ in range(2):
+            with self.assertRaisesRegex(ValueError, 'size budget'):
+                freeze(self.root, self.binding, 'body')
+
+    def test_published_same_pass_is_quiet(self):
+        b, root = self.binding, self.root
+        p = {'id': 'p', 'at': 'now', 'complete': True, 'items': [{'id': 'f', 'revision': '1'}]}
+        stage_pass(root, b, p)
+        freeze(root, b, 'body')
+        settle(root, b, 'https://example.test/1')
+        b2 = dict(b, slot='two')
+        stage_pass(root, b2, dict(p, id='p2'))
+        self.assertIsNone(freeze(root, b2, 'body'))
+        stage_pass(root, b2, dict(p, id='p3', items=[{'id': 'f', 'revision': '2'}]))
+        self.assertIsNotNone(freeze(root, b2, 'body'))
+
+class CheckedCheckinTests(unittest.TestCase):
+    def test_checked_send_crash_reconciles_permalink_and_late_answer(self):
+        import contextlib
+        import io
+        from types import SimpleNamespace
+        from otto import cli
+        from otto.packs.boards.boards import BoardMessage, parse_message
+        from otto.packs.boards.checkin import render_checkin
+        from tests.test_comms_receipts import _CheckinArgs, BASE, ROLES, STANDARD, load_workspace
+
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'XDG_STATE_HOME': temp + '/state'}):
+            root = Path(temp)
+            (root / 'otto.toml').write_text(BASE + ROLES + STANDARD)
+            workspace = load_workspace(root)
+            args = _CheckinArgs(root)
+            args.did = 0
+            binding = dict(workspace='workspace:sample', run=args.run, role=args.role,
+                           actor=args.actor, session=args.actor_session, slot=args.slot,
+                           repo=args.repo, issue=args.issue, assignment=args.role,
+                           scope='lane', generation=1, parent='lead')
+            stage_pass(root, binding, {'id': 'p', 'at': 'now', 'complete': True,
+                                       'items': [{'id': 'f', 'revision': 'v'}]})
+            stage_response(root, binding, {'id': 'f', 'did': 'fixed'})
+            previous = BoardMessage(run=args.run, message_id='older', from_role=args.role,
+                                    to_role='self', message_type='STATUS', reply_to=None,
+                                    body=render_checkin(state='ok', slot='older'))
+            records = [(previous, '2026-01-01T00:00:00Z')]
+            calls = []
+            class Effect:
+                def __init__(self, body, reconcile):
+                    self.body, self.reconcile = body, reconcile
+                def needed(self):
+                    return True
+                def apply(self):
+                    if not self.reconcile:
+                        records.insert(0, (parse_message(self.body), '2026-01-02T00:00:00Z'))
+                        raise RuntimeError('lost acknowledgement')
+                    return None
+                def confirmed_result(self):
+                    return {'url': 'https://github.com/acme/repo/issues/1#issuecomment-1'}
+            def checked(repo, issue, body, marker, *, run, logical_board=None, reconcile=False):
+                calls.append((body, reconcile))
+                return Effect(body, reconcile)
+            with patch.object(cli, '_comms_records', side_effect=lambda _: tuple(records)), \
+                    patch('otto.pulse_review_cli.review_binding', return_value=binding), \
+                    patch('otto.effects.logical_board_comment', side_effect=checked), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(RuntimeError, 'lost acknowledgement'):
+                    cli._comms_check_in(args, workspace, workspace.config.comms)
+                stage_response(root, binding, {'id': 'f', 'did': 'late'})
+                self.assertEqual(cli._comms_check_in(args, workspace, workspace.config.comms), 0)
+            self.assertEqual([x[1] for x in calls], [False, True])
+            self.assertEqual(calls[0][0], calls[1][0])
+            self.assertEqual(len(records), 2)
+            self.assertTrue(history(root, binding)[0]['completed'])
+            pending = freeze(root, dict(binding, slot='next'), 'next')
+            self.assertEqual(decode_reviews(pending['body'])['responses'], [{'id': 'f', 'did': 'late'}])
+
+class ReviewReceiptTests(ReviewWriterTests):
+    def test_silent_and_rollover_preserve_matching_receipt(self):
+        from otto.packs.boards.reviews import settle_silent
+        b, root = self.binding, self.root
+        item = {'id': 'f', 'occurrence': 'o', 'revision': 'v'}
+        p = {'id': 'p', 'at': 'now', 'complete': True, 'items': [item]}
+        stage_pass(root, b, p)
+        first = freeze(root, b, 'body')
+        self.assertIn('Pulse reviews: 1 findings, 0 responses.', first['body'])
+        self.assertIn('<!-- pulse-reviews-v1: ', first['body'])
+        settle(root, b, 'https://example.test/1')
+        stage_response(root, b, {'id': 'f', 'pass_id': 'p', 'did': 'fixed', 'at': 'one'})
+        self.assertEqual(stage_response(root, b, {'id': 'f', 'pass_id': 'p', 'did': 'fixed', 'at': 'two'}),
+                         stage_response(root, b, {'id': 'f', 'pass_id': 'p', 'did': 'fixed', 'at': 'three'}))
+        with self.assertRaisesRegex(ValueError, 'different response'):
+            stage_response(root, b, {'id': 'f', 'pass_id': 'p', 'did': 'changed', 'at': 'four'})
+        next_b = dict(b, slot='two')
+        stage_pass(root, next_b, dict(p, id='p2'))
+        frozen = freeze(root, next_b, 'body')
+        decoded = decode_reviews(frozen['body'])
+        self.assertEqual(decoded['receipt']['id'], 'p2')
+        self.assertEqual(decoded['receipt']['prior'][0]['id'], 'p')
+        settle(root, next_b, 'https://example.test/2')
+        third_b = dict(b, slot='three')
+        stage_pass(root, third_b, dict(p, id='p3'))
+        self.assertIsNone(freeze(root, third_b, 'body'))
+        settle_silent(root, third_b)
+        row = history(root, b)[-1]
+        self.assertTrue(row['completed'])
+        self.assertIsNone(row['url'])
+
+    def test_interrupted_prior_slot_is_not_promoted(self):
+        b, root = self.binding, self.root
+        p = {'id': 'p', 'at': 'now', 'complete': True, 'items': [{'id': 'f', 'revision': '1'}]}
+        stage_pass(root, b, p)
+        self.assertIsNone(freeze(root, dict(b, slot='two'), 'body'))
+        self.assertFalse(history(root, b)[0]['completed'])
+
+class ReviewRegressionTests(unittest.TestCase):
+    def test_loop_and_resolved_deltas_are_posted_and_repeats_are_quiet(self):
+        from otto.packs.boards.boards import BoardMessage
+        from otto.packs.boards.checkin import render_checkin
+        from otto.packs.boards.comms import plan_checkin
+        fields = dict(state='ok', slot='two', did=0, blocked=0, ack='none', next=None)
+        old = BoardMessage(run='r', message_id='m', from_role='a', to_role='all',
+                           message_type='STATUS', reply_to=None,
+                           body=render_checkin(state='ok', slot='one'))
+        plan = lambda records, body: plan_checkin(records, workspace='w', role='a', slot='two', fields=fields, body=body)
+        self.assertTrue(plan(((old, 't'),), 'resolved: org/app#40').post)
+        self.assertTrue(plan(((old, 't'),), 'LOOP: org/app#40 | PENDING | x').post)
+        self.assertFalse(plan(((old, 't'),), '> resolved: org/app#40').post)
+        repeated = BoardMessage(**{**old.__dict__, 'body': old.body + '\n\nresolved: org/app#40'})
+        self.assertFalse(plan(((repeated, 't'),), 'resolved: org/app#40').post)
+
+    def test_invalid_managed_checkin_does_not_reserve_slot(self):
+        import contextlib
+        import io
+        from otto import cli
+        from otto.packs.boards.reviews import frozen_slot
+        from tests.test_comms_receipts import _CheckinArgs, BASE, ROLES, STANDARD, load_workspace
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {'XDG_STATE_HOME': temp + '/state'}):
+            root = Path(temp)
+            (root / 'otto.toml').write_text(BASE + ROLES + STANDARD)
+            workspace = load_workspace(root)
+            args = _CheckinArgs(root)
+            b = dict(workspace='workspace:sample', run=args.run, role=args.role, actor=args.actor,
+                     session=args.actor_session, slot=args.slot, repo=args.repo, issue=args.issue,
+                     assignment=args.role, scope='lane', generation=1, parent='lead')
+            stage_pass(root, b, {'id': 'p', 'at': 'now', 'complete': True, 'items': []})
+            stage_response(root, b, {'id': 'f', 'did': 'fixed'})
+            args.next_at = '2026-12-22T19:00:30Z'
+            with patch.object(cli, '_comms_records', return_value=()), \
+                    patch('otto.pulse_review_cli.review_binding', return_value=b), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                with self.assertRaisesRegex(ValueError, 'malformed check-in'):
+                    cli._comms_check_in(args, workspace, workspace.config.comms)
+            self.assertIsNone(frozen_slot(root, b))
+            args.next_at = '2026-12-22T19:00Z'
+            self.assertIsNotNone(freeze(root, b, 'corrected'))

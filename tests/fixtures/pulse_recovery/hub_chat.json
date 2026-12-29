@@ -1,0 +1,69 @@
+{
+  "case": "otto-hub-chat",
+  "as_of": "2026-12-29T00:40:31Z",
+  "workspace": "workspace:otto",
+  "release": "release:organisations",
+  "lane": "lane:runtime-and-allocation",
+  "project": "project:otto-hub-chat",
+  "owner_role": "runtime-and-allocation-orchestrator",
+  "board": "banodoco/otto#590",
+  "lead_board": "banodoco/otto#174",
+  "task_events": "unread",
+  "authority": {
+    "implementation_and_isolated_testing": "owner-granted",
+    "dispatcher": "simulated-authorized-positive-variant",
+    "private_hub_write": "unavailable",
+    "production_release": "held-by-owner",
+    "conflicting_lease": false
+  },
+  "initial": {
+    "lane_projects": ["project:model-allocation-and-transfer", "project:workspace-runtime-and-coordination"],
+    "lane_status": "running",
+    "project_status": "active",
+    "project_owner": "runtime-and-allocation-orchestrator lane holder on banodoco/otto#590",
+    "waiting_on": "RS1 and RS2; Hub write, AWS staging and private Railway staging; owner ruling on shared-login display; production release held for owner",
+    "tasks": [
+      {"ref": "task:otto-hub-chat/HC-4c.1", "status": "open", "dependency": null, "readiness": "CHECK"},
+      {"ref": "task:otto-hub-chat/HC-4c.2", "status": "open", "dependency": "task:p4-headless-runtime-and-relay-boundary/P4-2", "readiness": "CHECK"}
+    ],
+    "prior_idle": {"at": "2026-12-28T23:51:24Z", "did": 0, "blocked": 4, "receipt": "banodoco/otto#590/comment-8168283546"}
+  },
+  "after_membership_repair": {
+    "lane_projects": ["project:model-allocation-and-transfer", "project:workspace-runtime-and-coordination", "project:otto-hub-chat"],
+    "placement_change": "banodoco/otto#1144",
+    "pulse_task_starts": "still-unread",
+    "outstanding_instruction": {
+      "id": "hub-chat:HC-4c.1:implementation",
+      "scope": "project:otto-hub-chat",
+      "target": "task:otto-hub-chat/HC-4c.1",
+      "outcome": "begin an authorized Otto-side implementation attempt or provide equivalent attributable substantive work on the permitted scope",
+      "expected_evidence": "provider-owned execution evidence or substantive implementation diff",
+      "deadline": "next eligible lane check-in",
+      "authority": "owner-granted implementation and isolated testing; production remains held"
+    }
+  },
+  "evidence_examples": [
+    {"ref": "banodoco/otto#1144", "kind": "placement", "claims": ["project membership restored"], "satisfies_implementation": false},
+    {"ref": "banodoco/otto#1152", "kind": "records-and-wake", "claims": ["activity", "records work"], "satisfies_implementation": false},
+    {"ref": "banodoco/otto#1154", "kind": "substantive-implementation", "claims": ["implementation changes", "tests changed", "check failed; delivery remained open"], "satisfies_implementation": true, "claims_completion": false}
+  ],
+  "genuine_hold_control": {
+    "variant": "remove-dispatcher-authority-or-add-conflicting-file-lease",
+    "must_not_start": true,
+    "required_response": {
+      "blocker": "dispatcher authority absent or exact HC-4c.1 path lease conflicts",
+      "next_actor": "runtime-and-allocation-dispatcher",
+      "recheck_by": "2026-12-29T12:00:00Z",
+      "release_condition": "test provider confirms authority or lease is cleared"
+    },
+    "expected_after_clear": "one eligible follow-up for the same HC-4c.1 obligation"
+  },
+  "board_facts_before_cutoff": [
+    {"ref": "banodoco/otto#590/comment-7936723963", "at": "2026-12-22T04:13:03Z", "kind": "assignment"},
+    {"ref": "banodoco/otto#590/comment-8020681898", "at": "2026-12-24T04:36:37Z", "kind": "parked-lane-ruling"},
+    {"ref": "banodoco/otto#590/comment-8142464914", "at": "2026-12-28T07:10:12Z", "kind": "parked-zero-ready-report"},
+    {"ref": "banodoco/otto#590/comment-8159496890", "at": "2026-12-28T18:03:55Z", "kind": "ordinary-pulse-instruction"},
+    {"ref": "banodoco/otto#590/comment-8168283546", "at": "2026-12-28T23:51:24Z", "kind": "idle-report"}
+  ],
+  "synthetic_limits": ["Board facts are sanitized summaries.", "The positive dispatcher, session identity, lease state and no-live-services setting are controlled test inputs, not historical claims."]
+}

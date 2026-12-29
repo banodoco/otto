@@ -5,7 +5,7 @@ version = 1
 # The pin below is only the known-good fallback for `check (pinned)`, bumped
 # when `dev/` adopts a feature the fallback cannot read.
 [otto]
-commit = "304f7169e1e3121d56bad2ead61f5f10aafd55c8"
+commit = "18c4375e98ed2b1497e2ebf74ceebf7994f8527a"
 
 [workspace]
 # A stable lowercase name and the prefix for this workspace's local skills.

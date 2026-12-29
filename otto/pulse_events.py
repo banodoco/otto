@@ -608,10 +608,11 @@ class PulseEventsBundle:
     owner_logins: frozenset[str] = frozenset()
     dropped: tuple[DroppedRow, ...] = ()
     absent: tuple[tuple[str, str], ...] = ()
-    #: ``(card, started|landed|ticked|released, instant)`` of every transition
-    #: seen, not only the earliest a checkpoint keeps; ``released`` is a card's
-    #: latest task-event release.
+    #: ``(card, started|landed|ticked, instant)`` of every transition seen, not only
+    #: the earliest a checkpoint keeps.
     transitions: tuple[tuple[str, str, str], ...] = ()
+    #: ``(card, instant)`` since when its standing custody has run.
+    running_since: tuple[tuple[str, str], ...] = ()
     gates_read: bool = False
     written_waits: frozenset[str] = frozenset()
     reheld: frozenset[str] = frozenset()
@@ -1277,8 +1278,9 @@ def _drop_summary_flow(document):
 #: then other reader text, then those rows, quiet cards and the counts of rows
 #: nothing moved, then long id lists, ask text, the quiet scope rows and child
 #: rows' card flow, and only then all but the leading bottlenecks, joins, unowned
-#: scopes and bases; card evidence, the least urgent interventions and the oldest
-#: product merges go next, then the new tables, and the summary's flow last.
+#: scopes and bases; card evidence, concerns past twenty, the least urgent
+#: interventions and the oldest product merges go next, then the new tables, the
+#: remaining concerns before the last interventions, and the summary's flow last.
 _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compact_checks,
            _drop_quiet_bottlenecks, _shorten_gaps, _shorten_reader_text,
            _drop_merge_detail, _drop_merge_titles, _shorten_action_text, _compact_jams, _drop_records,
@@ -1287,13 +1289,14 @@ _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compac
            lambda d: _fold_bottlenecks(d, _BOTTLENECKS_KEPT),
            lambda d: _drop_rows(d, 'joins', 40), lambda d: _drop_rows(d, 'unowned', 20),
            lambda d: _drop_rows(d, 'base_checks', 20), _drop_accountability_detail, _drop_card_evidence,
+           lambda d: _drop_rows(d, 'concerns', 20),
            *(lambda d, keep=keep: _fold_interventions(d, keep) for keep in (60, 20)),
            *(lambda d, keep=keep: _fold_changes(d, keep) for keep in (150, 40, 20, 10, 0)),
            lambda d: _drop_rows(d, 'base_checks', 6), lambda d: _fold_bottlenecks(d, 3),
            lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
            lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
-           lambda d: _fold_interventions(d, 0), lambda d: _drop_rows(d, 'concerns', 20),
-           lambda d: _drop_rows(d, 'concerns', 0), _drop_summary_flow)
+           lambda d: _drop_rows(d, 'concerns', 0), lambda d: _fold_interventions(d, 0),
+           _drop_summary_flow)
 
 
 @dataclass(frozen=True)
@@ -1341,6 +1344,7 @@ class BoardCodec:
     waiting: Callable[..., dict] | None = None
     evidence: Callable[[str], PostEvidence] | None = None
     checkin: Callable[[str], dict | None] | None = None
+    review_reader: Callable | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -2532,18 +2536,30 @@ def _subject_card(text: str, projects, index, known) -> str | None:
 class _Points:
     """The earliest instant of each card transition, and ``every`` one seen. One that
     does not ``stand`` is counted but never says where the card is now: control
-    changes are read only as far back as the window."""
+    changes are read only as far back as the window.
+
+    Custody is ordered by ``(instant, order)``, ``order`` being a task event's place
+    in its log, so events stamped alike keep the log's order; other evidence is
+    ``-1`` and never follows a release or landing of the same instant."""
 
     def __init__(self):
         self.rows = {}
         self.every = []
+        #: ``card -> [(state, (instant, order))]`` of what says where it is now,
+        #: ``released`` included.
+        self.custody = defaultdict(list)
         #: ``card -> latest explicit start``, which reopens a landed or reviewed card.
         self.restarts = {}
 
+    def release(self, card, at, order):
+        self.custody[card].append(('released', (at, order)))
+
     def add(self, card, state, at, evidence, *, pr=None, verdict=None, stands=True,
-            reopens=False):
+            reopens=False, order=-1):
         if reopens:
-            self.restarts[card] = max(at, self.restarts.get(card, at))
+            self.restarts[card] = max((at, order), self.restarts.get(card, (at, order)))
+        if stands:
+            self.custody[card].append((state, (at, order)))
         self.every.append((card, state, at, evidence, stands))
         key = (card, state, verdict, pr if state == 'landed' else None)
         held = self.rows.get(key)
@@ -2605,29 +2621,29 @@ def read_task_logs(workspace, plans, end) -> TaskLogs:
 
 
 def _task_events(logs: TaskLogs, plans, points):
-    """``(card states, projects read, card -> last release, card -> standing hold
-    since)`` from the event logs."""
-    states, read_projects, released, held = {}, set(), {}, {}
+    """``(card states, projects read, card -> standing hold since)`` from the event
+    logs."""
+    states, read_projects, held = {}, set(), {}
     for plan in sorted(logs.events.keys() & plans):
         read_projects.add('project:' + plan)
         folded = logs.states[plan]
         states.update((f'task:{plan}/{task}', state) for task, state in folded.items())
-        for event in logs.events[plan]:
+        for order, event in enumerate(logs.events[plan]):
             card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
             if event.kind == 'claim':
-                points.add(card, 'started', at, 'task event', reopens=True)
+                points.add(card, 'started', at, 'task event', reopens=True, order=order)
             elif event.kind == 'release':
-                released[card] = max(at, released.get(card, at))
+                points.release(card, at, order)
             elif event.kind == 'hold':
                 held[card] = at
             elif event.kind == 'unhold':
                 held.pop(card, None)
             elif event.kind == 'tick' and folded[event.task_id].done:
-                points.add(card, 'ticked', at, 'task event')
+                points.add(card, 'ticked', at, 'task event', order=order)
             if verdict := (event.meta or {}).get('verdict'):
-                points.add(card, 'reviewed', at, 'task event',
+                points.add(card, 'reviewed', at, 'task event', order=order,
                            verdict='ACCEPT' if verdict == 'ACCEPT' else 'HOLD')
-    return states, read_projects, released, held
+    return states, read_projects, held
 
 
 def _task_tables(workspace, graph, records):
@@ -2844,28 +2860,32 @@ def _change_points(changes, known, opened, points):
                            stands=stands)
 
 
-def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, released):
-    """Where every card stands now, from evidence since ``floor``, its task events and
-    its live open pull requests: ``reviewing`` maps a card to ``(draft, change id)`` of
-    each. A start or push before a card's last ``released`` is history, not custody;
-    an explicit start after a landing or review is work outstanding again."""
-    seen = defaultdict(dict)
-    for card, state, at, _, stands in points.every:
-        if stands and at >= floor:
-            seen[card][state] = max(at, seen[card].get(state, at))
+def _card_rows(graph, rows, event_states, points, changes, reviewing, floor):
+    """``(card rows, card -> running since)``: where every card stands now, from
+    evidence since ``floor``, its task events and its live open pull requests;
+    ``reviewing`` maps a card to ``(draft, change id)`` of each.
+
+    A start or push before a card's last release is history, not custody; an
+    explicit start after a landing or review is work outstanding again. A card has
+    run since its first start after its last release and, where one follows its
+    last landing or review, since the first of those."""
     pushed = defaultdict(list)
     for change in changes:
         if change.step == 'in-progress' and change.role == 'deliverable' and change.at >= floor:
-            pushed[change.scope].append(change.at)
-    cards = []
+            pushed[change.scope].append((change.at, -1))
+    cards, running = [], {}
     for project, tasks in graph.project_tasks.items():
         for card in tasks:
-            row, events, held = rows.get(card), event_states.get(card), seen.get(card, {})
+            row, events, marks = rows.get(card), event_states.get(card), points.custody.get(card, ())
             done = None if row is None else is_complete(row.progress.strip())
             if events and events.done is not None:
                 done = events.done
+            latest = {}
+            for mark, when in marks:
+                latest[mark] = max(when, latest.get(mark, when))
+            held = {mark: when for mark, when in latest.items() if when[0] >= floor}
             landed, reviewed = held.get('landed'), held.get('reviewed')
-            dropped = released.get(card)
+            dropped = latest.get('released')
             stopped = max(filter(None, (landed, reviewed, dropped)), default=None)
             restarted = points.restarts.get(card)
             open_now = reviewing.get(card, ())
@@ -2886,9 +2906,14 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, rel
                 started = held.get('started')
                 state = ('in_progress' if started and (dropped is None or started > dropped)
                          else 'todo')
+            if starts := [when for mark, when in marks
+                          if mark == 'started' and (dropped is None or when > dropped)]:
+                over = max(filter(None, (latest.get('landed'), latest.get('reviewed'))), default=None)
+                again = [when for when in starts if over and when > over]
+                running[card] = min(again or starts)[0]
             title = short(row.outcome, 72) if row else ''
             cards.append(CardRow(id=card, project=project, state=state, ticked=done, title=title))
-    return cards
+    return cards, running
 
 
 def _stale_waits(graph, waiting, merged, read, end, repository, prefix) -> list[StaleWait]:
@@ -3280,6 +3305,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     # speaking, starting a card or keeping a ledger.
     signals = [post for post in posts if post.type != INTERVENTION_TYPE]
     history = [post for post in older if post.type != INTERVENTION_TYPE] + signals
+    if board_codec and board_codec.review_reader:
+        board_codec.review_reader(history, whole)
     wakes, heard = _wakes(graph, declared, signals)
     listening = {scope for board in answered for scope in declared.boards[board]}
     listening.update(heard)
@@ -3333,7 +3360,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     plans = {project.partition(':')[2] for project in carded}
     logs = task_logs or read_task_logs(workspace, plans, end)
     gaps.extend(logs.gaps)
-    event_states, event_projects, released, holds = _task_events(logs, plans, points)
+    event_states, event_projects, holds = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
     if starts_unread and not event_projects:
         gaps.append('task-event refs not on remote: card starts are unread')
@@ -3371,8 +3398,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     for key, pull in pulls.items():
         if pull['card'] in known and key not in superseded and notes.get(key) != BACKLOG_NOTE:
             reviewing[pull['card']].append((pull['draft'], key))
-    cards = _card_rows(graph, rows, event_states, points, changes, reviewing, end - STATE_LOOKBACK,
-                       released)
+    cards, running_since = _card_rows(graph, rows, event_states, points, changes, reviewing,
+                                      end - STATE_LOOKBACK)
     repositories = [repo.ref for repo in entries]
     board_claims, explanations = extract_board_claims(
         graph, declared, history, whole, cards, changes, end,
@@ -3429,8 +3456,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         board_claims=board_claims, explanations=explanations,
         dropped=tuple(_dropped_rows(dropped, merged, superseded)),
         transitions=tuple((card, state, at.isoformat()) for card, state, at, _, _ in points.every
-                          if state != 'reviewed' and card in known and at < end)
-        + tuple((card, 'released', at.isoformat()) for card, at in released.items() if card in known),
+                          if state != 'reviewed' and card in known and at < end),
+        running_since=tuple((card, at.isoformat()) for card, at in running_since.items()),
         gates=tuple(_gate_reports(graph, declared, said, inactive, end)),
         gates_read=read_evidence is not None,
         written_waits=written_waits - {wait.scope for wait in stale_waits},  # over, so explains nothing

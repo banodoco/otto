@@ -374,7 +374,8 @@ def _bottlenecks(members, documents, owners) -> tuple[dict, ...]:
             row = {**asdict(row), 'workspace': member.name}
             repo = _names_repo(row)
             # A base is one repository's fact; any other kind is local to its workspace.
-            key = (repo, row['subject'].casefold()) if repo else (member.name, row['id'])
+            # Only a repository's name is case-blind; its branches are not.
+            key = (repo, row['subject'].partition('@')[2]) if repo else (member.name, row['id'])
             held = kept.get(key)
             if held is None or (repo and owners.get(repo) == member.name
                                 and held['workspace'] != member.name):

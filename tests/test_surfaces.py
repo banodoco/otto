@@ -1417,6 +1417,25 @@ class DirectLandings(unittest.TestCase):
                 self.assertEqual(errors, [f'org/app:{ref}: push {oid(after)[:12]} does not advance '
                                           f'{oid(before)[:12]}; not counted'])
 
+    def test_a_commit_already_known_does_not_vouch_for_a_divergent_destination(self):
+        # ``T`` is the plan's or the trunk's; its sibling ``P`` was never part of it.
+        refused = lambda ref: [f'org/app:{ref}: push {oid("T")[:12]} does not advance '  # noqa: E731
+                               f'{oid("P")[:12]}; not counted']
+        siblings = {'M0': [], 'P': ['M0'], 'T': ['M0']}
+        for ref in ('main', 'release/19/main'):
+            with self.subTest('an integration branch held it', ref=ref):
+                source = Repo(siblings, [event(1, PLAN, 'M0', 'T', at='10:00'),
+                                         event(2, ref, 'P', 'T', at='10:10')],
+                              refs={'main': 'M0', PLAN: 'T', ref: 'T'})
+                changes, joins, errors = landings(source)
+                self.assertEqual((joins, errors), ([], refused(ref)))
+                self.assertEqual([(c.step, c.promoted) for c in changes], [('accepted', False)])
+        with self.subTest('only the trunk\'s history holds it'):
+            source = Repo({**siblings, 'M1': ['T']}, [event(1, 'release/19/main', 'P', 'T')],
+                          refs={'main': 'M1', 'release/19/main': 'T'})
+            changes, joins, errors = landings(source)
+            self.assertEqual((changes, joins, errors), ([], [], refused('release/19/main')))
+
     def test_a_mixed_repository_classifies_the_push_by_its_own_paths(self):
         app = Repository('org/app', control=('dev/**',))
         for paths, role in ((['dev/plan.md'], 'control'), (['dev/plan.md', 'src/a.py'], 'deliverable')):
