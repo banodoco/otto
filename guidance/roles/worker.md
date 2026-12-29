@@ -17,11 +17,11 @@ Do not own a whole project or wider delivery, or another task. Follow the [opera
 
 For one bounded assignment, follow the task card and invoke [Iterate](../workstreams/iterate.md) for code.
 
-Apply the scoped procedure and preserve test outcomes.
+Treat file predictions as advisory. Include necessary supporting changes in the assigned repository and explain unexpected paths in the candidate handoff. Preserve test outcomes and respect explicit exclusions, protected resources and other writers' reservations.
 
 A **worker** owns a bounded assignment; see [Authority](#authority) for the ownership boundary. Another agent's task list is not the worker's.
 
-1. Read the assigned task card under that authority: outcome, permitted repository/paths, starting commit, proof, limits and manager contact.
+1. Read the assigned task card under that authority: outcome, authorized repository, anticipated paths, explicit exclusions, starting commit, proof, limits and manager contact.
 
    For a [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief), confirm the assignment, base and reply destination in your first STATUS. Report a missing instruction or mismatched assignment before writing.
 

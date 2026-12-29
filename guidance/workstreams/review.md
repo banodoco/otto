@@ -24,6 +24,8 @@ Accepted review stage, exact candidate/range, scope, required proof, remaining a
 
 Record the verdict, exact scope and candidate, findings, consumed rounds and remaining claims. No unresolved blocker passes; review itself grants no promotion permission.
 
+At the existing review, compare the actual base-to-head diff with the task outcome and Scope. For each unexpected area check why it was needed and what proves it. Flag unrelated work, missing evidence or a breached restriction. An unlisted file alone is no reason to reject the candidate or start another round.
+
 ## Exact-range review
 
 For an independent review of another contributor's pull request:

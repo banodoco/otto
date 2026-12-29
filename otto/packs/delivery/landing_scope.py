@@ -1,19 +1,7 @@
-"""Repo-qualified landing-scope enforcement.
+"""Compare delivered files with a card's planning hints, per repository.
 
-A card declares, per repository, the paths its pull request may touch. Before
-the change lands, the pull request's *actual* changed paths are proved against
-that declaration one repository at a time: a path outside the declaration in
-any one repository is refused at its line, naming the repository.
-
-The proof is never flattened. A path permitted in one repository does not pass
-for another, so a declaration cannot accidentally license a change in a
-repository that never named it.
-
-The module is pure and workspace-neutral: the caller supplies the declaration
-it read and the diff it fetched, and every answer is fail-closed - an
-unreadable declaration, an unreadable diff or a path that cannot be located
-in the declaration is a refusal, never a pass. Path matching reuses the single
-root-anchored glob in `otto.checks._matches`; this module adds no matcher.
+File differences are evidence for the existing reviewer. Repository authority
+and the integrity of the supplied diff remain independent requirements.
 """
 from __future__ import annotations
 
@@ -74,7 +62,7 @@ def _normalise(mapping, label: str) -> dict[str, tuple[str, ...]]:
 
 
 def resolve_scope(declared) -> dict[str, tuple[str, ...]]:
-    """Normalise a card's declared scope: repository -> the path patterns it may touch.
+    """Normalise a card's declared scope: repository -> anticipated path patterns.
 
     Raises :class:`ScopeError` for anything that is not a repository-keyed
     mapping of nonempty path patterns.
@@ -92,21 +80,13 @@ def resolve_changes(changed) -> dict[str, tuple[str, ...]]:
 
 
 def prove_scope(declared, changed) -> dict:
-    """Prove a pull request's actual changed paths against a card's declared scope.
+    """Report exact coverage separately from reasons to refuse delivery.
 
-    ``declared`` maps each repository the card may land in to the path patterns
-    it may touch there; ``changed`` maps each repository the pull request
-    really changed to its changed paths. The result is ``in_scope`` only when
-    every changed path matches a pattern its *own* repository declared.
-
-    Every path outside the declaration is refused at its line - one refusal per
-    offending path, carrying the repository, the path and its 1-based position
-    in that repository's changed-path list - so a refusal can be read at its
-    line and names the repository it broke. An empty diff, an unreadable
-    declaration or an unreadable diff proves nothing and is refused.
+    `in_scope` describes the match. Consumers use `reasons` for hard failures
+    and show `advisories` alongside the diff at review. Never match across repos.
     """
     unproved = {"in_scope": False, "declared_repos": [], "changed_repos": [],
-                "refusals": [], "reasons": [], "declared": {}, "changed": {}}
+                "refusals": [], "advisories": [], "reasons": [], "declared": {}, "changed": {}}
     try:
         scope = resolve_scope(declared)
     except ScopeError as error:
@@ -116,6 +96,7 @@ def prove_scope(declared, changed) -> dict:
     except ScopeError as error:
         return {**unproved, "reasons": [f"the diff is unreadable: {error}"]}
     refusals: list[dict] = []
+    advisories: list[dict] = []
     reasons: list[str] = []
     if not any(changes.values()):
         reasons.append("the diff names no path: an empty diff cannot be proved in scope")
@@ -125,11 +106,14 @@ def prove_scope(declared, changed) -> dict:
             if patterns is None:
                 reason = f"{repo} line {line}: {path} is in a repository the card does not declare"
             elif matches_scope(path, patterns) is None:
-                reason = f"{repo} line {line}: {path} is outside the declared scope"
+                advisories.append({"repo": repo, "path": path, "line": line,
+                                   "reason": f"{repo} line {line}: {path} was not anticipated"})
+                continue
             else:
                 continue
             refusals.append({"repo": repo, "path": path, "line": line, "reason": reason})
             reasons.append(reason)
-    return {"in_scope": not reasons, "declared_repos": sorted(scope),
+    return {"in_scope": not reasons and not advisories, "advisories": advisories,
+            "declared_repos": sorted(scope),
             "changed_repos": sorted(changes), "refusals": refusals, "reasons": reasons,
             "declared": scope, "changed": changes}
