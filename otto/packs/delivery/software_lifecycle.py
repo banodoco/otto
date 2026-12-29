@@ -25,7 +25,7 @@ from datetime import datetime, timezone
 import hashlib
 import re
 from collections.abc import Mapping
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from ...templates import read_task_rows
 
@@ -506,12 +506,12 @@ def pack_revision(pack_dir: Path) -> str:
 
 
 def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
-                   scope: str | None = None) -> tuple[dict[str, str], tuple]:
+                   scope: str | None = None, pack_path: Path | None = None) -> tuple[dict[str, str], tuple]:
     """Compose the evidence vocabulary for one project from its authored pack.
 
-    Reads ``projects/<name>/{plan,inputs,tasks}.md`` only; git and TD facts
-    are joined by the caller. Missing documents yield no fields, so the guards
-    refuse rather than fabricate.
+    Reads ``{plan,inputs,tasks}.md`` from the supplied pack path (or the
+    legacy default); git and TD facts are joined by the caller. Missing
+    documents yield no fields, so the guards refuse rather than fabricate.
 
     ``scope`` is the card or project identity the invocation acts on
     (``invocation_scope``) and ``phase`` is the identity the pack declares it is
@@ -522,7 +522,16 @@ def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
     does not supply one.
     """
     name = project_ref.split(":", 1)[1] if ":" in project_ref else project_ref
-    pack_dir = Path(root) / "projects" / name
+    root = Path(root).resolve()
+    if pack_path is None:
+        component = PurePosixPath(name)
+        if (not name or component.is_absolute() or len(component.parts) != 1
+                or name in (".", "..") or component.as_posix() != name):
+            raise ValueError("project identity is not a safe folder")
+    pack_dir = Path(pack_path) if pack_path is not None else root / "projects" / name
+    relative = pack_dir.relative_to(root).as_posix()
+    if pack_dir.resolve() != pack_dir or any((pack_dir / doc).is_symlink() for doc in _DOCUMENTS):
+        raise ValueError("project pack contains a symlink")
     fields: dict[str, str] = {}
     findings: list = []
     for document in _DOCUMENTS:
@@ -534,7 +543,7 @@ def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
             fields.setdefault(key, value)
         if document == "inputs.md":
             read = owner_decision_findings(
-                text, f"projects/{name}/{document}",
+                text, f"{relative}/{document}",
                 delegation=(delegation if delegation is not None
                             else trusted_delegation(root, at=at)),
                 at=at, scope=scope, phase=declared_phase(fields))
@@ -577,24 +586,23 @@ def normalise_pack(root: Path, project_ref: str, *, delegation=None, at=None,
     return fields, tuple(findings)
 
 def _is_vacant(pack_dir: Path) -> bool:
-    """Whether the canonical project directory holds no authored pack document."""
-    return not (pack_dir.is_dir()
-                and any((pack_dir / name).is_file() for name in _DOCUMENTS))
+    """Whether the destination does not already exist."""
+    return not pack_dir.exists() and not pack_dir.is_symlink()
 
 
-def _pack_facts(workspace, name: str, title, composed=None) -> dict[str, dict[str, str]]:
+def _pack_facts(workspace, pack_path: str, title, composed=None) -> dict[str, dict[str, str]]:
     """The creation-time bytes ``project-new`` writes, keyed by document stem.
 
     ``project-new`` authors a pack that does not exist yet, so the reader
     resolves it from the selected manifest through the creation-only
     ``project_template_files`` seam -- the same bytes ``create_project`` would
-    write, at the canonical ``projects/<name>/`` path. No file is written.
+    write, at the configured destination. No file is written.
     """
     from ...templates import project_template_files
 
     files = project_template_files(workspace, title=(title or "Project name"),
                                    composed=composed)
-    return {Path(path).stem: {"path": f"projects/{name}/{path}",
+    return {Path(path).stem: {"path": f"{pack_path}/{path}",
                               "text": content.decode("utf-8")}
             for path, content in files.items()}
 
@@ -689,6 +697,90 @@ def project_name(arguments) -> str | None:
     return name.strip() or None
 
 
+def _project_path(invocation, name: str):
+    """Resolve a configured pack and report why it cannot be trusted."""
+    root = Path(invocation.root).resolve()
+    if not hasattr(invocation.workspace, "record_kinds"):
+        # Legacy callers without a workspace declaration may inspect facts,
+        # but cannot authorize a transition on an unconfigured location.
+        component = PurePosixPath(name)
+        if (not name or component.is_absolute() or len(component.parts) != 1
+                or name in (".", "..") or component.as_posix() != name):
+            return None, "project identity is not a safe folder"
+        target = root / "projects" / name
+        if target.resolve() != target or any((target / doc).is_symlink() for doc in _DOCUMENTS):
+            return None, "project path contains a symlink"
+        return target, "no configured project pack kind"
+    kinds = [kind for kind in invocation.workspace.record_kinds
+             if kind.name == "project" and kind.pack]
+    if len(kinds) != 1:
+        return None, "no unique configured project pack kind"
+    kind = kinds[0]
+    from ...core.documents import matches
+    from ...ids import LocatedError, identity_from_path
+    try:
+        base = Path(invocation.workspace.paths[kind.root])
+        base.relative_to(root)
+        if base.resolve() != base:
+            raise ValueError("project root contains a symlink")
+        sources = [record.source.path for record in invocation.records
+                   if str(record.ref) == f"project:{name}"]
+        # Direct readers may omit the record batch. Resolve generic identities
+        # only from sources the workspace already discovered, using the same
+        # locator as read_record. An adapter still has to supply its record.
+        if not invocation.records and kind.reader != "adapter" and invocation.command != "project-new":
+            sources = [path for path in invocation.workspace.sources["project"]
+                       if identity_from_path("project", invocation.workspace.ids["project"], path) == name]
+        if len(sources) > 1:
+            raise ValueError("project identity has multiple records")
+        if sources:
+            source = PurePosixPath(sources[0])
+            # A lifecycle evidence record may be anchored at inputs.md or
+            # tasks.md. Its containing pack must still match the plan locator.
+            if source.is_absolute() or ".." in source.parts or source.name not in _DOCUMENTS:
+                raise ValueError("project record has an unsafe source path")
+            target = root.joinpath(*source.parts).parent
+            relative = target.relative_to(base)
+            locator = relative / "plan.md"
+            if not any(matches(locator.as_posix(), pattern) for pattern in kind.files):
+                raise ValueError("project record is outside the configured pack locator")
+        else:
+            # Adapter identities cannot be mapped to folders or allocated here.
+            if kind.reader == "adapter":
+                raise ValueError("adapter project identity has no authoritative record")
+            component = PurePosixPath(name)
+            if (not name or component.is_absolute() or len(component.parts) != 1
+                    or name in (".", "..") or component.as_posix() != name):
+                raise ValueError("project identity is not a safe folder")
+            target = base / name
+            if invocation.command == "project-new":
+                try:
+                    identity = identity_from_path("project", invocation.workspace.ids["project"],
+                                                  f"{name}/plan.md")
+                except (KeyError, ValueError, LocatedError) as exc:
+                    raise ValueError(f"project destination cannot be mapped to an identity: {exc}") from exc
+                if identity != name:
+                    raise ValueError("project destination does not preserve the requested identity")
+            if not any(matches(f"{name}/plan.md", pattern) for pattern in kind.files):
+                raise ValueError("project destination does not match the configured pack locator")
+        target.relative_to(root)
+        if target.resolve() != target:
+            raise ValueError("project path contains a symlink")
+        for document in _DOCUMENTS:
+            if (target / document).is_symlink():
+                raise ValueError("project document is a symlink")
+        if invocation.command == "project-new" and kind.reader == "adapter":
+            raise ValueError("adapter project creation requires a local allocator")
+        if invocation.command != "project-new":
+            if not sources:
+                return target, "project identity has no authoritative record"
+            if not (target / "plan.md").is_file():
+                return target, "project record's pack is absent"
+        return target, None
+    except (ValueError, KeyError, OSError, LocatedError, RuntimeError) as exc:
+        return None, str(exc)
+
+
 def read_lifecycle(invocation, composed=None):
     """The packaged ``software.lifecycle`` state reader (SW R1.1).
 
@@ -723,10 +815,18 @@ def read_lifecycle(invocation, composed=None):
     name = project_name(invocation.arguments)
     if name is None:
         return StateRead({}, ())
-    pack_dir = root / "projects" / name
-    fields, findings = normalise_pack(root, name, scope=invocation_scope(invocation))
-    findings = list(findings)
-    path = f"projects/{name}/inputs.md"
+    pack_dir, error = _project_path(invocation, name)
+    findings = []
+    if error:
+        findings.append(Gate("project-path", error, "otto.toml",
+                             step="resolve the project through its configured record"))
+    if pack_dir is None:
+        return StateRead({}, tuple(findings))
+    fields, pack_findings = normalise_pack(root, name, scope=invocation_scope(invocation),
+                                            pack_path=pack_dir)
+    findings.extend(pack_findings)
+    relative = pack_dir.relative_to(root).as_posix()
+    path = f"{relative}/inputs.md"
     # The argument carries the identity; the pack carries the evidence.
     fields["project"] = name
     # The canonical project ref the manifests' row keys and board targets
@@ -747,7 +847,7 @@ def read_lifecycle(invocation, composed=None):
     # Pack-local facts only: what this workspace has authored or is about to
     # author. Nothing here is authority or custody.
     if invocation.command == "project-new":
-        values["pack"] = _pack_facts(workspace, name,
+        values["pack"] = _pack_facts(workspace, relative,
                                      invocation.arguments.get("title"), composed=composed)
         fields["occupancy"] = "vacant" if _is_vacant(pack_dir) else "occupied"
     elif invocation.command == "task-new":
@@ -762,7 +862,7 @@ def read_lifecycle(invocation, composed=None):
         if errors is not None:
             fields["completion-errors"] = str(len(errors))
             findings.extend(
-                Gate("incomplete", message, f"projects/{name}/tasks.md",
+                Gate("incomplete", message, f"{relative}/tasks.md",
                      step="reconcile the original project rows")
                 for message in errors)
     record = Record(RecordRef("project", name), SourceLocation(path, 1),
