@@ -249,6 +249,36 @@ worker session and link the evidence. The review verifies that the reply
 exists. Confirm the underlying result separately. No spend, retry or new
 worker is authorized by a finding or a reply.
 
+### Review a workspace Lead from the Hub
+
+During the Chairman's history comparison, use the trusted member checkout
+and its current workspace root. For Otto, run
+`otto --root dev pulse --for chairman --reviews pending --full`.
+Use `--reviews all` for context. The view shows the Lead's findings,
+last reported action and evidence. A lane appears only when the Lead
+missed its escalated review. Use the usual handoff for a confirmed exception.
+The read sends no notice and cannot act as the Chairman.
+
+The Lead can check the same relationship and outgoing exceptions with
+`otto --root dev pulse --for otto-lead --reviews pending --full`.
+A managed pass shows the declaration without contacting the private Hub.
+A failed Hub read leaves the relationship unverified and keeps the Lead's
+local work available. The Lead remains responsible for its own decisions.
+
+To opt in, the workspace Lead names `reports_to = "chairman"` and the
+member's `pulse-reviews.toml` names the Hub repository and workspace record
+under `[hub]` using `repository` and `member`. The [Otto pilot](../dev/pulse-reviews.toml)
+is an example. The Hub declares a `reports-to` relationship from workspace
+to role with role `review` and at most one target per source. Only an explicit
+`| reports-to | role:chairman | review |` relationship on that member opts it in.
+Removing it revokes the projection at the next read.
+
+Pulse checks the Hub declaration, workspace record and Chairman role at
+one default-branch revision, matches the member repository, root and Lead
+board and checks that the Hub portfolio board is open. The Hub owns the
+destination. No host session, sender permissions or schedules are inherited.
+A locally bound supervisor takes precedence. An explicit root stays a root.
+
 ### Sender readiness and recovery
 
 Managed Pulse checks the sender before presenting the findings. In JSON, see
@@ -289,6 +319,9 @@ If the checked sender cannot publish, keep the pending answers. Include
 STATUS when available. A supervisor sees one publication exception per
 affected direct report until a verified check-in returns. This reports a
 transport problem without claiming that the agent missed a finding.
+If a later valid review appears from a shared sender, the same exception
+becomes `publication-unverified` with both links. Verify the holder's receipt
+before closing it. A fresh fallback reports a current block again.
 Without any posting channel, use the existing independent host fault route.
 After a definite pre-send refusal, use the next claimed slot from the same
 assignment and checkout. Answers carry their original receipts. If a send

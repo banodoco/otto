@@ -3,6 +3,11 @@
 # its generation before re-enabling. The ordinary Pulse read remains available.
 workspace = "otto-dev"
 
+# The Hub owns the portfolio destination. This pointer grants read-only visibility.
+[hub]
+repository = "peteromallet/otto-hub"
+member = "otto"
+
 [bindings.otto-lead]
 role = "lead"
 run = "otto-organisations-2026-12"

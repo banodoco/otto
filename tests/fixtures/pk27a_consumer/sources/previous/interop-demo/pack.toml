@@ -1,0 +1,31 @@
+version = 1
+id = "interop-demo"
+name = "Interop demo"
+applies_to = ["software"]
+
+[requires]
+capabilities = ["checks", "boards"]
+packs = ["delivery"]
+
+[contributes.roles.drafter]
+description = "Drafts one demonstration adaptation."
+
+[[contributes.workstreams]]
+id = "reconcile"
+source = "workstreams/reconcile.md"
+
+[[contributes.checks]]
+id = "freshness"
+kind = "provider_call"
+operation = "compare-windows"
+floor = 80.0
+
+[[contributes.tools]]
+id = "reconcile"
+operations = ["compare-windows"]
+
+[[bindings]]
+id = "drivers"
+instructions = "adapt/find-drivers.md"
+schema = "schemas/drivers.json"
+proof = "reconciles-to-source"

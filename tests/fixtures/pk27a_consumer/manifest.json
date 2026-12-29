@@ -1,0 +1,353 @@
+{
+  "schema": 1,
+  "card": "PK-27a",
+  "title": "Independent consumer fixtures (isolated test data and replay helpers)",
+  "plan": "dev/projects/interoperable-packs",
+  "base": "7f55efbda6b6b06f82aa110e9cefa40e211fa201",
+  "offline": true,
+  "pack": "interop-demo",
+  "sources": {
+    "previous": {
+      "path": "sources/previous/interop-demo",
+      "revision": "2222222222222222222222222222222222222222",
+      "digest": "a7c92a8cd0a88aed13c9f558820fb47f817acafb3190b784706160e34b912bd8",
+      "summary": "One role, one check at floor 80, one tool operation, one binding."
+    },
+    "candidate": {
+      "path": "sources/candidate/interop-demo",
+      "revision": "1111111111111111111111111111111111111111",
+      "digest": "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4",
+      "summary": "Adds the auditor role, a check-in extension, a second tool operation and the cadence binding; raises the freshness floor to 90."
+    }
+  },
+  "workspaces": {
+    "fresh-software": {
+      "path": "workspaces/fresh-software",
+      "role": "fresh software workspace: wheel base pack plus the git pack under test",
+      "vendor": [
+        {
+          "source": "sources/candidate/interop-demo",
+          "target": ".otto/packs/interop-demo"
+        }
+      ]
+    },
+    "solo-lean": {
+      "path": "workspaces/solo-lean",
+      "role": "solo Lean repository: the workspace authors the pack itself (local origin, never overwritten)",
+      "vendor": [
+        {
+          "source": "sources/candidate/interop-demo",
+          "target": ".otto/packs/interop-demo"
+        }
+      ]
+    },
+    "manual-divergence": {
+      "path": "workspaces/manual-divergence",
+      "role": "pinned at the previous source with a hand-edited answer, a version-stamped override and a local guidance replacement",
+      "vendor": [
+        {
+          "source": "sources/previous/interop-demo",
+          "target": ".otto/packs/interop-demo"
+        }
+      ],
+      "divergence": {
+        "pack_rel": "workstreams/reconcile.md",
+        "workspace_rel": "agent/workstreams/reconcile.md"
+      }
+    },
+    "skipped-update": {
+      "path": "workspaces/skipped-update",
+      "role": "pinned at the previous source with a declined pin-bump recorded as a tracked provenance shard",
+      "vendor": [
+        {
+          "source": "sources/previous/interop-demo",
+          "target": ".otto/packs/interop-demo"
+        }
+      ]
+    },
+    "astrid-shaped": {
+      "path": "workspaces/astrid-shaped",
+      "role": "synthetic multi-role monorepo consumer: numbered plans, release carry, provider and product gates, thirteen legacy registrations, nested dev/ root",
+      "vendor": [
+        {
+          "source": "sources/candidate/interop-demo",
+          "target": "dev/.otto/packs/interop-demo"
+        }
+      ]
+    },
+    "staged-git-add": {
+      "path": "failure-controls/staged-git-add",
+      "role": "the staged-Git-add control; its vendor bytes are deliberately NOT materialised",
+      "vendor": []
+    },
+    "removal-blocked": {
+      "path": "failure-controls/removal-blocked",
+      "role": "the removal control: a stack that requires the pack under removal, plus workspace-owned answers",
+      "vendor": [
+        {
+          "source": "sources/candidate/interop-demo",
+          "target": ".otto/packs/interop-demo"
+        },
+        {
+          "source": "failure-controls/removal-blocked/stacked-demo",
+          "target": ".otto/packs/stacked-demo"
+        }
+      ]
+    }
+  },
+  "cases": [
+    {
+      "id": "sources-previous-candidate",
+      "family": "pk27a",
+      "provenance": "dev/projects/interoperable-packs/tasks.md PK-27a (capture previous and candidate sources)",
+      "fixtures": [
+        "sources/previous/interop-demo",
+        "sources/candidate/interop-demo"
+      ],
+      "expect": "both sources load as valid packs, digests match this catalogue, and the diff reports added / removed / changed rows",
+      "proved_by": "test_sources_capture_previous_and_candidate",
+      "status": "proved"
+    },
+    {
+      "id": "manual-divergence",
+      "family": "pk27a",
+      "provenance": "dev/projects/interoperable-packs/inputs.md (owner observation: a local instruction contradicted the new rule); contract.md 5 and 9",
+      "fixtures": [
+        "workspaces/manual-divergence"
+      ],
+      "expect": "the local edit is detected as a divergence, the answer validates against the previous schema but is refused by the candidate schema, and the override conflicts once the target moves",
+      "proved_by": "test_manual_divergence_is_detected_and_protected",
+      "status": "proved"
+    },
+    {
+      "id": "skipped-update",
+      "family": "pk27a",
+      "provenance": "dev/projects/interoperable-packs/plan.md (the decline is the only legal skip and stays visible)",
+      "fixtures": [
+        "workspaces/skipped-update"
+      ],
+      "expect": "exactly one declined shard is found, it carries its authority, and reopen returns it to selected",
+      "proved_by": "test_skipped_update_stays_visible",
+      "status": "proved"
+    },
+    {
+      "id": "staged-git-add",
+      "family": "pk27a",
+      "provenance": "dev/projects/interoperable-packs/inputs.md (a staged Git add looked for the uninstalled final path)",
+      "fixtures": [
+        "failure-controls/staged-git-add"
+      ],
+      "expect": "an unmaterialised vendor path is refused as missing; a staged-but-different tree is refused as digest",
+      "proved_by": "test_staged_git_add_refusals",
+      "status": "proved"
+    },
+    {
+      "id": "changed-eligibility",
+      "family": "pk27a",
+      "provenance": "contract.md 2 and 14 (applies_to mismatch refused at selection resolution)",
+      "fixtures": [
+        "failure-controls/eligibility-changed/hub-only-demo"
+      ],
+      "expect": "a hub-only pack hosted by software is refused by name rather than hosted silently",
+      "proved_by": "test_changed_eligibility_is_refused",
+      "status": "oracle-pinned",
+      "note": "Pinned as the contract's declared code (section 14); the selection-resolution site lands with PK-23, which must return `applies-to` for this fixture."
+    },
+    {
+      "id": "missing-dependency",
+      "family": "pk27a",
+      "provenance": "contract.md 2 and 14 (unmet requires.packs refused by name, never auto-activated)",
+      "fixtures": [
+        "failure-controls/requires-missing/missing-dep-demo"
+      ],
+      "expect": "an unselected dependency is refused by name and stays unselected",
+      "proved_by": "test_missing_dependency_is_refused_by_name",
+      "status": "proved"
+    },
+    {
+      "id": "revoked-trust",
+      "family": "pk27a",
+      "provenance": "contract.md 4 (D-1: ref-only grant, revocation refused)",
+      "fixtures": [
+        "failure-controls/trust-revoked.toml",
+        "workspaces/fresh-software/.otto/trust.toml"
+      ],
+      "expect": "with the grant present the tool is approved; once revoked the same run is refused as untrusted tool",
+      "proved_by": "test_revoked_trust_is_refused",
+      "status": "proved"
+    },
+    {
+      "id": "stale-bytes-trust",
+      "family": "pk27a",
+      "provenance": "contract.md 4 and 14 (a grant approves exact bytes; a tamper-before-execution check refuses)",
+      "fixtures": [
+        "failure-controls/trust-stale-bytes.toml"
+      ],
+      "expect": "a grant approving the previous bytes refuses the candidate tree as untrusted bytes",
+      "proved_by": "test_stale_bytes_trust_is_refused",
+      "status": "proved"
+    },
+    {
+      "id": "removal-blocked",
+      "family": "pk27a",
+      "provenance": "contract.md 14 and pack_manifest.plan_remove (a required pack blocks removal; deselect first; workspace answers kept)",
+      "fixtures": [
+        "failure-controls/removal-blocked"
+      ],
+      "expect": "removal is blocked by the requiring pack, names the vendor tree and override to delete, keeps workspace-owned answers, and reports a local pack as workspace-authored",
+      "proved_by": "test_removal_blocked_and_workspace_bytes_kept",
+      "status": "proved"
+    },
+    {
+      "id": "astrid-shaped",
+      "family": "pk27a",
+      "provenance": "dev/projects/interoperable-packs/plan.md First-class consumers -> Astrid Dev (shapes only, synthetic)",
+      "fixtures": [
+        "workspaces/astrid-shaped"
+      ],
+      "expect": "the synthetic monorepo loads, declares thirteen legacy registrations, a numbered plan, release carry, provider and product gates, and a nested dev/ root; it references no live workspace path",
+      "proved_by": "test_astrid_shaped_fixture_is_synthetic_and_offline",
+      "status": "proved"
+    },
+    {
+      "id": "sw8-views-and-checks",
+      "family": "sw8",
+      "provenance": "dev/projects/software-development-template/tasks.md SW-8 row (check views and otto check against listed changes)",
+      "fixtures": [
+        "workspaces/fresh-software"
+      ],
+      "expect": "the fresh software workspace materialises deterministically from the candidate source",
+      "proved_by": "test_sw8_fresh_software_materialises_deterministically",
+      "status": "proved"
+    },
+    {
+      "id": "sw8-handoff-and-refusal",
+      "family": "sw8",
+      "provenance": "dev/projects/software-development-template/tasks.md SW-8 row (exercise generated procedures in a real handoff and a refused action)",
+      "fixtures": [
+        "workspaces/manual-divergence"
+      ],
+      "expect": "the candidate schema refuses the workspace's previous answer and preserves the prior answer bytes",
+      "proved_by": "test_manual_divergence_is_detected_and_protected",
+      "status": "proved"
+    },
+    {
+      "id": "sw8-rd7-dispositions",
+      "family": "sw8",
+      "provenance": "dev/projects/software-development-template/tasks.md SW-8 row (RD-7 receipt: M1/M2/closure gates, publication and candidate-version checks, carry checks, delivery-qualification view)",
+      "fixtures": [
+        "workspaces/astrid-shaped/env/otto-adoption.toml"
+      ],
+      "expect": "declared; the gate and publication proofs are held by PK-25 and PK-28",
+      "proved_by": null,
+      "status": "declared"
+    },
+    {
+      "id": "sw9-ordinary-and-carried",
+      "family": "sw9",
+      "provenance": "dev/projects/software-development-template/tasks.md SW-9 row (compare an ordinary and carried task with the old workflow)",
+      "fixtures": [
+        "workspaces/astrid-shaped/plans/38-interoperable-packs/plan.md",
+        "workspaces/astrid-shaped/releases/19.md"
+      ],
+      "expect": "the numbered plan and the release carry list are present and internally consistent",
+      "proved_by": "test_astrid_shaped_fixture_is_synthetic_and_offline",
+      "status": "proved"
+    },
+    {
+      "id": "sw9-refusal-switch-rollback",
+      "family": "sw9",
+      "provenance": "dev/projects/software-development-template/tasks.md SW-9 row (show refusal, switch and rollback)",
+      "fixtures": [
+        "workspaces/astrid-shaped/env/otto-adoption.toml"
+      ],
+      "expect": "the rollback matrix records the refusal and rollback cases; the refusal itself is proved by the trust and eligibility controls",
+      "proved_by": "test_astrid_shaped_fixture_is_synthetic_and_offline",
+      "status": "proved"
+    },
+    {
+      "id": "sw9-provider-and-product-gates",
+      "family": "sw9",
+      "provenance": "dev/projects/interoperable-packs/plan.md First-class consumers -> Astrid Dev (keep provider and product gates)",
+      "fixtures": [
+        "workspaces/astrid-shaped/env/provider-gate.toml",
+        "workspaces/astrid-shaped/env/product-gate.toml"
+      ],
+      "expect": "both gates declare their owner, required evidence and refusal conditions, and name no credential",
+      "proved_by": "test_astrid_shaped_fixture_is_synthetic_and_offline",
+      "status": "proved"
+    },
+    {
+      "id": "sw9-thirteen-registrations",
+      "family": "sw9",
+      "provenance": "dev/projects/interoperable-packs/plan.md First-class consumers -> Astrid Dev (do not mix the transition directory with the thirteen legacy registrations)",
+      "fixtures": [
+        "workspaces/astrid-shaped/registrations/legacy.toml"
+      ],
+      "expect": "exactly thirteen legacy registrations are recorded",
+      "proved_by": "test_astrid_shaped_fixture_is_synthetic_and_offline",
+      "status": "proved"
+    },
+    {
+      "id": "sw9-46-checks",
+      "family": "sw9",
+      "provenance": "dev/projects/software-development-template/plan.md (the published SW-9 acceptance and rollback matrix, 46 checks, at astrid-dev env/software-adoption.md)",
+      "fixtures": [],
+      "expect": "declared; the 46-item matrix is published in astrid-dev and is not reproducible offline in this checkout",
+      "proved_by": null,
+      "status": "external"
+    }
+  ],
+  "controls": {
+    "staged-git-add-missing": {
+      "workspace": "failure-controls/staged-git-add",
+      "vendor": null,
+      "site": "otto.pack_manifest.verify_selection",
+      "refusal": "missing"
+    },
+    "staged-git-add-stale-digest": {
+      "workspace": "failure-controls/staged-git-add",
+      "vendor": "sources/previous/interop-demo",
+      "site": "otto.pack_manifest.verify_selection",
+      "refusal": "digest"
+    },
+    "changed-eligibility": {
+      "pack": "failure-controls/eligibility-changed/hub-only-demo",
+      "host_template": "software",
+      "site": "otto.config selection resolution",
+      "refusal": "applies-to",
+      "status": "oracle-pinned",
+      "activated_by": "PK-23",
+      "note": "The selection-resolution site does not exist at this base, so the fixture pins the contract's declared code (section 14) as an oracle; PK-23 must return it."
+    },
+    "missing-dependency": {
+      "pack": "failure-controls/requires-missing/missing-dep-demo",
+      "selected_versions": {},
+      "site": "otto.pack_manifest.resolve_requires",
+      "refusal": "unmet-requires"
+    },
+    "revoked-trust": {
+      "grant": "failure-controls/trust-revoked.toml",
+      "site": "otto.tool_runner.load_trust",
+      "refusal": "untrusted-tool"
+    },
+    "stale-bytes-trust": {
+      "grant": "failure-controls/trust-stale-bytes.toml",
+      "site": "otto.tool_runner.run_tool",
+      "refusal": "untrusted-bytes"
+    },
+    "removal-blocked": {
+      "workspace": "failure-controls/removal-blocked",
+      "pack": "interop-demo",
+      "site": "otto.pack_manifest.plan_remove",
+      "refusal": "blocker"
+    },
+    "removal-empty-prior-text": {
+      "case": "failure-controls/removal-empty-prior-text.json",
+      "site": "otto.adaptations.unwind_text",
+      "owner": "PK-22",
+      "status": "known-red",
+      "refusal": "unwind"
+    }
+  }
+}

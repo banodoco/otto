@@ -1,0 +1,12 @@
+pack = "interop-demo"
+semantic = "upgrade"
+state = "declined"
+prior_revision = "3333333333333333333333333333333333333333"
+prior_digest = "a7c92a8cd0a88aed13c9f558820fb47f817acafb3190b784706160e34b912bd8"
+target_revision = "1111111111111111111111111111111111111111"
+approval = "owner:peteromallet#issuecomment-0000000000"
+digest = "06216871043f39a9a486f16613149f4586612556b9157cd29d0ca03d6a0c89cd"
+triggers = ["pin-bump"]
+facts = []
+inputs = []
+spans = []

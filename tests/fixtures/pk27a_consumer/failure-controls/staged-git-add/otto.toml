@@ -1,0 +1,19 @@
+version = 1
+
+[workspace]
+name = "pk27a-staged-add"
+skill_namespace = "pk27a-staged-"
+
+# Reproduces the observed defect (interoperable-packs/inputs.md): "A staged Git
+# add looked for the uninstalled final path." The declaration records the
+# vendored tree's digest, but the control deliberately leaves the bytes
+# unmaterialised at `.otto/packs/interop-demo`, so `verify_selection` refuses
+# `missing` rather than composing a phantom pack.
+[[packs]]
+id = "interop-demo"
+origin = "git"
+repo = "https://example.invalid/banodoco/interop-demo.git"
+commit = "4444444444444444444444444444444444444444"
+vendor = ".otto/packs/interop-demo"
+sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
+select = ["drafter", "reconcile", "freshness"]

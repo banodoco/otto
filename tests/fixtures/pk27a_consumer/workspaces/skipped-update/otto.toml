@@ -1,0 +1,17 @@
+version = 1
+
+[workspace]
+name = "pk27a-skipped-update"
+skill_namespace = "pk27a-skipped-"
+
+# Still pinned at the PREVIOUS source. The workspace was offered the candidate
+# pin bump and declined it, so the skip is recorded as a tracked provenance
+# shard under `.otto/provenance/interop-demo/upgrade.toml` and stays visible.
+[[packs]]
+id = "interop-demo"
+origin = "git"
+repo = "https://example.invalid/banodoco/interop-demo.git"
+commit = "3333333333333333333333333333333333333333"
+vendor = ".otto/packs/interop-demo"
+sha256 = "a7c92a8cd0a88aed13c9f558820fb47f817acafb3190b784706160e34b912bd8"
+select = ["drafter", "reconcile", "freshness"]
