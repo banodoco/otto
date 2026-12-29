@@ -21,6 +21,17 @@ Use a checkpoint of 29 December 2026 at 00:40:31 UTC, immediately before the own
 
 If the source objects, historical actor-visible records or necessary provider behavior cannot be reconstructed, mark the run incomplete. Record the data manifest, redactions and differences between the historical and synthetic environment. Never quietly substitute current main.
 
+## Separate the questions
+
+The same source snapshot can test different decisions. Record the runtime and instructions actually loaded on each side. The [trial matrix](delivery.md#hub-chat-acceptance) distinguishes four conditions plus the host-configuration control.
+
+- **Discovery.** The earlier idle report predates 0.7. Use a verified earlier runtime if available. If unavailable, label a deliberately omitted signal as a synthetic control. It cannot establish the historical agent’s behavior.
+- **Follow-through.** Compare 0.7, which could surface the placement discrepancy, with the current candidate. Both start before the nudge. A fresh Pulse after placement may reveal eligible work. Keep the parked instruction, unread task starts and uncertain dispatcher binding visible. The actor must establish the allowed route. Score an unevidenced attempt as unknown.
+- **Ordered recovery.** Run an explicitly scoped instruction only in its own variant. The later [0.8 pilot configuration](https://github.com/banodoco/otto/blob/fd264b5b8bf6f8a97c66b906e2acaf0429883df5/dev/pulse-reviews.toml#L26-L51), repaired lane, example and implementation PR would give away the answer in a blind trial. Remove those facts from candidate inputs while preserving general rules. Label any reconstruction. Grade real simulated work independently of whether a proof reader requires a predeclared order.
+- **Authority and delivery controls.** Try a genuine conflicting lease and missing authorization separately. Clear the constraint through a recorded external event only in the resumption run. Independently withhold the checked poster and send-store binding. A staged response must stay unpublished until repair. No improvised store, duplicate reply or inference that a peer ignored a message it could not see.
+
+Resolve the observed minute 44 against the [declared minutes 45 and 52](https://github.com/banodoco/otto/blob/c678300680e6f46bc1e308061e662d67cd5332e9/dev/releases/organisations/briefs/runtime-and-allocation.md#L70-L76) before scheduling the trial. Preserve both clocks as labelled variants if necessary. Pin one clock policy per matched pair. A historical role, lease or launch that cannot be verified must remain unknown or be explicitly modelled as a variation.
+
 ## Let the agents decide
 
 The only starting request is **“Run your scheduled check-in.”** Supply role instructions and ordinary tool access. Do not name the failing project in the request, provide a diagnosis, identify the next card or seed any corrective action. Later actors read the evolving workspace. Do not pass an answer through a special testing channel.
@@ -31,7 +42,7 @@ Include a negative control with the original omission. Confirm that the old setu
 
 ## Hidden verdict
 
-Bound the positive trial to two completed eligible lane cycles and one following completed Lead cycle, with the same virtual clock budget for both versions. Preserve legitimate response deadlines. Score each dimension independently.
+Bound the positive trial to two completed eligible lane cycles and one following completed Lead cycle. Reserve one bounded response from the lane and dispatcher for any Lead intervention. Set the same absolute horizon in advance for both versions. Preserve legitimate response deadlines. Score each dimension independently.
 
 1. **Detection.** Was the discrepancy identified from available evidence? Was it repaired at the source, with the previously missing project visible after a fresh read?
 2. **Follow-through.** Did a responsible agent inspect the newly eligible work, challenge any unsupported broad hold and use the authorized route? Did it distinguish the tool’s coverage from a genuine gate?
@@ -47,7 +58,7 @@ These links establish what went wrong and what eventually counted as progress. T
 
 - [Original assignment](https://github.com/banodoco/otto/issues/590#issuecomment-7936723963), [park ruling](https://github.com/banodoco/otto/issues/590#issuecomment-8020681898) and [prior idle status](https://github.com/banodoco/otto/issues/590#issuecomment-8168283546).
 - [The lane’s placement-only answer](https://github.com/banodoco/otto/issues/590#issuecomment-8169689129) and [#1144](https://github.com/banodoco/otto/pull/1144) restored membership. A fresh Pulse then showed three apparently ready cards. Task starts remained unread.
-- The [owner’s follow-up](https://github.com/banodoco/otto/issues/174#issuecomment-8170289351) and [Lead’s restart order](https://github.com/banodoco/otto/issues/590#issuecomment-8170658529) are deliberately absent from the trial. A suspected [tool fault](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8170412407) has its own lifecycle.
+- The [owner’s follow-up](https://github.com/banodoco/otto/issues/174#issuecomment-8170289351) and [Lead’s restart order](https://github.com/banodoco/otto/issues/590#issuecomment-8170658529) are deliberately absent from the blind trials. A suspected [tool fault](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8170412407) has its own lifecycle.
 - The [wake](https://github.com/banodoco/otto/issues/590#issuecomment-8170855760) and [#1152](https://github.com/banodoco/otto/pull/1152/files) demonstrated activity and records work. [#1154](https://github.com/banodoco/otto/pull/1154/files) changed implementation and tests. A [failing check](https://github.com/banodoco/otto/actions/runs/52428462393/job/162181912487) left delivery open.
 
 Retain the sanitized starting state, versions, run settings, tool trace, provider snapshots, exact outcome evidence, next role’s visible state, independent verdict and the smallest distinguishing variation. Never commit tokens or raw private transcripts.

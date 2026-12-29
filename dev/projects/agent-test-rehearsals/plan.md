@@ -7,53 +7,51 @@
 
 **Project:** Agentic regression tests from incident data
 
-**Goal:** Turn a production failure into a repeatable, isolated agent test. Restore the conditions that exposed the bug, let fresh agents act through normal tools and measure whether the intended outcome now happens.
+**Goal:** Give software teams reusable agent tests and a way to exercise current code and instructions against the conditions of an earlier incident. See what the agent actually changed and what the next role could verify.
 
 **Status:** queued
 
 **Owner:** Unassigned
 
-**Estimate:** Seven delivery cards and one independent review.
+**Estimate:** Seventeen delivery cards and one independent review. One coordinated release across Otto and Astrid-dev.
 
-**Waiting on:** Appointment and run start. The first case is [Otto Hub Chat](hub-chat.md). The capability must also work outside Pulse.
+**Waiting on:** The owner has deferred implementation. No lane, date or launch is assigned. Wait for an explicit restart, appointment and run start. A plan merge grants no authority to dispatch, spend, publish or change a consumer pin.
+
+[Case-by-case migration](case-map.md) · [Trial design, evidence and release](delivery.md) · [Tasks](tasks.md) · [Inputs](inputs.md) · [Hub Chat](hub-chat.md)
 
 ## Outcome and scope
 
-When an agent makes a bad decision, save the smallest environment that still elicits it. For each candidate fix, reset that environment and give a fresh agent the ordinary assignment. The next agent sees the results of actual tool calls in the same disposable workspace. The judge checks the resulting state and forbidden side effects. Keep the original incident out of the actor’s prompt.
+A team adopting Otto’s software-development template should get two kinds of tests in the same `agent-test` catalog. Ordinary cases check whether an agent understands a task. An optional scenario gives fresh agents their real tools against a disposable environment. It checks which actions committed, what another role could see and whether the problem was resolved. Existing cases, handovers, run sheets and report checks must keep working.
 
-The first user story is concrete. A project that was supposed to be underway fell outside its lane and stayed idle. Would the agents now discover the gap and start eligible work without a human prompt? A test that preloads the subsequent corrective messages, merge or worker start cannot answer that question.
+For [Otto Hub Chat](hub-chat.md), restore the data from before the intervention. Let the lane, dispatcher and Lead run normal check-ins against the baseline and the latest candidate. Did they recover the missing project and start authorized work? A corrected lane list earns placement credit only. A legitimate hold must stay in force. The runner must also work outside Pulse and without either source repository installed.
 
 ## Existing work and decision
 
-Extend [agent-test](../../agent-tests/README.md) with an opt-in execution mode. Keep the existing documentary cases, checkout, prompts, handovers, judge and run sheets working. Documentary tests remain useful for checking comprehension. The new mode checks behavior. Reuse Otto’s existing effects, permission checks, provider fakes, board readers and temporary send stores. See [inputs](inputs.md) for what works today.
+| Home | What belongs there |
+| --- | --- |
+| [Otto agent-test](../../../otto/packs/guidance/agent_tests.py) | One public reader and execution interface, isolated providers, clock, evidence, comparisons and freshness. A neutral lost-acknowledgement example proves reuse. |
+| [Software template in the delivery pack](../../../otto/packs/delivery/pack.toml) | A versioned suite of report cases and executable regressions. Use the existing pack selection and inventory. Keep shared role and board tests with the capabilities that supply those rules. |
+| [Otto dev](../../agent-tests/README.md) | Local bindings, the Hub Chat reconstruction, its hidden verdict and proof of actual work. |
+| [Astrid-dev adoption](../astrid-dev-adoption/plan.md) | Installation, local entry points, product-specific fixtures and judgments, original history and verified replacement of duplicates. |
 
-Capture tool calls at the provider boundary. Writing an action list would miss failed reads, retries, recipient visibility and timing. A recording of the original agent’s calls would dictate the decisions under test. Let the new agent choose an entirely different safe solution.
+The [120-case inventory](case-map.md) proposes **31 software cases**, **68 shared software rules with Astrid variants**, **13 cross-workspace cases** and **8 local cases**. These are source-case counts. Consolidate equivalent rules once. Preserve all 499 expectations, 276 prohibitions and 25 dependencies, including later additions discovered at restart. Keep the 55 historical run sheets readable. Compare the six matching IDs in Otto explicitly.
+
+Follow the [software-development template contract](../software-development-template/evidence/sw-1.md). Promote behavior proved in both workspaces. Keep local policies local. SW-2 through SW-7 supply the rules for lifecycle, proof, review, release, contribution and guidance. Reuse the SW-8 through SW-10 adoption and clean-install evidence where applicable. [SW-9](../software-development-template/plan.md) already owns the Astrid release and lane switch. The template rollout and the [improvement loop](../live-improvement-loop/plan.md) can continue independently. The loop can request a rerun and consume its receipt. It need not own another test runner.
 
 ## Sequence and readiness
 
-1. **Capture and minimize.** Pin the relevant Git state and a cutoff. Export only approved inputs. Preserve relationships, timestamps, role bindings, board history, task evidence, partial reads, capability gaps and conflicting holds. Replace secrets and private identities consistently. Document missing facts and synthetic substitutions. Remove data one piece at a time and check whether the known failure remains reproducible.
-2. **Restore and isolate.** Start each run with an immutable fixture and a clean writable copy. Keep the incident’s data revision separate from the software, prompts or models under test. Replace GitHub mutations, worker provisioning, time and other external effects with scoped test providers. No fallback to a live provider. Refuse an interactive test when isolation cannot be verified.
-3. **Run fresh sessions.** Supply the normal role brief and starting message. Advance a controlled clock across natural turns. Simulated providers must support unexpected valid reads and actions, faults and retries. Later actors see only the effects already committed to their authorized view. The runner must never choose the answer for them.
-4. **Judge the outcome.** Compare a known bad baseline and a candidate from the same starting data. Require a reproducible failure or report inconclusive. Record repeated independent attempts, model and tool versions, time and cost limits, differences and uncertainty. Conventional software checks validate the fixture and judge. They cannot establish an agent pass.
-5. **Keep the regression.** Retain a named, versioned case that can run on demand and under an explicitly configured change gate. Recheck a nearby variation and a genuine hold. Ensure the second case, a generic lost acknowledgement, needs no Hub Chat-specific logic in the runner.
-
-Start with [AT-1](tasks.md). A practical first provider supports GitHub issues, comments, incremental reads, simulated PRs, repository changes and a separate worker lifecycle. Exclude real deployment, a complete provider emulator and a new model scheduler. The [Pulse reviews project](../pulse-reviews/plan.md) supplies a candidate behavior to test. Its implementation can proceed independently.
+1. **At a later start**, refresh both catalogs, exact pins, effective guidance, local variants, role bindings and current template selections. Agree the evidence format, redaction, allowed installs, model routes and trial budget. Preserve the [incident cutoff](evidence/hub-chat-start.json).
+2. **Prove isolation first.** Run the same installed command in a clean unrelated workspace. Two fresh roles must recover a committed send whose reply was lost and observe exactly one remote object. Block real writes, hidden inputs and live fallback. A scripted simulation alone cannot pass.
+3. **Build one candidate.** Compose the cases from installed packs and local additions. Preserve coverage, aliases and old run references. Rehearse software intake and the task lifecycle in both consumers. Run Hub Chat, Format, blocked transfer and the seven-recipient shift. Compare repeated independent runs, counterexamples and recovery under real constraints. [Proof details](delivery.md) define the evidence.
+4. **Qualify together.** Require the same package and suite revision in Otto dev, Astrid-dev and a clean software workspace. Exercise a non-software workspace, pin drift, missing capabilities and rollback. Close findings from the registered independent review before any release decision.
 
 ## Interfaces and handoff
 
-The proposed case bundle has three independently versioned parts.
-
-| Part | Visibility and purpose |
-| --- | --- |
-| Starting environment | The controller restores sanitized repository objects, synthetic identities, board state, clock and permitted providers. Each agent sees only the ordinary inputs available to its role. |
-| Hidden evaluation | A separate judge owns the success conditions, forbidden actions, historical outcome, variations and limits. Exclude these from actor exports, Git ancestry, retrieval tools and previous session history. |
-| Run artifacts | A supervisor-owned JSON Lines trace records each attempted operation, virtual timestamp, actor, target, request identity, sanitized arguments, result, state change and receipt. Preserve final state, actor-visible reads and the independent verdict. |
-
-An issue created through ordinary tooling becomes an object in a temporary provider store. A later list or read returns it. A timeout after creation can leave it in the store even though the actor saw an error. Reconciliation must find the original. The [sample](evidence/mock-provider-sample.json) shows current scripted tests of this behavior. Arbitrary host access, external writes and direct modification of the judge or trace are forbidden. Any model service runs outside the simulated business tools through separately authorized infrastructure.
+The [tasks](tasks.md) divide preparation, never adoption waves. Coordinate one release decision for the runner, versioned software suite, template selection, Otto dev and Astrid-dev. Test proposed changes in isolated checkouts while existing readers remain active. Reuse Astrid adoption’s AD-1 inventory and AD-5 retirement evidence. Respect each repository’s merge and publication authority. A missing approval, failed check, changed candidate or unproved rollback keeps the old workflow active in both consumers.
 
 ## Completion
 
-A fresh actor can reproduce the faulty outcome on a historical baseline, or the result explicitly stays inconclusive. Demonstrate that the candidate resolves the [Hub Chat case](hub-chat.md) in repeated independent runs, without feeding any corrective action into the environment. The judge rejects a convincing report without a matching effect. Prove a true hold prevents an unsafe start, another role can see a committed action and a retry is harmless. Show an unrelated case works unchanged through the same provider. Report simulated results separately from live execution.
+A fresh installation discovers the inherited catalog, explains each case’s source and runs both kinds of test. Each original obligation has evidence or a reviewed reason for a changed binding. Existing consumer checks pass and a fresh session can use each documented entry point. The judge rejects invented success, unsafe retries, missing receipts and manual rescue. Separate simulation outcomes from production claims. Keep unreproduced failures inconclusive and any required proof gap open. The [release procedure](delivery.md#release-and-switch) requires verified activation in both consumers and a demonstrated route back.
 
 ## Relationships
 

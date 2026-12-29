@@ -18,13 +18,20 @@
 
 **Review rounds:** Propose one independent final review at R. The containment check is a prerequisite for letting a fresh agent use the simulator.
 
-**Run start:** Pending. The request creates the project. Record the assigned holder, base, allowed provider and model budget, if any, before starting.
+**Run start:** Deferred by the owner. This is planning work only. Record the assigned holder, base, allowed provider and model budget, if any, before starting.
 
 **Phase:** planning
 
 ## Owner decisions
 
-None for recording this backlog item. Record the paired trial allowance, actor routes and exact baseline and candidate versions before executing the comparison.
+- **29 December 2026.** The owner wants reusable agent testing in Otto and the shared engineering cases in the software-development template. Astrid-dev consumes the package and keeps product-specific contracts and history. Use the existing projects. Plan one coordinated release for this capability. Implementation is deferred until a separate owner decision.
+- At restart, confirm the receiving owners, current scope and pins, permitted data, isolation host, actor routes, paired trial allowance, exact versions and release authority. These are open operational details. This record supplies no run start.
+
+## Boundaries and parallel work
+
+- [Software-development template](../software-development-template/plan.md) owns the software selection, lifecycle, shared guidance and original consumer migration. Its [SW-1 contract](../software-development-template/evidence/sw-1.md) and SW-9 retention rule apply here. [Otto #1165](https://github.com/banodoco/otto/pull/1165), [#1164](https://github.com/banodoco/otto/pull/1164) and [Astrid-dev #6563](https://github.com/banodoco/astrid-dev/pull/6563) address path and pin compatibility and template selection. Inspect their eventual results before planning edits. Leave that independent work and its release dates alone.
+- [Astrid-dev adoption](../astrid-dev-adoption/tasks.md) owns the AD-1 comparison and AD-5 accounting for remaining local code. Attach the final case and obligation mapping there at implementation. Respect the separate receiving authority. Leave completed [Plan 109](https://github.com/banodoco/astrid-dev/tree/0c1a3898cff203033639bbfb5f6ab3f096743a68/plans/109-agent-tests) and cancelled [Plan 114](https://github.com/banodoco/astrid-dev/tree/0c1a3898cff203033639bbfb5f6ab3f096743a68/plans/114-dev-declares-its-structure-once) closed.
+- The [case inventory](case-map.md) and [technical design](delivery.md) are planning evidence. Refresh their source comparisons after the pause. The Astrid-specific release examples are historical test inputs only.
 
 ## Source identities
 
@@ -35,7 +42,7 @@ Selected template: standard; Otto version 0.7.0 (package/version label, not a ve
 - Otto package: templates/project/inputs.md; UTF-8 text sha256 49a35b68d218322cb7c7b623281190ec8a874af72891f472ff9fa5a09c17e268
 - Otto package: templates/project/tasks.md; UTF-8 text sha256 ae3c3141c5756fcbf0241702033b2b2dfccebeedeaff879b84331b6797872aa8
 
-Planning baseline [banodoco/otto at 3f416556](https://github.com/banodoco/otto/commit/3f416556fbcd005ea70d7d987a98ccf2918030b6). Confirm the actual candidate and case revisions at execution. The target is the shared [agent-test implementation](../../../otto/packs/guidance/agent_tests.py) with Otto dev as the first consumer.
+Planning baseline [banodoco/otto at 3f416556](https://github.com/banodoco/otto/commit/3f416556fbcd005ea70d7d987a98ccf2918030b6). Confirm the actual candidate and case revisions at execution. The target is the shared [agent-test implementation](../../../otto/packs/guidance/agent_tests.py) with Otto dev and Astrid-dev qualifying the same candidate.
 
 ## References
 
