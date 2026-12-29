@@ -1454,10 +1454,18 @@ class _BoardRouter:
         binding = self.store.metadata("root", self.root_key)
         board = self.requested_board
         if binding is not None:
-            if (binding.get("run") != self.run or binding.get("poster") != self.poster
+            if (binding.get("run") != self.run
                     or not isinstance(binding.get("board"), str)
                     or (board is not None and board != binding["board"])):
                 raise SendError("operation-collision")
+            # A stored bare app slug and the configured canonical `<slug>[bot]`
+            # login name the same identity, so accept and canonicalise in place
+            # rather than refusing the write; any other poster is a real
+            # collision and is reported as such.
+            if binding.get("poster") != self.poster:
+                if not can_canonicalise_bot_poster(binding.get("poster"), self.poster):
+                    raise SendError("poster-mismatch")
+                binding = dict(binding, poster=self.poster)
             board = binding["board"]
         creds = board_credentials(Destination("github", _repository(self.repo)
                                                + "/" + str(self.root), self.poster, self.poster))
@@ -1751,6 +1759,20 @@ def logical_board_comment(repo: str, root: int, body: str, marker: str, *,
                       lambda: confirmed)
 
 
+def can_canonicalise_bot_poster(stored_poster, poster) -> bool:
+    """True when a stored bare app slug is the canonical form of ``poster``.
+
+    A GitHub App posts as ``<slug>[bot]``, so a stored bare ``<slug>`` is the
+    same identity in its canonical form and may be rewritten in place; any
+    other stored poster is a genuine collision.
+    """
+    return (
+        isinstance(stored_poster, str)
+        and poster.endswith("[bot]")
+        and stored_poster.lower() == poster[:-5]
+    )
+
+
 def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
                           dry_run: bool = False) -> dict:
     """Reconcile a conflicting local `board_routing` `root` row to the root issue's `run:`.
@@ -1829,12 +1851,8 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             if not isinstance(binding.get("board"), str):
                 raise SendError("operation-collision")
             stored_poster = binding.get("poster")
-            can_canonicalise_bot_poster = (
-                isinstance(stored_poster, str)
-                and poster.endswith("[bot]")
-                and stored_poster.lower() == poster[:-5]
-            )
-            if stored_poster != poster and not can_canonicalise_bot_poster:
+            if (stored_poster != poster
+                    and not can_canonicalise_bot_poster(stored_poster, poster)):
                 raise SendError("operation-collision")
             root_needs_repair = binding.get("run") != declared_run or stored_poster != poster
             updated = dict(binding, run=declared_run, poster=poster) if root_needs_repair else binding

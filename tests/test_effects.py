@@ -1258,6 +1258,35 @@ class GhCliTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(self.effects.SendError, "operation-collision"):
             self.effects.repair_board_root_run(REPO, 7, run="release-19")
 
+
+    def test_routed_post_canonicalises_bare_root_poster_to_bot(self):
+        # An existing root row pins the bare app slug (e.g. persisted before the
+        # host moved to the canonical OTTO_BOARD_POSTER), so the router must
+        # accept and canonicalise it in place instead of refusing opaquely.
+        self.board_issue()
+        self.gh.author = "astrid-worker-c954b8f9[bot]"
+        store = self.effects._BoardRoutingStore(self.store_path)
+        prior_seg = {"floor": 107, "link": None, "root": f"{REPO}#7"}
+        store.publish(
+            ("root", f"{REPO}#7", {"board": "issue-7", "poster": "astrid-worker-c954b8f9",
+                                   "run": "run-1"}),
+            ("segment", f"{REPO}#7", prior_seg),
+        )
+        os.environ["OTTO_BOARD_POSTER"] = "astrid-worker-c954b8f9[bot]"
+        receipt = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "canonical claim", "message_id: canonical-bare-1", run="run-1"))
+        self.assertTrue(receipt.ok, receipt.errors)
+        self.assertEqual(store.metadata("root", f"{REPO}#7")["poster"],
+                         "astrid-worker-c954b8f9[bot]")
+
+        # A genuinely foreign stored poster is still refused, naming its code.
+        store.publish(("root", f"{REPO}#7", {"board": "issue-7", "poster": "other-worker",
+                                             "run": "run-1"}))
+        refused = self.run_effects(self.effects.logical_board_comment(
+            REPO, 7, "foreign claim", "message_id: foreign-poster-1", run="run-1"))
+        self.assertFalse(refused.ok)
+        self.assertIn("poster-mismatch", " ".join(refused.errors))
+
     def test_repair_board_root_unblocks_attempted_bare_poster_reconcile(self):
         from otto.send import Confirmation, Destination, SQLiteStore, SendSpec, content_digest
 

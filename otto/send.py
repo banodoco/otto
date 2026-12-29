@@ -46,7 +46,8 @@ _MESSAGES = {
     "not-sent": "provider proved this attempt was not sent; fresh authorization required",
     "poster-mismatch": "configured poster is not the authenticated login; a GitHub App posts "
                        "as <slug>[bot], so set OTTO_BOARD_POSTER to include the [bot] suffix; "
-                       "the item may have landed, so reconcile, do not resend",
+                       "the item may have landed, so reconcile, do not resend; run "
+                       "`otto board repair-root` to canonicalise the stored board poster",
 }
 
 
