@@ -42,6 +42,10 @@ source = "overlays/iterate.md"
 target = "otto:workstreams/plan"
 source = "overlays/plan.md"
 
+[guidance.overlays.otto-release-qualification]
+target = "otto:workstreams/release-qualification"
+source = "overlays/release-qualification.md"
+
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"
 "otto:roles/manager" = "workspace:otto-dev:roles/manager"
@@ -50,7 +54,6 @@ source = "overlays/plan.md"
 "otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
 "otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
 "otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
-"otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"
 "otto:workstreams/start-session" = "workspace:otto-dev:shared/workstreams/start-session"
 
 [kinds.vision]
