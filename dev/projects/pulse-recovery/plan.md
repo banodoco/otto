@@ -9,13 +9,13 @@
 
 **Goal:** A supervisor can see the exact stalled attempt, who owes the next decision and whether work actually resumed. A reply can satisfy the duty to respond while recovery remains open.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** Codex orchestrator `reliability-20261229` ([bounded start](inputs.md#owner-decisions))
 
 **Estimate:** Eight delivery cards and two independent review stops. Re-estimate after the first contract fixture.
 
-**Waiting on:** Trusted registration and records landing, an Otto Lead assignment and a bounded start. The offline fixture can precede Astrid implementation. Actual rollout requires checked sender and cross-host readback evidence.
+**Waiting on:** Implementation underway. The first independent review examines the attempt contract. Verified cross-host attribution and operational readback remain release conditions.
 
 **Start:** [Project map and release tests](programme.md) · [Inputs](inputs.md) · [Tasks](tasks.md)
 

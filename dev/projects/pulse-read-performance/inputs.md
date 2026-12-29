@@ -4,7 +4,7 @@
 
 ## Planning evidence
 
-**Scope decision:** Pending — the owner requested both raw speed and efficient sharing across repositories as part of the 29 December 2026 recovery programme. Next: name the Otto manager and broker operator, check the timing targets against the agreed workload and record a bounded rollout decision before live service changes.
+**Scope decision:** Accepted — on 29 December 2026 the owner requested execution of the three reliability projects under one orchestrator. The [decision](#owner-decisions) covers development, review and verification.
 
 **Prior art:** [#1179](https://github.com/banodoco/otto/pull/1179) reduced subprocess fan-out. [#715](https://github.com/banodoco/otto/pull/715) recorded closure of prior shared-read findings. At [a158415d](https://github.com/banodoco/otto/commit/a158415d8c011aa0d09846fdb6545f272f4a03a9) the [review command](../../../otto/pulse_review_cli.py) builds the full document before filtering. The portfolio wrapper drops the bounded board walk. The coordinator and budget live in one process. A token-derived cache key alone cannot establish entitlement across machines.
 
@@ -16,13 +16,13 @@
 
 **Review rounds:** One independent RS1 on visibility, freshness and budget boundaries. One independent R on cross-host safety, parity, performance and fallback. Keep both linked verdicts on the registered project.
 
-**Run start:** Pending — no rollout or service launch. Next: capture exact host and code identities and agree a traffic ceiling before any live measurement.
+**Run start:** Started 29 December 2026. `reliability-20261229` owns the development candidate on `codex/reliability-20261229` from `4069a08d6576d69288ea1a786a6686b78f3a3899`. Use isolated fixtures and GitHub CI with the matching Astrid candidate. The coordinating session assigns bounded helpers, integrates changes and retains review evidence.
 
 **Check-ins:** Report cold and warm samples separately with coverage and quota. Record old and new results on the same fixtures. Escalate an access mismatch immediately and disable the affected sharing scope.
 
 ## Owner decisions
 
-[Approved project references](../../strategy.md#approved-project-references) currently cover other projects. The owner or a specifically authorized delegate must confirm this scope, review limits, manager and run start before execution. [#1215](https://github.com/banodoco/otto/pull/1215) proposes the trusted review registration and requires human approval. A merged policy only establishes limits.
+The owner directly assigned the coordinating Codex session to take this programme through implementation, independent review and verification on 29 December 2026. [#1215](https://github.com/banodoco/otto/pull/1215) registered one RS1 and one R review per project. This run uses that ceiling and the [shared writer order](../pulse-recovery/programme.md#coordination-and-approval). It grants no additional credential access or service deployment. Existing release holders keep their roles. No live lane claim is inferred from this assignment.
 
 The owner asked for a plan covering both performance problems. Three seconds is a proposed warm target. The reported timeouts were [300 seconds](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8190157448) and later [180 seconds](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8193724823). Use the existing trust domain. A new cross-host service, change to credential lifetime or access grant requires an explicit operating decision.
 
