@@ -36,3 +36,15 @@ The [layout experiment](layout-probe.md) and the request to apply the pattern to
 | The setup writer cannot safely move an entire guide and reverse a partial change. | WOP-3a rehearses a reviewed checkout move independently of a pin change. Preserve file modes and original contents, and stop on concurrent edits. |
 
 The reviewer checked [the revised plan](../plan.md) and accepted all three dispositions. The common anchor pattern, optional pack example, Templates queue and independent adoption paths have no remaining planning blocker. The implementation review stops, launch and receiver decisions remain separate.
+
+## Document types and recursion
+
+**Independent Astra Max review of the [document contract](../documents.md) · ACCEPT for planning after revision**
+
+The reviewer first held the proposal on three compatibility issues. The [updated plan](https://github.com/banodoco/otto/commit/44ca7a5e1fd47ac03074410009562f77cd3dcd3a) records the resolutions.
+
+- An introduction stored in a README could give several roles the same name or break a skill. WOP-2 normalises the logical name before identifying the role or publication. WOP-2b checks role lookup, spelling changes and stale outputs.
+- A procedure can be effective but inactive. Typed discovery and the all-workstreams shortcut compare active, effective IDs. Unfiltered inspection retains provenance.
+- Unrelated Markdown can share a directory with typed guidance. WOP-2 tests the reserved header keys, protects existing procedure identities and leaves ordinary notes and quoted examples alone.
+
+The recheck accepted the recursive rule for all four folder arrangements, the separation of document type and skill publication and the [failure cases](../documents.md#failure-and-compatibility-checks). This is planning advice. No formal implementation review has been consumed.
