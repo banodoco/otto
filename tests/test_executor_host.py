@@ -7,7 +7,7 @@ import pytest
 
 from otto.executor_host import deliver, load_profile
 from otto.executor_manifest import ExecutorManifestError
-from otto.runtime.launch import Appointment, LaunchRequest, LocalBackend
+from otto.runtime.launch import (Appointment, HostProfile, LaunchRequest, LocalBackend,\n                                 _deliver, load_host_profile, supported_local_executors)
 
 
 def digest(data):
@@ -100,3 +100,36 @@ def test_missing_or_lost_authority_never_dispatches(configured):
     outcome = LocalBackend({"executors": {"toy": spec}}).deliver(
         replace(request, authorize=lambda: False))
     assert outcome.status != "delivered"
+
+
+def test_selection_loads_only_explicit_pinned_profiles(configured):
+    spec, _ = configured
+    profile = HostProfile(backends={"local": {"executors": {"toy": spec}}})
+    assert supported_local_executors(which=lambda _: None, profile=profile) == {"omp", "toy"}
+    bad = HostProfile(backends={"local": {"executors": {
+        "toy": {**spec, "artifact_sha256": "0" * 64}}}})
+    with pytest.raises(ExecutorManifestError):
+        supported_local_executors(which=lambda _: None, profile=bad)
+
+
+def test_uncertain_execution_never_falls_back_to_manual(configured, monkeypatch):
+    from io import StringIO
+    spec, request = configured
+    profile = HostProfile(backends={"local": {"executors": {"toy": spec}}})
+    def fail(*args, **kwargs):
+        raise OSError("outcome unknown")
+    monkeypatch.setattr("otto.executor_host.run_executor", fail)
+    output = StringIO()
+    result, _ = _deliver(request, ["local", "manual"], profile, stream=output)
+    assert result.status == "uncertain_after_start"
+    assert output.getvalue() == ""
+
+
+def test_executor_host_profile_must_be_private(tmp_path):
+    profile = tmp_path / "host.toml"
+    profile.write_text('[backends.local.executors.toy]\nmanifest = "x"\n')
+    profile.chmod(0o644)
+    with pytest.raises(ValueError):
+        load_host_profile(profile)
+    profile.chmod(0o600)
+    assert "toy" in load_host_profile(profile).backend_config("local")["executors"]
