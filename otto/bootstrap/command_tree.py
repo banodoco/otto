@@ -1303,6 +1303,10 @@ def _chat_parser(commands) -> None:
                      else None,
                      help="the verified owner's numeric id (env OTTO_OWNER_ID)")
     nxt.add_argument("--cursor", type=int, default=0, help="the last comment id already handled")
+    nxt.add_argument("--cursor-file", type=Path,
+                     default=os.environ.get("OTTO_CHAT_CURSOR"),
+                     help="persist the last handled comment id here and resume from it "
+                          "(env OTTO_CHAT_CURSOR)")
     nxt.add_argument("--wait", action="store_true", help="block until an actionable event arrives")
     nxt.add_argument("--timeout", type=float, default=0.0, help="how long --wait blocks, seconds")
     nxt.add_argument("--json", action="store_true")

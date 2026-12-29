@@ -48,6 +48,7 @@ from __future__ import annotations
 import hashlib
 import time
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Any, Callable, Iterable, Mapping
 
 from ..packs.boards import boards, comms
@@ -62,6 +63,7 @@ __all__ = [
     "CoordinatorCommand",
     "GENERAL_PURPOSE",
     "FRESH_LABEL",
+    "GitHubThreadReader",
     "INSTRUCTION",
     "IssueComment",
     "OTTO_COMMAND",
@@ -102,6 +104,7 @@ __all__ = [
     "render_general_purpose_brief",
     "render_worker_prompt",
     "resolve_binding",
+    "resolve_cursor",
     "scope_comments",
     "take_over",
 ]
@@ -1049,6 +1052,67 @@ class ThreadReader:
         raise NotImplementedError
 
 
+#: How many comment pages one production read will walk before it refuses rather
+#: than spin: a thread longer than this is a deployment fault, not a read.
+MAX_PAGES = 50
+
+
+class GitHubThreadReader:
+    """The production :class:`ThreadReader`: GitHub's issue comments, paged.
+
+    ``read`` is the injected ``gh.read``-shaped GET (``read(endpoint) -> JSON``),
+    so the reader is bound to the real adapter in the CLI and exercised offline
+    with a fake in the focused proof.  Comments are walked oldest first with
+    ``per_page``/``page`` for a bounded number of pages; a page that is not a JSON
+    array, or a thread longer than the bound, refuses rather than returning a
+    partial transcript.  Rows at or below ``after_id`` are dropped, so a restart
+    that passes the cursor it persisted re-reads nothing: the cursor *is* the
+    restart point, never the process's memory.
+    """
+
+    def __init__(self, read: Callable[[str], Any], *, page_size: int = 100,
+                 max_pages: int = MAX_PAGES) -> None:
+        self._read = read
+        self._page_size = _positive(page_size, "page_size")
+        self._max_pages = _positive(max_pages, "max_pages")
+
+    def comments_after(self, *, repository: str, issue: int,
+                       after_id: int) -> list[Mapping[str, Any]]:
+        rows: list[Mapping[str, Any]] = []
+        page = 1
+        while True:
+            endpoint = (f"/repos/{repository}/issues/{issue}/comments"
+                        f"?per_page={self._page_size}&page={page}")
+            chunk = self._read(endpoint) or []
+            if not isinstance(chunk, list):
+                raise ValueError("a comments page was not a JSON array")
+            rows.extend(row for row in chunk if isinstance(row, Mapping))
+            if len(chunk) < self._page_size:
+                break
+            if page >= self._max_pages:
+                raise ValueError("the thread read exceeded bounded pagination")
+            page += 1
+        return [self._row(row, repository=repository, issue=issue) for row in rows
+                if int(row.get("comment_id") or row.get("id") or 0) > after_id]
+
+    @staticmethod
+    def _row(row: Mapping[str, Any], *, repository: str, issue: int) -> Mapping[str, Any]:
+        """One raw GitHub comment -> the scoped row the read classifies.
+
+        The row is stamped with the thread it was read for, so a projection shared
+        across threads can never bleed, and GitHub's nested ``user`` author is
+        surfaced as ``author_login``/``author_id`` so the classifier reads one
+        shape whatever the reader.
+        """
+        normalized = dict(row, repository=repository, issue=issue)
+        normalized.setdefault("comment_id", row.get("id"))
+        user = row.get("user")
+        if isinstance(user, Mapping):
+            normalized.setdefault("author_login", user.get("login"))
+            normalized.setdefault("author_id", user.get("id"))
+        return normalized
+
+
 def _comment_scope(row: Mapping[str, Any]) -> tuple[str, int] | None:
     """The ``(repository, issue)`` a raw comment names, or ``None``.
 
@@ -1098,18 +1162,43 @@ def scope_comments(rows: Iterable[Mapping[str, Any]], *, repository: str,
     return scoped
 
 
+def _envelope(raw: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The routing header a raw comment carries: its own fields, else its body.
+
+    A wire row may already carry ``to_role``/``message_type`` (a projection), but a
+    raw GitHub comment carries only its ``body`` -- the canonical Otto envelope.
+    Reading the header from the comment's **own text**, never a caller's claim, is
+    what keeps routing honest; a body that is not an envelope reads as empty, so
+    the comment can only ever be context.
+    """
+    if (raw.get("to_role") or raw.get("to") or raw.get("message_type")
+            or raw.get("type")):
+        return raw
+    body = raw.get("body")
+    if not isinstance(body, str) or not body:
+        return {}
+    try:
+        message = boards.parse_message(body)
+    except Exception:
+        return {}
+    return {"to_role": message.to_role, "message_type": message.message_type}
+
+
 def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
               trusted: Iterable[str] = (), bot_logins: Iterable[str] = (),
               ) -> ThreadEvent:
     """Classify one raw comment into a :class:`ThreadEvent`, failing closed.
 
     The verified owner's own comment is the only *instruction*.  A ``REQUEST``
-    addressed to this thread's seat is actionable **only** when its author is one
-    of the thread's trusted workers -- an unknown, untrusted or self (bot/echo)
-    author is never actionable, so an arbitrary comment can never present itself
-    as a coordinator request.  Everything else -- including a request from an
+    addressed to this thread's literal ``seat`` is actionable **only** when its
+    author is one of the thread's trusted workers -- an unknown, untrusted or self
+    (bot/echo) author is never actionable, so an arbitrary comment can never
+    present itself as a coordinator request.  A request whose own envelope names
+    the owner is an owner-only ask and is isolated from the seat, so it is never
+    the coordinator's to answer.  Everything else -- including a request from an
     untrusted author or the app's own echo -- reads as ``context``: read, never
-    obeyed.
+    obeyed.  The ``to``/``type`` header is read from the comment's own body when
+    the row does not carry it, so a raw wire comment routes on its own text.
     """
     comment_id = int(raw.get("comment_id") or raw.get("id") or 0)
     author_id = int(raw.get("author_id") or 0)
@@ -1118,19 +1207,42 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
     if type(author_id) is int and author_id == owner_id and owner_id > 0:
         kind, actionable = "owner-instruction", True
     else:
-        to_role = str(raw.get("to_role") or raw.get("to") or "").strip()
-        is_request = str(raw.get("message_type") or raw.get("type") or "").upper() == "REQUEST"
+        header = _envelope(raw)
+        to_role = str(header.get("to_role") or header.get("to") or "").strip()
+        is_request = str(header.get("message_type") or header.get("type") or "").upper() == "REQUEST"
         # A request is actionable only from a trusted worker: an echo of the
         # app's own login, an unknown login, an empty login or a stray request
         # never invokes the coordinator.
         trusted_set = {str(name) for name in (trusted or ())}
         echoed = bool(login) and login in {str(name) for name in (bot_logins or ())}
-        if is_request and to_role == seat and login and not echoed and login in trusted_set:
+        if is_request and owner_only_ask(header):
+            # An owner-only ask belongs to the owner alone: it is isolated from
+            # the coordinator seat and reads as context -- read, never obeyed --
+            # even when a trusted worker posts it.
+            kind, actionable = "context", False
+        elif is_request and to_role == seat and login and not echoed and login in trusted_set:
             kind, actionable = "coordinator", True
         else:
             kind, actionable = "context", False
     return ThreadEvent(comment_id=comment_id, kind=kind, actionable=actionable,
                        author=login, author_id=author_id, body=body)
+
+
+def resolve_cursor(cursor: int | None, cursor_file: Path | None) -> int:
+    """The read's starting cursor: the explicit ``--cursor``, else the persisted one.
+
+    A terminal passes the cursor it persisted last, so a restart resumes after the
+    last comment it handled rather than re-reading the thread; with neither, the
+    read starts at the beginning of the thread.  This lives beside the reader -- not
+    in the CLI entry point -- because the cursor is reader state, never a status.
+    """
+    if cursor:
+        return int(cursor)
+    if cursor_file is not None and cursor_file.exists():
+        text = cursor_file.read_text(encoding="utf-8").strip()
+        if text:
+            return int(text)
+    return 0
 
 
 def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: int = 0,
@@ -1161,7 +1273,10 @@ def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: 
             repository=repository, issue=binding.thread.issue)
         comments = sorted(rows, key=lambda row: int(row.get("comment_id") or row.get("id") or 0))
         for raw in comments:
-            event = _event_of(raw, owner_id=owner_id, seat=binding.route.role,
+            # The literal coordinator seat, never the route's role label: a
+            # worker addresses ``to: coordinator`` and reaches the seat whatever
+            # the route is called, and an owner-only ask never resolves here.
+            event = _event_of(raw, owner_id=owner_id, seat=COORDINATOR,
                               trusted=trusted)
             if event.comment_id <= cursor:
                 continue
