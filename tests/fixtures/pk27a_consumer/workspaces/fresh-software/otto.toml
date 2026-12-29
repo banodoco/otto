@@ -1,0 +1,22 @@
+version = 1
+
+[workspace]
+name = "pk27a-fresh-software"
+skill_namespace = "pk27a-fresh-"
+
+# The wheel base pack every software workspace inherits; its bytes are pinned by
+# Otto's own release, so this selection records no digest.
+[[packs]]
+id = "delivery"
+origin = "wheel"
+
+# The git-origin pack under test. An exact commit, never a ref, and the sha256
+# of the vendored tree the helper materialises into `.otto/packs/interop-demo`.
+[[packs]]
+id = "interop-demo"
+origin = "git"
+repo = "https://example.invalid/banodoco/interop-demo.git"
+commit = "1111111111111111111111111111111111111111"
+vendor = ".otto/packs/interop-demo"
+sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
+select = ["drafter", "reconcile", "freshness"]

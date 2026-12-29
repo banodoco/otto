@@ -1,0 +1,45 @@
+version = 1
+id = "interop-demo"
+name = "Interop demo"
+applies_to = ["software"]
+
+[requires]
+capabilities = ["checks", "boards", "releases"]
+packs = ["delivery"]
+
+[contributes.roles.drafter]
+description = "Drafts one demonstration adaptation."
+
+[contributes.roles.auditor]
+description = "Checks a draft against the recorded evidence before it lands."
+
+[[contributes.workstreams]]
+id = "reconcile"
+source = "workstreams/reconcile.md"
+
+[[contributes.checks]]
+id = "freshness"
+kind = "provider_call"
+operation = "compare-windows"
+floor = 90.0
+
+[[contributes.tools]]
+id = "reconcile"
+operations = ["compare-windows", "verify-window"]
+
+[[contributes.extensions]]
+point = "delivery.check-in"
+step = "interop-audit"
+order = 500
+
+[[bindings]]
+id = "drivers"
+instructions = "adapt/find-drivers.md"
+schema = "schemas/drivers.json"
+proof = "reconciles-to-source"
+
+[[bindings]]
+id = "cadence"
+instructions = "adapt/find-cadence.md"
+schema = "schemas/cadence.json"
+proof = "matches-recorded-schedule"

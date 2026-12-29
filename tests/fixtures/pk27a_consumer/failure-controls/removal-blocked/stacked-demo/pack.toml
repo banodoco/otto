@@ -1,0 +1,22 @@
+# The stacked workspace-authored pack (failure control).
+#
+# A `local` pack that requires the git pack under removal, so `plan_remove`
+# reports a blocker by name and refuses to advance silently.
+version = 1
+id = "stacked-demo"
+name = "Stacked demo"
+applies_to = "*"
+
+[requires]
+capabilities = ["checks"]
+packs = ["interop-demo"]
+
+[[contributes.workstreams]]
+id = "stacked"
+source = "workstreams/stacked.md"
+
+[[bindings]]
+id = "cadence"
+instructions = "adapt/find-cadence.md"
+schema = "schemas/cadence.json"
+proof = "matches-recorded-schedule"

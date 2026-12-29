@@ -1,0 +1,17 @@
+{
+  "id": "removal-empty-prior-text",
+  "site": "otto.adaptations.unwind_text",
+  "owner": "PK-22",
+  "status": "known-red",
+  "observed": "dev/projects/interoperable-packs/inputs.md (owner observation, 29 December 2026): remove a human-edited insertion whose prior text was empty - the unwind helper kept the edited text but failed to flag the conflict.",
+  "required": "The reversal stops before ownership is lost and reports the conflict by name (refusal code `unwind`).",
+  "target": "agent/workstreams/reconcile.md",
+  "format": "markdown",
+  "span": {
+    "key": "interop-demo:workstreams/reconcile#local-note",
+    "before": "",
+    "after": "## Local note\n\nInserted by the pack on selection.\n"
+  },
+  "live": "## Local note\n\nInserted by the pack, then edited by hand.\n",
+  "note": "Because `before` is empty, the `already unwound` guard in `_reverted` is vacuously true and the human edit is kept without a conflict. PK-22 stops removal here; PK-27b replays it; this file is data only and asserts no engine behaviour."
+}
