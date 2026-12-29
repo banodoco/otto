@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** RS3 Finding 1 (`P3-F1`) closing the DAG ratchet to zero, then the closing `R` (route `S`) — no other card is open. `P3-1`…`P3-5` and every RS3/RT1 post-RS fix card are **merged on `main`** ([Landed baseline](#landed-baseline)); `P2`'s `R` landed, RS0-4 and RS0-5a were ruled (22 December 2026), and `P3-1`'s DAG test landed early (23 December 2026) so pack and CLI code started compliant.
+**Waiting on:** RS3 Finding 1 (`P3-F1`) closing the DAG ratchet to zero, then the closing `R` (route `S`) — no other card is open. `RS3` and `RT1` have each **consumed their single round 1** (both **HOLD** — [RS3 round 1](evidence/rs3-round-1.md), [RT1 round 1](evidence/rt1-round-1.md)); every finding is carded, so nothing else waits on them. `P3-1`…`P3-5` and every RS3/RT1 post-RS fix card are **merged on `main`** ([Landed baseline](#landed-baseline)); `P2`'s `R` landed, RS0-4 and RS0-5a were ruled (22 December 2026), and `P3-1`'s DAG test landed early (23 December 2026) so pack and CLI code started compliant.
 
 ## Outcome and scope
 
@@ -43,7 +43,7 @@ Shortest path: **`P3-1` DAG test (may land before `P2` `R`)** → split the CLI 
 
 ## Landed baseline
 
-Measured on `origin/main` `9cf69c74` (29 December 2026). The mandatory cards and every RS3/RT1 post-RS fix card are **merged on `main`**; `tasks.md` keeps zero ticks until the closing `R` verifies the integrated landing. The `RS3` disposition is [round 1](evidence/rs3-round-1.md) and the `RT1` taste verdict is [round 1](evidence/rt1-round-1.md).
+Measured on `origin/main` `9cf69c74` (29 December 2026). The mandatory cards and every RS3/RT1 post-RS fix card are **merged on `main`**; `tasks.md` keeps zero ticks until the closing `R` verifies the integrated landing. `RS3` and `RT1` each consumed their single round 1 — the `RS3` disposition is [round 1](evidence/rs3-round-1.md) (**HOLD**, `rounds used: 1 of 1`) and the `RT1` taste verdict is [round 1](evidence/rt1-round-1.md) (**HOLD**, uncounted) — and every finding is carded (`P3-F1`…`P3-F10`, `P3-FT1`) or, for RT1 N2/N3, carried by `P5-4`.
 
 | Card | Outcome | Evidence |
 | --- | --- | --- |
