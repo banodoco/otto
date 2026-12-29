@@ -134,8 +134,124 @@ class CheckedCheckinTests(unittest.TestCase):
             self.assertEqual(decode_reviews(pending['body'])['responses'], [{'id': 'f', 'did': 'late'}])
 
 class ReviewReceiptTests(ReviewWriterTests):
-    def test_silent_and_rollover_preserve_matching_receipt(self):
+    def test_new_findings_cancel_silence_for_the_whole_slot(self):
         from otto.packs.boards.reviews import settle_silent
+        root, binding = self.root, self.binding
+        original = dict(id='original', complete=True, items=[])
+        stage_pass(root, binding, original)
+        freeze(root, binding, 'body')
+        settle(root, binding, 'https://example.test/1')
+        second = dict(binding, slot='second')
+        stage_pass(root, second, dict(original, id='quiet'))
+        self.assertIsNone(freeze(root, second, 'body'))
+        stage_pass(root, second, dict(original, id='changed', items=[{'id': 'new'}]))
+        with self.assertRaisesRegex(ValueError, 'changed'):
+            settle_silent(root, second)
+        self.assertFalse(any(row['completed'] for row in history(root, second)[1:]))
+        receipt = decode_reviews(freeze(root, second, 'body')['body'])['receipt']
+        self.assertEqual(receipt['id'], 'changed')
+
+    def test_silence_rechecks_pending_answers_before_closing_the_slot(self):
+        from otto.packs.boards.reviews import settle_silent
+        root, binding = self.root, self.binding
+        original = dict(id='original', complete=True, items=[{'id': 'f'}])
+        stage_pass(root, binding, original)
+        freeze(root, binding, 'body')
+        settle(root, binding, 'https://example.test/1')
+        second = dict(binding, slot='second')
+        stage_pass(root, second, dict(original, id='second'))
+        self.assertIsNone(freeze(root, second, 'body'))
+        answer = dict(id='f', pass_id='original', did='fixed')
+        stage_response(root, binding, answer)
+        with self.assertRaisesRegex(ValueError, 'answer'):
+            settle_silent(root, second)
+        self.assertFalse(history(root, second)[-1]['completed'])
+        frozen = freeze(root, second, 'body')
+        self.assertEqual(decode_reviews(frozen['body'])['responses'], [answer])
+        with self.assertRaisesRegex(ValueError, 'frozen'):
+            settle_silent(root, second)
+        # A reserved answer and another holder's answer cannot reopen a later quiet slot.
+        third = dict(binding, slot='third')
+        stage_response(root, dict(binding, generation=2), answer)
+        stage_pass(root, third, dict(original, id='third'))
+        self.assertIsNone(freeze(root, third, 'body'))
+        settle_silent(root, third)
+        self.assertTrue(history(root, third)[-1]['completed'])
+
+    def test_latest_read_is_primary_whichever_pass_the_answer_names(self):
+        root = self.root
+        for latest_full in (False, True):
+            for answer_latest in (False, True):
+                with self.subTest(latest_full=latest_full, answer_latest=answer_latest):
+                    slot = f'{latest_full}-{answer_latest}'
+                    binding = dict(self.binding, slot=slot, board_run='carried')
+                    first = dict(id=slot + '-first', complete=not latest_full, items=[{'id': 'f'}])
+                    latest = dict(id=slot + '-latest', complete=latest_full, items=[{'id': 'f'}])
+                    stage_pass(root, binding, first)
+                    stage_pass(root, binding, latest)
+                    source = latest if answer_latest else first
+                    answer = dict(id='f', pass_id=source['id'], did='checked')
+                    stage_response(root, binding, answer)
+                    frozen = freeze(root, binding, 'body')
+                    decoded = decode_reviews(frozen['body'])
+                    self.assertEqual(decoded['responses'], [answer])
+                    receipt = decoded['receipt']
+                    self.assertEqual((receipt['id'], receipt['complete']), (latest['id'], latest_full))
+                    prior, = receipt['prior']
+                    self.assertEqual(prior['id'], first['id'])
+                    self.assertEqual((receipt if answer_latest else prior)['binding'], binding)
+                    self.assertEqual(freeze(root, binding, 'body'), frozen)
+
+    def test_quiet_latest_read_stays_current_when_an_earlier_change_posts(self):
+        root, binding = self.root, self.binding
+        original = dict(id='first', complete=True, items=[])
+        stage_pass(root, binding, original)
+        freeze(root, binding, 'body')
+        settle(root, binding, 'https://example.test/1')
+        second = dict(binding, slot='second')
+        stage_pass(root, second, dict(original, id='partial', complete=False))
+        stage_pass(root, second, dict(original, id='latest'))
+        receipt = decode_reviews(freeze(root, second, 'body')['body'])['receipt']
+        self.assertEqual(receipt['id'], 'latest')
+        self.assertEqual([p['id'] for p in receipt['prior']], ['partial'])
+        # A low-resolution clock can stamp both receipts at the same instant.
+        with patch('otto.packs.boards.reviews.datetime') as clock:
+            clock.now.return_value.isoformat.return_value = '2099-01-01T00:00:00+00:00'
+            settle(root, second, 'https://example.test/2')
+        third = dict(binding, slot='third')
+        stage_pass(root, third, dict(original, id='unchanged'))
+        self.assertIsNone(freeze(root, third, 'body'))
+
+    def test_silent_slots_stay_closed_to_late_answers_even_on_retry(self):
+        from otto.packs.boards.reviews import settle_silent
+        root, binding = self.root, self.binding
+        original = dict(id='original', complete=True, items=[{'id': 'f'}])
+        stage_pass(root, binding, original)
+        freeze(root, binding, 'body')
+        settle(root, binding, 'https://example.test/1')
+        for slot in ('S1', 'S2'):
+            quiet = dict(binding, slot=slot)
+            stage_pass(root, quiet, dict(original, id=slot))
+            self.assertIsNone(freeze(root, quiet, 'body'))
+            settle_silent(root, quiet)
+            self.assertTrue(history(root, quiet)[-1]['completed'])
+
+        answer = dict(id='f', pass_id='S1', did='fixed')
+        stage_response(root, dict(binding, slot='S1'), answer)
+        for slot in ('S2', 'S1'):
+            quiet = dict(binding, slot=slot)
+            self.assertIsNone(freeze(root, quiet, 'body'))
+            with self.assertRaisesRegex(ValueError, 'closed silently'):
+                freeze(root, quiet, 'body', force=True)
+        next_slot = dict(binding, slot='S3')
+        stage_pass(root, next_slot, dict(original, id='S3'))
+        decoded = decode_reviews(freeze(root, next_slot, 'body')['body'])
+        self.assertEqual(decoded['receipt']['id'], 'S3')
+        self.assertEqual(decoded['receipt']['prior'][0]['binding']['slot'], 'S1')
+        self.assertEqual(decoded['responses'], [answer])
+
+    def test_silent_and_rollover_preserve_matching_receipt(self):
+        from otto.packs.boards.reviews import response_deferred, settle_silent
         b, root = self.binding, self.root
         item = {'id': 'f', 'occurrence': 'o', 'revision': 'v'}
         p = {'id': 'p', 'at': 'now', 'complete': True, 'items': [item]}
@@ -163,6 +279,9 @@ class ReviewReceiptTests(ReviewWriterTests):
         row = history(root, b)[-1]
         self.assertTrue(row['completed'])
         self.assertIsNone(row['url'])
+        late = dict(id='f', pass_id='p3', did='fixed')
+        stage_response(root, third_b, late)
+        self.assertTrue(response_deferred(root, third_b, late))
 
     def test_interrupted_prior_slot_is_not_promoted(self):
         b, root = self.binding, self.root

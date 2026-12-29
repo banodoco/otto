@@ -1,0 +1,44 @@
+# Synthetic Astrid-shaped consumer fixture (PK-27a).
+#
+# Constructed offline from the *shape* the interop plan names for the second
+# consumer (`dev/projects/interoperable-packs/plan.md`, "Astrid Dev"): a
+# multi-role monorepo with numbered plans, release carry, provider and product
+# gates, pending work and custody. It is deliberately NOT derived from, copied
+# from, or read against the live banodoco/astrid-dev workspace, and it carries no
+# credential, endpoint or live identifier.
+
+version = 1
+
+[otto]
+# The exact Otto revision this fixture was authored against (PK-27a's base).
+commit = "7f55efbda6b6b06f82aa110e9cefa40e211fa201"
+
+[workspace]
+name = "astrid-shaped"
+skill_namespace = "astrid-shaped-"
+
+[paths]
+projects = "plans"
+releases = "releases"
+
+[ids.project]
+policy = "NN-slug"
+source = "parent"
+
+[ids.release]
+policy = "regex"
+source = "stem"
+pattern = '\d+'
+
+[[record_kinds]]
+name = "project"
+root = "projects"
+files = ["*/plan.md"]
+reader = "headers"
+pack = true
+
+[[record_kinds]]
+name = "release"
+root = "releases"
+files = ["[0-9]*.md"]
+reader = "headers"

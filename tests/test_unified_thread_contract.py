@@ -524,6 +524,23 @@ class CoordinatorSeatRoutingTests(unittest.TestCase):
                           binding=bound, owner_id=OWNER_ID)
         self.assertEqual((event.kind, event.actionable), ("coordinator", True))
 
+    def test_wait_skips_a_trusted_request_for_another_run_or_mailbox(self):
+        bound = binding(11, trusted=("worker-a",))
+        current = self._request_row(COORDINATOR, comment_id=5)
+        for run, session in (("prior-run", bound.route.session),
+                             (bound.route.run, "prior-mailbox")):
+            with self.subTest(run=run, to_session=session):
+                old = boards.format_message(boards.BoardMessage(
+                    run=run, message_id="old", from_role="worker-a", to_role=COORDINATOR,
+                    message_type="REQUEST", reply_to=None, body="earlier question",
+                    from_session="worker-a", to_session=session))
+                rows = scoped([dict(current, comment_id=4, body=old), current])
+                event = read_next(_Reader(rows), binding=bound, owner_id=OWNER_ID,
+                                  cursor=3, wait=True, timeout=0.0)
+                self.assertIsNotNone(event)
+                self.assertEqual((event.comment_id, event.kind, event.actionable),
+                                 (5, "coordinator", True))
+
     def test_a_request_to_the_route_role_is_not_the_seat(self):
         # The route is called ``quick-chat``; addressing the role must not reach
         # the seat, so routing is by the literal seat, never by ``route.role``.

@@ -127,6 +127,23 @@ class RunningJobTests(unittest.TestCase):
 
 
 class FailClosedTests(unittest.TestCase):
+    def test_one_unscoped_job_cannot_identify_two_quick_chat_holders(self):
+        # A legacy row has no thread identity. Without a probe, neither a
+        # queue to that job nor a new launch is safe for either issue.
+        with tempfile.TemporaryDirectory() as tmp:
+            ledger = OperationLedger(Path(tmp) / "ops.json")
+            row = _record("op-live", workspace="staging")
+            row.task = "quick-chat"
+            ledger.put(row)
+            observer = FleetJobObserver(ledger, workspace="staging")
+            routes = [wake.WakeRoute(
+                role="quick-chat", run=RUN, generation=1, repo_id=88,
+                binding_id=f"chat:88/{issue}", session=f"quick-chat-{issue}",
+                board=f"example/test#{issue}", trusted=("owner",))
+                for issue in (11, 12)]
+            self.assertEqual([observer.running_job(route) for route in routes],
+                             [wake.JOB_UNKNOWN, wake.JOB_UNKNOWN])
+
     def test_running_job_is_unknown_when_the_fleet_is_unreachable(self):
         with tempfile.TemporaryDirectory() as tmp:
             ledger = OperationLedger(Path(tmp) / "ops.json")

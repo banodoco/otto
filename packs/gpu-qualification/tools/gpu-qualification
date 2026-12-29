@@ -1,0 +1,404 @@
+#!/usr/bin/env python3
+"""The ``gpu-qualification`` command declared by the gpu-qualification pack (PK-26).
+
+Offline by construction: it reads TOML and JSON documents from its declared
+bundle directory and writes JSON documents to the output paths it is given. It
+opens no socket, reads no credential, installs no timer, reaches no provider and
+reads no ambient policy — every verdict it reports comes from the documents it
+was pointed at, so the same bytes produce the same result on any machine.
+
+Usage (the one argv shape ``otto.tool_runner`` builds from a trust grant):
+
+    gpu-qualification verify --root <dir> [--out <path>]...
+    gpu-qualification report --root <dir> [--out <path>]...
+
+``--root`` is the declared input root: the one option ``otto tool`` binds
+through ``--input-root`` and the only directory a granted run is scoped to.
+``--bundle`` names the bundle directory *inside* it, defaulting to ``evidence``
+— exactly the directory this pack ships and a workspace vendors beside its
+``otto.toml``. The canonical granted run therefore reads ``evidence/`` and
+records its result where ``otto check`` reads it::
+
+    otto tool gpu-qualification verify --input-root . \\
+        --out .otto/checks/gpu-qualification/qualification-complete.json
+
+Inputs, relative to the bundle directory:
+
+    bundle.toml   the declared candidate, the required cells, the baseline and
+                  the cleanup obligation, plus the recorded collector exit
+    results.json  one result per required cell (the collector's own output)
+    cleanup.json  the resources the run created and released
+
+The reader **binds** those four things together and refuses the evidence when it
+is not complete, whatever the collector's exit status says:
+
+    missing-result       a required cell has no result row
+    wrong-build          a result was built from something other than the candidate
+    invalid-generation   a cell produced the wrong number of frames, or fell back
+    missing-cleanup      cleanup was required and a created resource was not released
+
+Exit status: 0 qualified, 2 usage error, 4 the evidence refused (the reason is
+reported, never hidden). ``verify`` refuses; ``report`` normalises the same
+bundle and always writes, so a caller can read a partial result without a run
+being qualified by it.
+
+Nothing here writes a finding, a card or a record into the workspace: the only
+paths written are the ``--out`` paths the caller declared.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+import tomllib
+from pathlib import Path, PurePosixPath
+
+#: The two declared operations. ``otto.tool_runner`` runs exactly these.
+OPERATIONS = ("verify", "report")
+
+#: The bundle directory a run reads its three declared documents from, relative
+#: to the declared input root. This pack ships it as ``evidence/`` and a
+#: workspace vendors it unchanged, so the shipped bytes and the read bytes are
+#: one copy.
+BUNDLE_DIR = "evidence"
+
+#: The single bundle schema version this reader understands.
+SCHEMA_VERSION = 1
+
+#: The four refusal codes the reader owns (the card's own list), plus the two
+#: binding guards it must apply to normalise a bundle at all.
+MISSING_RESULT = "missing-result"
+WRONG_BUILD = "wrong-build"
+INVALID_GENERATION = "invalid-generation"
+MISSING_CLEANUP = "missing-cleanup"
+BASELINE_CONFLICT = "baseline-conflict"
+UNDECLARED_RESULT = "undeclared-result"
+DUPLICATE_RESULT = "duplicate-result"
+
+
+class Refused(Exception):
+    """The evidence refused: exit 4, with the reason on stderr."""
+
+
+def _read_text(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8")
+    except FileNotFoundError:
+        raise Refused(f"gpu-qualification: missing declared input {path}")
+    except OSError as exc:
+        raise Refused(f"gpu-qualification: cannot read {path}: {exc}")
+
+
+def _read_toml(path: Path) -> dict:
+    try:
+        data = tomllib.loads(_read_text(path))
+    except tomllib.TOMLDecodeError as exc:
+        raise Refused(f"gpu-qualification: {path} is not valid TOML: {exc}")
+    if not isinstance(data, dict):
+        raise Refused(f"gpu-qualification: {path} is not a table")
+    return data
+
+
+def _read_json(path: Path):
+    try:
+        return json.loads(_read_text(path))
+    except json.JSONDecodeError as exc:
+        raise Refused(f"gpu-qualification: {path} is not valid JSON: {exc}")
+
+
+def _table(data: dict, key: str, where: str) -> dict:
+    value = data.get(key)
+    if not isinstance(value, dict):
+        raise Refused(f"gpu-qualification: {where} must declare a [{key}] table")
+    return value
+
+
+def _token(value, where: str) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise Refused(f"gpu-qualification: {where} must be a non-empty string")
+    return value
+
+
+def _integer(value, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise Refused(f"gpu-qualification: {where} must be an integer")
+    return value
+
+
+def declared_candidate(bundle: dict) -> dict:
+    """The candidate under qualification: the exact build the results must name."""
+    table = _table(bundle, "candidate", "bundle.toml")
+    return {"app": _token(table.get("app"), "candidate.app"),
+            "model": _token(table.get("model"), "candidate.model"),
+            "build": _token(table.get("build"), "candidate.build"),
+            "image": _token(table.get("image"), "candidate.image")}
+
+
+def declared_baseline(bundle: dict) -> dict:
+    """The baseline the candidate is compared against — bound, never decorative."""
+    table = _table(bundle, "baseline", "bundle.toml")
+    return {"build": _token(table.get("build"), "baseline.build"),
+            "image": _token(table.get("image"), "baseline.image")}
+
+
+def declared_cells(bundle: dict) -> tuple[str, ...]:
+    """The required matrix: every cell a result must exist for, named once."""
+    required = bundle.get("required")
+    if not isinstance(required, list) or not required:
+        raise Refused("gpu-qualification: bundle.toml must declare a non-empty "
+                      "'required' list of cells")
+    cells = [_token(cell, f"required[{index}]")
+             for index, cell in enumerate(required)]
+    if len(set(cells)) != len(cells):
+        raise Refused("gpu-qualification: bundle.toml names a required cell twice")
+    return tuple(cells)
+
+
+def declared_cleanup(bundle: dict) -> bool:
+    """Whether the run must prove it released every resource it created."""
+    table = _table(bundle, "cleanup", "bundle.toml")
+    required = table.get("required")
+    if not isinstance(required, bool):
+        raise Refused("gpu-qualification: [cleanup] must declare required = true "
+                      "or required = false")
+    return required
+
+
+def declared_collector_exit(bundle: dict) -> int:
+    """The collector's own recorded exit — evidence, never by itself a verdict."""
+    table = _table(bundle, "collector", "bundle.toml")
+    return _integer(table.get("exit"), "collector.exit")
+
+
+def declared_results(path: Path, cells: tuple[str, ...]) -> dict[str, dict]:
+    """Normalise one result per required cell, binding each row to its cell.
+
+    A missing ``results.json`` is not an error here: it is simply *no results*,
+    which the caller reports as one ``missing-result`` per required cell. A row
+    that names an undeclared cell, or reports one cell twice, is a broken
+    binding and is refused by name rather than silently ignored.
+    """
+    if not path.is_file():
+        return {}
+    raw = _read_json(path)
+    if not isinstance(raw, list):
+        raise Refused("gpu-qualification: results.json must hold a JSON array of results")
+    known = set(cells)
+    rows: dict[str, dict] = {}
+    for index, row in enumerate(raw):
+        where = f"results.json[{index}]"
+        if not isinstance(row, dict):
+            raise Refused(f"gpu-qualification: {where} is not a result table")
+        cell = _token(row.get("cell"), f"{where}.cell")
+        if cell not in known:
+            raise Refused(f"gpu-qualification: {where} reports undeclared cell "
+                          f"{cell!r}; the bundle binds only its declared cells "
+                          f"[{UNDECLARED_RESULT}]")
+        if cell in rows:
+            raise Refused(f"gpu-qualification: {where} reports cell {cell!r} twice "
+                          f"[{DUPLICATE_RESULT}]")
+        build = _token(row.get("build"), f"{where}.build")
+        generation = row.get("generation")
+        if not isinstance(generation, dict):
+            raise Refused(f"gpu-qualification: {where} declares no [generation] table")
+        frames = _integer(generation.get("frames"), f"{where}.generation.frames")
+        expected = _integer(generation.get("expected_frames"),
+                            f"{where}.generation.expected_frames")
+        fallback = generation.get("fallback")
+        if not isinstance(fallback, bool):
+            raise Refused(f"gpu-qualification: {where}.generation.fallback must be "
+                          "true or false")
+        exit_code = _integer(row.get("collector_exit"), f"{where}.collector_exit")
+        rows[cell] = {"build": build, "frames": frames, "expected_frames": expected,
+                      "fallback": fallback, "collector_exit": exit_code}
+    return rows
+
+
+def declared_cleanup_record(path: Path) -> dict | None:
+    """The cleanup record, or ``None`` when the run wrote none.
+
+    A missing record is a ``missing-cleanup`` finding, not a read error: the
+    reader reports what it did not find rather than inventing a reason.
+    """
+    if not path.is_file():
+        return None
+    raw = _read_json(path)
+    if not isinstance(raw, dict):
+        raise Refused("gpu-qualification: cleanup.json must hold a JSON object")
+    created = raw.get("created")
+    released = raw.get("released")
+    for name, value in (("created", created), ("released", released)):
+        if not isinstance(value, list) or not all(
+                isinstance(item, str) and item for item in value):
+            raise Refused(f"gpu-qualification: cleanup.json {name!r} must be a "
+                          "list of resource names")
+    return {"created": list(created), "released": list(released)}
+
+
+def _generation_reason(row: dict) -> str:
+    """The one clause naming why a result's generation is invalid."""
+    if row["fallback"]:
+        return (f"fell back instead of rendering (frames={row['frames']}, "
+                f"expected={row['expected_frames']})")
+    if row["frames"] <= 0:
+        return f"generated no frames (expected {row['expected_frames']})"
+    return (f"generated {row['frames']} of {row['expected_frames']} expected "
+            "frames")
+
+
+def read_bundle(bundle_dir: Path) -> tuple[dict, list[dict]]:
+    """Bind one bundle into a normalised document plus its findings.
+
+    The candidate, the required cells, the baseline and the cleanup record are
+    read from the declared files and **bound** to one another; the returned
+    findings are exactly the refusals the reader owes — one per violated binding.
+    Nothing here is a verdict about a candidate's quality: it is whether the
+    evidence is complete enough to be worth one.
+    """
+    manifest = _read_toml(bundle_dir / "bundle.toml")
+    if manifest.get("schema") != SCHEMA_VERSION:
+        raise Refused(f"gpu-qualification: bundle.toml schema must be "
+                      f"{SCHEMA_VERSION}, got {manifest.get('schema')!r}")
+    candidate = declared_candidate(manifest)
+    baseline = declared_baseline(manifest)
+    if candidate["build"] == baseline["build"]:
+        raise Refused(f"gpu-qualification: candidate.build and baseline.build are "
+                      f"both {candidate['build']!r}; qualifying the baseline "
+                      f"against itself proves nothing [{BASELINE_CONFLICT}]")
+    cells = declared_cells(manifest)
+    cleanup_required = declared_cleanup(manifest)
+    collector_exit = declared_collector_exit(manifest)
+    rows = declared_results(bundle_dir / "results.json", cells)
+    cleanup = declared_cleanup_record(bundle_dir / "cleanup.json")
+
+    findings: list[dict] = []
+    for cell in cells:
+        row = rows.get(cell)
+        if row is None:
+            findings.append({"code": MISSING_RESULT, "cell": cell, "detail":
+                             f"required cell {cell!r} has no result; the recorded "
+                             f"collector exit ({collector_exit}) does not qualify it"})
+            continue
+        if row["build"] != candidate["build"]:
+            findings.append({"code": WRONG_BUILD, "cell": cell, "detail":
+                             f"cell {cell!r} was built from {row['build']!r}, not "
+                             f"the candidate {candidate['build']!r}"})
+        if row["fallback"] or row["frames"] <= 0 or row["frames"] != row["expected_frames"]:
+            findings.append({"code": INVALID_GENERATION, "cell": cell,
+                             "detail": f"cell {cell!r} {_generation_reason(row)}"})
+    if cleanup_required:
+        if cleanup is None:
+            findings.append({"code": MISSING_CLEANUP, "cell": None, "detail":
+                             f"cleanup is required but cleanup.json is absent; the "
+                             f"recorded collector exit ({collector_exit}) releases "
+                             "no resource"})
+        else:
+            unreleased = sorted(set(cleanup["created"]) - set(cleanup["released"]))
+            if unreleased:
+                findings.append({"code": MISSING_CLEANUP, "cell": None, "detail":
+                                 f"cleanup.json leaves {unreleased} unreleased"})
+
+    document = {"candidate": candidate, "baseline": baseline,
+                "required": list(cells), "collector": {"exit": collector_exit},
+                "cleanup": cleanup, "results": rows}
+    return document, findings
+
+
+def score(document: dict, findings: list[dict]) -> float:
+    """The qualification coverage: passed cells plus the cleanup obligation.
+
+    One hundred only when every required cell and the cleanup obligation pass,
+    so any refusal — including a cleanup-only refusal with every cell green —
+    lowers it below the floor the declared check reads. Never a number a
+    collector's exit status can produce on its own.
+    """
+    total = len(document["required"]) + 1
+    failed_cells = {finding["cell"] for finding in findings
+                    if finding["cell"] is not None}
+    cleanup_failed = any(finding["cell"] is None for finding in findings)
+    passing = (len(document["required"]) - len(failed_cells)) + (0 if cleanup_failed else 1)
+    return round(100.0 * passing / total, 1)
+
+
+def report(bundle_dir: Path) -> dict:
+    """Normalise the bundle into read-only records, refusing only malformed bytes.
+
+    This is the reader's own operation: it hands Otto the bound facts — the
+    candidate, each required cell's verdict, the baseline and the cleanup — and
+    nothing else. It admits no finding to ``tasks.md`` and never ticks a card;
+    only a guarded Otto intake transition may do that.
+    """
+    document, findings = read_bundle(bundle_dir)
+    document["operation"] = "report"
+    document["findings"] = findings
+    document["score"] = score(document, findings)
+    document["qualified"] = not findings
+    return document
+
+
+def verify(bundle_dir: Path) -> dict:
+    """Qualify the candidate, or refuse the evidence by name.
+
+    Every refusal the card names is raised here, whatever the collector's exit
+    status says: a missing result, a wrong build, an invalid generation or a
+    missing cleanup all stop the run before it can be read as a pass.
+    """
+    document = report(bundle_dir)
+    if document["findings"]:
+        reasons = "; ".join(f"[{finding['code']}] {finding['detail']}"
+                            for finding in document["findings"])
+        raise Refused(f"gpu-qualification: the evidence does not qualify: {reasons}")
+    document["operation"] = "verify"
+    return document
+
+
+def bundle_root(root: str, bundle: str) -> Path:
+    """The one bundle directory a run reads, always resolved under the input root.
+
+    ``--bundle`` is a relative path by construction: an absolute one, or one
+    that climbs out with ``..``, would let an argv read a directory the run never
+    declared, so it is refused as a usage error instead. ``.`` is the input root
+    itself, so a hand run can point the tool straight at a bundle directory
+    without naming a second root.
+    """
+    if not str(bundle).strip():
+        raise ValueError("--bundle must not be empty")
+    relative = PurePosixPath(bundle)
+    if relative.is_absolute() or ".." in relative.parts:
+        raise ValueError(f"--bundle must be a relative path inside the input root: {bundle!r}")
+    return Path(root, *relative.parts)
+
+
+def main(argv: list[str]) -> int:
+    parser = argparse.ArgumentParser(prog="gpu-qualification", add_help=True)
+    parser.add_argument("operation", choices=OPERATIONS)
+    parser.add_argument("--root", "--input-root", dest="root", default=".",
+                        help="the declared input root (otto tool passes --root)")
+    parser.add_argument("--bundle", default=BUNDLE_DIR,
+                        help=f"the bundle directory inside it (default: {BUNDLE_DIR})")
+    parser.add_argument("--out", action="append", default=[])
+    args = parser.parse_args(argv)
+
+    try:
+        bundle_dir = bundle_root(args.root, args.bundle)
+    except ValueError as exc:
+        parser.error(str(exc))
+    try:
+        result = {"verify": verify, "report": report}[args.operation](bundle_dir)
+    except Refused as exc:
+        print(exc, file=sys.stderr)
+        return 4
+
+    text = json.dumps(result, indent=2, sort_keys=True) + "\n"
+    for target in args.out:
+        path = Path(target)
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    summary = {"operation": args.operation, "outputs": list(args.out),
+               "score": result["score"], "qualified": result["qualified"]}
+    print(json.dumps(summary, sort_keys=True))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

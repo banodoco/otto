@@ -1878,3 +1878,16 @@ class CapacityStore:
         _require(row is not None and row.spec == expected_spec and row.state == "ready",
                  "custody-conflict", "no definitive no-effect receipt")
         return self._settle(guard, receipt, "refused")
+
+
+def _register_promotion_reader() -> None:
+    """Hand the promotion-readback validator to :mod:`otto.effects` at import.
+
+    §2 forbids ``engine`` from importing ``packs``, so ``effects`` binds a MERGED
+    citation through the seam instead of importing this module.
+    """
+    from ...effects import register_promotion_outcome
+    register_promotion_outcome(_promotion_outcome)
+
+
+_register_promotion_reader()

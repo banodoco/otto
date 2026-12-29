@@ -413,10 +413,14 @@ def _board_codec(workspace, *, findings=None, review_reader=None):
         return {row["message_id"]: row["root_ref"] for row in report["rows"]
                 if row["group"] == "waiting"}
 
+    def parents():
+        from ..pulse_review_cli import review_parents
+        return review_parents(workspace)
+
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
                       lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse,
-                      review_reader=review_reader)
+                      review_reader=review_reader, review_parents=parents)
 
 
 def _report_malformed_findings(findings, progress, *, all_findings=False):

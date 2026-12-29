@@ -367,8 +367,11 @@ class Observations:
                     self.workspace.root, data["binding"], msg.body, post.url)):
                 self.reported[post.role] = dict(url=post.url, at=post.at.isoformat(),
                                                 responses=len(data["responses"]))
+                if post.role in self.sender_faults:
+                    self.reported[post.role]["after_fault"] = self.sender_faults[post.role]
                 continue
             self.sender_faults.pop(post.role, None)
+            self.reported.pop(post.role, None)
             self.records.append(dict(data, url=post.url, completed=checkin["state"] != "failed",
                                      completed_at=post.at.isoformat()))
 
@@ -415,6 +418,24 @@ def _route_graph(workspace, routes):
     return tuple(ReviewRoute("workspace:" + workspace.config.name, route.run, name, route.role,
                              route.scope, route.parent, route.root)
                  for name, route in routes.items())
+
+
+def review_parents(workspace):
+    """Direct review routes for ordinary Pulse. Never infer a Lead from a CC."""
+    from .pulse_reviews import review_parent
+    try:
+        routes = _routes(workspace)
+    except (OSError, ValueError, TypeError):
+        # A broken pilot must not prevent ordinary Pulse. Keep responsibility local.
+        return {}
+    graph = _route_graph(workspace, routes)
+    result = {}
+    for name, route in routes.items():
+        parent, _ = review_parent(graph, workspace="workspace:" + workspace.config.name,
+                                  run=route.run, assignment=name, scope=route.scope)
+        result[route.mailbox_run, f"{route.repo}#{route.issue}", name, route.scope] = (
+            route.run, parent.assignment if parent else "")
+    return result
 
 
 def _handle(index):
@@ -533,8 +554,8 @@ def _checkpoint(finding, assignment):
     return ""
 
 
-def _view(args, workspace, document, route, routes, observations, read_source):
-    from .pulse_reviews import review_answered, review_routes, reviews_for, systemic_reviews
+def _view(args, workspace, document, route, routes, observations, read_source, *, parent=None):
+    from .pulse_reviews import ReviewRoute, review_answered, review_routes, reviews_for, systemic_reviews
     binding = route.binding(workspace, args.managed)
     records = _records(workspace, observations, binding, args.managed)
     findings, passes, responses = _findings(workspace, document, routes, route, records,
@@ -542,6 +563,13 @@ def _view(args, workspace, document, route, routes, observations, read_source):
     graph = _route_graph(workspace, routes)
     mode = args.reviews or "fast"
     name = route.assignment
+    # Project supervision only after assigning findings to the real holders.
+    # This node cannot own work, publish STATUS or appear in a pass binding.
+    if parent and parent["state"] == "resolved":
+        graph += (ReviewRoute(document["workspace"], route.run, route.parent, route.parent, root=True),)
+        name = args.for_role
+        # An orphaned instruction or old receipt cannot bind the projected role.
+        findings = tuple(f for f in findings if f.spec.assignment != route.parent)
     selected = reviews_for(findings, graph, workspace=document["workspace"], run=route.run,
                            assignment=name, mode=args.reviews or "all")
     groups = [asdict(g) for g in systemic_reviews(selected)] if mode == "systemic" else []
@@ -549,7 +577,8 @@ def _view(args, workspace, document, route, routes, observations, read_source):
         grouped = {ident for group in groups for ident in group["findings"]}
         selected = tuple(f for f in selected if f.id in grouped or
                          any(a.possible_systemic for a in f.responses))
-    exceptions = [ex for ex in review_routes(findings, graph) if ex.recipient == name or
+    all_exceptions = review_routes(findings, graph)
+    exceptions = [ex for ex in all_exceptions if ex.recipient == name or
                   (not ex.recipient and ex.owner == name)]
     escalated = {ex.finding_id: ex for ex in exceptions if ex.recipient == name}
     by_id = {}
@@ -627,14 +656,34 @@ def _view(args, workspace, document, route, routes, observations, read_source):
     # A transport exception is scoped to the direct report. It must not be
     # counted as a review omission or used as evidence that work was performed.
     routed = [asdict(ex) for ex in exceptions]
+    if parent and parent["state"] == "declared":
+        # The managed read did not check the external edge. Do not call it missing.
+        routed = [ex for ex in routed if ex["reason"] not in ("routing-gap", "parent-routing-gap")]
+    outgoing = []
+    if parent and parent["state"] == "resolved":
+        outgoing = [asdict(ex) for ex in all_exceptions
+                    if ex.recipient == route.parent and ex.owner == route.assignment]
+        parent = dict(parent, exceptions=outgoing)
     for contact in observations.contacts.values():
-        if contact.assignment == name or contact.assignment not in observations.sender_faults:
+        fault = observations.sender_faults.get(contact.assignment)
+        if not fault:
             continue
+        projected = (parent and parent["state"] == "resolved" and contact.assignment == route.assignment)
+        if contact.assignment == name and not projected:
+            continue
+        reported = observations.reported.get(contact.assignment, {})
+        uncertain = reported.get("after_fault") == fault
         key = f"sender:{contact.run}:{contact.assignment}:{contact.generation}"
-        routed.append(dict(id=key, finding_id=key, occurrence=key, owner=contact.assignment,
-                           recipient=name, reason="publication-blocked",
-                           detail=observations.sender_faults[contact.assignment]))
+        fault_row = dict(id=key, finding_id=key, occurrence=key, owner=contact.assignment,
+                         recipient=route.parent if projected else name,
+                         reason="publication-unverified" if uncertain else "publication-blocked",
+                         detail=f"{fault} · later shared report {reported['url']}" if uncertain else fault)
+        if projected:
+            outgoing.append(fault_row)
+        if contact.assignment != name:
+            routed.append(fault_row)
     return dict(assignment=name, mode=mode, slot=args.managed, managed=bool(args.managed),
+                **({"parent": parent} if parent else {}),
                 comparison=sorted(comparison),
                 rows=rows, total=total, targets=targets, folded=total - len(rows), reports=reports,
                 exceptions=routed, gaps=gaps, groups=groups)
@@ -688,6 +737,7 @@ def _recheck_claim(route, slot, expected):
 
 def review_command(args, workspace, *, read, progress, branch_checks, emit, read_source=None):
     """Run a bounded read, a managed delivery or a response. Only check-in sends."""
+    from .pulse_hub_parent import hub_parent
     from .pulse_reviews import review_parent
     from .pulse_render import render_reviews
 
@@ -701,6 +751,21 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
         raise ValueError("Use --managed SLOT for the original check-in")
     routes = _routes(workspace)
     route = routes.get(args.for_role)
+    if read_source is None:
+        from functools import partial
+        from . import gh
+        read_source = partial(gh.read, operation="pulse")
+    external = not route and args.for_role == "chairman" and args.reviews and not args.actor_session
+    hub = None
+    if external:
+        candidates = [r for r in routes.values() if r.role == "lead" and r.parent == args.for_role
+                      and r.scope == "workspace:" + workspace.config.name and not r.root]
+        if len(candidates) != 1:
+            raise ValueError("Hub reviews require one workspace Lead reporting to the Chairman")
+        route = candidates[0]
+        hub = hub_parent(workspace, routes, route, read_source)
+        if not hub or hub["state"] != "resolved":
+            raise ValueError("Hub review unavailable · " + (hub or {}).get("reason", "no Hub route"))
     if not route:
         raise ValueError("Use --for with a current, fully bound review assignment")
     now = datetime.now(timezone.utc)
@@ -709,8 +774,13 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
         _slot(route, args.managed, args.actor_session, now)
     if respond:
         answer = _respond(args, workspace, binding, now)
-        emit(json.dumps({"staged": answer["id"], "slot": args.managed}) if args.json else
-             f"{args.handle} staged for STATUS · {args.decision} · verification pending")
+        result = {"staged": answer["id"], "slot": args.managed}
+        if writer.response_deferred(workspace.root, binding, answer):
+            result["deferred"] = True
+            status = f"{args.handle} was staged for a later STATUS · {args.decision} · original slot closed"
+        else:
+            status = f"{args.handle} staged for STATUS · {args.decision} · verification pending"
+        emit(json.dumps(result) if args.json else status)
         return 0
     sender = _sender_status(route) if args.managed else None
     scope = None if route.scope == binding["workspace"] else route.scope
@@ -721,7 +791,7 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
     for name in routes:
         parent, _ = review_parent(graph, workspace=binding["workspace"], run=route.run,
                                   assignment=name, scope=routes[name].scope)
-        if parent and parent.assignment == route.assignment:
+        if not external and parent and parent.assignment == route.assignment:
             contacts[name] = routes[name]
     # The next level is needed solely to detect a direct report that missed
     # a routed exception. Ordinary descendant findings stay behind reviews_for.
@@ -734,16 +804,14 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
     observed = Observations(workspace, sources)
     observed.contacts = contacts
     report = read(workspace, scope=scope, windows=tuple(args.window), viewer=route.assignment,
-                  progress=progress, branch_checks=branch_checks, review_reader=observed)
+                  progress=progress, branch_checks=None if external else branch_checks, review_reader=observed)
     document = report.to_dict()
     if document["workspace"] != binding["workspace"] or document["scope"] != route.scope:
         raise ValueError("Pulse returned a different workspace or scope")
     claim = _confirm_claim(route, observed, args.managed) if args.managed else None
-    if read_source is None:
-        from functools import partial
-        from . import gh
-        read_source = partial(gh.read, operation="pulse")
-    view = _view(args, workspace, document, route, routes, observed, read_source)
+    if not external:
+        hub = hub_parent(workspace, routes, route, None if args.managed else read_source)
+    view = _view(args, workspace, document, route, routes, observed, read_source, parent=hub)
     if args.reviews:
         view.pop("comparison")
         emit(json.dumps(view, indent=2, sort_keys=True) if args.json else

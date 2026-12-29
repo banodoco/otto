@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from dataclasses import dataclass
+from pathlib import Path
 import re
 import tomllib
 from types import MappingProxyType
@@ -190,6 +191,23 @@ class _SourceIndexer:
                 self.assignment(parent)
             self.skip_lines()
         return MappingProxyType(self.locations)
+
+
+def read_declaration(path: Path, *, display_path: str | None = None
+                     ) -> tuple[dict, DeclarationSourceMap]:
+    """Read one authored TOML declaration and locate its keys at their own lines.
+
+    For Python versions without TOMLDecodeError.lineno, its documented
+    message carries the parser line; an EOF error belongs to the EOF line.
+    """
+    path = Path(path)
+    display = display_path if display_path is not None else path.as_posix()
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as exc:
+        raise LocatedError(SourceLocation(display, 1),
+                           f"cannot read {display}: {getattr(exc, 'strerror', None) or exc}") from exc
+    return parse_declaration(text, display)
 
 
 def parse_declaration(text: str, display: str = "otto.toml") -> tuple[dict, DeclarationSourceMap]:

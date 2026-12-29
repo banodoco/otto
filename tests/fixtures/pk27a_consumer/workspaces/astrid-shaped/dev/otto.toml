@@ -1,0 +1,17 @@
+version = 1
+
+[otto]
+commit = "7f55efbda6b6b06f82aa110e9cefa40e211fa201"
+
+[workspace]
+name = "astrid-shaped-dev"
+skill_namespace = "astrid-shaped-dev-"
+
+# A nested root inside the monorepo. The plan requires trust and eligibility to
+# be proved "at a root and nested `dev/`" without the nested copy inheriting a
+# grant the outer root never approved.
+[[packs]]
+id = "interop-demo"
+origin = "local"
+path = ".otto/packs/interop-demo"
+select = ["drafter"]

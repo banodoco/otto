@@ -1,0 +1,15 @@
+# A pack whose eligibility changed (failure control).
+#
+# The previous revision applied to `software`, like `interop-demo`. This
+# revision narrows `applies_to` to `hub`, so a `software` host must refuse it at
+# selection resolution (`applies-to`) rather than host it silently.
+version = 1
+id = "hub-only-demo"
+name = "Hub-only demo"
+applies_to = ["hub"]
+
+[requires]
+capabilities = ["boards"]
+
+[contributes.roles.reviewer]
+description = "Reviews the Hub's own demonstration."

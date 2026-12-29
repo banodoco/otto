@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-templates; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Lead work supply](../../../projects/lead-work-supply/plan.md) · [Organisation templates](../../../projects/organisation-templates/plan.md) · [Software development template](../../../projects/software-development-template/plan.md) · [Structured sense-checks](../../../projects/structured-sense-checks/plan.md)
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Lead work supply](../../../projects/lead-work-supply/plan.md) · [Organisation templates](../../../projects/organisation-templates/plan.md) · [Software development template](../../../projects/software-development-template/plan.md) · [Structured sense-checks](../../../projects/structured-sense-checks/plan.md) · [Workspace operating practices and the software template](../../../projects/workspace-operating-practices/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** templates
@@ -39,6 +39,9 @@ Otto dev rehearses adoption first (SW-8). After `T1-SW`, record its authorized s
 | [Software development template](../../../projects/software-development-template/plan.md) | SW-1, the contract cut to what both witnesses use. SW-7 preparation needs both contracts, their resolved RS1 rounds and TM-1 placement. SW-2 needs its RS1, shapes R, TM-4, TM-5, DT-2, DT-3a/b/c and TD-3 on main. | `project/software-development-template` from main |
 | [Structured sense-checks](../../../projects/structured-sense-checks/plan.md) | **Queued third, and not launched.** It waits on every open `TM R1.*` and `SW R1.*` correction above, on `T1`, and on the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism). SC-1 needs the lane holder, the owner's scope approval and the two-workspace witness (`banodoco/otto` and `astrid-dev`). Recording the pack authorizes no launch. | `project/structured-sense-checks` from main |
 | [Lead work supply](../../../projects/lead-work-supply/plan.md) | **Landed.** Its trusted manifest registration ([#999](https://github.com/banodoco/otto/pull/999)) and records pull request ([#1000](https://github.com/banodoco/otto/pull/1000)) landed on 27 December 2026 ahead of `LS-1`, and `LS-1`…`LS-R` have since landed on `main` with both review stops consumed; the [27 December 2026 owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749) allocated it here and authorized the run, and the Lead verifies the result. | `project/lead-work-supply` from main |
+| [Workspace operating practices](../../../projects/workspace-operating-practices/plan.md) | **Queued for a named holder and explicit start.** WOP-1 can run alongside Packs after [the launch decisions](../../../projects/workspace-operating-practices/inputs.md#owner-decisions). Reserve shared files only after [each handoff](../../../projects/workspace-operating-practices/tasks.md#file-custody). Both receivers control their own adoption. | `plan/workspace-operating-practices` is the records PR. Select the execution branch at launch. |
+
+**Capacity for workspace operating practices.** At the planning check on 29 December, Organisation templates had no unchecked cards. Software development template had one, SW-11. Defer it to the owner's next project. The two live switches remain owner decisions and can run alongside contract work. Lead work supply is complete. Structured sense-checks retains its separate queue and gates. Recheck active claims before starting. This entry leaves the current release cut and existing grants unchanged.
 
 Follow the [release joins](../../organisations.md#joins-with-the-dispatch-mechanism) for each card. Before D1 the dispatcher may reserve two disjoint candidates if custody and capacity permit. Give the first available slot to SW-7. Name exact files within these limits on the project board.
 
@@ -65,6 +68,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - [Software development template tasks](../../../projects/software-development-template/tasks.md)
 - [Structured sense-checks tasks](../../../projects/structured-sense-checks/tasks.md)
 - [Lead work supply tasks](../../../projects/lead-work-supply/tasks.md)
+- [Workspace operating practices tasks](../../../projects/workspace-operating-practices/tasks.md)
 
 ## Changing a plan
 
@@ -133,3 +137,4 @@ The proposed [Workspace environments comparison](../../../projects/workspace-env
 | includes-project | project:software-development-template | included |
 | includes-project | project:structured-sense-checks | included |
 | includes-project | project:lead-work-supply | included |
+| includes-project | project:workspace-operating-practices | included |

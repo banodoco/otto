@@ -1,0 +1,15 @@
+# The ref-only execution grant (pack contract §4, owner decision D-1).
+#
+# Read only from the immutable Git OID, never from the working tree. A wheel pin
+# alone never authorizes execution: this named grant plus the tamper-before-
+# execution byte check is required for every origin. The `sha256` approves the
+# exact pack bytes materialised at `.otto/packs/interop-demo`.
+schema = 1
+
+[[grant]]
+tool = "reconcile"
+pack = "interop-demo"
+origin = "git"
+sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
+executable = "tools/reconcile.py"
+operations = ["compare-windows", "verify-window"]
