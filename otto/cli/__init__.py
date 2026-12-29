@@ -37,6 +37,13 @@ import json
 from ..bootstrap import board_watch, host_control, task_dispatch, workspace_setup
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
+# §2: ``engine`` (``declarations``) may not import ``packs``, but a workspace's
+# ``[transitions].rules = "packaged:<name>"`` must resolve to the pack-composed
+# factory. The composition root hands the factories over at import, exactly as
+# the workspace check registry above is handed over — never from ``otto/__init__``,
+# which stays a leaf so ``otto.controller``/``otto.cadence`` keep their
+# stdlib-only import closures.
+from ..bootstrap import packaged_rules as _packaged_rules  # noqa: F401
 # Names tests and older callers import from ``otto.cli``; the implementations are
 # the setup library's (``otto.engine.repo_setup``, via the setup use cases).
 from ..bootstrap.workspace_setup import (

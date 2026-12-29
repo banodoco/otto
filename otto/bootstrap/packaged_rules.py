@@ -11,6 +11,7 @@ back to the engine at import through
 from __future__ import annotations
 
 from collections.abc import Mapping
+from types import MappingProxyType
 
 from ..declarations import (
     LIFECYCLE_COMMANDS,
@@ -128,8 +129,8 @@ def _trusted_lifecycle_state(workspace, snapshot_reader, base):
     return reader
 
 
-PACKAGED_RULES = {"dispatch": _packaged_dispatch_rules,
-                  "software": _packaged_software_rules}
+PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
+                                   "software": _packaged_software_rules})
 
 # §2: ``engine`` may not import ``bootstrap``, so the pack-composed factories are
 # handed to the engine's declaration reader instead of imported by it.
