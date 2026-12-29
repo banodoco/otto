@@ -16,9 +16,10 @@ from otto.pulse import duration
 from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, PORTFOLIO_SCHEMA,
                                REVIEW_STATES, SCOPE_KINDS, STATES, VERDICTS, AskItem, BlockerItem,
                                Bottleneck, BranchCheck, CardCheckpoint, CardFlow, CardRow,
-                               CheckContext, ChildRow, InterventionRow, JoinRecord, OpenPull, PortfolioDocument,
-                               PortfolioWorkspaceRow, PulseV2, StaleWait, UnownedScope,
-                               WindowCounts, bottleneck_order, change_row, open_pull_row)
+                               CheckContext, ChildRow, Concern, InterventionRow, JoinRecord,
+                               OpenPull, PortfolioDocument, PortfolioWorkspaceRow, PulseV2,
+                               StaleWait, UnownedScope, WindowCounts, bottleneck_order,
+                               change_row, open_pull_row)
 from otto.surfaces import Change, instant
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -393,6 +394,23 @@ class PulseV2Contract(unittest.TestCase):
         trimmed = json.loads(replace(sample, interventions=(intervention,),
                                      changes=sample.changes * 40).to_json())
         self.assertEqual([row['stall'] for row in trimmed['interventions']], [stall])
+
+    def test_concerns_give_way_before_actionable_interventions(self):
+        sample = parse(HOLISTIC['workspace'])
+        interventions = tuple(InterventionRow(
+            id=f'run|{n}', run='run', origin=str(n), on_scopes=(sample.scope,), stall='x', do='y',
+            launcher='otto-lead', owner='otto-lead', posted_at=sample.generated_at, acted_ago_s=60,
+            deadline=None, due_in_s=None, state='ACTING', kind_label='reported', proofs=())
+            for n in range(5))
+        concerns = tuple(Concern(f'ownership:project:p{n}', 'project:p', 'r' * 6000, 'a' * 6000)
+                         for n in range(12))
+        text = replace(sample, interventions=interventions, concerns=concerns).to_json()
+        emitted = json.loads(text)
+        self.assertLess(len(text.encode()), 100_000)
+        self.assertEqual([row['id'] for row in emitted['interventions']],
+                         [row.id for row in interventions])
+        self.assertEqual(len(emitted.get('concerns', ())) + emitted['omitted']['concerns'],
+                         len(concerns))
 
     def test_a_portfolio_drops_quiet_bottlenecks_first_and_stalls_name_only_listed_ones(self):
         rows = tuple({**asdict(card_bottleneck(i, loud=i < 30, refs=40)), 'workspace': 'otto-dev'}

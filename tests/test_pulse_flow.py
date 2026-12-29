@@ -105,12 +105,12 @@ class Workspace(unittest.TestCase):
         self.assertTrue(self.heads(self.read(deps, header='**Serial:** K-0\n'))['K-0'].loud)
 
     def events(self, *entries):
-        """Task events of project ``a`` as ``(card, kind, instant)``."""
+        """Task events of project ``a`` as ``(card, kind, instant)``, in log order."""
         with (self.root / 'otto.toml').open('a') as config:
             config.write('[task_events]\nlocal = true\n')
+        extra = {'hold': {'reason': 'wait'}, 'evidence': {'meta': {'verdict': 'ACCEPT'}}}
         TaskEventStore(self.root, 'a').append(
-            [new_event('a', card, kind, 'm/1', ts=at.isoformat(),
-                       **({'reason': 'wait'} if kind == 'hold' else {}))
+            [new_event('a', card, kind, 'm/1', ts=at.isoformat(), **extra.get(kind, {}))
              for card, kind, at in entries], expected=None)
 
     #: ``H-0`` landed two hours ago, its row unticked, with eight cards behind it.
@@ -144,6 +144,20 @@ class Workspace(unittest.TestCase):
         head = self.heads(self.read({'H-0': [], **fan('H-0', 'F', 8)}))['H-0']
         self.assertEqual((head.head_state, head.head_age_s, head.quiet_reason),
                          ('running', 900, 'in_hand'))
+
+    def fresh_start(self, *entries):
+        self.events(*entries)
+        head = self.heads(self.read({'H-0': [], **fan('H-0', 'F', 8)}))['H-0']
+        self.assertEqual((head.head_state, head.head_age_s, head.loud, head.quiet_reason),
+                         ('running', 900, False, 'in_hand'))
+
+    def test_a_restart_after_a_review_verdict_starts_a_fresh_grace(self):
+        self.fresh_start(('H-0', 'claim', ago(48)), ('H-0', 'evidence', ago(2)),
+                         ('H-0', 'claim', ago(0.25)))
+
+    def test_a_release_and_reclaim_stamped_alike_keep_the_logs_order(self):
+        self.fresh_start(('H-0', 'claim', ago(48)), ('H-0', 'release', ago(0.25)),
+                         ('H-0', 'claim', ago(0.25)))
 
     def test_a_spent_review_round_is_never_a_head_to_staff(self):
         result = self.read({'R1': [], **fan('R1', 'D', 8)},
@@ -446,6 +460,18 @@ class Populations(unittest.TestCase):
                                  'cancelled': '', 'other workflow': '', 'named twice': '',
                                  'status of the same name': '', 'truncated head': '',
                                  'rest run on a truncated base': '', 'neutral': ''})
+
+        passed = context('unit', 'SUCCESS')
+        # ``context`` names both workflows ``ci``; without their ids they may be two.
+        unidentified = [context('unit', state, workflow='') for state in ('FAILURE', 'SUCCESS')]
+        cut_or_unidentified = {
+            'truncated base, failure': basis(check(red), check(red, complete=False)),
+            'truncated base, success': basis(check(red), check(passed, complete=False)),
+            'truncated head, success': basis(check(red, complete=False), check(passed)),
+            'same name, no id, failure': basis(check(unidentified[0]), check(unidentified[0])),
+            'same name, no id, success': basis(check(unidentified[0]), check(unidentified[1])),
+        }
+        self.assertEqual(cut_or_unidentified, dict.fromkeys(cut_or_unidentified, ''))
 
         # REST names no workflow, so two workflows' ``unit`` jobs look alike.
         def rest(state):
