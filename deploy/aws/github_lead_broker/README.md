@@ -1,4 +1,18 @@
-# Lead-only GitHub broker
+# GitHub brokers
+
+## Version 1 candidate — disabled by default
+
+The [setup and migration guide](../../../docs/github-identity.md) covers the separate Author and Merge capabilities. This candidate runs alongside the legacy source below. Never activate two writers for the same scope.
+
+| File | Purpose |
+| --- | --- |
+| `identity_stack.py` | Render disabled CloudFormation from reviewed bindings |
+| `author_v1.mjs`, `merge_v1.mjs` | Separate function entrypoints |
+| `custody_v1.mjs`, `broker_v1.mjs` | Custody checks and effect handling |
+| `aws_v1.mjs`, `github_v1.mjs`, `publish_v1.mjs` | AWS, GitHub and Git adapters |
+| `test_broker_v1.mjs` | Offline conformance tests |
+
+## Legacy Lead-only GitHub broker
 
 A single AWS Lambda that performs the five privileged GitHub operations a
 Lead needs — **approve and merge**, **close**, **mark ready for review**,
