@@ -297,6 +297,7 @@
 "github-identity-consolidation" = { stops = [] }
 
 # Proposed review limits for two queued projects. The records land separately.
-# Each project records one independent final verdict on its task event ref.
-"pulse-reviews" = { stops = ["R"], routes = ["S"], counters = false }
+# Pulse gets two independent Astra checks, before and after the bounded trial.
+# The agent-test project retains its single final stop. Verdicts use task event refs.
+"pulse-reviews" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 "agent-test-rehearsals" = { stops = ["R"], routes = ["S"], counters = false }
