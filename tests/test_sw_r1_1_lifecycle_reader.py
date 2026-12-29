@@ -966,16 +966,16 @@ class SoftwareBoardReaderSeamTests(unittest.TestCase):
     def captured_reader(self, module):
         from unittest.mock import patch
 
-        from otto import declarations
+        from otto.bootstrap import packaged_rules
         seen = {}
 
         def fake_bind(workspace, registry, **kwargs):
             seen.update(kwargs)
             return registry
 
-        with patch("otto.packs.delivery.dispatch_ports.bind_dispatch_rules", fake_bind), \
-             patch("otto.packs.delivery.dispatch_commands.bind_command_rules", lambda registry: registry):
-            declarations._packaged_software_rules(self.workspace(module))
+        with patch("otto.bootstrap.packaged_rules.bind_dispatch_rules", fake_bind), \
+             patch("otto.bootstrap.packaged_rules.bind_command_rules", lambda registry: registry):
+            packaged_rules._packaged_software_rules(self.workspace(module))
         return seen.get("hb_reader")
 
     def test_exported_board_reader_is_forwarded_as_hb_reader(self):

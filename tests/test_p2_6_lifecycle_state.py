@@ -26,9 +26,9 @@ from unittest.mock import patch
 
 from otto import builtins
 from otto.config import load_workspace
+from otto.bootstrap.packaged_rules import _trusted_lifecycle_state
 from otto.declarations import (EveryValue, Invocation, LIFECYCLE_COMMANDS, StateRead,
-                               _resolve_inputs, _trusted_lifecycle_state,
-                               declaration_stems, load_rule_registry)
+                               _resolve_inputs, declaration_stems, load_rule_registry)
 from otto.packs.delivery.delivery_guards import delivery_selected
 from otto.task_events import TaskEventStore, new_event
 from otto.transitions import DELIVERY_LIFECYCLE, invoke, resolve_packed

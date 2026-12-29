@@ -715,8 +715,6 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     usage wake
 config -> declarations packs.boards.correspondence packs.delivery.dispatch_config
     packs.delivery.dispatch_ports runtime.schedules templates
-declarations -> packs.delivery.dispatch_commands packs.delivery.dispatch_ports
-    packs.delivery.software_lifecycle
 effects -> packs.boards.boards packs.delivery.dispatch_capacity
 gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
@@ -735,15 +733,13 @@ BASELINE_CLI_IMPORTS = _pairs("""
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
 adherence builtins checks config conformance declarations effects managed_models
 packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health packs.delivery.delivery packs.delivery.delivery_guards
-packs.delivery.delivery_navigation packs.delivery.dispatch_admission
-packs.delivery.dispatch_capacity packs.delivery.dispatch_commands packs.delivery.dispatch_config
+packs.boards.health packs.delivery.delivery_navigation packs.delivery.dispatch_admission
+packs.delivery.dispatch_capacity packs.delivery.dispatch_config
 packs.delivery.dispatch_decisions packs.delivery.dispatch_events packs.delivery.dispatch_holders
 packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_state
-packs.delivery.dispatch_types packs.delivery.software_lifecycle packs.guidance.agent_tests
-packs.guidance.workstreams pipelines records relationships runtime runtime.allocation
-runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder skills.documents
-templates transitions views
+packs.delivery.dispatch_types packs.guidance.agent_tests packs.guidance.workstreams pipelines
+records relationships runtime runtime.allocation runtime.brief runtime.lanes runtime.launch
+runtime.supervisor skills.builder skills.documents templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
@@ -764,6 +760,12 @@ DEFERRED_SCCS = {
     "packs.delivery.contribution: re-classified from BASELINE_CORE_PATH_SCC_MEMBERS": _names("""
         packs.delivery.contribution packs.delivery.contribution_auto_merge
         packs.delivery.contribution_setup"""),
+    # Isolated by P3-F1h: ``declarations`` no longer imports the delivery pack, so
+    # the ``delivery``/``delivery_guards`` cycle fell out of the core-path SCC. It
+    # touches zero ``core``/``workspace``/``engine`` modules; frozen here so it
+    # cannot grow, and handed to P5 (pack-boundary consolidation) for dissolution.
+    "packs.delivery.delivery: isolated by P3-F1h, frozen for P5": _names("""
+        packs.delivery.delivery packs.delivery.delivery_guards"""),
     "runtime substrate: re-classified from BASELINE_CORE_PATH_SCC_MEMBERS, frozen for P4": _names("""
         runtime.quick_chat wake"""),
 }
