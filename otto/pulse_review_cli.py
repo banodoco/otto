@@ -51,6 +51,8 @@ class Route:
     host_bound: bool = False
     root: bool = False
     board_run: str = ""
+    worker_boards: tuple[str, ...] = ()
+    worker_since: datetime | None = None
 
     @property
     def mailbox_run(self):
@@ -97,9 +99,18 @@ def _routes(workspace):
             board_run = row["board_run"]
             if not isinstance(board_run, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+", board_run):
                 raise ValueError(f"Invalid board_run for {name}")
+        workers = row.get("worker_boards", []) if not bindings else []
+        if (not isinstance(workers, list) or len(workers) > 32 or
+                any(not isinstance(key, str) or not re.fullmatch(re.escape(board[1]) + r"#[1-9]\d*", key)
+                    for key in workers) or workers and not row["scope"].startswith("lane:")):
+            raise ValueError(f"Invalid worker_boards for {name}")
+        since = row.get("worker_since")
+        if workers and (not isinstance(since, str) or not re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", since)):
+            raise ValueError(f"Use worker_since in UTC for {name}")
         routes[name] = Route(name, row["role"], row["scope"], row["run"], row["session"],
                              row["generation"], board[1], int(board[2]), row.get("reports_to") or "",
-                             tuple(row.get("trusted") or ()), not bindings, row.get("root", False), board_run)
+                             tuple(row.get("trusted") or ()), not bindings, row.get("root", False), board_run,
+                             tuple(dict.fromkeys(workers)), instant(since) if workers else None)
     return routes
 
 
@@ -321,10 +332,14 @@ class Observations:
         self.whole = set()
         self.gaps = []
         self.last = {}
+        self.worker_boards = {board: route.scope for route in routes.values()
+                              for board in route.worker_boards}
 
     def __call__(self, history, whole):
         self.whole.update(whole)
         self.posts = history
+        for board in sorted(self.worker_boards.keys() - self.whole):
+            self.gaps.append(f"{board} worker coverage incomplete")
         for post in sorted(history, key=lambda p: (p.at, p.comment_id or 0)):
             route = self.routes.get(post.role)
             if not route or not (msg := _message(post, route)):
@@ -426,7 +441,7 @@ def _records(workspace, observations, binding, managed):
 
 
 def _findings(workspace, document, routes, route, records, observations, read_source):
-    from .pulse_review_sources import collect_sources
+    from .pulse_review_sources import collect_sources, worker_replies
     from .pulse_reviews import ReviewEvidence, reconcile_reviews, review_records, response_delivered
 
     passes, responses = review_records(records)
@@ -445,6 +460,11 @@ def _findings(workspace, document, routes, route, records, observations, read_so
     specs, evidence, holds, custody = collect_sources(
         workspace, document, run=route.run, assignments=assignments, records=records,
         posts=observations.posts, responses=responses, read=read_source)
+    for contact in getattr(observations, "contacts", {}).values():
+        if contact.worker_boards and contact.run == route.run:
+            for spec, fact in worker_replies(document, contact, observations.posts, observations.whole):
+                specs += (spec,)
+                evidence += (fact,)
     # The board records what a holder saw, never the truth of a claim. Reuse
     # local observations only to reconstruct the timeline before today's read.
     timeline = list(evidence)

@@ -206,6 +206,17 @@ for review routing. If the lane's own issue retains its original run, set
 Use that value for `comms check-in --run`. Both values are bound to the review
 receipt. The board, host, trusted claim and recipient checks still apply.
 
+To include worker handoffs, a lane pilot can list up to 32 same-repository
+`worker_boards` such as `["org/workspace#25"]` and set `worker_since` to the
+UTC start of its responsibility, for example `"2026-12-29T08:00:00Z"`.
+Managed passes and their supervisor's reviews share the normal Pulse board
+reader. An unread board makes coverage incomplete. A trusted worker's
+`BLOCKED` addressed to this assignment calls for a documented answer.
+On the original board, reply to that comment or message ID, address the
+worker session and link the evidence. The review verifies that the reply
+exists. Confirm the underlying result separately. No spend, retry or new
+worker is authorized by a finding or a reply.
+
 ### Sender readiness and recovery
 
 Managed Pulse checks the sender before presenting the findings. In JSON, see

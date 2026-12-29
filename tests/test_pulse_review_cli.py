@@ -293,6 +293,45 @@ trusted = ["human"]
         with self.assertRaisesRegex(ValueError, "cannot replace"):
             _routes(self.workspace)
 
+    def test_worker_board_requires_direct_trusted_block_and_exact_documented_reply(self):
+        from dataclasses import replace
+        from otto.pulse_review_sources import worker_replies
+        end = self.now()
+        route = replace(self.routes["holder"], board_run="old", worker_boards=("acme/team#18",),
+                        trusted=("holder-bot[bot]",), worker_since=end - timedelta(hours=2))
+        document = {"workspace": "workspace:sample", "generated_at": end.isoformat()}
+
+        def post(number, role, session, to, target, kind, body, reply=None):
+            message = BoardMessage("old", f"m{number}", role, to, kind, reply, body,
+                                   from_session=session, to_session=target)
+            url = f"https://github.com/acme/team/issues/18#issuecomment-{number}"
+            return _Post("acme/team#18", number, url, end - timedelta(minutes=100-number),
+                         role, to, kind, reply or "", message.message_id, "", format_message(message),
+                         "holder-bot", False, "old", True)
+
+        block = post(10, "worker", "attempt", "orchestrator", "holder", "BLOCKED", "Charge uncertain")
+        status = post(11, "holder", "h2", "worker", "attempt", "STATUS", "blocked=0")
+        answer = post(12, "holder", "h2", "worker", "attempt", "STATUS", "Preserved " + block.url, "10")
+        def observe(*posts, whole=route.worker_boards):
+            return list(worker_replies(document, route, posts, whole))
+
+        for bad in (block._replace(edited=True), block._replace(author="unknown"), block._replace(bot=False),
+                    block._replace(at=end - timedelta(hours=3)),
+                    block._replace(board="acme/team#17"), block._replace(run="r1"),
+                    block._replace(body=block.body.replace("to_session: holder", "to_session: elsewhere"))):
+            self.assertEqual(observe(bad), [])
+        self.assertEqual(observe(block, whole=[]), [])
+        for other in (status, answer._replace(edited=True), answer._replace(author="stranger"),
+                      answer._replace(body=answer.body.replace("to_session: attempt", "to_session: other"))):
+            (spec, fact), = observe(block, other)
+            self.assertEqual(spec.assignment, "holder")
+            self.assertEqual(spec.run, "r1")
+            self.assertFalse(fact.met)
+        (spec, fact), = observe(block, answer)
+        self.assertTrue(fact.met)
+        self.assertEqual(fact.outcome, "documented-reply")
+        self.assertEqual(fact.source, answer.url)
+
     def test_trusted_hold_survives_fresh_unread_start_and_lifts_on_independent_ruling(self):
         base = datetime(2026, 12, 29, tzinfo=timezone.utc)
 
