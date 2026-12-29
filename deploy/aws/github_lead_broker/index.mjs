@@ -197,6 +197,54 @@ const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
  */
 const DORMANT_CHECK_APPS = new Set(["claude"]);
 
+/**
+ * The app that posted a check run or check suite, as a stable identity. GitHub
+ * always sends the numeric `id`; the `slug` is the human name the broker renders
+ * in its suite labels. Either identifies the app a run belongs to, so a run and
+ * a suite from the same app are recognised as such.
+ *
+ * @param {{app?: {id?: number, slug?: string}} | undefined} item
+ */
+function checkAppKey(item) {
+  return String(item?.app?.id ?? item?.app?.slug ?? "unknown");
+}
+
+/** Whether recency `a` is at least as recent as `b`: by ISO timestamp, then id. */
+function laterThan(a, b) {
+  if (a[0] !== b[0]) return a[0] > b[0];
+  return a[1] >= b[1];
+}
+
+/**
+ * The newest entry for each identity, in the order the entries were given.
+ *
+ * A re-run -- or a `workflow_dispatch`, or a third-party app that opens a fresh
+ * run -- leaves the check run or check suite it superseded on the same pinned
+ * commit, so a stale red attempt is listed beside the one that replaced it.
+ * Keeping only the newest entry of each identity lets the current run decide the
+ * verdict, never the attempt it superseded. `recencyOf` returns
+ * `[timestamp, sequence]` (an ISO instant and a monotonic id), compared in that
+ * order, so the order GitHub happened to list the entries in never decides.
+ *
+ * @template T
+ * @param {T[]} items
+ * @param {(item: T) => string} identityOf
+ * @param {(item: T) => [string, number]} recencyOf
+ * @returns {T[]}
+ */
+function newestPerIdentity(items, identityOf, recencyOf) {
+  const winner = new Map();
+  items.forEach((item, index) => {
+    const key = identityOf(item);
+    const recency = recencyOf(item);
+    const held = winner.get(key);
+    if (held === undefined || laterThan(recency, held.recency)) {
+      winner.set(key, { index, recency, item });
+    }
+  });
+  return [...winner.values()].sort((a, b) => a.index - b.index).map((entry) => entry.item);
+}
+
 /** An exact commit pin: 40 lowercase hex characters, nothing else. */
 export const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -998,6 +1046,10 @@ class GitHub {
    * `needs` has no check run yet) or one that ended red (a startup failure has
    * none at all). A queued suite with no runs is an app that never reports.
    *
+   * A re-run supersedes the attempt it replaced, but GitHub keeps the earlier
+   * run and suite of the same app on the commit, so only the newest run of each
+   * `(app, name)` and the newest suite of each app-and-workflow identity counts.
+   *
    * @param {string} repository
    * @param {string} sha
    * @returns {Promise<{name: string, state: string, green: boolean, pending: boolean}[]>}
@@ -1009,8 +1061,35 @@ class GitHub {
       this.listAll(`${commit}/status`, "statuses"),
       this.listAll(`${commit}/check-suites`, "check_suites"),
     ]);
+    // The newest run of each `(app, name)` decides; a run that differs only in
+    // the app that posted it is a different identity and is never folded in.
+    const currentRuns = newestPerIdentity(
+      runs,
+      (run) => `${checkAppKey(run)}\u0000${run?.name ?? ""}`,
+      (run) => [String(run?.started_at ?? run?.completed_at ?? ""), Number(run?.id) || 0],
+    );
+    // A suite is identified by its app plus the workflow it ran, which its own
+    // check runs spell out. A run-less suite (a startup failure, or a workflow
+    // still waiting on `needs`) carries no fingerprint and stands alone, so it
+    // is never folded into -- and never hidden behind -- another workflow.
+    const runsBySuite = new Map();
+    for (const run of runs) {
+      const suiteId = run?.check_suite?.id;
+      if (suiteId === undefined || suiteId === null) continue;
+      if (!runsBySuite.has(suiteId)) runsBySuite.set(suiteId, new Set());
+      runsBySuite.get(suiteId).add(String(run?.name));
+    }
+    const currentSuites = newestPerIdentity(
+      suites,
+      (suite) => {
+        const names = runsBySuite.get(suite?.id);
+        const workflow = names === undefined ? `#${suite?.id ?? ""}` : [...names].sort().join(",");
+        return `${checkAppKey(suite)}\u0000${workflow}`;
+      },
+      (suite) => [String(suite?.created_at ?? suite?.updated_at ?? ""), Number(suite?.id) || 0],
+    );
     return [
-      ...runs.map((run) => {
+      ...currentRuns.map((run) => {
         const done = run?.status === "completed";
         const state = String((done ? run.conclusion : run?.status) ?? "unknown");
         return { name: String(run?.name), state, green: done && GREEN_CONCLUSIONS.has(state), pending: !done };
@@ -1019,7 +1098,7 @@ class GitHub {
         const state = String(status?.state ?? "unknown");
         return { name: String(status?.context), state, green: state === "success", pending: state === "pending" };
       }),
-      ...suites.flatMap((suite) => {
+      ...currentSuites.flatMap((suite) => {
         const status = String(suite?.status ?? "unknown");
         const name = `${suite?.app?.slug ?? "unknown"} suite`;
         if (status === "completed") {
