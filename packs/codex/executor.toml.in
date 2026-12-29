@@ -4,7 +4,7 @@ id = "codex"
 binary = "codex"
 version_argv = ["--version"]
 argv = [
-    "exec", "--json", "--ephemeral", "--ignore-user-config",
+    "exec", "--json", "--ephemeral", "--ignore-user-config", "--ignore-rules", "--strict-config",
     "--model", "{model}", "--sandbox", "read-only",
     "-c", 'model_reasoning_effort="{effort}"',
     "-c", 'model_provider="{provider}"',

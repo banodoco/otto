@@ -43,7 +43,9 @@ class ReferenceTests(unittest.TestCase):
             self.assertEqual(prepared.returncode, 0, prepared.stderr)
             pins = json.loads(prepared.stdout.splitlines()[-1])
             self.assertEqual(len(pins["artifact_sha256"]), 64)
-            refused = self.run_example(tmp, "--live", *args, "--model", "test", "--effort", "high",
+            (root / "home").mkdir(mode=0o700)
+            (root / "home/.codex").mkdir(mode=0o700)
+            refused = self.run_example(tmp, "--live", "--profile-home", str(root / "home"), *args, "--model", "test", "--effort", "high",
                                        "--artifact-sha256", pins["artifact_sha256"],
                                        "--manifest-sha256", "0" * 64, "--state-dir", str(root / "private"))
             self.assertNotEqual(refused.returncode, 0)

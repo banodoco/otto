@@ -2151,11 +2151,17 @@ def _routing_command(args) -> int:
     if command == "status":
         from ..runtime import launch as launch_runtime
 
+        profile = launch_runtime.load_host_profile() if args.target == "local" else None
+        supported = launch_runtime.supported_local_executors(profile=profile)
+        specs = profile.backend_config("local").get("executors", {}) if profile else {}
+        capabilities = (allocation_runtime.TargetCapabilities(
+            "local", supported, frozenset(allocation_runtime.TRANSPORTS))
+            if specs else None)
         return emit(allocation_runtime.status_report(
             routing_path=args.routing, allocation_path=args.allocation,
             workspace=args.workspace, state_path=_routing_state_path(args), target=args.target,
-            project=args.project,
-            supported_executors=launch_runtime.supported_local_executors()))
+            project=args.project, capabilities=capabilities,
+            supported_executors=supported))
     if command == "override":
         return emit(allocation_runtime.set_override(
             args.route, args.target, duration=args.duration, until=args.until,

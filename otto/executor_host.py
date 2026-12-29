@@ -50,7 +50,11 @@ def deliver(request, spec):
         raise ExecutorManifestError("executor profile scope differs from the frozen scope")
     permit = request.appointment.allocation_permit
     binding = permit.get("binding") if isinstance(permit, dict) else None
-    if (not isinstance(binding, dict) or request.allocation != permit.get("selection")
+    if (not request.appointment.workspace_root or not request.workspace_root
+            or Path(request.workspace_root).resolve() != Path(request.appointment.workspace_root).resolve()
+            or request.model != request.appointment.model
+            or request.allocation != request.appointment.allocation
+            or not isinstance(binding, dict) or request.allocation != permit.get("selection")
             or request.executor != request.allocation.get("executor")
             or any(binding.get(key) != value for key, value in (
                 ("model", request.model), ("transport", request.transport),

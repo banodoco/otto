@@ -50,7 +50,7 @@ artifact_sha256 = "{artifact}"
     appointment = Appointment(appointment_id="appt-123", workspace="w", role="worker",
                               target="t", expected_epoch=0, expires_at="2099-01-01T00:00:00Z",
                               created_at="2025-01-01T00:00:00Z",
-                              allocation=selection,
+                              workspace_root=str(tmp_path), model=binding["model"], allocation=selection,
                               allocation_permit={"binding": binding, "selection": selection})
     request = LaunchRequest(appointment=appointment, text="hello", brief="hello",
                             workspace_root=str(tmp_path), model=binding["model"], executor="toy",
@@ -70,6 +70,9 @@ class HostTests(unittest.TestCase):
         spec, request = self.configured
         outcome = LocalBackend({"executors": {"toy": spec}}).deliver(request)
         assert outcome.status == "delivered"
+        self.assertTrue(outcome.identity["cleanup_complete"])
+        self.assertEqual(outcome.identity["executor_receipt"]["classification"], "success")
+        self.assertNotIn("hello", str(outcome.identity))
 
     def test_dry_run_does_not_invoke(self):
         spec, request = self.configured
@@ -97,6 +100,8 @@ class HostTests(unittest.TestCase):
             deliver(replace(request, model="acme/other"), spec)
         with self.assertRaises(ExecutorManifestError):
             deliver(replace(request, effort="low"), spec)
+        with self.assertRaises(ExecutorManifestError):
+            deliver(replace(request, workspace_root=str(self.root.parent)), spec)
 
     def test_missing_or_lost_authority_never_dispatches(self):
         spec, request = self.configured

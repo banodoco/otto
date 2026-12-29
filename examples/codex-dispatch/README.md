@@ -49,3 +49,19 @@ It captures bounded output and terminates descendants on completion. Do not
 wrap a service or an intentional background launch. A host whose PID 1 already
 has orphaned zombies needs a reaping init at the next controlled replacement.
 The wrapper cannot reap another process's children.
+
+### Routing this pack
+
+Choose an opt-in route with read_only set to true and an explicit effort
+listed in the manifest (for example high). Set its model-allocation rail
+to transport cli, executor codex, a qualified model such as
+openai/gpt-6.3-astra and billing codex-subscription. Choose a model and
+effort supported by the actual account. Configure the matching private host
+profile. Confirm the dry-run reports "would run pinned CLI executor".
+Changing a global default or relying on PATH alone selects a different path.
+
+A completed read-only transport does not redeem a write-requiring appointment.
+Use it for bounded read-only work. The separate role controller must still
+verify custody and each intended effect. The optional JSON event selectors
+and usage mapping are proposed additions to CE-1 for contract review. No
+review stop, upstream login setup or host rollout is implied by these tests.
