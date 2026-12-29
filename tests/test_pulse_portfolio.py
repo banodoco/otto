@@ -239,6 +239,9 @@ class ReadTests(Fixture):
         self.standard()
         api = github()
         out, err = io.StringIO(), io.StringIO()
+        base_ci = mock.patch.object(gh, 'branch_checks', lambda refs, **_: {})
+        base_ci.start()
+        self.addCleanup(base_ci.stop)
         with mock.patch.object(portfolio, 'sync_checkout',
                                lambda repo, **_: self.checkout(repo)), \
                 mock.patch.object(gh, 'read', api), redirect_stdout(out), redirect_stderr(err):

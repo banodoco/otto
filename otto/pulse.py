@@ -44,7 +44,7 @@ import re
 from time import monotonic
 from types import SimpleNamespace
 
-from . import gh
+from . import gh, pulse_flow
 from .cadence import cadence_seconds, derive_slots
 from .core.documents import matches
 from .core.task_text import LocatedError, read_task_rows
@@ -53,21 +53,24 @@ from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_po
 from .pulse_accountability import AccountabilityRecord
 from .pulse_concerns import reconcile
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
-                           STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS, WORKED_SHOWN,
-                           AskItem, ChildRow, PulseEventsBundle, PulseV2, WindowCounts, acting_known,
-                           age_text, change_owner, change_row, collect_pulse_events,
-                           intervention_phrase, intervention_state, intervention_urgency,
-                           is_comment_url, login, named_pulls, prefetch_boards, project_of,
-                           record_category, resolve_viewer, short)
+                           STALE_REVIEW, STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS,
+                           WORKED_SHOWN, AskItem, ChildRow, OpenPull, PulseEventsBundle, PulseV2, TaskLogs,
+                           WindowCounts, acting_known, age_text, bottleneck_order, change_owner,
+                           change_row, collect_pulse_events, intervention_phrase,
+                           intervention_state, intervention_urgency, is_comment_url, login,
+                           named_pulls, not_worked, open_pull_row, prefetch_boards, project_of,
+                           read_task_logs, record_category, resolve_viewer, short)
 # Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
 from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocument as PortfolioDocument,
                            PortfolioWorkspaceRow as PortfolioWorkspaceRow)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse as render_pulse
-from .surfaces import STEPS, Change, instant, repository_changes
-from .task_events import (REF_PREFIX, TaskEventStore, live_task_states, overlay_task_rows,
-                          project_task_states)
+from .surfaces import STEPS, Change, Inspections, instant, repository_changes
+from .task_events import (REF_PREFIX, TaskEventStore, is_consumed_hold, live_task_states,
+                          overlay_task_rows, project_task_states, releases)
 
+#: How long a base CI read may run beside the rest of the read.
+CHECK_BUDGET = 20.0
 #: Project lifecycle categories whose task rows are no longer work.
 CLOSED_CATEGORIES = frozenset({'done', 'cancelled'})
 #: Project lifecycle categories whose open task rows cannot start yet.
@@ -772,7 +775,16 @@ def _under(graph, scope, above) -> bool:
 #: A lane moves on a merge this recent, or within the narrowest window when that is wider.
 MOVING_WITHIN = timedelta(hours=3)
 #: ``stall:`` words that name one kind of stall; any other holds until the scope moves.
-_STALL_WORDS = ('silent', 'dark', 'jammed', 'blocked')
+_STALL_WORDS = ('silent', 'dark', 'jammed', 'blocked', 'bottleneck')
+
+
+def _bottleneck_id(stall: str) -> str | None:
+    """The bottleneck ``stall: bottleneck <kind>:<subject>`` names; ``None`` when it
+    is not about one."""
+    words = stall.split(None, 1)
+    if not words or words[0].casefold().strip('.,:;') != 'bottleneck':
+        return None
+    return words[1].strip().rstrip('.,;') if len(words) > 1 else ''
 
 
 def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole, posted):
@@ -864,8 +876,17 @@ def _stuck(item, subjects, opened, blockers, gone, replaced):
     return None, ''
 
 
-def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole, gone, replaced):
-    """``item`` with its state settled against the stall as the scopes show it."""
+def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole, gone, replaced,
+           stuck):
+    """``item`` with its state settled against the stall as the scopes show it.
+
+    A bottleneck is settled against that exact id alone, ``stuck(id)``, whatever its
+    scope's row reads: the movement is what it hides.
+    """
+    if (ident := _bottleneck_id(item.stall)) is not None:
+        present = stuck(ident)
+        return replace(item, still='bottleneck' if present else '', state=intervention_state(
+            item.proofs, item.due_in_s, present, item.edited))
     joined = [b for b in blockers if item.ref and b.receipt == item.ref]
     words = item.stall.casefold().split()
     word = words[0].strip('.,:;') if words else ''
@@ -926,9 +947,159 @@ def _gap_concerns(graph, gap, projects, latest, events) -> bool:
     return not named or not named.isdisjoint(projects)
 
 
+def _home(graph, project, inactive) -> str:
+    """The scope whose ``ready`` and ``review`` count ``project``: its one lane, else itself."""
+    return change_owner(graph, project, None, inactive) or project
+
+
+def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, bases, row_for,
+                 viewer, end, inactive, unread_repos, historical) -> list:
+    """Every bottleneck of the whole inventory, before any zoom filters rows."""
+    cards = {card.id: card for card in events.cards}
+    waits = {ask.scope for ask in events.parked}
+    waits.update(b.scope for b in events.blockers if not b.resolved)
+    waits.update(ask.scope for ask in events.asks if login(ask.lead) == login(viewer))
+    waits.discard(None)
+
+    def explained(scope, path=frozenset()):
+        """A recorded wait, block or ask on ``scope`` or the path, or ``scope``'s own
+        row already reading a louder stall; a sibling's never counts."""
+        if scope in waits or not waits.isdisjoint(path):
+            return True
+        found = row_for(scope)
+        if found.state == 'JAMMED':
+            jam = opened.get(found.jammed_by)
+            return not path or bool(jam) and (jam.scope in path or jam.scope == scope)
+        return found.state in ('SILENT', 'DARK')
+
+    owners = defaultdict(set)
+    for project in graph.project_tasks:
+        owners[_home(graph, project, inactive)].add(project)
+
+    def idle(scope):
+        projects = owners.get(scope, ())
+        facts = inventory.projects if inventory else {}
+        return scope in inactive or bool(projects) and all(
+            project in facts and facts[project].idle for project in projects)
+
+    found = []
+    if inventory is not None:
+        times = defaultdict(dict)
+        day = end - pulse_flow.TAKEN_WITHIN
+        taken = defaultdict(set)
+        for card, state, at in events.transitions:
+            stamp = instant(at)
+            held = times[card].get(state)
+            # A card has run since its first start; it cleared at its latest landing.
+            if held is None or (stamp < held if state == 'started' else stamp > held):
+                times[card][state] = stamp
+            if state != 'ticked' and stamp >= day:
+                taken[pulse_flow.project_of_card(card)].add(card)
+        for card in cards.values():
+            if card.state in ('in_progress', 'in_review'):
+                taken[card.project].add(card.id)
+        reviews = defaultdict(list)
+        for key in active:
+            change = opened[key]
+            if change.role == 'deliverable' and str(change.scope).startswith('task:'):
+                reviews[change.scope].append((key, change.at))
+        product = [c for c in merged.values() if c.role == 'deliverable' and c.scope]
+        incomplete = frozenset(graph.project_tasks) if unread_repos else frozenset(
+            project_of(graph, c.scope) for c in product if not c.scope.startswith('task:'))
+        found += pulse_flow.chain_bottlenecks(
+            inventory, buckets, times=times, reviews=reviews,
+            landings=[(c.scope, c.id) for c in product], incomplete=incomplete,
+            explained=explained, end=end)
+        for owner, projects in sorted(owners.items()):
+            ready = sum(bucket == 'ready' for p in projects
+                        for bucket in buckets.get(p, {}).values())
+            if ready < pulse_flow.READY_CARDS:
+                continue
+            quiet = 'idle' if idle(owner) else 'explained' if explained(owner) else ''
+            if item := pulse_flow.ready_bottleneck(
+                    owner, ready, frozenset().union(*(taken.get(p, ()) for p in projects)),
+                    provisional=bool(projects & (events.starts_unread | inventory.unread)),
+                    quiet=quiet):
+                found.append(item)
+
+    if not historical:
+        states = dict(events.reviews)
+        live = defaultdict(list)
+        for key in active:
+            change = opened[key]
+            owner = change_owner(graph, change.scope, change.release, inactive) \
+                or project_of(graph, change.scope)
+            if not owner:
+                continue
+            asked = change.requested_reviewers
+            # Positively the one outstanding reviewer of a reviewable pull request.
+            sole = (asked and len(asked) == 1
+                    and states.get(key) in ('waiting_on_review', 'waiting_on_owner')
+                    and change.checks != 'FAILURE'
+                    and (change.checks is not None or change.conflicted is not None))
+            live[owner].append((key, login(asked[0]) if sole else None))
+        for owner, rows in sorted(live.items()):
+            def quiet(reviewer, owner=owner):
+                if idle(owner):
+                    return 'idle'
+                state = row_for(owner).state
+                louder = state in ('SILENT', 'DARK') or (
+                    state == 'NEEDS YOU' and reviewer in events.owner_logins)
+                return 'explained' if louder else ''
+
+            found += pulse_flow.review_bottlenecks(owner, rows, quiet)
+
+    for check in bases:
+        refs = tuple(sorted(key for key in active if opened[key].base == check.branch
+                            and key.partition('#')[0] == check.repo))
+        prefix, _, rest = check.branch.partition('/')
+        release = 'release:' + rest.partition('/')[0]
+        scope = release if prefix == 'release' and release in graph.release_lanes else graph.workspace
+        if item := pulse_flow.base_bottleneck(check, refs, scope=scope, end=end):
+            found.append(item)
+    found += pulse_flow.gate_bottlenecks(
+        [(lane, key, instant(since), receipt) for lane, key, since, receipt in events.gates
+         if lane not in inactive],
+        graph.release_lanes, graph.workspace, end)
+    return sorted(found, key=lambda item: bottleneck_order(vars(item)))
+
+
+def _bottleneck_present(graph, ident, *, found, inventory, checks, opened, active, whole,
+                        unread_repos, historical, boards_whole) -> bool | None:
+    """Whether ``ident`` still holds: ``None`` when what would show it was not read."""
+    if ident in found:
+        return True
+    kind, _, subject = ident.partition(':')
+    if kind in ('card', 'serial'):
+        project = pulse_flow.project_of_card(subject)
+        computed = inventory and project in inventory.observed - inventory.unread
+        return False if computed else None
+    if kind in ('ready', 'review'):
+        scope = subject.rpartition('@')[0] if kind == 'review' else subject
+        projects = graph.lane_projects.get(scope) or (
+            [scope] if scope in graph.project_tasks else None)
+        if projects is None:
+            return None
+        if kind == 'review':
+            return None if historical or unread_repos else False
+        return None if inventory is None or inventory.unread.intersection(projects) else False
+    if kind == 'base':
+        if checks is None or unread_repos:
+            return None
+        repo, _, branch = subject.rpartition('@')
+        live = sum(opened[key].base == branch and key.partition('#')[0] == repo for key in active)
+        if check := checks.get((repo, branch)):
+            return None if check.state is None and live >= pulse_flow.BASE_PRS else False
+        return False if whole else None
+    if kind == 'gate':
+        return False if boards_whole else None
+    return None
+
+
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), tasks=None, observed=frozenset(),
-              slots=None, elapsed_s=None, records=None, waits=(), task_holds=()):
+              slots=None, elapsed_s=None, inventory=None, checks=None, joins=(),
+              historical=False, records=None, waits=(), task_holds=()):
     """Cut one observation into every window and reduce it once per row."""
     events = events or PulseEventsBundle()
     slots = slots or {}
@@ -970,8 +1141,13 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     landed_lately = [c for c in originals.values()
                      if c.role == 'deliverable' and c.at >= min(since, end - OVERDUE)]
     landed_by = {(lane, key) for lane, key in events.landed_by if key in merged}
+    # A join shows its release or lane moving, and counts nowhere.
+    joined = sorted({j.id: (instant(j.at), j) for j in joins}.values(),
+                    key=lambda pair: (pair[0], pair[1].id), reverse=True)
+    joined = [(at, j) for at, j in joined if since <= at < end]
 
     cards = {card.id: card for card in events.cards}
+    buckets = pulse_flow.card_buckets(inventory, cards) if inventory else {}
     every = [(f"task:{point.project.partition(':')[2]}/{point.card}", instant(point.at), point)
              for point in events.checkpoints]
     every = [row for row in every if row[1] < end]
@@ -1079,6 +1255,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 window=name, merged_product=len(product), merged_records=len(inside) - len(product),
                 merged_main=sum(c.step == 'live' for c in product),
                 merged_release=sum(c.step != 'live' for c in product),
+                merged_direct=sum(c.landing == 'push' for c in product),
                 cards_started=None if unknown_starts else moved_cards['started'],
                 cards_landed=moved_cards['landed'],
                 cards_ticked=None if unknown_ticks else moved_cards['ticked'],
@@ -1106,16 +1283,18 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         if tasks is not None and spec.projects and spec.projects <= observed:
             open_tasks = [state for key, state in tasks.items() if state.lifecycle == 'open'
                           and graph.project_of(key) in spec.projects]
+        rejoined = spec.kind in ('release', 'lane') and any(
+            at >= recent and covers(spec, join.scope) for at, join in joined)
         state = _verdict_state(
-            spec.kind, needs=asked, lately=any(c.at >= recent for c in product), moved=bool(product),
-            jammed=bool(jammed_by), readable=output_ok,
+            spec.kind, needs=asked, lately=rejoined or any(c.at >= recent for c in product),
+            moved=bool(product), jammed=bool(jammed_by), readable=output_ok,
             complete=output_ok and not (lane_like and unread_boards), gated=gated,
             listening=listening and lane_like or bool(listening and woke),
             heard=not absent and last_heard is not None and last_heard >= recent,
             dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
             open_tasks=open_tasks)
         busy = force or bool(matched or seen or open_ids or in_progress or woke or landed or asked
-                             or gated or last_heard and last_heard >= since
+                             or gated or rejoined or last_heard and last_heard >= since
                              or state in ('SILENT', 'DARK') or spec.scope == selected)
         return ChildRow(
             scope=spec.scope, kind=spec.kind, parent=spec.parent, state=state,
@@ -1133,7 +1312,10 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             waiting_projects_count=len({project for ask in waits
                                         if (project := project_of(graph, ask.scope))
                                         and project.startswith('project:')}),
-            heard_read=heard_read)
+            heard_read=heard_read,
+            flow=pulse_flow.card_flow(buckets, spec.projects, inventory, events.starts_unread,
+                                      spec.only)
+            if inventory and (spec.only is None or spec.kind == 'task') else None)
 
     summary = row(rows_summary)
     children = tuple(map(row, rows_children))
@@ -1150,8 +1332,21 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     gone = originals.keys() | {key for key, c in latest.items() if c.closed_at and c.closed_at < end}
     replaced = {key for key in opened
                 if 'superseded' in (notes.get(key), states.get(key))}
+    live_prs = Counter((key.partition('#')[0], opened[key].base) for key in active)
+    bases = sorted((replace(check, live_prs=live_prs[repo, ref])
+                    for (repo, ref), check in (checks or {}).items() if check.branch),
+                   key=lambda c: (c.state != 'FAILURE', -c.live_prs, c.repo, c.branch))
+    stuck = _bottlenecks(graph, inventory=inventory, buckets=buckets, events=events, merged=merged,
+                         opened=opened, active=active, bases=bases, row_for=row_for, viewer=viewer,
+                         end=end, inactive=events.inactive_lanes, unread_repos=unread_repos,
+                         historical=historical)
+    found = {item.id for item in stuck}
+    present = lru_cache(maxsize=None)(lambda ident: _bottleneck_present(
+        graph, ident, found=found, inventory=inventory, checks=checks, opened=opened,
+        active=active, whole=selected == graph.workspace and not unread_repos,
+        unread_repos=unread_repos, historical=historical, boards_whole=boards_whole))
     judged = sorted((_judge(graph, item, opened, row_for, events.blockers, cards, recent_s,
-                            boards_whole, gone, replaced) for item in events.interventions),
+                            boards_whole, gone, replaced, present) for item in events.interventions),
                     key=lambda item: (intervention_urgency(vars(item)), item.acted_ago_s))
     judged = [item for item in judged if any(map(within, item.on_scopes))]
     # A release row is a subtotal the render reads off its lanes, so it places nothing.
@@ -1166,7 +1361,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             item for item in judged if item not in own
             and (item.state == 'MISSED' or item.state != 'WORKED' and item.still)
             and any(_under(graph, s, current.scope) for s in item.on_scopes)]
-        action = _headline(current, own, known)
+        # What is done about a bottleneck is not what is done about the row's own stall.
+        action = _headline(current, [i for i in own if _bottleneck_id(i.stall) is None], known)
         if (action or own or below) and not current.active:
             current = row(spec, force=True)
         if not action and current.state == 'GATED' and (
@@ -1178,6 +1374,27 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
 
     summary = acted(rows_summary, summary, True)
     children = tuple(map(acted, rows_children, children))
+
+    def under(spec, item):
+        """Whether ``spec``'s row holds ``item``, its own or inherited."""
+        if spec.kind == 'workspace' or item.scope == spec.scope:
+            return True
+        if spec.kind == 'task':
+            return item.subject == spec.scope
+        if spec.kind == 'release' and item.scope in graph.release_lanes[spec.scope]:
+            return True
+        return spec.kind in ('release', 'lane', 'unplaced') and item.scope in spec.projects
+
+    def marked(spec, current):
+        """``current`` naming its own bottlenecks and the loud ones under it."""
+        if spec.only is not None and spec.kind != 'task':
+            return current
+        ids = tuple(item.id for item in stuck if under(spec, item) and (
+            item.loud or item.scope == spec.scope or spec.kind in ('project', 'task')))
+        return replace(current, bottleneck_ids=ids) if ids else current
+
+    summary = marked(rows_summary, summary)
+    children = tuple(map(marked, rows_children, children))
 
     listed = {key for r in (summary, *children) for key in r.landed_for_others}
     shown = sorted((c for c in merged.values() if rows_summary.counts(c) or c.id in listed),
@@ -1210,8 +1427,28 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     started_known = bool(rows_summary.projects) and not (
         rows_summary.projects & events.starts_unread)
 
-    def owned(c):
-        return change_row(c, owner=change_owner(graph, c.scope, c.release, events.inactive_lanes))
+    def owner_of(c):
+        return change_owner(graph, c.scope, c.release, events.inactive_lanes)
+
+    def facts(c):
+        """Head CI and commit time; a past instant cannot be told either."""
+        if historical:
+            return OpenPull()
+        repo = c.id.partition('#')[0]
+        head = (checks or {}).get((repo, c.head_sha)) if c.head_sha else None
+        state = head.state if head and head.state else c.checks
+        failing = head.failing if head and state == 'FAILURE' else ()
+        return OpenPull(
+            checks=state, failing_contexts=failing,
+            checks_basis=pulse_flow.checks_basis(head, checks.get((repo, c.base))) if failing else '',
+            head_committed_at=c.head_committed_at and c.head_committed_at.isoformat())
+
+    unowned = ()
+    if inventory:
+        laned = frozenset(p for projects in graph.lane_projects.values() for p in projects)
+        open_by_project = Counter(project_of(graph, c.scope) for c in opened.values() if c.scope)
+        unowned = tuple(row for row in pulse_flow.unowned(inventory.projects, laned, open_by_project)
+                        if within(row.scope))
 
     # A missing read must not turn a quiet project into an apparent failure.
     # An unrelated board gap does not hide a positive finding in a covered lane.
@@ -1239,9 +1476,15 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         accountability=accountability, accountability_evidence=evidence, concerns=concerns,
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,
-        changes=tuple(map(owned, shown)),
-        open_prs=tuple({**owned(c), 'note': notes.get(c.id, ''),
-                        'review_state': states.get(c.id, 'draft' if c.draft else '')} for c in reviews),
+        changes=tuple(change_row(c, owner=owner_of(c)) for c in shown),
+        open_prs=tuple(open_pull_row(c, owner=owner_of(c), note=notes.get(c.id, ''),
+                                     review_state=states.get(c.id, 'draft' if c.draft else ''),
+                                     facts=facts(c)) for c in reviews),
+        bottlenecks=tuple(item for item in stuck if under(rows_summary, item)),
+        base_checks=tuple(bases),
+        joins=tuple(j for _, j in joined
+                    if rows_summary.kind == 'workspace' or covers(rows_summary, j.scope)),
+        unowned=unowned, tool_faults_24h=events.tool_faults_24h,
         asks=tuple(asks), blockers=tuple(b for b in events.blockers if within(b.scope)),
         stale_waits=tuple(w for w in events.stale_waits if within(w.scope)),
         cards=tuple(cards[key] for key in shown_cards),
@@ -1351,13 +1594,15 @@ def _events(workspace, plan, before):
                                if instant(event.ts) < before)
 
 
-def _inventory(workspace, graph, records, contracts, before=None):
+def _inventory(workspace, graph, records, contracts, before=None, folds=None):
     """Task rows read from each project pack, without any dispatch authority.
 
     Returns ``(graph, tasks, observed, findings, waits, causes, gaps)``.
-    Readiness is what the record proves: unfinished dependencies, a task-event
-    hold and a waiting or blocked project wait; an unresolvable dependency is
-    ``CHECK``.
+    Readiness is what the record proves: unreleased dependencies, a consumed
+    ``HOLD``, a task-event hold and a waiting or blocked project wait; an
+    unresolvable dependency is ``CHECK``. A card's ``dependencies`` are the ones
+    not released, and ``fields['needs']`` every one its row names. ``folds`` are
+    ``plan -> task states`` already read; without them the local event refs are.
     """
     project_tasks, tasks, observed, findings, waits, causes, gaps = {}, {}, set(), [], [], {}, []
     for record in records:
@@ -1372,7 +1617,8 @@ def _inventory(workspace, graph, records, contracts, before=None):
         try:
             if source.name != 'plan.md':
                 raise FileNotFoundError('no task table beside this record')
-            events = _events(workspace, record.ref.id, before)
+            events = _events(workspace, record.ref.id, before) if folds is None \
+                else folds.get(record.ref.id, {})
             rows = overlay_task_rows(
                 read_task_rows((workspace.root / path).read_text(encoding='utf-8'), path=str(path)),
                 events, record.ref.id)
@@ -1388,7 +1634,8 @@ def _inventory(workspace, graph, records, contracts, before=None):
         rows = {row.task_id: row for row in rows if row.well_formed and row.task_id}
         Card, TaskState = contracts.Card, contracts.TaskState
         project_tasks[project] = [f'task:{record.ref.id}/{task_id}' for task_id in rows]
-        done = {task_id for task_id, row in rows.items() if row.progress.lstrip().lower().startswith('[x]')}
+        cells = {task_id: row.progress.strip() for task_id, row in rows.items()}
+        done = {task_id for task_id in rows if releases(cells, task_id)}
         for task_id, row in rows.items():
             task = f'task:{record.ref.id}/{task_id}'
             if task_id in done:
@@ -1400,6 +1647,11 @@ def _inventory(workspace, graph, records, contracts, before=None):
             needs = [d for part in row.depends_on.split(',')
                      if (d := part.strip().strip('*`')) and d not in ('-', '—')]
             unresolved = [d for d in needs if d not in rows]
+            unreleased = [d for d in needs if d in rows and not releases(cells, d, task_id)]
+            consumed = is_consumed_hold(cells[task_id])
+            if consumed:  # a held review round waits on its fix rows, never on a taker
+                unreleased += [fix for fix in rows if fix != task_id and fix not in unreleased
+                               and releases(cells, task_id, fix)]
             event = events.get(task_id)
             held_back = []
             if category in HELD_BACK_CATEGORIES:
@@ -1413,16 +1665,102 @@ def _inventory(workspace, graph, records, contracts, before=None):
                 findings.append(contracts.Finding('dependency-unresolved', str(path),
                                                   'unknown dependency ' + ', '.join(unresolved), owner,
                                                   'repair-card', task))
-            elif held_back or any(d not in done for d in needs):
+            elif held_back or unreleased or consumed:
                 readiness = 'WAITING'
             else:
                 readiness = 'HELD' if event and event.claimer else 'READY'
             card = Card(task, str(path), '', '', None, None,
-                        tuple(f'task:{record.ref.id}/{d}' for d in needs if d in rows))
+                        tuple(f'task:{record.ref.id}/{d}' for d in unreleased),
+                        fields={'needs': tuple(f'task:{record.ref.id}/{d}' for d in needs if d in rows)})
             tasks[task] = TaskState(task, card=card, readiness=readiness)
     graph = replace(graph, project_tasks={p: project_tasks.get(p, rows)
                                           for p, rows in graph.project_tasks.items()})
     return graph, tasks, frozenset(observed), findings, waits, causes, gaps
+
+
+#: ``**Serial:** <head-id> — <reason>``: a planned single writer, with a reason.
+_SERIAL = re.compile(r'`?(?:task:)?(?:[\w.-]+/)?([\w.-]*\w)`?\s+(?:\u2014|\u2013|--|-)\s+(\S.*)')
+#: ``Owner`` values that name nobody.
+_NOBODY_OWNS = ('unassigned', 'none', 'tbd', '-', '\u2014')
+#: Status words of a project parked, and of one finished; an adapter's record keeps
+#: its word as a header field rather than its status.
+_PARKED_WORDS = frozenset({'queued', 'draft', 'proposed', 'prepared', 'paused'})
+_OVER_WORDS = frozenset({'done', 'closed', 'cancelled', 'published', 'released', 'historical',
+                         'superseded', 'archived'})
+
+
+def _flow_inventory(workspace, graph, records, waits, tasks, observed, held_waits,
+                    gaps) -> pulse_flow.Inventory:
+    """The one card snapshot flow and bottlenecks are computed from."""
+    projects, unread, finished = {}, set(), set()
+    scope_waits = {p for source, _ in waits if source in graph.scopes and source != graph.workspace
+                   for p in graph.descendants(source)}
+    for record in records:
+        project = str(record.ref)
+        if record.ref.kind != 'project' or project not in graph.project_tasks:
+            continue
+        category = record_category(workspace, record)
+        status = str(record.status or record.fields.get('Status') or '').strip()
+        word = status.casefold()
+        over = category in CLOSED_CATEGORIES if category else word in _OVER_WORDS
+        idle = over or not_worked(workspace, record) or not category and word in _PARKED_WORDS
+        if over:
+            finished.add(project)
+        owner = str(record.fields.get('Owner') or '').strip().casefold()
+        serial = _SERIAL.match(str(record.fields.get('Serial') or '').strip())
+        projects[project] = pulse_flow.ProjectFact(
+            status=status, idle=idle, active=not idle and (category or word) == 'active',
+            queued=idle and not over, owned=bool(owner) and not owner.startswith(_NOBODY_OWNS),
+            serial=(serial[1], serial[2]) if serial else None,
+            scope_wait=project in scope_waits)
+    for gap in gaps:
+        project = gap.get('scope')
+        info = projects.get(project)
+        # A queued plan with no table yet has no cards to miss.
+        if info and gap['code'] in ('no_source', 'malformed_row') and not (
+                info.idle and project not in observed):
+            unread.add(project)
+    held = {task for task, key in held_waits if key.startswith('hold:') or key.startswith('status:')
+            and not ((info := projects.get(pulse_flow.project_of_card(task))) and info.idle)}
+    cards = {}
+    for task, state in tasks.items():
+        # A finished project's unticked rows were dropped with it.
+        if state.lifecycle == 'open' and pulse_flow.project_of_card(task) not in finished:
+            cards[task] = pulse_flow.CardFact(
+                state.readiness, needs=state.card.fields.get('needs', ()),
+                waits=tuple(d for d in state.card.dependencies if tasks[d].lifecycle == 'open'),
+                held=task in held)
+    edges = {task: set(fact.waits) for task, fact in cards.items()}
+    cyclic = frozenset(node for component in _components(edges) for node in component
+                       if len(component) > 1 or node in edges.get(node, ()))
+    return pulse_flow.Inventory(cards, projects, observed, frozenset(unread), cyclic)
+
+
+def _check_refs(workspace, seen, *, scope, end, owned) -> list:
+    """The bases and red heads this read asks base CI about; another portfolio
+    member's repositories (``owned`` set, and they not in it) are left to it."""
+    graph, policies = seen.graph, seen.policies
+    trunk = policies.trunk if policies else 'main'
+    trunks = {repo.ref: trunk for repo in workspace.repositories.entries
+              if repo.role == 'deliverable' and (owned is None or repo.ref.casefold() in owned)}
+    scope = scope or graph.workspace
+    members = None if scope == graph.workspace else graph.descendants(scope) \
+        if scope in graph.scopes else frozenset((scope, project_of(graph, scope)))
+
+    def in_scope(change):
+        return members is None or change.release == scope or bool(change.scope) and (
+            change.scope in members or project_of(graph, change.scope) in members)
+
+    live = [c for c in seen.repo_changes
+            if c.step == 'in-review' and '#' in c.id and not c.draft
+            and not (c.closed_at and c.closed_at < end)
+            and end - (c.updated_at or c.at) <= STALE_REVIEW and in_scope(c)]
+    live.sort(key=lambda c: (c.updated_at or c.at, c.id), reverse=True)
+    default = policies and policies.default
+    return pulse_flow.check_refs(
+        [(c.id.partition('#')[0], c.base, c.head_sha, c.checks == 'FAILURE') for c in live], trunks,
+        lambda repo, base: bool(default) and default.matches(base),
+        zoomed=members is not None and scope not in graph.release_lanes)
 
 
 def _expected_schedule(workspace, graph, records, check_in):
@@ -1461,7 +1799,7 @@ def _proof_changes(snapshot, registry, end):
 
 def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts, scope=None,
                current=None, windows=None, viewer=DEFAULT_VIEWER, end=None, historical=False,
-               control_dir=None, progress=None, board_codec=None):
+               control_dir=None, progress=None, board_codec=None, branch_checks=None):
     """Read the sources once, without a checkpoint. Only registered readers execute.
 
     Give ``end`` (and optionally ``windows``) for an ``otto.pulse/2``
@@ -1471,6 +1809,8 @@ def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts,
     ``otto.pulse/2`` only) are bound by the caller. The adherence record is read from the
     supervisor's ``control_dir``, else ``<workspace>/control``. ``progress``, when
     given, is told what is being read; repositories report from worker threads.
+    ``branch_checks`` (a :class:`~otto.core.observations.BranchChecksPort`, read by
+    ``otto.pulse/2`` only) reads base CI; without it no base is read.
     """
     ports = dict(scope=scope, historical=historical, sources=sources, invoke=invoke, read=read,
                  dates=dates, adherence=adherence, contracts=contracts, control_dir=control_dir,
@@ -1481,7 +1821,7 @@ def read_pulse(workspace, *, sources, invoke, read, dates, adherence, contracts,
     if end is None:
         raise ValueError('read_pulse needs the instant its windows end at')
     return _read_document(workspace, end=instant(end), windows=tuple(windows or WINDOWS),
-                          viewer=viewer, board_codec=board_codec, **ports)
+                          viewer=viewer, board_codec=board_codec, branch_checks=branch_checks, **ports)
 
 
 #: The ``owner/name`` of a GitHub remote, however its URL is spelled.
@@ -1525,16 +1865,18 @@ def _local_files(root, ref):
 
 
 def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
-                     contracts, progress, dispatched, control_since=None):
+                     contracts, progress, dispatched, control_since=None, folds=None):
     """The graph, task inventory, surface rows and repository changes from ``since``;
     control repositories, which say nothing about where a card stands, from
     ``control_since`` when it is given.
 
     Without ``dispatched`` the dispatch reader is not run: task state comes from
-    the records and no proof binds a change.
+    the records and no proof binds a change. ``folds`` are passed to :func:`_inventory`.
     """
     graph, records, waits = sources
-    errors, repo_changes, surface_rows, tips = [], [], [], []
+    errors, repo_changes, surface_rows, tips, joins = [], [], [], [], []
+    # One push-inspection budget for the whole read, whatever the repositories.
+    inspections = Inspections()
     registry = workspace.repositories
     surfaces = workspace.config.surfaces
     if not surfaces and not any(repo.role == 'deliverable' for repo in registry.entries):
@@ -1558,7 +1900,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
     if live:
         graph = live.scope
     else:
-        inventory = _inventory(workspace, graph, records, contracts)
+        inventory = _inventory(workspace, graph, records, contracts, folds=folds)
         graph = inventory[0]
     # Refuse a scope this workspace does not declare before spending a single read on it.
     narrowed = resolve_scope(graph, scope)
@@ -1596,7 +1938,8 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         return repository_changes(repo, recorded(repo.ref) if historical else read, dates=dates,
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
                                   zoom=scope, on_progress=progress, scope=narrowed,
-                                  local_files=_local_files(workspace.root, repo.ref))
+                                  local_files=_local_files(workspace.root, repo.ref),
+                                  joins=joins, inspections=inspections)
 
     # Repositories are independent reads; results keep the declared order.
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
@@ -1619,7 +1962,8 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
     return SimpleNamespace(
         graph=graph, records=records, waits=waits, live=live, snapshot=snapshot, stale=stale,
         inventory=inventory, dispatch=dispatch, dispatch_error=dispatch_error, errors=errors,
-        repo_changes=repo_changes, surface_rows=surface_rows, tips=tips)
+        repo_changes=repo_changes, surface_rows=surface_rows, tips=tips, joins=joins,
+        policies=policies)
 
 
 def _adherence_ticks(workspace, adherence, control_dir):
@@ -1637,7 +1981,8 @@ def _adherence_ticks(workspace, adherence, control_dir):
 
 
 def _read_document(workspace, *, scope, end, windows, viewer, historical, sources, invoke, read,
-                   dates, adherence, contracts, control_dir, progress, board_codec):
+                   dates, adherence, contracts, control_dir, progress, board_codec,
+                   branch_checks):
     """One ``otto.pulse/2`` read: the widest window only, cut into the others.
 
     It skips the dispatch reader, which reads every dispatch board's whole
@@ -1655,11 +2000,15 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
     with ThreadPoolExecutor(max_workers=8) as pool:
         fetched = prefetch_boards(workspace, sources[0], sources[1], board_codec, read, floor, pool) \
             if board_codec and known_scope else {}
+        plans = {project.partition(':')[2] for project in sources[0].project_tasks}
+        logged = pool.submit(read_task_logs, workspace, plans, end) if known_scope else None
+        # The event logs overlay the inventory below; the graph needs only the tables.
         seen = _observe_sources(workspace, scope=scope, end=end, since=floor, historical=historical,
                                 sources=sources, invoke=invoke, read=read, dates=dates,
                                 contracts=contracts, progress=progress, dispatched=False,
-                                control_since=since)
+                                control_since=since, folds={})
     graph, records = seen.graph, seen.records
+    logs = logged.result() if logged else TaskLogs({}, {})
     check_in = workspace.config.orchestration.check_in
     # A merge onto an undeclared base before every window leaves no window short, and a
     # promotion names a pull request the read already settled rather than one it failed to
@@ -1684,13 +2033,33 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
         gaps.append('REST fallback: PR merge-conflict state unread')
     if progress:
         progress('reading boards, task records and open reviews')
-    events = collect_pulse_events(workspace, graph=graph, changes=changes, since=floor, end=end,
-                                  read=read, records=records, board_codec=board_codec,
-                                  historical=historical, fetched=fetched)
+    # Base CI runs beside the board reads and never past its deadline.
+    checks = None
+    with ThreadPoolExecutor(max_workers=1) as checker:
+        pending = None
+        if branch_checks and not historical:
+            refs = _check_refs(workspace, seen, scope=scope, end=end,
+                               owned=getattr(read, 'owned', None))
+            if refs:
+                pending = checker.submit(branch_checks, refs, deadline=monotonic() + CHECK_BUDGET)
+            else:
+                checks = {}
+        events = collect_pulse_events(workspace, graph=graph, changes=changes, since=floor, end=end,
+                                      read=read, records=records, board_codec=board_codec,
+                                      historical=historical, fetched=fetched, task_logs=logs)
+        if pending:
+            try:
+                checks = pending.result()
+            except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+                gaps.append(f'base CI unread: {exc}')
 
-    _, tasks, observed, _, held, causes, _ = seen.inventory
+    _, tasks, observed, _, held_waits, causes, inventory_gaps = _inventory(
+        workspace, sources[0], records, contracts, folds=logs.states)
+    # Records moved since a past instant describe today, so no card flow is told from them.
+    inventory = None if historical and (moved is None or moved) else _flow_inventory(
+        workspace, graph, records, sources[2], tasks, observed, held_waits, inventory_gaps)
     task_holds = tuple(AskItem((causes[key][0],), task, causes[key][1], 'lift hold', ref=key)
-                       for task, key in held if key.startswith('hold:'))
+                       for task, key in held_waits if key.startswith('hold:'))
     ticks, record, error = _adherence_ticks(workspace, adherence, control_dir)
     slots = {}
     if error or not record.is_file():
@@ -1717,8 +2086,8 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
     return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
                        records=declared, waits=seen.waits, task_holds=task_holds,
                        viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
-                       slots=slots,
-                       elapsed_s=round(monotonic() - started, 1))
+                       slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
+                       historical=historical, elapsed_s=round(monotonic() - started, 1))
 
 
 def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,

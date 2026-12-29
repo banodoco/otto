@@ -256,9 +256,9 @@ class Holistic(unittest.TestCase):
         self.assertNotIn('Cards now (\u2265 all)', text)
         # ``running_floor`` is a lower bound; the buckets beside it are exact counts.
         self.assertIn('Cards started         \u2013     \u2013     \u2013   landed 29 \u00b7 ticked \u2013', text)
-        self.assertIn('\u00b7 2 direct', slots(text, 'Merged product'))
+        self.assertIn('\u00b7 1 direct', slots(text, 'Merged product'))
         self.assertIn('milestones-calendar (queued, 2 open PRs)', slots(text, 'UNOWNED'))
-        self.assertIn('1 active project has no lane or owner', slots(text, 'UNOWNED'))
+        self.assertIn('1 project unowned or parked', slots(text, 'UNOWNED'))
         self.assertIn('5 in 24h', slots(text, 'Tool faults'))
 
     def test_a_row_whose_task_table_could_not_be_read_marks_every_count_a_floor(self):

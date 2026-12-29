@@ -323,10 +323,10 @@ def _board_codec(workspace, *, findings=None):
     from ..packs.boards.boards import (BoardFormatError, attempts_board_message,
                                        continuation_link, parse_message)
     from ..packs.boards.comms import (RESOLUTION_MESSAGE_TYPES, parse_field_block,
-                                      parse_intervention, parse_pulse)
+                                      parse_intervention, parse_pulse, post_evidence)
     from ..packs.boards.correspondence import outstanding
     from ..packs.boards.health import ObservedMessage, health_settings
-    from ..pulse_events import BoardCodec
+    from ..pulse_events import BoardCodec, PostEvidence
     from ..runtime.lead_digest import comment_entry
     from ..runtime.schedules import derive_routes
 
@@ -360,7 +360,7 @@ def _board_codec(workspace, *, findings=None):
 
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
-                      checkin=parse_pulse)
+                      lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse)
 
 
 def _report_malformed_finding(finding, progress) -> None:
@@ -377,7 +377,7 @@ def _report_malformed_finding(finding, progress) -> None:
 
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
-                windows=None, viewer=None, progress=None, end=None):
+                windows=None, viewer=None, progress=None, end=None, branch_checks=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers.
 
     One function serves both contract versions. Against ``otto.pulse/1`` it reads
@@ -385,6 +385,8 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
     the same call reads every window for the named viewer. The version is read from
     the reader's own signature, so the CLI needs no flag to switch. ``end`` is the
     present instant a caller reading several workspaces shares; ``at`` reads the past.
+    Base CI is read only through ``branch_checks``, which the commands bind to
+    ``gh.branch_checks``.
     """
     import os
     from datetime import datetime, timezone
@@ -413,6 +415,7 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         historical=at is not None, sources=workspace_scope_graph(workspace), invoke=invoke,
         read=read or partial(gh.read, operation="pulse"),
         dates=dates or partial(gh.commit_dates, operation="branch-tips"),
+        branch_checks=branch_checks,
         adherence=adherence, contracts=dispatch_types,
         control_dir=os.environ.get(CONTROL_ENV), progress=progress,
         board_codec=_board_codec(workspace, findings=findings))
@@ -511,6 +514,7 @@ def _pulse_command(args) -> int:
     Progress is one clean line on stderr, so a slow read stays observable without
     polluting the stdout document a ``--json`` consumer parses.
     """
+    from .. import gh
     from ..pulse import render_pulse
     from ..pulse_render import render_interventions
     windows = tuple(args.window)
@@ -527,7 +531,7 @@ def _pulse_command(args) -> int:
     from ..pulse_events import UnknownViewer
     try:
         report = _read_pulse(workspace, scope=args.scope, windows=windows, at=args.at,
-                             viewer=viewer, progress=progress)
+                             viewer=viewer, progress=progress, branch_checks=gh.branch_checks)
     except UnknownViewer as exc:
         emitter.err(f"otto pulse: {exc}")
         return exits.USAGE
@@ -558,7 +562,7 @@ def _portfolio_command(args, hub, progress) -> int:
         return exits.USAGE
     try:
         portfolio = read_portfolio(
-            hub, read_member=_read_pulse,
+            hub, read_member=partial(_read_pulse, branch_checks=gh.branch_checks),
             load=partial(load_workspace, validate_registrations=False),
             records=lambda workspace: workspace_scope_graph(workspace)[1],
             read=partial(gh.read, operation="pulse"),

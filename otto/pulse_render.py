@@ -975,9 +975,11 @@ def _workspace_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
     head = [_view_header(doc), *_summary_block(doc)]
     entries = _entries(head, head=len(head))
+    # Built first, so what is done about a bottleneck prints under it, not under a row.
+    stuck = _bottleneck_entries(doc, _kind(doc), full, actions)
     entries.extend(actions.under(summary, '  '))
     entries.extend(_attention_entries(doc, viewer, full))
-    entries.extend(_bottleneck_entries(doc, _kind(doc), full))
+    entries.extend(stuck)
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
@@ -1054,12 +1056,14 @@ def _flow_text(flow) -> str:
 
 
 def _direct_text(summary) -> str:
-    """``· 4 direct``: the product that landed without a pull request, or nothing.
+    """``· 4 direct``: the widest window's product that landed without a pull request,
+    or nothing.
 
     It is part of ``merged_product``, never beside it, so the total is never read
-    twice.
+    twice; the narrower windows are inside the widest.
     """
-    direct = sum(int(counts.get('merged_direct') or 0) for counts in summary.get('windows') or ())
+    windows = summary.get('windows') or ()
+    direct = int(windows[-1].get('merged_direct') or 0) if windows else 0
     return f'   \u00b7 {direct} direct' if direct else ''
 
 
@@ -1133,8 +1137,12 @@ def _unowned_text(doc) -> str:
         names.append(f'{name} ({note})')
     more = f' \u00b7 +{len(rows) - len(shown)} more' if len(rows) > len(shown) else ''
     verb = 'has' if len(rows) == 1 else 'have'
-    return (f'{plural(len(rows), "active project")} {verb} no lane or owner: '
-            f'{", ".join(names)}{more}')
+    # A queued or paused project is listed for the pull requests it holds, not for
+    # being worked, and may well name an owner.
+    what = (f'{plural(len(rows), "active project")} {verb} no lane or owner'
+            if all(row.get('status') == 'active' for row in rows)
+            else f'{plural(len(rows), "project")} unowned or parked')
+    return f'{what}: {", ".join(names)}{more}'
 
 
 def _faults_text(doc) -> str:
@@ -1145,14 +1153,15 @@ def _faults_text(doc) -> str:
 
 # --- what work queues behind, while the scope still moves ----------------------------
 
-def _bottleneck_entries(doc, kind, full):
+def _bottleneck_entries(doc, kind, full, actions):
     """The ``BOTTLENECKS`` section: what holds work, and the evidence under it.
 
     A workspace and a release name no more than :data:`BOTTLENECK_LIMIT` of the loud
     ones and count the rest; a lane names its own. A project names every one it
     computed, a quiet one included, because ``Serial:`` is a decision the reader has
-    to be able to see. Each warning and the line of evidence under it share one fold
-    group, so no fold can leave a ``frees`` line standing under another row.
+    to be able to see. Each warning, the line of evidence under it and what is being
+    done about it (``stall: bottleneck <id>``) share one fold group, so no fold can
+    leave a ``frees`` line standing under another row.
     """
     rows = sorted(doc.get('bottlenecks') or (), key=bottleneck_order)
     if not rows:
@@ -1172,9 +1181,20 @@ def _bottleneck_entries(doc, kind, full):
         evidence = _bottleneck_evidence(doc, row) if kind in ('lane', 'project') else ''
         if evidence:
             entries.append((_URGENT, _clip(evidence), 'bottleneck evidence', group))
+        under, _ = actions.about(lambda item, ident=row.get('id'):
+                                 _bottleneck_of(item['stall']) == ident, ' ' * (2 + KIND_W))
+        entries.extend(_group(under, group))
     if len(shown) > len(kept):
         entries.append((_URGENT, f'  +{len(shown) - len(kept)} more (--full)', 'bottleneck'))
     return entries
+
+
+def _bottleneck_of(stall: str) -> str:
+    """The bottleneck id a ``stall: bottleneck <id>`` names, else ``''``."""
+    words = str(stall).split(None, 1)
+    if len(words) < 2 or words[0].casefold().strip('.,:;') != 'bottleneck':
+        return ''
+    return words[1].strip().rstrip('.,;')
 
 
 def _bottleneck_line(doc, row, kind) -> str:
@@ -1554,9 +1574,10 @@ def _lane_view(doc, *, full, viewer):
     head = [_view_header(doc), _field('Release', summary.get('parent') or NO_LANE),
             *_summary_block(doc)]
     entries = _entries(head, head=len(head))
+    stuck = _bottleneck_entries(doc, 'lane', full, actions)
     entries.extend(actions.under(summary, '  '))
     entries.extend(_attention_entries(doc, viewer, full))
-    entries.extend(_bottleneck_entries(doc, 'lane', full))
+    entries.extend(stuck)
     entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
     entries.extend(_open_entries(doc, full, actions))
@@ -1794,7 +1815,7 @@ def _project_view(doc, *, full, viewer):
     lines = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
              _own_row(doc, table, summary, str(doc.get('scope') or ''))]
     lines.extend(_summary_block(doc, merged=False))
-    lines.extend(entry[1] for entry in _bottleneck_entries(doc, _kind(doc), full))
+    lines.extend(entry[1] for entry in _bottleneck_entries(doc, _kind(doc), full, actions))
     cards = list(doc.get('cards') or ())
     watched = {scope for item in actions.rows.values() for scope in item['on_scopes']}
     shown = cards if full else [card for card in cards
