@@ -104,11 +104,12 @@ def register_views(workspace):
         self.base = self.commit()
 
     def case(self, name, cover, *, after=None):
+        covers = f"covers: {cover}\n" if isinstance(cover, str) else (
+            "covers:\n" + "".join(f"  - {ref}\n" for ref in cover))
         self.write(f"agent-tests/cases/{name}.md", f"""---
 id: {name}
 role: manager
-covers: {cover}
-brief: case-fixtures/brief.md
+{covers}brief: case-fixtures/brief.md
 host: chatgpt-web
 """ + (f"after: {after}\n" if after else "") + """---
 # Fixture
@@ -122,6 +123,23 @@ A case.
 ## Must not
 - One refusal.
 """)
+
+    def inherited_handover(self):
+        self.fixture(nested=True)
+        self.case("first", (f"{self.docs}/a.md#step", "otto:workstreams/hand-over#procedure"))
+        declaration = self.root / "otto.toml"
+        self.write("otto.toml", declaration.read_text(encoding="utf-8") + f"""
+[otto]
+commit = "{'a' * 40}"
+
+[guidance.overlays.handover]
+target = "otto:workstreams/hand-over"
+source = "overlays/hand-over.md"
+""")
+        self.write("overlays/hand-over.md", "Astrid handover guidance.\n")
+        self.declaration["groups"]["handover"] = {"inputs": ["overlays/hand-over.md"]}
+        self.policy()
+        self.base = self.commit()
 
     def invoke(self, *args):
         out, err = io.StringIO(), io.StringIO()
@@ -240,6 +258,72 @@ A case.
         self.write(f"{self.docs}/a.md", "# Cover\n\n## Replacement\n")
         self.commit()
         self.assert_full(self.impact(), "unresolved covered heading")
+
+    def test_inherited_handover_keeps_unrelated_document_impact_narrow(self):
+        self.inherited_handover()
+        self.write("notes/a.md", "# Edited notes\n")
+        self.commit()
+        result = self.impact()
+        self.assertEqual(result["mode"], "affected", result)
+        self.assertEqual(self.ids(result, "groups"), {"notes", "whole"})
+        self.assertEqual(self.ids(result, "cases"), set())
+
+    def test_inherited_handover_selects_bound_overlay_and_downstream_case(self):
+        self.inherited_handover()
+        self.write("overlays/hand-over.md", "Updated Astrid handover guidance.\n")
+        self.commit()
+        result = self.impact()
+        self.assertEqual(result["mode"], "affected", result)
+        self.assertEqual(self.ids(result, "groups"), {"handover", "cases", "whole"})
+        self.assertEqual(self.ids(result, "cases"), {"first", "second"})
+        reasons = {entry["id"]: entry["reasons"] for entry in result["cases"]}
+        self.assertIn("case, cover or brief overlays/hand-over.md", reasons["first"])
+        self.assertIn("downstream of first", reasons["second"])
+
+    def test_wrong_qualified_guidance_references_force_full(self):
+        self.inherited_handover()
+        for ref, reason in (
+                ("otto:workstreams/missing", "missing guidance identity"),
+                ("otto:workstreams/hand-over#unknown", "missing heading anchor 'unknown'"),
+                ("otto:workstreams/hand-over#", "missing heading anchor ''"),
+                ("otto:workstreams/../workstreams/hand-over", "unsafe or ambiguous input path")):
+            with self.subTest(ref=ref):
+                self.case("first", ref)
+                self.commit()
+                self.assert_full(self.impact(), reason)
+
+    def test_candidate_overlay_cannot_satisfy_missing_base_overlay(self):
+        self.inherited_handover()
+        (self.root / "overlays/hand-over.md").unlink()
+        before_overlay = self.commit()
+        self.write("overlays/hand-over.md", "Restored overlay.\n")
+        self.commit()
+        result = self.impact(base=before_overlay)
+        self.assert_full(result, "base case inventory:")
+        self.assertFalse(any(reason.startswith("candidate case inventory:")
+                             for reason in result["fallback_reasons"]), result)
+
+    def test_inherited_guidance_pin_edit_forces_full(self):
+        self.inherited_handover()
+        declaration = self.root / "otto.toml"
+        self.write("otto.toml", declaration.read_text(encoding="utf-8").replace("a" * 40, "b" * 40))
+        self.commit()
+        self.assert_full(self.impact(), "configuration, pin or workflow control changed")
+
+    def test_inherited_guidance_with_invalid_overlay_encoding_forces_full(self):
+        self.inherited_handover()
+        (self.root / "overlays/hand-over.md").write_bytes(b"\xff")
+        self.commit()
+        self.assert_full(self.impact(), "unresolved covered inherited guidance")
+
+    def test_inherited_inventory_does_not_import_snapshot_adapter(self):
+        self.inherited_handover()
+        self.write("adapter.py", 'raise RuntimeError("unexpected workspace import")\n')
+        self.commit()
+        result = self.impact()
+        self.assert_full(result, "implementation, configuration, pin or workflow control changed")
+        self.assertFalse(any("case inventory:" in reason
+                             for reason in result["fallback_reasons"]), result)
 
     def test_shared_case_artifact_selects_all_without_verdict(self):
         self.fixture()

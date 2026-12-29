@@ -25,6 +25,7 @@ from otto.config import load_workspace
 from otto.templates import create_project
 from otto.transitions import invoke, workspace_registry as transitions
 from otto.views import load_views
+from tests.dev_candidate import load_candidate_dev, prepare_candidate_dev
 
 SOURCE = Path(__file__).resolve().parents[1]
 BOARD = "https://github.com/banodoco/otto/issues/61#issuecomment-1"
@@ -149,6 +150,7 @@ class QualificationTests(unittest.TestCase):
         shutil.copytree(SOURCE / "dev/pipelines", self.root / "pipelines")
         # Explicit software selection resolves all declared packs at load time.
         shutil.copytree(SOURCE / "dev/.otto/packs", self.root / ".otto/packs")
+        prepare_candidate_dev(self.root)
         # The copied config keeps [adapters]: the dispatch-only module must
         # exist here, or the workspace load fails on a missing adapter.
         shutil.copy(SOURCE / "dev/dispatch_rules.py", self.root / "dispatch_rules.py")
@@ -441,7 +443,7 @@ class QualificationTests(unittest.TestCase):
         # shapes. The four checks that read those shapes run on the real workspace,
         # through the same registry the `otto check` command runs.
         from otto.cli import _workspace_registry
-        workspace = load_workspace(SOURCE / "dev")
+        workspace = load_candidate_dev()
         readers = {"relationship-validity", "delivery-invariants",
                   "delivery-qualification-policy", "declared-transitions"}
         registry = [e for e in _workspace_registry(workspace) if e.id in readers]
@@ -450,7 +452,7 @@ class QualificationTests(unittest.TestCase):
         self.assertEqual(checks.run_registry(context, registry, ordered=True), 0)
 
     def test_dev_delivery_registry_selects_packaged_guards(self):
-        workspace = load_workspace(SOURCE / "dev")
+        workspace = load_candidate_dev()
         self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
         # P3-F1b lifted the guard reads into the engine (``otto.transitions``), so
         # these entries' callables are engine code; the ``[package: …]`` label

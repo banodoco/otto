@@ -8,6 +8,7 @@ workflow's publish job does every push, pull request and merge.
 
     prepare        select a target, edit the pin, prove it, write the plan
     check-state    judge named check runs (JSON on stdin) for the merge gate
+                   with run attribution when HEAD_SHA and GITHUB_REPOSITORY are set
     checks-failed  rewrite a plan's title and body after those checks fail
 """
 from __future__ import annotations
@@ -45,6 +46,8 @@ MAX_OUTPUT = 30_000
 PROVE_TIMEOUT = 30 * 60
 
 _SHA = re.compile(r"[0-9a-f]{40}")
+_REPOSITORY = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+")
+_IN_PROGRESS = ("queued", "in_progress", "waiting", "pending", "requested")
 _MARKER = re.compile(r"<!-- otto-pin-bump (\{.*?\}) -->")
 #: Never visible to the prove command: credentials, and the runner files a
 #: command could use to steer later workflow steps.
@@ -119,6 +122,117 @@ def check_state(runs: list[dict], names) -> tuple[str, list[str]]:
     if all(name in latest and latest[name]["status"] == "completed" for name in names):
         return "success", []
     return "pending", []
+
+
+def _workflow_runs(github, repository, head, suites):
+    """Prove the workflow and ordering of the candidate Actions run IDs."""
+    remaining = set(suites)
+    resolved = {}
+    order = set()
+    page = 1
+    while remaining:
+        body = github.get(f"/repos/{repository}/actions/runs?head_sha={head}"
+                          f"&per_page=100&page={page}")
+        rows = body.get("workflow_runs") if isinstance(body, dict) else None
+        if not isinstance(rows, list) or not rows:
+            break
+        for row in rows:
+            if not isinstance(row, dict) or type(row.get("id")) is not int:
+                raise PinBumpError("invalid workflow metadata in Actions run list")
+            run_id = row.get("id")
+            if run_id not in remaining:
+                continue
+            workflow, number = row.get("workflow_id"), row.get("run_number")
+            if (row.get("head_sha") != head or type(row.get("check_suite_id")) is not int
+                    or row["check_suite_id"] != suites[run_id]
+                    or type(workflow) is not int or workflow <= 0
+                    or type(number) is not int or number <= 0):
+                raise PinBumpError(f"cannot verify workflow metadata for Actions run {run_id}")
+            if (workflow, number) in order:
+                raise PinBumpError(f"conflicting run numbers for workflow {workflow}")
+            order.add((workflow, number))
+            resolved[run_id] = (workflow, number)
+            remaining.remove(run_id)
+        if len(rows) < 100:
+            break
+        page += 1
+    if remaining:
+        raise PinBumpError(f"cannot find workflow metadata for Actions runs {sorted(remaining)}")
+    return resolved
+
+
+def waiter_check_state(runs, names, *, github, repository, head):
+    """Use one Actions run per required workflow on the exact bump head."""
+    if not _REPOSITORY.fullmatch(repository or "") or not _SHA.fullmatch(head or ""):
+        raise PinBumpError("check-state needs GITHUB_REPOSITORY and the exact HEAD_SHA")
+    action_job = re.compile(rf"https://github\.com/{re.escape(repository)}/actions/runs/"
+                            r"([1-9][0-9]*)/job/([1-9][0-9]*)", re.IGNORECASE)
+    jobs = {}
+    suites = {}
+    required = set()
+    active = set()
+    for row in runs:
+        if not isinstance(row, dict):
+            raise PinBumpError("invalid check-run data")
+        named = row.get("name") in names
+        row_head = row.get("head_sha")
+        app = row.get("app")
+        if named and (not isinstance(row_head, str) or not _SHA.fullmatch(row_head)
+                      or not isinstance(app, dict) or not isinstance(app.get("slug"), str)):
+            raise PinBumpError(f"cannot verify head and app for check {row['name']!r}")
+        if row_head != head or not isinstance(app, dict) or app.get("slug") != "github-actions":
+            continue
+        status, conclusion = row.get("status"), row.get("conclusion")
+        running = status in _IN_PROGRESS
+        if not named and not running:
+            continue
+        url, check_suite = row.get("details_url"), row.get("check_suite")
+        match = action_job.fullmatch(url) if isinstance(url, str) else None
+        suite = check_suite.get("id") if isinstance(check_suite, dict) else None
+        job_id = row.get("id")
+        if (not match or type(job_id) is not int or int(match[2]) != job_id
+                or type(suite) is not int or suite <= 0):
+            raise PinBumpError(f"cannot verify Actions run and suite for check {row.get('name')!r}")
+        run_id = int(match[1])
+        if suites.setdefault(run_id, suite) != suite:
+            raise PinBumpError(f"conflicting suites for Actions run {run_id}")
+        jobs.setdefault(run_id, [])
+        if named:
+            if not ((running and conclusion is None) or
+                    (status == "completed" and isinstance(conclusion, str) and conclusion)):
+                raise PinBumpError(f"cannot verify status and conclusion for check {row['name']!r}")
+            jobs[run_id].append(row)
+            required.add(run_id)
+        if running:
+            active.add(run_id)
+    if not required:
+        return "pending", []
+    if len(required) == 1:
+        run_id, = required
+        state = check_state(jobs[run_id], names)
+        if state[0] == "pending" or not active - required:
+            return state
+
+    # Unnamed jobs can signal a replacement before the required job exists.
+    # Obtain workflow identity only when several runs could affect the result.
+    candidate_ids = required | active
+    workflow_runs = _workflow_runs(github, repository, head,
+                                   {run_id: suites[run_id] for run_id in candidate_ids})
+    workflows = {}
+    for run_id in required:
+        workflow, _ = workflow_runs[run_id]
+        for row in jobs[run_id]:
+            name = row["name"]
+            if workflows.setdefault(name, workflow) != workflow:
+                raise PinBumpError(f"required check {name!r} belongs to multiple workflows")
+
+    newest = {}
+    for run_id, (workflow, number) in workflow_runs.items():
+        if workflow not in newest or number > newest[workflow][0]:
+            newest[workflow] = (number, run_id)
+    selected = [row for name, workflow in workflows.items()
+                for row in jobs[newest[workflow][1]] if row["name"] == name]
+    return check_state(selected, names)
 
 
 def select_target(github, otto: Path, current: str, main: str) -> str:
@@ -510,7 +624,13 @@ def main(argv: list[str] | None = None) -> int:
     try:
         if args.command == "check-state":
             runs = [run for page in _json_stream(sys.stdin.read()) for run in page]
-            state, failed = check_state(runs, parse_checks(args.checks))
+            names = parse_checks(args.checks)
+            if "HEAD_SHA" in os.environ:
+                state, failed = waiter_check_state(
+                    runs, names, github=GitHub(os.environ.get("GH_TOKEN")),
+                    repository=os.environ.get("GITHUB_REPOSITORY"), head=os.environ["HEAD_SHA"])
+            else:
+                state, failed = check_state(runs, names)
             print(state)
             print(", ".join(failed))
             return 0
