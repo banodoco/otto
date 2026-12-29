@@ -1,0 +1,377 @@
+"""What a scope's movement hides: card flow, the six bottleneck kinds and head CI.
+
+Pure reductions over observations the caller already read: no clock, storage or
+network, and :mod:`otto.pulse` is never imported. The thresholds and the quiet
+rules are the ones ``docs/pulse.md`` states under "Moving but bottlenecked".
+"""
+from __future__ import annotations
+
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+
+from .core.observations import BranchCheck
+from .pulse_events import Bottleneck, CardFlow, CardRow, UnownedScope
+
+#: Open cards behind one head, spread ``CARD_ABREAST`` wide, that make a ``card``.
+CARD_HELD = 7
+#: ``held / (steps - 1)`` compared exactly as ``2 * held >= 3 * (steps - 1)``.
+CARD_ABREAST = (3, 2)
+SERIAL_STEPS = 7
+READY_CARDS = 10
+READY_PER_TAKER = 10
+REVIEW_PRS = 5
+BASE_PRS = 5
+GATE_LANES = 2
+#: A head in hand this long or less is not an alarm yet.
+IN_HAND = timedelta(hours=24)
+#: A head whose last prerequisite cleared this recently is not an alarm yet.
+JUST_UNBLOCKED = timedelta(hours=3)
+#: How far back a start or landing counts as a card being taken.
+TAKEN_WITHIN = timedelta(hours=24)
+#: Red pull request heads one base CI read asks about.
+RED_HEADS = 25
+
+
+@dataclass(frozen=True)
+class CardFact:
+    """One open card as the task table and event log prove it.
+
+    ``needs`` is every prerequisite its row names, ``waits`` those not yet
+    released. ``held`` is a card hold or a blocked project; a queued project's
+    status is not one, its cards being ``idle``.
+    """
+
+    readiness: str
+    needs: tuple[str, ...] = ()
+    waits: tuple[str, ...] = ()
+    held: bool = False
+
+
+@dataclass(frozen=True)
+class ProjectFact:
+    """What a project record says: ``idle`` is queued, paused or finished, and
+    ``queued`` idle but not finished. ``serial`` is ``(head card id, reason)``."""
+
+    status: str = ''
+    idle: bool = False
+    active: bool = False
+    queued: bool = False
+    owned: bool = False
+    serial: tuple[str, str] | None = None
+    scope_wait: bool = False
+
+
+@dataclass(frozen=True)
+class Inventory:
+    """Open cards and project records. ``observed`` projects had their task table
+    read, ``unread`` ones not wholly; ``cyclic`` cards sit on a dependency cycle."""
+
+    cards: Mapping[str, CardFact] = field(default_factory=dict)
+    projects: Mapping[str, ProjectFact] = field(default_factory=dict)
+    observed: frozenset[str] = frozenset()
+    unread: frozenset[str] = frozenset()
+    cyclic: frozenset[str] = frozenset()
+
+
+def project_of_card(task: str) -> str:
+    return 'project:' + task[5:].partition('/')[0]
+
+
+def card_buckets(inventory: Inventory, cards: Mapping[str, CardRow]) -> dict[str, dict[str, str]]:
+    """``project -> {card: bucket}``: each open card in one bucket, first match wins."""
+    found: dict[str, dict[str, str]] = defaultdict(dict)
+    for task, fact in inventory.cards.items():
+        project = project_of_card(task)
+        info = inventory.projects.get(project)
+        row = cards.get(task)
+        state = row.state if row else 'todo'
+        if info and info.idle:
+            bucket = 'idle'
+        elif state == 'landed' and row.ticked is False:
+            bucket = 'to_tick'
+        elif state == 'in_review':
+            bucket = 'review'
+        elif fact.held:
+            bucket = 'parked'
+        elif state == 'in_progress' or fact.readiness == 'HELD':
+            bucket = 'running'
+        elif fact.readiness == 'CHECK':
+            bucket = 'check'
+        elif fact.readiness == 'WAITING' or info and info.scope_wait:
+            bucket = 'waiting'
+        else:
+            bucket = 'ready'
+        found[project][task] = bucket
+    return found
+
+
+def card_flow(buckets: Mapping[str, Mapping[str, str]], projects: frozenset[str],
+              inventory: Inventory, starts_unread: frozenset[str],
+              only: frozenset[str] | None = None) -> CardFlow | None:
+    """The bucket counts of ``projects``' cards; ``None`` when no table of them
+    was looked at."""
+    if not projects & (inventory.observed | inventory.unread):
+        return None
+    counts = Counter(bucket for project in projects
+                     for task, bucket in buckets.get(project, {}).items()
+                     if only is None or task in only)
+    return CardFlow(**counts, running_floor=bool(projects & starts_unread),
+                    unread_projects=tuple(sorted(projects & inventory.unread)))
+
+
+def _chain_lengths(nodes, children) -> dict[str, int]:
+    """The most cards on any path starting at each node of an acyclic graph."""
+    waiting = Counter(child for node in nodes for child in children.get(node, ()))
+    order = [node for node in nodes if not waiting[node]]
+    for node in order:  # grows while iterating: Kahn's topological order
+        for child in children.get(node, ()):
+            waiting[child] -= 1
+            if not waiting[child]:
+                order.append(child)
+    lengths: dict[str, int] = {}
+    for node in reversed(order):
+        lengths[node] = 1 + max((lengths[c] for c in children.get(node, ())), default=0)
+    return lengths
+
+
+def _behind(head, children) -> set[str]:
+    found: set[str] = set()
+    stack = list(children.get(head, ()))
+    while stack:
+        node = stack.pop()
+        if node not in found:
+            found.add(node)
+            stack.extend(children.get(node, ()))
+    return found
+
+
+def _age(end: datetime, at: datetime | None) -> int | None:
+    return None if at is None else max(0, int((end - at).total_seconds()))
+
+
+def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, str]], *,
+                      times: Mapping[str, Mapping[str, datetime]],
+                      reviews: Mapping[str, tuple[tuple[str, datetime], ...]],
+                      landings: Iterable[tuple[str, str]], incomplete: frozenset[str],
+                      explained: Callable[[str, frozenset[str]], bool],
+                      end: datetime) -> list[Bottleneck]:
+    """``card`` and ``serial`` bottlenecks of every observed project.
+
+    ``times`` are each card's latest ``started``, ``landed`` and ``ticked``,
+    ``reviews`` its live pull requests as ``(id, opened)`` and ``landings`` the
+    widest window's product landings as ``(scope, change id)``. A project in
+    ``incomplete`` has landings no card claims. A head is only an open card
+    nothing open precedes, neither ``CHECK``, held nor on a cycle; cards on a
+    cycle are on no path.
+    """
+    by_project: dict[str, list] = defaultdict(list)
+    for task in inventory.cards:
+        by_project[project_of_card(task)].append(task)
+    landed: dict[str, list] = defaultdict(list)
+    for scope, ident in landings:
+        landed[scope].append(ident)
+    found = []
+    for project, tasks in by_project.items():
+        if project not in inventory.observed:
+            continue
+        info = inventory.projects.get(project) or ProjectFact()
+        nodes = [t for t in tasks if t not in inventory.cyclic]
+        acyclic = set(nodes)
+        waits = {t: {d for d in inventory.cards[t].waits if d in inventory.cards} for t in nodes}
+        children: dict[str, list] = defaultdict(list)
+        for task in nodes:
+            for dependency in waits[task] & acyclic:
+                children[dependency].append(task)
+        lengths = None
+        for head in nodes:
+            fact = inventory.cards[head]
+            if waits[head] or fact.readiness == 'CHECK' or fact.held or head not in children:
+                continue
+            if lengths is None:
+                lengths = _chain_lengths(nodes, children)
+            steps = lengths[head]
+            if steps <= 1:
+                continue
+            held = _behind(head, children)
+            wide = 2 * len(held) >= 3 * (steps - 1)
+            if wide and len(held) >= CARD_HELD:
+                kind = 'card'
+            elif not wide and steps >= SERIAL_STEPS:
+                kind = 'serial'
+            else:
+                continue
+            frees = tuple(sorted(c for c in children[head] if waits[c] == {head}
+                                 and inventory.cards[c].readiness == 'WAITING'
+                                 and not inventory.cards[c].held))
+            state = buckets[project][head]
+            mine = times.get(head, {})
+            open_reviews = reviews.get(head, ())
+            cleared = max((at for d in fact.needs for key, at in times.get(d, {}).items()
+                           if key in ('landed', 'ticked')), default=None)
+            since = (mine.get('started') if state == 'running'
+                     else min((at for _, at in open_reviews), default=None) if state == 'review'
+                     else mine.get('landed') if state == 'to_tick'
+                     else cleared if state == 'ready' else None)
+            age = _age(end, since)
+            path = frozenset((head, *held))
+            if info.idle:
+                quiet = 'idle'
+            elif (state in ('running', 'review') and age is not None
+                  and age <= IN_HAND.total_seconds()):
+                quiet = 'in_hand'
+            elif state != 'to_tick' and cleared and end - cleared < JUST_UNBLOCKED:
+                quiet = 'just_unblocked'
+            elif (state != 'to_tick' and info.serial
+                  and info.serial[0] == head.partition('/')[2]):
+                quiet = 'serial'
+            elif explained(project, path):
+                quiet = 'explained'
+            else:
+                quiet = ''
+            refs = tuple(i for i, _ in open_reviews) or tuple(landed.get(head, ()))
+            found.append(Bottleneck(
+                id=f'{kind}:{head}', kind=kind, scope=project, subject=head, held=len(held),
+                frees_now=frees, steps=steps, head_state=state, head_age_s=age,
+                merged_on_path=sum(len(landed.get(card, ())) for card in path),
+                merged_on_path_incomplete=project in incomplete, joint_gate=not frees,
+                provisional=project in inventory.unread, loud=not quiet, quiet_reason=quiet,
+                refs=refs))
+    return found
+
+
+def ready_bottleneck(scope: str, ready: int, taken: frozenset[str], *, provisional: bool,
+                     quiet: str) -> Bottleneck | None:
+    """``ready``: ten or more startable cards and ten times what was taken.
+    ``provisional`` when takers were not wholly read."""
+    if ready < READY_CARDS or ready < READY_PER_TAKER * max(1, len(taken)):
+        return None
+    return Bottleneck(id=f'ready:{scope}', kind='ready', scope=scope, subject=scope, held=ready,
+                      refs=tuple(sorted(taken)), provisional=provisional, loud=not quiet,
+                      quiet_reason=quiet)
+
+
+def review_bottlenecks(scope: str, live: Iterable[tuple[str, str | None]],
+                       quiet: Callable[[str], str]) -> list[Bottleneck]:
+    """``review``: one login holding five or more of ``scope``'s live pull requests,
+    at least half of them. ``live`` is every live pull request as ``(id, its sole
+    outstanding reviewer)``, the reviewer ``None`` when none is positively it."""
+    waiting: dict[str, set] = defaultdict(set)
+    population = set()
+    for ident, reviewer in live:
+        population.add(ident)
+        if reviewer:
+            waiting[reviewer].add(ident)
+    found = []
+    for reviewer, ids in sorted(waiting.items()):
+        if len(ids) < REVIEW_PRS or 2 * len(ids) < len(population):
+            continue
+        reason = quiet(reviewer)
+        found.append(Bottleneck(id=f'review:{scope}@{reviewer}', kind='review', scope=scope,
+                                subject=f'{scope}@{reviewer}', held=len(ids),
+                                refs=tuple(sorted(ids)), loud=not reason, quiet_reason=reason))
+    return found
+
+
+def base_bottleneck(check: BranchCheck, refs: tuple[str, ...], *, scope: str,
+                    end: datetime) -> Bottleneck | None:
+    """``base``: a red base with five or more live pull requests targeting it."""
+    if check.state != 'FAILURE' or check.live_prs < BASE_PRS:
+        return None
+    since = datetime.fromisoformat(check.observed_red_at.replace('Z', '+00:00')) \
+        if check.observed_red_at else None
+    subject = f'{check.repo}@{check.branch}'
+    return Bottleneck(id=f'base:{subject}', kind='base', scope=scope, subject=subject,
+                      held=check.live_prs, head_age_s=_age(end, since), loud=True, refs=refs)
+
+
+def gate_bottlenecks(reports: Iterable[tuple[str, str, datetime, str]],
+                     release_lanes: Mapping[str, Iterable[str]], workspace: str,
+                     end: datetime) -> list[Bottleneck]:
+    """``gate``: two or more lanes whose latest check-ins name one key. ``reports``
+    are ``(lane, key, first named at, receipt)``. A shared key correlates them; it
+    is no proof one fix frees all."""
+    keys: dict[str, dict] = defaultdict(dict)
+    for lane, key, since, receipt in reports:
+        held = keys[key].get(lane)
+        if held is None or since < held[0]:
+            keys[key][lane] = (since, receipt)
+    found = []
+    for key, lanes in sorted(keys.items()):
+        if len(lanes) < GATE_LANES:
+            continue
+        scope = next((release for release, members in sorted(release_lanes.items())
+                      if lanes.keys() <= set(members)), workspace)
+        since = min(at for at, _ in lanes.values())
+        found.append(Bottleneck(id=f'gate:{scope}|{key}', kind='gate', scope=scope,
+                                subject=f'{scope}|{key}', held=len(lanes),
+                                head_age_s=_age(end, since), loud=True,
+                                refs=tuple(sorted(url for _, url in lanes.values()))))
+    return found
+
+
+def unowned(projects: Mapping[str, ProjectFact], laned: frozenset[str],
+            open_prs: Mapping[str, int]) -> tuple[UnownedScope, ...]:
+    """Active projects with neither lane nor owner, and queued ones with pull
+    requests open; the most open first."""
+    found = [UnownedScope(project, info.status, open_prs.get(project, 0))
+             for project, info in projects.items()
+             if info.queued and open_prs.get(project)
+             or info.active and project not in laned and not info.owned]
+    return tuple(sorted(found, key=lambda row: (-row.open_prs, row.scope)))
+
+
+def check_refs(pulls: Iterable[tuple[str, str, str, str | None]], trunks: Mapping[str, str],
+               declared: Callable[[str, str], bool], *, zoomed: bool) -> list[tuple[str, str]]:
+    """The refs one base CI read asks about, bases first: a REST read stops after six.
+
+    ``pulls`` are the live pull requests as ``(repo, base, head sha, red)``, newest
+    first, the sha empty when unknown. Bases are the trunk of each repository in
+    ``trunks`` (zoomed, only one the pull requests target), bases the default
+    policy declares and any with five or more live pull requests; then up to
+    ``RED_HEADS`` red heads.
+    """
+    pulls = list(pulls)
+    counts = Counter((repo, base) for repo, base, _, _ in pulls)
+    bases = {(repo, trunk) for repo, trunk in trunks.items() if not zoomed or counts[repo, trunk]}
+    bases.update(key for key, n in counts.items() if n >= BASE_PRS or declared(*key))
+    ordered = sorted(bases, key=lambda key: (-counts[key], key[1] != trunks.get(key[0]), key))
+    heads = dict.fromkeys((repo, sha) for repo, _, sha, red in pulls if red and sha)
+    return ordered + list(heads)[:RED_HEADS]
+
+
+def _identity(context) -> tuple:
+    return context.kind, context.app_slug, context.workflow_id, context.name
+
+
+def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
+    """How ``head``'s failures compare with its base: ``own`` when one passed there,
+    ``base`` when the complete failing set also fails there, else ``''``.
+
+    A context is matched by kind, App, workflow and full job name; one named twice
+    on either side, or a REST check run (no workflow) on a truncated base list,
+    proves nothing. A skipped run is no pass.
+    """
+    if base is None or head.state != 'FAILURE':
+        return ''
+    failing = [c for c in head.contexts if c.state == 'FAILURE']
+    if not failing:
+        return ''
+    named = Counter(map(_identity, head.contexts))
+    there: dict[tuple, list] = defaultdict(list)
+    for context in base.contexts:
+        there[_identity(context)].append(context)
+    every_failed = True
+    for context in failing:
+        key = _identity(context)
+        matched = there.get(key, ())
+        if named[key] != 1 or len(matched) != 1 or (
+                context.kind == 'check_run' and not context.workflow_id and not base.complete):
+            every_failed = False
+            continue
+        other = matched[0]
+        if other.state == 'SUCCESS' and other.conclusion != 'SKIPPED':
+            return 'own'
+        every_failed = every_failed and other.state == 'FAILURE'
+    return 'base' if every_failed and head.complete else ''
