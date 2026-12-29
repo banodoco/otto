@@ -89,6 +89,9 @@ class AttemptIdentity:
     def target(self):
         return f"attempt-outcome:{self.repo}#{self.issue}:{self.task}"
 
+    def recovery_operation(self):
+        return recovery.recovery_event_id(self.assignment(), board_run=self.board_run)
+
     def assignment(self):
         return worker_checkpoint.Assignment(
             self.attempt, self.run, self.task, workspace=self.workspace, repo=self.repo,
@@ -222,7 +225,7 @@ def read_attempt_observation(raw, *, binding, source_ref, source_digest, cutoff)
         raise AttemptGap("invalid-source-revision")
 
     facts = _wire(AttemptFacts, data["facts"])
-    operation_id = recovery.recovery_event_id(identity.assignment()) if identity.attempt else None
+    operation_id = identity.recovery_operation() if identity.attempt else None
     if data["operation_id"] != operation_id:
         raise AttemptGap("wrong-recovery-operation")
     if data["grant_operation"] is not None and (
@@ -234,7 +237,7 @@ def read_attempt_observation(raw, *, binding, source_ref, source_digest, cutoff)
         if (predecessor.subject != identity.subject or not predecessor.attempt or not identity.attempt
                 or predecessor.attempt == identity.attempt
                 or predecessor.generation >= identity.generation
-                or data["predecessor_operation"] != recovery.recovery_event_id(predecessor.assignment())):
+                or data["predecessor_operation"] != predecessor.recovery_operation()):
             raise AttemptGap("invalid-predecessor-link")
     elif data["predecessor_operation"] is not None:
         raise AttemptGap("invalid-predecessor-link")
@@ -271,11 +274,32 @@ def assess_attempt(observation, *, cutoff, request=None):
         return decision("reconcile", "accepted-effect", success="Read the operation receipt before deciding again")
     if facts.permission == "hold":
         return decision("hold", "intentional-hold")
+    history = ()
+    if request is not None:
+        previous = replace(request.previous, host=None, holder_binding=None)
+        if previous != identity.assignment():
+            return decision("hold", recovery.IDENTITY_MISMATCH)
+        state = {"live": recovery.State.LIVE, "exited": recovery.State.EXITED,
+                 "absent": recovery.State.EXITED}.get(facts.process, recovery.State.UNKNOWN)
+        try:
+            reads = tuple((_utc(item.observed_at), item.state) for item in request.observations)
+        except AttemptGap as exc:
+            return decision("hold", exc.code, "supervisor")
+        if any(at > observation.observed_at or at == observation.observed_at and read != state
+               for at, read in reads):
+            return decision("hold", "revalidate-observation", "supervisor")
+        history = tuple(recovery.Observation(at.isoformat(), read) for at, read in reads)
+    has_grant = (observation.operation_id == identity.recovery_operation()
+                 and observation.grant_operation == observation.operation_id)
     if facts.process == "live":
         if facts.board == "held" and facts.runtime == "receptive" and facts.permission == "reply":
             if facts.relay == "replied":
                 return decision("hold", "reply-already-delivered")
             if facts.relay == "taken" and cutoff < due:
+                if facts.effect != "clear":
+                    return decision("hold", "unknown-launch")
+                if not has_grant:
+                    return decision("hold", "missing-recovery-grant")
                 return decision("reply", "live-receptive-session", success="Verify the directed reply receipt")
             return decision("hold", "reply-window-unconfirmed")
         return decision("hold", recovery.LIVE_INCUMBENT)
@@ -292,7 +316,7 @@ def assess_attempt(observation, *, cutoff, request=None):
         return decision("hold", "unresolved-worktree")
     if facts.effect != "clear":
         return decision("hold", "unknown-launch")
-    if facts.permission not in ("restart", "replace") or observation.grant_operation != observation.operation_id:
+    if facts.permission not in ("restart", "replace") or not has_grant:
         return decision("hold", "missing-recovery-grant")
     if facts.board not in ("held", "released") or facts.receipt not in ("active", "archived"):
         return decision("hold", "unknown-custody")
@@ -308,9 +332,6 @@ def assess_attempt(observation, *, cutoff, request=None):
         return decision("hold", "restart-unsupported")
     if request is None:
         return decision("hold", "missing-recovery-request")
-    previous = replace(request.previous, host=None, holder_binding=None)
-    if previous != identity.assignment():
-        return decision("hold", recovery.IDENTITY_MISMATCH)
     successor = request.successor
     if successor is None or (successor.attempt_id == identity.attempt) != (facts.permission == "restart"):
         return decision("hold", "wrong-recovery-action")
@@ -320,9 +341,9 @@ def assess_attempt(observation, *, cutoff, request=None):
         return decision("hold", "unbound-transfer")
     if facts.permission == "restart" and observation.checkpoint_digest is None:
         return decision("hold", "missing-checkpoint")
+    checked = recovery.Observation(observation.observed_at.isoformat(), recovery.State.EXITED)
     bound = replace(request, now=cutoff.isoformat(), checked_identity=True,
-                    observations=(recovery.Observation(observation.observed_at.isoformat(),
-                                                       recovery.State.EXITED),),
+                    board_run=identity.board_run, observations=history + (checked,),
                     checkpoint_digest=observation.checkpoint_digest)
     try:
         planned = recovery.plan_recovery(bound)

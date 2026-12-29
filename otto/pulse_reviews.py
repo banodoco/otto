@@ -90,6 +90,8 @@ class ReviewEvidence:
     occurred_at: str = ''
     condition: str = ''
     mechanism: str = ''
+    operation_id: str | None = None
+    predecessor_operation: str | None = None
 
 
 @dataclass(frozen=True)
@@ -609,7 +611,8 @@ def review_attempt_evidence(
     source = observation.source_ref
     actor, occurred_at = '', ''
     excluded = _principal_names(spec.role, spec.assignment, identity.holder, *worker_actors)
-    if (execution and execution.identity == identity and execution.revision == observation.head
+    if (met is None and execution and execution.identity == identity
+            and execution.revision == observation.head
             and issued <= execution.started_at < execution.progressed_at <= observation.observed_at
             and _principal_names(execution.verifier) <= _principal_names(*trusted_verifiers)
             and _independent(execution.verifier, excluded)
@@ -621,12 +624,16 @@ def review_attempt_evidence(
         spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, _iso(observation.observed_at),
         source, met, revision=observation.source_digest, attempt=identity.attempt, actor=actor,
         authoritative=True, complete=met is not None, occurred_at=occurred_at,
-        condition=ATTEMPT_OUTCOME_CONDITION)
+        condition=ATTEMPT_OUTCOME_CONDITION, operation_id=observation.operation_id,
+        predecessor_operation=observation.predecessor_operation)
 
 
 def _evidence_material(row: ReviewEvidence) -> tuple:
-    return (_fact_source(row), row.revision, row.met, row.actor, row.attempt, row.authoritative,
-            row.complete, row.edited, row.occurred_at, row.condition, row.mechanism)
+    material = (_fact_source(row), row.revision, row.met, row.actor, row.attempt, row.authoritative,
+                row.complete, row.edited, row.occurred_at, row.condition, row.mechanism)
+    if row.operation_id or row.predecessor_operation:
+        return material + (row.operation_id, row.predecessor_operation)
+    return material
 
 
 def _evidence_time(row: ReviewEvidence) -> datetime | None:
@@ -665,9 +672,16 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
     material = ()
     known_facts = set()
     fact_changes = []
+    last_attempt_failure = None
     for at, observations in groupby(sorted(rows, key=lambda row: (instant(row.at), _record_key(row))),
                                     key=lambda row: instant(row.at)):
-        unique = {_evidence_material(row): row for row in observations}
+        unique = {_evidence_material(row): row for row in observations
+                  if not (last_attempt_failure and row.condition == ATTEMPT_OUTCOME_CONDITION
+                          and row.met is True and _evidence_time(row) <= last_attempt_failure[0]
+                          and (not row.predecessor_operation
+                               or row.predecessor_operation not in last_attempt_failure[1]))}
+        if not unique:
+            continue
         retained = tuple(unique[key] for key in sorted(unique, key=_digest))
         current = tuple(_evidence_material(row) for row in retained)
         if current != material:
@@ -676,6 +690,11 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
         definite = tuple(row for row in retained if not row.edited
                          and (row.met is True or row.met is False and row.complete))
         values = {row.met for row in definite}
+        failures = tuple(row for row in definite
+                         if row.condition == ATTEMPT_OUTCOME_CONDITION and row.met is False)
+        if failures:
+            last_attempt_failure = (max(_evidence_time(row) for row in failures),
+                                    {row.operation_id for row in failures if row.operation_id})
         facts = {(_fact_source(row), row.revision, row.met, row.attempt, row.occurred_at) for row in definite}
         if facts and facts != known_facts:
             # A first negative read establishes the baseline for a pending step.

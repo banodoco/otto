@@ -16,7 +16,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-fa3f08a0d54975182632a36531acd2408e762865a4aab27ec4848b990c892da8",
+        "grant_operation": "recover-4c493525691509b263664a005f0a8ea43f95b0fb4329530d8b813fc35a623057",
         "head": null,
         "identity": {
           "attempt": "green-ag-1",
@@ -30,7 +30,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-fa3f08a0d54975182632a36531acd2408e762865a4aab27ec4848b990c892da8",
+        "operation_id": "recover-4c493525691509b263664a005f0a8ea43f95b0fb4329530d8b813fc35a623057",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -38,7 +38,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic replay of the reported partial Agent Green recovery. Values and timing are synthetic.",
-      "source_digest": "90b32ae99110dfe93729fac8bcd78ef1ed78b2e1cf646b3a335b0a8942dda39f",
+      "source_digest": "77ad1cd4c6b211174b3dabdb012cef90d0fc3e9c2c1df73e88a16e36be71e348",
       "source_ref": "https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8194042760"
     },
     "changed-source": {
@@ -57,7 +57,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": null,
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -71,7 +71,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -79,7 +79,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic re-observation of the same stable task. The source revision and receipt state changed.",
-      "source_digest": "517f1d77e9d5dfb9e31596bd31e5541be8dffad35f079aa30f5da003e6682a82",
+      "source_digest": "a71a6ebf4f18b0c3d0c63d1184000c02b7770caad7c010ce55fca4128e25bf63",
       "source_ref": "fixture:replacement-ready-v2"
     },
     "eligible-no-worker": {
@@ -139,7 +139,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c9834c9157073dd4fc9d1a11adc9d72424a2c1778167fecc4829639ca8ec0421",
+        "grant_operation": "recover-7b492d0f77e6d56208b9dbbc3d84e2e815e1c3b55a33c5132ca2931eaaed71ad",
         "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
         "identity": {
           "attempt": "sm-142-r112-2",
@@ -153,7 +153,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c9834c9157073dd4fc9d1a11adc9d72424a2c1778167fecc4829639ca8ec0421",
+        "operation_id": "recover-7b492d0f77e6d56208b9dbbc3d84e2e815e1c3b55a33c5132ca2931eaaed71ad",
         "predecessor": {
           "attempt": "sm-142-r112-1",
           "board_run": "r18-steerable-motion",
@@ -165,13 +165,13 @@
           "task": "142/R1.12",
           "workspace": "astrid-dev"
         },
-        "predecessor_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "predecessor_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "schema": 1,
         "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic linked replacement. Movement from the predecessor cannot satisfy the successor's outcome.",
-      "source_digest": "8ae42ec1fdb94da7edfed047e872b2572eadf450493f3914eb3c348d20c94a5e",
+      "source_digest": "e8fa189b9c455537f4c417d652f6cbbccf6fb57ad6b1e388fee3a4f03cdb39c6",
       "source_ref": "fixture:linked-successor"
     },
     "live-reply": {
@@ -190,7 +190,7 @@
           "runtime": "receptive",
           "worktree": "clean"
         },
-        "grant_operation": "recover-9b8594314466353e129c75ec83e8a2ade7ecfb97c0c62515e03b68fe97d894cc",
+        "grant_operation": "recover-95ca00e2c0166c9746c5a0c732b1c5f9a12ab12404870b5f539a8fb7b0c0aded",
         "head": null,
         "identity": {
           "attempt": "support-attempt-12",
@@ -204,7 +204,7 @@
           "workspace": "customer-support"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-9b8594314466353e129c75ec83e8a2ade7ecfb97c0c62515e03b68fe97d894cc",
+        "operation_id": "recover-95ca00e2c0166c9746c5a0c732b1c5f9a12ab12404870b5f539a8fb7b0c0aded",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -212,7 +212,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic support handoff independent of software dispatch.",
-      "source_digest": "6771f76d264de2df7a49dfa76763167c0610a5102d318812c630660b9b1f3fcf",
+      "source_digest": "1027ffea063e396702f5a09d4bd6b500bbd82297704f50e9dfd484ee1dca68bc",
       "source_ref": "fixture:live-reply"
     },
     "local-archive-only": {
@@ -231,7 +231,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": null,
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -245,7 +245,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -253,7 +253,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic replay of the reported partial Steerable Motion recovery. Values and timing are synthetic.",
-      "source_digest": "5c42ae458ca9f8bf53892c841b9334af8eeb6f91464b3e7b7fe81736fb134bc4",
+      "source_digest": "e7986fa7fe1c6ea0f6680da8ebfe255cb32e482158fcc7881b791ee43be27fc5",
       "source_ref": "https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8192958876"
     },
     "pending-proof": {
@@ -272,7 +272,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -286,7 +286,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -294,7 +294,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic stopped worker with a saved head awaiting independent proof.",
-      "source_digest": "d0474919613263b340a2894ea651ba67b5cb4ef6b44e45d6fc03b673d4be5164",
+      "source_digest": "b5f3699915dbfa75c37847fc5180ef5b9c6166a46ceeceabd167ade883da3045",
       "source_ref": "fixture:saved-head"
     },
     "replacement-ready": {
@@ -313,7 +313,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": null,
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -327,7 +327,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -335,7 +335,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic recovery after release and receipt archival. No worker start is claimed.",
-      "source_digest": "6852d644a5bd82aa1ef62d8a6d10fe884981f13ed684583e99e6978b74a08969",
+      "source_digest": "62f2eda64b8c49a6d6f5bc20812d70b152108396370a23ad9aeae4000cb90ffd",
       "source_ref": "fixture:replacement-ready"
     },
     "unknown-charge": {
@@ -354,7 +354,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": null,
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -368,7 +368,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -376,7 +376,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic observation with no charge decision.",
-      "source_digest": "7101f6d677c88e5ae38eb6caa332cab15715e10e434d9006b07cfa62200ae4ef",
+      "source_digest": "02700612e36dbccbddd62164a8ba8e2cc3b614992399db5612810b2e8bfacd8e",
       "source_ref": "fixture:unknown-charge"
     },
     "untaken-expiry": {
@@ -395,7 +395,7 @@
           "runtime": "one-shot",
           "worktree": "clean"
         },
-        "grant_operation": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "head": null,
         "identity": {
           "attempt": "sm-142-r112-1",
@@ -409,7 +409,7 @@
           "workspace": "astrid-dev"
         },
         "observed_at": "2026-12-29T20:20:00Z",
-        "operation_id": "recover-c5e64e0be202c99e175d75ae46438d27e3c7452aa6e2267fd294c5bb3c9834df",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
         "predecessor": null,
         "predecessor_operation": null,
         "schema": 1,
@@ -417,7 +417,7 @@
         "valid_until": "2026-12-29T20:25:00Z"
       },
       "provenance": "Synthetic expiry replay. No relay take or process start is claimed.",
-      "source_digest": "0a525a3d2f039e432237d6412edd62c0110aa64bf34bea01fdbb91cb709a3fdf",
+      "source_digest": "bea6b05ca2212d9635f916dd199f31c5ad632d01d1c05f3e3a863f5ae0a35aa7",
       "source_ref": "https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8193206915"
     }
   },

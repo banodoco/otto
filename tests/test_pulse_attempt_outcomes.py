@@ -1,7 +1,7 @@
 """Offline consumer cases shared with the dispatcher observation adapter."""
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
-from datetime import datetime
+from datetime import datetime, timedelta
 import hashlib
 import json
 from pathlib import Path
@@ -11,7 +11,9 @@ import unittest
 
 from otto.hosts import attempt_observation as attempts, worker_checkpoint, worker_recovery as recovery
 from otto.pulse_expected import ExpectedDispatch, ExpectedDispatchSnapshot, reduce_expected_dispatches
-from otto.pulse_reviews import ATTEMPT_OUTCOME_CONDITION, ReviewSpec, review_attempt_evidence
+from otto.pulse_reviews import (
+    ATTEMPT_OUTCOME_CONDITION, ReviewSpec, reconcile_reviews, review_attempt_evidence,
+)
 
 
 FIXTURE = Path(__file__).parent / "fixtures" / "pulse_recovery" / "attempts.json"
@@ -101,6 +103,22 @@ class AttemptOutcomeTests(unittest.TestCase):
                 decision = attempts.assess_attempt(self.decode(name), cutoff=CUTOFF)
                 self.assertEqual((decision.action, decision.reason), expected)
 
+    def test_live_reply_requires_matching_grant_and_known_clear_effect(self):
+        live = self.decode("live-reply")
+        cases = (
+            ({"grant_operation": None}, "missing-recovery-grant"),
+            ({"facts": {**self.examples["live-reply"]["observation"]["facts"], "effect": "unknown"}},
+             "unknown-launch"),
+        )
+        for edits, reason in cases:
+            with self.subTest(reason=reason):
+                observed = self.decode("live-reply", edits=edits, pinned=False)
+                decision = attempts.assess_attempt(observed, cutoff=CUTOFF)
+                self.assertEqual((decision.action, decision.reason), ("hold", reason))
+        mismatched = replace(live, grant_operation=self.decode("replacement-ready").operation_id)
+        self.assertEqual(attempts.assess_attempt(mismatched, cutoff=CUTOFF).reason,
+                         "missing-recovery-grant")
+
     def test_lost_launch_ack_routes_to_reconcile(self):
         baseline = self.examples["replacement-ready"]["observation"]["facts"]
         observed = self.decode("replacement-ready", edits={"facts": {**baseline, "effect": "accepted"}},
@@ -147,6 +165,41 @@ class AttemptOutcomeTests(unittest.TestCase):
         with self.assertRaisesRegex(attempts.AttemptGap, "grant-replay"):
             self.decode("late-predecessor", edits={"grant_operation": initial.operation_id}, pinned=False)
 
+    def test_replayed_grant_and_receipt_cannot_cross_predecessor_custody(self):
+        initial = self.decode("replacement-ready")
+        for changed in ({"holder": "another-holder"}, {"generation": 0}):
+            with self.subTest(changed=changed):
+                identity = replace(initial.identity, **changed)
+                data = self.examples["replacement-ready"]["observation"]
+                edits = {"identity": {**data["identity"], **changed},
+                         "operation_id": identity.recovery_operation()}
+                with self.assertRaisesRegex(attempts.AttemptGap, "grant-replay"):
+                    self.decode("replacement-ready", binding=identity, edits=edits, pinned=False)
+                observed = self.decode("replacement-ready", binding=identity, pinned=False,
+                                       edits={**edits, "grant_operation": identity.recovery_operation()})
+                receipt = recovery.DeliveryReceipt(initial.operation_id, identity.attempt, confirmed=True)
+                decision = attempts.assess_attempt(
+                    observed, cutoff=CUTOFF, request=replace(self.request(observed), receipt=receipt))
+                self.assertEqual((decision.action, decision.reason), ("hold", recovery.IDENTITY_MISMATCH))
+
+    def test_newer_or_conflicting_read_holds_and_older_evidence_is_retained(self):
+        observed = self.decode("replacement-ready")
+        request = self.request(observed)
+        for offset, state in ((0, recovery.State.LIVE), (1, recovery.State.LIVE),
+                              (1, recovery.State.EXITED), (60, recovery.State.UNKNOWN)):
+            with self.subTest(offset=offset, state=state):
+                time = observed.observed_at + timedelta(seconds=offset)
+                read = recovery.Observation(time.isoformat(), state)
+                decision = attempts.assess_attempt(
+                    observed, cutoff=CUTOFF, request=replace(request, observations=(read,)))
+                self.assertEqual((decision.action, decision.reason), ("hold", "revalidate-observation"))
+        earlier = observed.observed_at - timedelta(seconds=1)
+        read = recovery.Observation(earlier.isoformat(), recovery.State.LIVE)
+        decision = attempts.assess_attempt(
+            observed, cutoff=CUTOFF, request=replace(request, observations=(read,)))
+        self.assertEqual(decision.action, "replace")
+        self.assertEqual(decision.recovery_decision.evidence["observations"], 2)
+
     def test_replacement_refuses_wrong_successor_run_and_admission_generation(self):
         initial = self.decode("replacement-ready")
         request = self.request(initial)
@@ -185,6 +238,38 @@ class AttemptOutcomeTests(unittest.TestCase):
         self.assertIsNone(review_attempt_evidence(self.review(live), replied, cutoff=CUTOFF).met)
         expired = self.decode("untaken-expiry")
         self.assertIs(review_attempt_evidence(self.review(expired), expired, cutoff=CUTOFF).met, False)
+
+    def test_earlier_same_head_progress_cannot_erase_definite_failure(self):
+        for name in ("pending-proof", "untaken-expiry"):
+            with self.subTest(name=name):
+                failed = replace(self.decode(name), head="a" * 40)
+                spec = self.review(failed)
+                execution = attempts.AttemptExecution(
+                    failed.identity, failed.head, "independent-monitor",
+                    failed.observed_at - timedelta(minutes=2), "fixture:start",
+                    failed.observed_at - timedelta(minutes=1), "fixture:progress")
+                read = {"cutoff": CUTOFF, "trusted_verifiers": ("independent-monitor",)}
+                failure = review_attempt_evidence(spec, failed, execution=execution, **read)
+                self.assertIs(failure.met, False)
+                newer = replace(failed, observed_at=failed.observed_at + timedelta(seconds=20),
+                                facts=replace(failed.facts, process="live", relay="taken"))
+                stale = review_attempt_evidence(spec, newer, execution=execution, **read)
+                self.assertIs(stale.met, True)
+                finding, = reconcile_reviews([spec], [failure, stale], now=CUTOFF.isoformat())
+                self.assertEqual(finding.state, "still-failing")
+
+                executed_later = replace(execution, started_at=failed.observed_at + timedelta(seconds=1),
+                                         progressed_at=failed.observed_at + timedelta(seconds=10))
+                progress = review_attempt_evidence(spec, newer, execution=executed_later, **read)
+                finding, = reconcile_reviews([spec], [failure, progress], now=CUTOFF.isoformat())
+                self.assertEqual(finding.state, "verified")
+
+                successor = self.decode("late-predecessor")
+                successor = replace(successor, observed_at=newer.observed_at)
+                own_progress = replace(execution, identity=successor.identity, revision=successor.head)
+                linked = review_attempt_evidence(spec, successor, execution=own_progress, **read)
+                finding, = reconcile_reviews([spec], [failure, linked], now=CUTOFF.isoformat())
+                self.assertEqual(finding.state, "verified")
 
     def checkpoint(self, store, observed, *, sequence=1):
         previous = observed.identity.assignment()
