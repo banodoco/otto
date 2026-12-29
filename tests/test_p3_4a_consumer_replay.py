@@ -398,8 +398,16 @@ def reader_installed(reader: Reader):
     if reader.converted:
         yield
         return
+
+    def previous_bundle(_root, name, version, *, package, assets):
+        # The recorded comparison runs both ends through the pre-conversion
+        # reader, which still shipped its previous catalogue in Python.
+        return reader.organisation_bundle(name, version=version, package_root=assets,
+                                          starter_root=package / "starter")
+
     with patch.object(templates, "organisation_bundle", reader.organisation_bundle), \
             patch.object(templates, "legacy_selection", reader.legacy_selection), \
+            patch.object(templates, "previous_organisation_bundle", previous_bundle), \
             patch.object(templates, "workspace_packs", lambda root: ()):
         yield
 

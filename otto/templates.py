@@ -31,7 +31,7 @@ from .checks import Context
 from .config import Workspace, _path_reason, _read_validator, load_workspace, read_declaration
 from .core.documents import matches as _matches
 from .core.records import Record
-from .core.resources import PACKAGE_ROOT, PACKS_ROOT, resource_root
+from .core.resources import PACKAGE_ROOT, PACKS_ROOT, packs_root, resource_root
 from .core.workspace import EffectiveSetting, OrganisationSelection, RecordKind
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
@@ -1452,7 +1452,7 @@ def _selected_templates(composed: ComposedInventory) -> dict[str, tuple[Organisa
     return entries
 
 
-def _wheel_base() -> ComposedInventory:
+def _wheel_base(wheel_packs_root: Path | None = None) -> ComposedInventory:
     """Every pack the wheel ships, composed as the default selection.
 
     The wheel's own packs are the base every workspace starts from; composing
@@ -1461,8 +1461,10 @@ def _wheel_base() -> ComposedInventory:
     own selection on the same loader. The wheel is identified by the release
     version, so no tree digest is computed for the base.
     """
-    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "")
-                  for root in sorted(PACKS_ROOT.glob("*/")))
+    roots = sorted((wheel_packs_root or PACKS_ROOT).glob("*/"))
+    if any(root.is_symlink() for root in roots):
+        raise ValueError("a wheel pack directory is a symlink")
+    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "") for root in roots)
     selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
                        for pack in packs)
     return ComposedInventory(compose(selections), packs)
@@ -1645,7 +1647,8 @@ def _digest_document(name: str, entry: OrganisationTemplate) -> dict:
     return result
 
 
-def compose_selections(root: Path | str, selections) -> ComposedInventory | tuple:
+def compose_selections(root: Path | str, selections, *, package_root: Path | None = None,
+                       wheel_packs_root: Path | None = None) -> ComposedInventory | tuple:
     """The effective composition of a workspace's parsed ``[[packs]]`` selections.
 
     One composer for every reader: the configuration loader, creation, reload
@@ -1656,7 +1659,13 @@ def compose_selections(root: Path | str, selections) -> ComposedInventory | tupl
         return ()
     # ``compose_workspace`` reads the selection by attribute, never the layer.
     workspace = SimpleNamespace(config=SimpleNamespace(packs=tuple(selections)))
-    return compose_workspace(root, workspace, package_root=PACKAGE_ROOT)
+    return compose_workspace(root, workspace, package_root=package_root or PACKAGE_ROOT,
+                             wheel_packs_root=wheel_packs_root)
+
+
+def _workspace_pack_inputs(root: Path | str):
+    reader = _read_validator(root)
+    return reader.root, reader.packs_declaration(reader.data.get("packs"))
 
 
 def workspace_packs(root: Path | str) -> ComposedInventory | tuple:
@@ -1666,8 +1675,7 @@ def workspace_packs(root: Path | str) -> ComposedInventory | tuple:
     ``git`` or ``local`` — from configuration through creation, reload and
     upgrade.
     """
-    reader = _read_validator(root)
-    return compose_selections(reader.root, reader.packs_declaration(reader.data.get("packs")))
+    return compose_selections(*_workspace_pack_inputs(root))
 
 
 def organisation_selection(name: str, *, package_root: Path | None = None,
@@ -1678,8 +1686,24 @@ def organisation_selection(name: str, *, package_root: Path | None = None,
                                packs=packs).selection
 
 
-#: The shipped ``projects`` description, however a caller's catalogue is layered.
-_PROJECTS_V1 = _TEMPLATE_ENTRIES["projects"][0]
+#: ``projects@1`` shipped before the catalogue moved out of Python. Preserve
+#: its original description so the previous-package reader can interpret that
+#: one legacy digest without borrowing any entries from the candidate wheel.
+_PROJECTS_V1 = OrganisationTemplate(
+    version="1",
+    project_templates=("standard", "loop"),
+    starter_paths=(
+        "projects/README.md", "agent/triage.md", ".github/ISSUE_TEMPLATE/intake.md",
+        "agent-tests/README.md", "agent-tests/golden-path.md",
+        "agent-tests/cases/start-here.md", "agent-tests/runs/TEMPLATE.md",
+    ),
+    documents=("guidance/**/*.md",),
+    settings=(
+        GuidanceSetting("check-in-cadence", 60, "minutes", "otto:workstreams/check-in#report-by-role"),
+        GuidanceSetting("status-size", 10, "lines", "otto:workstreams/check-in#report-by-role"),
+    ),
+    replaceable=("otto:workstreams/plan", "otto:workstreams/iterate"),
+)
 
 
 def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
@@ -1693,7 +1717,7 @@ def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     return name == "projects" and entry == _PROJECTS_V1
 
 
-def _resolve_declared(name: str, packs: Iterable = ()):
+def _resolve_declared(name: str, packs: Iterable = (), *, catalogue=None):
     """The entry one template name resolves to, and the pack that declares it.
 
     The shipped catalogue is the base — it is data, not code: each name is the
@@ -1703,13 +1727,33 @@ def _resolve_declared(name: str, packs: Iterable = ()):
     workspace-selected ``git`` or ``local`` pack ships a workspace template with
     no Core change, and an item the selection leaves out is never resolved.
     """
-    declared = _layered({key: (entry, _TEMPLATE_PACKS.get(key), _TEMPLATE_PACK_IDS.get(key))
-                         for key, entry in ORGANISATION_CATALOGUE.items()}, packs)
+    if catalogue is None:
+        catalogue = {key: (entry, _TEMPLATE_PACKS.get(key), _TEMPLATE_PACK_IDS.get(key))
+                     for key, entry in ORGANISATION_CATALOGUE.items()}
+    declared = _layered(catalogue, packs)
     resolved = declared.get(name)
     if resolved is None:
         raise ValueError(f"unknown organisation template {name!r}; "
                          f"choose from {', '.join(declared)}")
     return resolved[:2]
+
+
+def previous_organisation_bundle(root: Path, name: str, version: str, *, package: Path,
+                                 assets: Path) -> OrganisationBundle:
+    """Resolve a historical selection using only the supplied package's data."""
+    wheel = packs_root(package)
+    catalogue = _selected_templates(_wheel_base(wheel))
+    if name == "projects" and version == "1":
+        # A pre-conversion package supplied the assets but had no pack entry.
+        # Treat that one known description as a guidance default, so an
+        # explicit workspace selection can still filter it out.
+        catalogue.setdefault("projects", (_PROJECTS_V1, None, "guidance"))
+    packs = compose_selections(*_workspace_pack_inputs(root), package_root=assets,
+                              wheel_packs_root=wheel)
+    entry, pack = _resolve_declared(name, packs, catalogue=catalogue)
+    if version != entry.version:
+        raise ValueError(f"unavailable pinned organisation {name}@{version}")
+    return _organisation_bundle(name, entry, pack, assets, package / "starter")
 
 
 def organisation_bundle(name: str, *, package_root: Path | None = None,
@@ -1728,9 +1772,15 @@ def organisation_bundle(name: str, *, package_root: Path | None = None,
         entry = _HISTORICAL_ENTRIES.get((name, version))
         if entry is None:
             raise ValueError(f"unavailable pinned organisation {name}@{version}")
-    root = (package_root or PACKAGE_ROOT).resolve()
+    return _organisation_bundle(name, entry, pack, package_root or PACKAGE_ROOT,
+                                 starter_root or _STARTER_ROOT)
+
+
+def _organisation_bundle(name: str, entry: OrganisationTemplate, pack: Path | None,
+                         package_root: Path, starter_root: Path) -> OrganisationBundle:
+    root = package_root.resolve()
     layers = _template_layers(root, pack)
-    starter = (starter_root or _STARTER_ROOT).resolve()
+    starter = starter_root.resolve()
     _check_starter(name, entry)
     starter_layers = _starter_layers(starter, pack)
     resources = {f"starter/{path}": starter / path for path in _BASE_PATHS}
