@@ -8,7 +8,7 @@ from otto.pulse import build_pulse
 from otto.repos import Repository
 from otto.surfaces import repository_changes
 from test_dispatch_views import WINDOW
-from test_surfaces import pull, read_pages, tips
+from test_surfaces import Repo, event, oid, pull, read_pages, tips
 
 # One lane spans Releases 18 and 19: project 55 is in 19, project 32 only in 18.
 GRAPH = ScopeGraph('workspace:w',
@@ -155,6 +155,88 @@ class MaintenanceJoins(unittest.TestCase):
         self.assertEqual([(c.id, c.step, c.promoted) for c in changes if c.step == 'live'],
                          [('org/app#1', 'live', True)])
         self.assertEqual({c.id for c in changes}, {'org/app#1'})
+
+
+class PushPromotions(unittest.TestCase):
+    """Work landed by push moves plan to release to trunk by push, and counts once."""
+
+    PLAN, RELEASE = 'release/19/plan-55', 'release/19/main'
+    COMMITS = {'M0': [], 'T1': ['M0'], 'T2': ['T1'], 'R': ['M0']}
+
+    def observe(self, events, *, pulls=()):
+        heads = {'main': 'M0'}
+        for record in events:
+            if not record.ref.startswith('task/'):
+                heads[record.ref] = next(n for n in self.COMMITS if oid(n) == record.after)
+        source = Repo(self.COMMITS, events, refs=heads, pulls=pulls)
+        joins = []
+        changes, errors = repository_changes(
+            Repository('org/app'), source.read, source=source, dates=tips, since=WINDOW.start,
+            end=WINDOW.end, graph=GRAPH, proofs={}, policies=POLICIES, joins=joins)
+        self.assertEqual(errors, [])
+        document = build_pulse(GRAPH, end=WINDOW.end, windows=('3h',), changes=changes, joins=joins)
+        counts = document.summary.windows[0]
+        self.assertEqual(counts.merged_main + counts.merged_release, counts.merged_product)
+        live = sorted(c.id for c in changes if c.step == 'live')
+        return ((counts.merged_product, counts.merged_release, counts.merged_main), live,
+                sorted(join.id for join in document.joins))
+
+    def change(self, name):
+        return f'org/app@{oid(name)[:12]}'
+
+    def joined(self, name, base):
+        return f'join:{self.change(name)}:{base}'
+
+    def test_the_same_commit_pushed_up_each_branch_is_one_change_that_goes_live(self):
+        counts, live, joins = self.observe([
+            event(1, self.PLAN, 'M0', 'T1', at='10:00'),
+            event(2, self.RELEASE, 'M0', 'T1', at='10:10'),
+            event(3, 'main', 'M0', 'T1', at='10:20')])
+        self.assertEqual((counts, live), ((1, 0, 1), [self.change('T1')]))
+        self.assertEqual(joins, sorted([self.joined('T1', self.RELEASE), self.joined('T1', 'main')]))
+
+    def test_a_promotion_carries_only_what_its_commit_holds(self):
+        counts, live, _ = self.observe([
+            event(1, self.PLAN, 'M0', 'T1', at='10:00'),
+            event(2, self.PLAN, 'T1', 'T2', at='10:05'),
+            event(3, self.RELEASE, 'M0', 'T1', at='10:10'),
+            event(4, 'main', 'M0', 'T1', at='10:20')])
+        self.assertEqual((counts, live), ((2, 1, 1), [self.change('T1')]))
+
+    def test_work_a_force_push_dropped_is_not_carried(self):
+        counts, live, _ = self.observe([
+            event(1, self.PLAN, 'M0', 'T1', at='10:00'),
+            event(2, self.PLAN, 'T1', 'M0', 'force_push', '10:05'),
+            event(3, self.PLAN, 'M0', 'R', at='10:10'),
+            event(4, self.RELEASE, 'M0', 'R', at='10:20'),
+            event(5, 'main', 'M0', 'R', at='10:30')])
+        self.assertEqual((counts, live), ((2, 1, 1), [self.change('R')]))
+
+    def test_a_window_of_push_joins_alone_moves_the_work_and_merges_nothing(self):
+        row = dict(pull(1, 'task/55/LS-20', base=self.PLAN, merged='2026-12-09T10:00:00Z',
+                        updated='09:30'), merge_commit_sha=oid('T1'))
+        events = [event(1, self.RELEASE, 'M0', 'T1', at='10:10'),
+                  event(2, 'main', 'M0', 'T1', at='10:20')]
+        source_heads = [event(0, self.PLAN, 'M0', 'T1', 'pr_merge', '09:05')]
+        for label, history in (('the plan moved earlier today', source_heads + events),
+                               ('the log never saw the plan move', events)):
+            with self.subTest(label):
+                counts, live, joins = self.observe(history, pulls=[row])
+                self.assertEqual((counts, live), ((0, 0, 0), ['org/app#1']))
+                self.assertEqual(len(joins), 2)
+
+    def test_a_card_is_named_by_its_task_branch_never_by_a_look_alike_name(self):
+        for branch, scope in (('work/LS-20-port', 'project:55'),
+                              ('task/55/LS-20-port', 'task:55/LS-20')):
+            with self.subTest(branch=branch):
+                source = Repo(self.COMMITS,
+                              [event(1, branch, None, 'T1', 'branch_creation', '10:00'),
+                               event(2, self.PLAN, 'M0', 'T1')], refs={'main': 'M0'})
+                changes, errors = repository_changes(
+                    Repository('org/app'), source.read, source=source, dates=tips,
+                    since=WINDOW.start, end=WINDOW.end, graph=GRAPH, proofs={}, policies=POLICIES)
+                self.assertEqual(errors, [])
+                self.assertEqual([c.scope for c in changes if c.landing == 'push'], [scope])
 
 
 #: Only project 32 declares a release train of its own, so a pull request on the
