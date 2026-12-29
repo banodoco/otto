@@ -20,7 +20,6 @@ from . import checks, templates, views
 from .packs.guidance import agent_tests
 from .core import documents
 from .config import _read_validator, load_workspace
-from .skills.documents import read_document
 
 
 def _git(root, *args):
@@ -220,18 +219,13 @@ def _inherited_case_inputs(snapshot, prefix, root, references):
     resolved = {}
     result = {}
     for ref in sorted(references):
-        identity, separator, fragment = ref.partition("#")
-        _path(identity.removeprefix("otto:"))
+        _path(ref.partition("#")[0].removeprefix("otto:"))
         try:
-            if identity not in resolved:
-                resolved[identity] = read_document(root, guidance, identity, composed=composed)
-            document = resolved[identity]
-            if separator and fragment not in {anchor for _, _, anchor in
-                                              checks.markdown_heading_anchors(document.source_text)}:
-                raise ValueError(f"missing heading anchor {fragment!r}")
-            # The packaged source is shared across the comparison. A local
-            # overlay can change independently of that source and the pin.
-            overlays = {_path(source) for _, source in guidance.overlays_for(identity)}
+            # The package is shared across the comparison. Bound overlay
+            # files can change independently of the package and its pin.
+            sources = agent_tests.inherited_case_overlays(
+                root, guidance, ref, composed=composed, documents=resolved)
+            overlays = {_path(source) for source in sources}
             for source in sorted(overlays):
                 (root / source).read_text(encoding="utf-8")
             result[ref] = overlays
