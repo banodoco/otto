@@ -32,9 +32,9 @@ A role can span many jobs. A single-use launch grant expires independently of th
 
 ## Existing work and decision
 
-Build on [shared coordination](../workspace-runtime-and-coordination/tasks.md), [Controller](../otto-controller/plan.md), [Stateless role jobs](../stateless-role-jobs/plan.md) and [Fleet Operations](../../releases/managed-workers/briefs/fleet-operations.md). This project connects the holder to those contracts and exposes that relationship to operators. It adds no scheduler, credential service, fleet inventory or task ledger. After migration, a managed workspace uses one shared decision about its holder. Local receipts are evidence and caches.
+Build on [shared coordination](../workspace-runtime-and-coordination/tasks.md), [the P4 controller](../p4-headless-runtime-and-relay-boundary/tasks.md), [Stateless role jobs](../stateless-role-jobs/plan.md) and [Fleet Operations](../../releases/managed-workers/briefs/fleet-operations.md). This project connects the holder to those contracts and exposes that relationship to operators. It adds no scheduler, credential service, fleet inventory or task ledger. After migration, a managed workspace uses one shared decision about its holder. Local receipts are evidence and caches.
 
-The [planning record](inputs.md) separates merged code, unqualified paths and the earlier trial. Preserve every existing hold, review decision and project owner. Exclude release placement, deployment, paid trials and consumer rollout from project registration.
+P4 already took on the old Controller proposal’s scheduling and packaging work. Keep [that proposal](../otto-controller/plan.md) for historical context. The [planning record](inputs.md#dependencies-and-ownership) maps what remains. Preserve every existing hold, review decision and project owner. Exclude release placement, deployment, paid trials and consumer rollout from project registration.
 
 ## Sequence and readiness
 
@@ -46,7 +46,7 @@ Start with two independent controllers and a disposable remote. Reproduce duplic
 | --- | --- |
 | Approved assignment | Launch once only when the workspace explicitly permits it. Creating a project, claiming a task or recording a role alone spends nothing. |
 | Task accepted or session ends | Reconcile that attempt. Return eligible capacity after evidence is safe. Keep a continuing appointment available. A one-off ends only on its declared completion evidence. |
-| Transfer or machine replacement | Fence old execution before enabling the replacement. A change of holder advances the ownership version. A machine move alone keeps the holder and rotates the allocation. |
+| Transfer or machine replacement | Fence old execution before enabling the replacement. A change of holder advances the ownership version. A machine move alone keeps the holder and rotates the allocation. If the successor fails to check in, show a coverage gap and who must recover it. |
 | Project completion or authorized cancellation | End only that run's manager and dedicated work. Keep any shared host, other project, lane, release and initiative intact. Apply the same rule to their own closures and surface unfinished children. |
 | Silence, expired lease, issue closure or interrupted controller | Inspect and reconcile. Preserve separate, preauthorized hard cancellation rules. None of these signals alone permits deletion. |
 
@@ -54,4 +54,8 @@ Use the authoritative transition for the workspace. Otto task events and Astrid 
 
 ## Completion
 
-On the reviewed revision, race two clean controllers for the same role. Show one winner, at most one allocation and zero spend by the loser. Transfer the role, replay the predecessor's requests, then close project 42 twice while project 43 shares its lane. Prove the successor and shared host stay safe, the local computer receives no power operation, and each eligible disposable machine is accounted for once. Recover after a lost cloud reply and show outstanding cost or retained storage separately. Supply redacted evidence, including rollback, and distinguish offline acceptance from any separately authorized AWS proof.
+1. Race two clean controllers. Show one winner A, at most one allocation and zero spend by the loser.
+2. Transfer project 42 to B. Replay A’s claim, wake and cleanup. B keeps control. In a separate failed check-in case, report the gap without reviving A.
+3. Verify completion of that run twice. Retire B once. Project 43 and its lane keep running. Shared machines and laptops receive zero power operations.
+4. Reopen 42 with holder C. Deliver the old close event again. C stays active. Recover a lost provider reply and account for each disposable allocation once, including storage or costs that remain.
+5. Supply redacted evidence for all four roles, rollback and board-independent recovery. Distinguish offline acceptance from any separately authorized AWS proof.
