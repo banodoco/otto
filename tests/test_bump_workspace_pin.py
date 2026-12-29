@@ -1,5 +1,6 @@
 """Workspace pin bumps: what moves, what is refused and what is left alone."""
 import json
+import os
 import subprocess
 import sys
 import tempfile
@@ -18,6 +19,7 @@ sys.modules[SPEC.name] = bump
 SPEC.loader.exec_module(bump)
 
 REPO = "someone/hub"
+HEAD = "a" * 40
 BOT = "github-actions[bot]"
 BOT_EMAIL = f"41898282+{BOT}@users.noreply.github.com"
 HUMAN = ("Peter", "peter@example.test")
@@ -60,6 +62,17 @@ def declaration(pin, organisation=False, tag=None):
 def run(name, conclusion="success", *, status="completed", number=1, app="github-actions"):
     return {"id": number, "name": name, "status": status, "app": {"slug": app},
             "conclusion": conclusion if status == "completed" else None}
+
+
+def action_job(name, workflow_run, job, conclusion="success", *, status="completed", head=HEAD):
+    return {**run(name, conclusion, status=status, number=job), "head_sha": head,
+            "check_suite": {"id": workflow_run + 100},
+            "details_url": f"https://github.com/{REPO}/actions/runs/{workflow_run}/job/{job}"}
+
+
+def action_run(run_id, workflow, number, *, head=HEAD):
+    return {"id": run_id, "workflow_id": workflow, "run_number": number, "head_sha": head,
+            "check_suite_id": run_id + 100}
 
 
 def green():
@@ -413,10 +426,127 @@ class CheckStateTests(unittest.TestCase):
 
     def test_command_reads_concatenated_pages(self):
         pages = json.dumps([run("a")]) + "\n" + json.dumps([run("b", "failure")])
+        env = dict(os.environ)
+        env.pop("HEAD_SHA", None)
         result = subprocess.run(
             [sys.executable, str(ROOT / "scripts/bump_workspace_pin.py"), "check-state",
-             "--checks", '["a","b"]'], input=pages, capture_output=True, text=True, check=True)
+             "--checks", '["a","b"]'], input=pages, capture_output=True, text=True,
+            check=True, env=env)
         self.assertEqual(result.stdout.splitlines(), ["failure", "b"])
+
+    def test_waiter_command_reads_concatenated_pages_without_token(self):
+        pages = json.dumps([action_job("a", 100, 1)]) + "\n" + json.dumps([
+            action_job("b", 100, 2, "failure")])
+        env = dict(os.environ, GITHUB_REPOSITORY=REPO, HEAD_SHA=HEAD)
+        env.pop("GH_TOKEN", None)
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "scripts/bump_workspace_pin.py"), "check-state",
+             "--checks", '["a","b"]'], input=pages, capture_output=True, text=True,
+            check=True, env=env)
+        self.assertEqual(result.stdout.splitlines(), ["failure", "b"])
+
+
+class WaiterTests(unittest.TestCase):
+    names = ("documentation", "vision-consumer-contract")
+
+    def setUp(self):
+        self.old = [action_job("documentation", 10, 11, "failure"),
+                    action_job("vision-consumer-contract", 10, 12, "cancelled")]
+        self.later = [action_job("classify", 20, 21),
+                      action_job("documentation-tests (0)", 20, 22, status="in_progress")]
+        self.metadata = [action_run(10, 1, 7), action_run(20, 1, 8)]
+        self.calls = []
+
+    def get(self, path):
+        self.calls.append(path)
+        return {"workflow_runs": self.metadata}
+
+    def state(self, runs):
+        return bump.waiter_check_state(runs, self.names, github=self, repository=REPO, head=HEAD)
+
+    def test_waits_for_same_workflow_before_required_jobs_exist(self):
+        self.assertEqual(self.state(self.old + self.later), ("pending", []))
+        self.assertEqual(self.calls, [f"/repos/{REPO}/actions/runs?head_sha={HEAD}&per_page=100&page=1"])
+
+    def test_newer_active_run_cannot_inherit_an_older_success(self):
+        passed = [action_job("documentation", 10, 11),
+                  action_job("vision-consumer-contract", 10, 12)]
+        self.assertEqual(self.state(passed + self.later), ("pending", []))
+        self.metadata[1]["workflow_id"] = 2
+        self.assertEqual(self.state(passed + self.later), ("success", []))
+
+    def test_later_workflow_run_decides_only_with_all_its_required_checks(self):
+        for outcome, expected in (("success", ("success", [])),
+                                  ("failure", ("failure", ["documentation"])),
+                                  ("skipped", ("failure", ["documentation"]))):
+            with self.subTest(outcome=outcome):
+                replacement = self.later + [action_job("vision-consumer-contract", 20, 23)]
+                self.assertEqual(self.state(self.old + replacement), ("pending", []))
+                replacement.append(action_job("documentation", 20, 24, outcome))
+                self.assertEqual(self.state(self.old + replacement), expected)
+
+    def test_two_partial_runs_of_same_workflow_cannot_pass_together(self):
+        runs = [action_job("documentation", 10, 11),
+                action_job("vision-consumer-contract", 20, 23)]
+        self.assertEqual(self.state(runs), ("pending", []))
+
+    def test_independent_required_workflows_can_pass(self):
+        self.metadata[1]["workflow_id"] = 2
+        runs = [action_job("documentation", 10, 11),
+                action_job("vision-consumer-contract", 20, 23)]
+        self.assertEqual(self.state(runs), ("success", []))
+
+    def test_unrelated_or_older_runs_leave_failure_in_force(self):
+        for metadata in (action_run(20, 2, 8), action_run(20, 1, 6)):
+            with self.subTest(metadata=metadata):
+                self.metadata[1] = metadata
+                self.assertEqual(self.state(self.old + self.later), ("failure", ["documentation"]))
+
+    def test_wrong_head_or_finished_unrelated_jobs_do_not_require_metadata(self):
+        unrelated = [action_job("documentation", 20, 23, head="b" * 40),
+                     action_job("vision-consumer-contract", 20, 24, status="queued", head="b" * 40),
+                     action_job("unrelated", 20, 25)]
+        self.assertEqual(self.state(self.old + unrelated), ("failure", ["documentation"]))
+        self.assertEqual(self.state(unrelated), ("pending", []))
+        self.assertEqual(self.calls, [])
+
+    def test_metadata_must_prove_workflow_head_and_suite(self):
+        for field in ("workflow_id", "check_suite_id", "head_sha", "run_number"):
+            with self.subTest(field=field):
+                self.metadata[1] = action_run(20, 1, 8)
+                self.metadata[1].pop(field)
+                with self.assertRaisesRegex(bump.PinBumpError, "cannot verify workflow metadata"):
+                    self.state(self.old + self.later)
+        self.metadata.clear()
+        with self.assertRaisesRegex(bump.PinBumpError, "cannot find workflow metadata"):
+            self.state(self.old + self.later)
+
+    def test_malformed_run_list_is_refused(self):
+        for malformed in (None, {"id": []}, action_run(20, 1, 7)):
+            with self.subTest(malformed=malformed):
+                self.metadata[1] = malformed
+                with self.assertRaisesRegex(bump.PinBumpError, "invalid workflow metadata|conflicting run numbers"):
+                    self.state(self.old + self.later)
+
+    def test_required_check_run_must_prove_its_head_and_suite(self):
+        for field, message in (("head_sha", "cannot verify head"),
+                               ("check_suite", "cannot verify Actions run and suite"),
+                               ("details_url", "cannot verify Actions run and suite")):
+            with self.subTest(field=field):
+                check = action_job("documentation", 10, 11)
+                check.pop(field)
+                with self.assertRaisesRegex(bump.PinBumpError, message):
+                    self.state([check])
+
+    def test_active_check_with_no_suite_cannot_hide_a_conflict(self):
+        self.later[1].pop("check_suite")
+        with self.assertRaisesRegex(bump.PinBumpError, "cannot verify Actions run and suite"):
+            self.state(self.old + self.later)
+
+    def test_same_check_name_from_distinct_workflows_is_ambiguous(self):
+        self.metadata[1]["workflow_id"] = 2
+        with self.assertRaisesRegex(bump.PinBumpError, "belongs to multiple workflows"):
+            self.state(self.old + [action_job("documentation", 20, 24)])
 
 
 class GuidanceTests(PinBumpCase):

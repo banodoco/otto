@@ -24,6 +24,7 @@ from otto.skills.documents import discover_documents, qualified_source_target, r
 from otto.task_events import TaskEventStore
 from otto.transitions import invoke
 from otto.views import load_views
+from tests.dev_candidate import prepare_candidate_dev
 from test_boards import comment
 from test_delivery_qualification import PUBLICATION, coverage
 from test_dispatch_admission import DISPATCHER, HOLDER, ORCH, WORKER2, admitted, card
@@ -97,6 +98,7 @@ class AdoptionTests(unittest.TestCase):
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(src, dst)
         subprocess.run(["git", "init", "-q", str(cls.repo)], check=True)
+        prepare_candidate_dev(cls.root)
         cls.skills = cls.root / ".generated/skills"
         cls.before = cls.records()
         cls.otto("skills", "build")

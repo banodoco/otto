@@ -13,6 +13,7 @@ import tempfile
 from otto import checks
 from otto.bootstrap import command_tree, workspace_registry
 from otto.templates import PACKAGE_ROOT
+from tests.dev_candidate import load_candidate_dev
 
 
 class CommandDriftTests(unittest.TestCase):
@@ -136,8 +137,7 @@ class CoverageFloorTests(unittest.TestCase):
 
 
 def _dev_registry():
-    from otto.config import load_workspace
-    workspace = load_workspace(Path("dev"))
+    workspace = load_candidate_dev()
     return workspace_registry.workspace_registry(workspace, listing=True)
 
 

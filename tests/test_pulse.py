@@ -29,6 +29,7 @@ from otto.runtime.lanes import CONTROL_ENV
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
 from otto.core.observations import ActivitySnapshot
 from otto.surfaces import Change, RestSource
+from tests.dev_candidate import load_candidate_dev
 from test_config import MINIMAL
 from test_dispatch_events import BOARD, World
 from test_dispatch_views import WINDOW, WORKER, HEALTHY, snapshot, v01_snapshot, at, event
@@ -491,7 +492,7 @@ class ReaderRegressions(unittest.TestCase):
         self.assertEqual(rows[0]['opened'], [card])
 
     def test_workspace_graph_reads_the_third_project_without_expanding_authority(self):
-        workspace = load_workspace(Path(__file__).resolve().parents[1] / 'dev')
+        workspace = load_candidate_dev()
         module = workspace._module
         graph = module._dispatch_cards(workspace).scope
         third = 'project:momentum-and-stall-visibility'
