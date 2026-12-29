@@ -51,6 +51,11 @@ def register_skill_package_readers(check_packages, output_root, expected_package
 def _skill_package_readers():
     readers = _SKILL_PACKAGE_READERS
     if readers is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+        readers = _SKILL_PACKAGE_READERS
+    if readers is None:
         raise RuntimeError("no generated-skill-package readers are registered")
     return readers
 

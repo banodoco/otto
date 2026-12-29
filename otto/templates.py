@@ -245,6 +245,11 @@ def register_document_readers(discover_documents, effective_document) -> None:
 def _document_readers():
     readers = _DOCUMENT_READERS
     if readers is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+        readers = _DOCUMENT_READERS
+    if readers is None:
         raise RuntimeError("no guidance document readers are registered")
     return readers
 
