@@ -35,6 +35,7 @@ import traceback
 import re
 import json
 from ..bootstrap import board_watch, host_control, task_dispatch, workspace_setup
+from ..bootstrap.board_receipts import configured_comment_check, with_board_receipts
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
 # Names tests and older callers import from ``otto.cli``; the implementations are
@@ -379,7 +380,10 @@ def _board_codec(workspace, *, findings=None, review_reader=None):
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
                       lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse,
-                      review_reader=review_reader)
+                      review_reader=review_reader,
+                      authenticate=configured_comment_check(
+                          cwd=getattr(workspace, "root", None),
+                          extra_types=workspace.config.board_type_extensions))
 
 
 def _report_malformed_finding(finding, progress) -> None:
@@ -838,22 +842,39 @@ def _intervention_history(repo: str, issue: int, message, extra_types) -> list:
     """
     from datetime import datetime
     from .. import gh
-    from ..packs.boards.comms import intervention_history, parse_field_block
+    from ..packs.boards.comms import INTERVENTION_TYPE, intervention_history, parse_field_block
+    from ..packs.boards.boards import BoardFormatError, parse_message
 
     origin = parse_field_block(message.body).get("origin", "").strip("`<>")
     if not origin:
         return []  # a first attempt has no history
     linked = re.fullmatch(
-        r"https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+#issuecomment-(\d+)", origin)
+        r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)#issuecomment-(\d+)", origin)
+    authenticate = configured_comment_check(extra_types=extra_types)
     comments = []
     try:
         since = ""
         if linked:
-            comments.append(gh.read(f"/repos/{linked[1]}/issues/comments/{linked[2]}"))
-            since = f"since={comments[0]['created_at']}&"
+            original = gh.read(f"/repos/{linked[1]}/issues/comments/{linked[3]}")
+            if authenticate is not None:
+                authenticate(original, f"{linked[1]}#{linked[2]}")
+            comments.append(original)
+            since = f"since={original['created_at']}&"
         page = 1
         while True:
             rows = gh.read(f"/repos/{repo}/issues/{issue}/comments?{since}per_page=100&page={page}")
+            if authenticate is not None:
+                # Only this loop's receipts can change its lifecycle decision.
+                for row in rows:
+                    try:
+                        candidate = parse_message(row.get("body") or "", extra_types=extra_types)
+                    except BoardFormatError:
+                        continue
+                    fields = parse_field_block(candidate.body)
+                    if (candidate.run == message.run and candidate.message_type == INTERVENTION_TYPE
+                            and (row.get("html_url") == origin
+                                 or fields.get("origin", "").strip("`<>") == origin)):
+                        authenticate(row, f"{repo}#{issue}")
             comments.extend(rows)
             if len(rows) < 100:
                 break
@@ -1772,7 +1793,7 @@ def _comms_scope(config, binding):
     return {"roles": roles, "boards": boards}
 
 
-def _comms_records(args):
+def _comms_records(args, *, receipt_policy=None):
     """Every parsed message on the board, with its native ``created_at`` (CL-2).
 
     A recipient-unfiltered read (``otto.packs.boards.boards.read_messages``) over the same
@@ -1787,7 +1808,7 @@ def _comms_records(args):
     extra_types = workspace.config.board_type_extensions if workspace else None
     return read_messages(default_board_reader(repository=args.repo, cwd=root),
                          repository=args.repo, root_issue=args.issue,
-                         run=args.run, extra_types=extra_types)
+                         run=args.run, extra_types=extra_types, receipt_policy=receipt_policy)
 
 
 def _comms_posted_at(args, message_id):
@@ -2291,6 +2312,7 @@ def _claim_command(args) -> int:
     return exits.OK
 
 
+@with_board_receipts
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()

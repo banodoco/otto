@@ -2585,7 +2585,7 @@ def board_health(observations, settings, *, now=None, expected_run=None,
 
 
 def collect_from_board(reader, *, repository, root_issue, run, logical_board=None,
-                       extra_types=None, trusted_authors=None):
+                       extra_types=None, trusted_authors=None, receipt_policy=None):
     """One HB-2a read shared by every signal; unchanged boards hit its cache.
 
     HB-2a observations carry no timestamp, so ``observed_at`` stays None and
@@ -2594,7 +2594,7 @@ def collect_from_board(reader, *, repository, root_issue, run, logical_board=Non
                         run=run, logical_board=logical_board,
                         recipient_role="all",
                         extra_types=extra_types,
-                        trusted_authors=trusted_authors)
+                        trusted_authors=trusted_authors, receipt_policy=receipt_policy)
     # Preserve HB-2a's classification/reason verbatim. board_health keeps
     # inadmissible observations as diagnostics only; recipient-relative
     # verdicts for same-run messages to other participants stay eligible.

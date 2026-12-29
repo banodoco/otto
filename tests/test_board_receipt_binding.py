@@ -3,7 +3,7 @@ import unittest
 from unittest.mock import Mock
 
 from otto.bootstrap.board_receipts import configured_reader
-from otto.core.trusted_receipts import ReceiptUnavailableError
+from otto.core.trusted_receipts import ReceiptStoreUnavailableError
 from otto.packs.boards.receipt_reader import BoardCommentLocation
 
 
@@ -37,5 +37,22 @@ class BoardBindingTests(unittest.TestCase):
         self.assertIsNone(self.reader.resolve(self.location))
         for kw in (dict(role="chairman"), dict(expires_at=10000), dict(principal="shared[bot]")):
             self.record_item(**kw)
-            with self.assertRaises(ReceiptUnavailableError):
+            with self.assertRaisesRegex(ValueError, "expired or invalid"):
                 self.reader.resolve(self.location)
+
+    def test_assignment_store_failure_is_retryable(self):
+        self.db.get_item.side_effect = TimeoutError()
+        with self.assertRaisesRegex(ReceiptStoreUnavailableError, "current board assignment"):
+            self.reader.resolve(self.location)
+
+    def test_s3_request_and_stream_failures_are_retryable(self):
+        s3 = self.reader.store.s3
+        s3.get_object.side_effect = TimeoutError()
+        with self.assertRaises(ReceiptStoreUnavailableError):
+            self.reader.store.load(self.record["receipt_id"])
+        s3.get_object.side_effect = None
+        body = Mock()
+        body.read.side_effect = TimeoutError()
+        s3.get_object.return_value = {"Body": body}
+        with self.assertRaises(ReceiptStoreUnavailableError):
+            self.reader.store.load(self.record["receipt_id"])

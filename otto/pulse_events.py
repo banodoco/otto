@@ -1345,6 +1345,7 @@ class BoardCodec:
     evidence: Callable[[str], PostEvidence] | None = None
     checkin: Callable[[str], dict | None] | None = None
     review_reader: Callable | None = None
+    authenticate: Callable | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -1803,6 +1804,10 @@ def _post(comment, board: str, end: datetime, trusted, owners,
     if not (author in trusted or comment.get('author_association') in _TRUSTED_ASSOCIATIONS
             or _installed_app(comment) and (entry['structured'] or _WAKE.match(body))):
         return None, None
+    if codec.authenticate is not None:
+        if not entry['structured']:
+            return None, None
+        codec.authenticate(comment, board)
     header = codec.fields(body) if entry['structured'] else {}
     bot = (comment.get('user') or {}).get('type') == 'Bot'
     if entry['structured']:

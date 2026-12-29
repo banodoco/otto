@@ -247,10 +247,12 @@ def main() -> int:
         _fail(f"cannot import otto from ottoPath {otto_path}: {exc}")
 
     receipt_options = {}
+    receipt_read_errors = ()
     if "OTTO_BOARD_RECEIPTS" in os.environ:
         try:
             from otto.bootstrap.board_receipts import configured_reader
             receipt_options["receipt_policy"] = configured_reader()
+            receipt_read_errors = (boards.BoardReceiptReadError,)
         except (ImportError, ValueError):
             _fail("Cannot load trusted board receipts. Check the controller binding and Otto pin.")
     extra_types = _board_type_extensions(config["workspace"])
@@ -298,12 +300,12 @@ def main() -> int:
                 actionable_types=actionable, trusted_authors=config["trusted"], **receipt_options)
         except boards.BoardReadError as exc:
             emit_error(f"board poll failed: {exc}")
-            if first:
+            if first and not isinstance(exc, receipt_read_errors):
                 # A first poll that never completes leaves the session unready.
                 return 3
-            if transport._stop.wait(interval):
+            # Keep the durable cursor and retry promptly even before readiness.
+            if transport._stop.wait(min(interval, 5) if isinstance(exc, receipt_read_errors) else interval):
                 return 0
-            first = False
             continue
         first = False
         poll += 1

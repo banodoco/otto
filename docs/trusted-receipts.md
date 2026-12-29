@@ -43,15 +43,22 @@ for update, deletion, retry and unknown-effect outcomes without reusing evidence
 receipt for the fetched comment and checks its job and generation against the
 handshake. The caller still supplies independently established context and clock.
 
-## Board and OMP admission
+## Board evidence and OMP delivery
 
-The board CLI and the Python watcher used by the OMP Otto transport accept
-an opt-in, administrator-controlled `OTTO_BOARD_RECEIPTS` JSON binding.
+The Otto CLI and the Python watcher used by the OMP Otto transport accept an
+opt-in, administrator-controlled `OTTO_BOARD_RECEIPTS` JSON binding. The CLI
+applies it to board reads and watches, dispatch observations, delivery evidence,
+communications, outstanding mail, board health, Pulse and role-wake boot.
+Sessionless readers verify messages without assigning them automatic wake
+authority. Programmatic controllers can inject the same policy. If the host
+requires receipts, an unbound reader refuses.
+
 It has four required fields, `reader_id`, `bucket`, `index_table` and `region`.
 Use a stable reader ID per durable watch and install boto3 in the interpreter.
 The controller must own these settings, its Python checkout, credential
 source and journal. Do not allow job payloads or untrusted workspace config
-to override them. The generic GitHub and hub transports do not use this
+to override them. A receipt-verifying OMP watcher inherits the host environment
+and executable search path. The generic GitHub and hub transports do not use this
 verification path. Do not authorize a shared login through those transports.
 
 An independent controller binds each GitHub object to the authorized job.
@@ -65,12 +72,22 @@ login or the comment text. The broker binds `post_board_comment` to
 `issues/<segment_issue>`, the native decimal comment ID and exact UTF-8 bytes.
 Give the reader only consistent GetItem and scoped GetObject permissions.
 
-A missing association or result holds the durable watch. Repeatable board
-reads validate without consuming a receipt. The journal binds the reader scope,
-object identity, authenticated attribution and content before adapter delivery.
-Keep its reconciliation history on retry. Do not switch a saved watch to
-unverified mode. Migrate by draining, recording the last proven watermark
-and enrolling the new binding under an independently reviewed handoff.
+Repeatable board reads validate without consuming a receipt. The journal binds
+the reader scope, object identity, authenticated attribution and content before
+adapter delivery. Before any confirmed unsent attempt, the watch refreshes the
+exact native comment and verifies the current assignment and freshness again.
+It preserves accepted history and reconciles ambiguous attempts with the
+adapter before considering another delivery.
+
+A missing association or result for a new comment holds the cursor within the
+five-minute freshness window following native creation. Expired, mismatched
+and withdrawn authority is recorded as filtered. A genuine delayed message
+that misses its window needs a new, independently authorized publication.
+Store access failures hold the cursor. The OMP watcher retries in bounded poll
+intervals, and its normal startup deadline still applies. Resume a stopped
+watch using the same journal once access is restored. Migrate a saved watch
+by draining, recording the last proven watermark and enrolling the new binding
+under an independently reviewed handoff.
 
 The dedicated-identity deployment rule remains in effect. The association
 producer, deployed relay and schedules, current generation fencing, and

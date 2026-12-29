@@ -15,6 +15,7 @@ import json
 import re
 
 from .trusted_receipts import AttributionContext, TrustedReceipt
+from ..core.trusted_receipts import ReceiptStoreUnavailableError
 
 _FIELDS = frozenset({"principal", "role", "job_id", "generation", "operation",
                      "repository_id", "target", "github_object_id", "content_sha256",
@@ -55,8 +56,13 @@ class AwsReceiptStore:
         except Exception as exc:
             if getattr(exc, "response", {}).get("Error", {}).get("Code") in ("NoSuchKey", "404"):
                 return None
-            raise
-        raw = response["Body"].read(_MAX_RECORD + 1)
+            raise ReceiptStoreUnavailableError("Cannot load the broker receipt from the audit store") from exc
+        try:
+            raw = response["Body"].read(_MAX_RECORD + 1)
+        except (KeyError, AttributeError) as exc:
+            raise ValueError("invalid receipt object response") from exc
+        except Exception as exc:
+            raise ReceiptStoreUnavailableError("Cannot read the broker receipt from the audit store") from exc
         if not isinstance(raw, bytes) or len(raw) > _MAX_RECORD:
             raise ValueError("invalid receipt record size")
         envelope = json.loads(raw.decode("utf-8"), object_pairs_hook=_object)

@@ -330,6 +330,14 @@ class ReceiptBoardTransport(FakeTransport):
     def _payload(self, endpoint):
         if endpoint == "/repos/example/board-repo":
             return {"id": 71, "full_name": "example/board-repo"}
+        if endpoint.startswith("/repos/example/board-repo/issues/comments/"):
+            comment_id = int(endpoint.rpartition("/")[2])
+            for segment, comments in self.comments.items():
+                for item in comments:
+                    if item["id"] == comment_id:
+                        return {**item, "html_url": f"https://github.com/example/board-repo/"
+                                f"issues/{segment}#issuecomment-{comment_id}"}
+            raise BoardReadError("comment disappeared from the board")
         return super()._payload(endpoint)
 
 
@@ -386,6 +394,330 @@ class BoardReceiptTests(unittest.TestCase):
             result = read_board(reader, **opts, **self.recipient)
             self.assertEqual(result.messages[0].classification, ACTIONABLE)
             self.assertEqual(read_messages(reader, **opts), ((parse_message(self.body), ORIGINAL_TIME),))
+
+    def test_sessionless_and_other_recipient_reads_require_attribution(self):
+        opts = {**self.board, "receipt_policy": self.evidence.policy}
+        reader = self.reader(comment(1, self.body, self.shared))
+        for recipient in ("manager", "lead", "all"):
+            result = read_board(reader, **opts, recipient_role=recipient)
+            self.assertIsNone(result.messages[0].message)
+        self.evidence.record(1, self.body)
+        for recipient in ("manager", "lead", "all"):
+            result = read_board(reader, **opts, recipient_role=recipient)
+            self.assertEqual(result.messages[0].message, parse_message(self.body))
+            self.assertIsNotNone(result.messages[0].attribution_key)
+            self.assertNotEqual(result.messages[0].classification, ACTIONABLE)
+        self.evidence.now += timedelta(minutes=5)
+        self.assertIsNone(read_board(reader, **opts, recipient_role="manager").messages[0].message)
+
+    def test_authoritative_consumer_paths_verify_current_evidence(self):
+        from otto.bootstrap.board_receipts import with_board_receipts
+        from otto.cli import _comms_records
+        from otto.packs.boards.health import collect_from_board
+        from otto.packs.delivery.delivery_guards import resolve_card_evidence
+        from otto.packs.delivery.dispatch_ports import HBPort
+
+        binding = SimpleNamespace(**self.board, **self.recipient,
+                                  trusted_authors={self.shared}, logical_board=None)
+        args = SimpleNamespace(repo=binding.repository, issue=binding.root_issue, run=binding.run)
+        extra_types = {"MERGED": "Accepted card.\n@body-fields: task, head, proof, closed"}
+        merged = format_message(BoardMessage(
+            "run-1", "m-2", "chairman", "manager", "MERGED", None,
+            "task: HB-10\nhead: abcdef\nproof: tests run\nclosed: yes"), extra_types=extra_types)
+        item = comment(1, self.body, self.shared)
+        evidence = comment(2, merged, self.shared)
+
+        @with_board_receipts
+        def verify_consumers(expected):
+            port = HBPort(self.reader(item), {}, SimpleNamespace(board_types={"REQUEST"}))
+            self.assertEqual(port.observe(binding).messages[0].classification == ACTIONABLE, expected)
+            self.assertEqual(bool(resolve_card_evidence(
+                self.reader(evidence), **self.board, plan="140", card="HB-10",
+                extra_types=extra_types)), expected)
+            health, _ = collect_from_board(self.reader(item), **self.board)
+            self.assertEqual(health[0].message is not None, expected)
+            with patch.object(boards, "default_board_reader", return_value=self.reader(item)):
+                self.assertEqual(bool(_comms_records(args)), expected)
+
+        with patch("otto.bootstrap.board_receipts.configured_reader", return_value=self.evidence.policy):
+            verify_consumers(False)  # missing
+            self.evidence.record(1, self.body + "changed")
+            self.evidence.record(2, merged + "changed")
+            verify_consumers(False)
+            self.evidence.record(1, self.body)
+            self.evidence.record(2, merged)
+            verify_consumers(True)
+            self.evidence.now += timedelta(minutes=5)
+            verify_consumers(False)
+
+    def test_intervention_repeat_does_not_consume_a_mismatched_receipt(self):
+        from otto.cli import _intervention_history
+
+        origin = "https://github.com/example/board-repo/issues/1#issuecomment-1"
+        body = board_text("repeat", from_role="chairman", message_type="INTERVENTION",
+                          body=("on: lane:test\nstall: waiting\ndo: verify\n"
+                                "expect: card:project/card\ndeadline: 2026-12-10T13:30Z\n"
+                                f"origin: {origin}\n"))
+        repeated = {**comment(2, body, self.shared),
+                    "html_url": "https://github.com/example/board-repo/issues/1#issuecomment-2"}
+        first = {**comment(1, body, self.shared), "html_url": origin}
+        checked = []
+
+        def verify(row, board):
+            checked.append((row["id"], board))
+            if row["id"] == 2:
+                raise ValueError("receipt refused: content mismatch")
+
+        with patch("otto.cli.configured_comment_check", return_value=verify), patch(
+                "otto.gh.read", side_effect=[first, [repeated]]):
+            with self.assertRaisesRegex(ValueError, "content mismatch"):
+                _intervention_history(self.board["repository"], 1, parse_message(body), None)
+        self.assertEqual(checked, [(1, "example/board-repo#1"), (2, "example/board-repo#1")])
+
+    def test_direct_wake_boot_requires_the_exact_receipt_before_claiming(self):
+        from otto.wake import LeaseStore, WakeRefused, WakeRequest, WakeSeam
+
+        path_segment = "https://github.com/example/board-repo/issues/1#issuecomment-1"
+        payload = {**comment(1, self.body, self.shared), "html_url": path_segment}
+        reader = SimpleNamespace(get_json=lambda endpoint: payload, scope="wake-boot",
+                                 get_repository_id=lambda _repo: 71)
+        request = WakeRequest("manager", "mgr-1", "account",
+                              self.board["repository"], 1, run=self.board["run"])
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "lease.json"
+            seam = WakeSeam(reader=reader, lease_store=LeaseStore(path),
+                            trusted_senders=[self.shared], receipt_policy=self.evidence.policy)
+            for change in ("missing", "mismatched", "expired"):
+                if change == "mismatched":
+                    self.evidence.record(1, self.body + "changed")
+                elif change == "expired":
+                    self.evidence.record(1, self.body)
+                    self.evidence.now += timedelta(minutes=5)
+                with self.subTest(change=change), self.assertRaisesRegex(WakeRefused, "no valid receipt"):
+                    seam.boot(request)
+                self.assertFalse(path.exists())
+            self.evidence.record(1, self.body)
+            self.assertEqual(seam.boot(request).trigger.body, self.body)
+
+    def test_retry_after_restart_revalidates_current_assignment_and_exact_bytes(self):
+        state = initial_delivery_state(**self.board, **self.recipient)
+
+        class Adapter(AcceptingAdapter):
+            def deliver(self, batch):
+                result = super().deliver(batch)
+                return DeliveryOutcome("refused") if len(self.batches) == 1 else result
+
+        for change in ("none", "expired", "removed", "reassigned", "edited", "deleted"):
+            with self.subTest(change=change), tempfile.TemporaryDirectory() as temporary:
+                self.evidence = BoardReceiptFixture()
+                self.evidence.record(1, self.body)
+                path = Path(temporary) / "board.json"
+                adapter = Adapter()
+                opts = {"adapter": adapter, "receipt_policy": self.evidence.policy}
+                original = comment(1, self.body, self.shared)
+                first = boards.watch_board_file(self.reader(original), path, state, **opts)
+                self.assertEqual(first.state.journal[0].state, "refused")
+                location = BoardCommentLocation(71, 1, 1)
+                item = original
+                if change == "expired":
+                    self.evidence.now += timedelta(minutes=5)
+                elif change == "removed":
+                    del self.evidence.expectations[location]
+                elif change == "reassigned":
+                    sender = self.evidence.expectations[location]
+                    self.evidence.expectations[location] = replace(sender, generation=8)
+                    receipt = self.evidence.receipts[sender.receipt_id]
+                    self.evidence.receipts[sender.receipt_id] = replace(
+                        receipt, context=replace(receipt.context, generation=8))
+                elif change == "edited":
+                    item = dict(original, body=self.body + "changed")
+                elif change == "deleted":
+                    item = None
+                result = boards.watch_board_file(
+                    self.reader(*([item] if item is not None else [])), path, state, **opts)
+                self.assertEqual(len(adapter.batches), 2 if change == "none" else 1)
+                self.assertEqual(bool(result.batch), change == "none")
+                if change == "none":
+                    self.assertEqual(result.state.journal[0].state, "accepted")
+                elif change == "edited":
+                    self.assertEqual(result.conflicts[0].classification, boards.EDIT_CONFLICT)
+                else:
+                    self.assertEqual(result.state.journal[0].state, "filtered")
+
+    def test_delayed_first_attempt_expires_between_individual_deliveries(self):
+        second = board_text(message_id="next", from_role="chairman", body="Next message.")
+        self.evidence.record(1, self.body)
+        self.evidence.record(2, second)
+        parent = self
+        attempted = []
+
+        class Adapter:
+            def deliver_one(self, comment):
+                attempted.append(comment.comment_id)
+                parent.evidence.now += timedelta(minutes=5)
+                return DeliveryOutcome("accepted", receipt="native")
+
+        state = initial_delivery_state(**self.board, **self.recipient)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "board.json"
+            items = (comment(1, self.body, self.shared), comment(2, second, self.shared))
+            result = boards.watch_board_file(self.reader(*items), path, state,
+                                            adapter=Adapter(), receipt_policy=self.evidence.policy)
+            self.assertEqual(attempted, [1])
+            self.assertEqual([e.state for e in result.state.journal], ["accepted", "filtered"])
+
+    def test_receipt_store_outage_holds_cursor_and_restarts(self):
+        self.evidence.record(1, self.body)
+        receipt = self.evidence.receipts["receipt-1"]
+        adapter = AcceptingAdapter()
+        state = initial_delivery_state(**self.board, **self.recipient)
+
+        class Store:
+            failed = True
+
+            def load(self, receipt_id):
+                if self.failed:
+                    raise TimeoutError("service timeout")
+                return receipt
+
+        store = Store()
+        policy = replace(self.evidence.policy, store=store)
+        item = comment(1, self.body, self.shared)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "board.json"
+            with self.assertRaises(boards.BoardReceiptReadError):
+                boards.watch_board_file(self.reader(item), path, state, adapter=adapter,
+                                        receipt_policy=policy)
+            self.assertEqual(load_delivery_state(path).scan, {})
+            self.assertEqual(len(adapter.batches), 0)
+            store.failed = False
+            result = boards.watch_board_file(
+                self.reader(item), path, state, adapter=adapter, receipt_policy=policy)
+            self.assertEqual(result.state.journal[0].state, "accepted")
+
+    def test_assignment_revoked_during_receipt_load_refuses_delivery(self):
+        self.evidence.record(1, self.body)
+        expected = self.evidence.expectations
+        receipt = self.evidence.receipts["receipt-1"]
+
+        class Store:
+            def load(self, receipt_id):
+                expected.clear()
+                return receipt
+
+        policy = replace(self.evidence.policy, store=Store())
+        reader = self.reader(comment(1, self.body, self.shared))
+        observed = read_board(reader, **self.board, **self.recipient, receipt_policy=policy)
+        self.assertIsNone(observed.messages[0].message)
+        self.assertIn("no trusted sender binding", observed.messages[0].reason)
+
+    def test_partial_poll_restart_preserves_acceptance_when_later_receipt_store_fails(self):
+        second = board_text("next", from_role="chairman", body="Next message.")
+        self.evidence.record(1, self.body)
+        self.evidence.record(2, second)
+        receipts = self.evidence.receipts
+        attempted = []
+
+        class Store:
+            failed = False
+
+            def load(self, receipt_id):
+                if receipt_id == "receipt-2" and self.failed:
+                    raise TimeoutError("service timeout")
+                return receipts.get(receipt_id)
+
+        store = Store()
+
+        class Adapter:
+            def deliver_one(self, comment):
+                attempted.append(comment.comment_id)
+                if comment.comment_id == 1:
+                    store.failed = True
+                return DeliveryOutcome("accepted", receipt=f"native-{comment.comment_id}")
+
+        state = initial_delivery_state(**self.board, **self.recipient)
+        for deleted in (False, True):
+            with self.subTest(deleted=deleted), tempfile.TemporaryDirectory() as temporary:
+                attempted.clear()
+                path = Path(temporary) / "board.json"
+                items = (comment(1, self.body, self.shared), comment(2, second, self.shared))
+                opts = {"adapter": Adapter(), "receipt_policy": replace(self.evidence.policy, store=store)}
+                with self.assertRaises(boards.BoardReceiptReadError):
+                    boards.watch_board_file(self.reader(*items), path, state, **opts)
+                self.assertEqual(load_delivery_state(path).scan, {})
+                self.assertEqual([e.state for e in load_delivery_state(path).journal], ["accepted", "ready"])
+                store.failed = False
+                result = boards.watch_board_file(self.reader(*(items[:1] if deleted else items)),
+                                                 path, state, **opts)
+                self.assertEqual(result.state.scan, {1: 2})
+                self.assertEqual([e.state for e in result.state.journal],
+                                 ["accepted", "filtered" if deleted else "accepted"])
+                self.assertEqual(attempted, [1] if deleted else [1, 2])
+
+    def test_omp_watcher_retries_transient_receipt_failure_before_readiness(self):
+        import runpy
+
+        root = Path(__file__).resolve().parents[1]
+        main = runpy.run_path(str(root / "integrations/issue-channel/adapters/omp/otto/otto_watcher.py"))["main"]
+        self.evidence.record(1, self.body)
+        receipt = self.evidence.receipts["receipt-1"]
+        frames = []
+        owner = self
+
+        class Store:
+            failed = True
+
+            def load(self, receipt_id):
+                if self.failed:
+                    raise TimeoutError("service timeout")
+                return receipt
+
+        store = Store()
+
+        class Transport:
+            def __init__(self, _stdin, _stdout, _timeout):
+                self._stop = self
+
+            def stop_requested(self):
+                return False
+
+            def send(self, frame):
+                frames.append(frame)
+
+            def request(self, frame, timeout):
+                frames.append(frame)
+                return {"ok": True, "receipt": "native"}
+
+            def wait(self, interval):
+                if frames[-1]["type"] == "error":
+                    owner.assertLessEqual(interval, 5)
+                    owner.assertEqual(load_delivery_state(path).scan, {})
+                    store.failed = False
+                    return False
+                owner.assertEqual(frames[-1]["type"], "ready")
+                return True
+
+        initial = {
+            "ottoPath": str(root), "workspace": str(root), "repository": self.board["repository"],
+            "rootIssue": 1, "run": self.board["run"], "name": self.recipient["recipient_role"],
+            "session": self.recipient["recipient_session"], "ackTimeoutSeconds": 1,
+            "pollSeconds": 30, "trusted": [self.shared], "sessionId": "session", "baseline": False,
+        }
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "delivery.json"
+            config = {**initial, "stateDir": temporary}
+            globals_ = {"_load_config": lambda: config, "_board_type_extensions": lambda _: {},
+                        "Transport": Transport}
+            policy = replace(self.evidence.policy, store=store)
+            with patch.dict(main.__globals__, globals_), patch.dict(
+                    os.environ, {"OTTO_BOARD_RECEIPTS": "host-binding"}), patch(
+                    "otto.bootstrap.board_receipts.configured_reader", return_value=policy), patch.object(
+                    boards, "default_board_reader", side_effect=lambda **_: self.reader(
+                        comment(1, self.body, self.shared))), patch.object(sys, "path", list(sys.path)):
+                self.assertEqual(main(), 0)
+            self.assertEqual([frame["type"] for frame in frames], ["error", "wake", "ready"])
+            self.assertEqual(load_delivery_state(path).journal[0].state, "woken")
+
 
     def test_receipts_refuse_role_swaps_edits_and_replay_at_other_native_ids(self):
         for context in ({"role": "lead"}, {"generation": 6}, {"repository_id": 72},

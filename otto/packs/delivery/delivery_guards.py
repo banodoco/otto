@@ -150,7 +150,7 @@ def _ready_proof_names(body, card):
 
 
 def resolve_card_evidence(reader, *, repository, root_issue, run, plan, card,
-                          logical_board=None, task_rows=(), extra_types=None):
+                          logical_board=None, task_rows=(), extra_types=None, receipt_policy=None):
     """Resolve one card's MERGED, READY-PROOF or closure evidence.
 
     The search covers every issue in the plan's board chain: R1.1
@@ -178,7 +178,7 @@ def resolve_card_evidence(reader, *, repository, root_issue, run, plan, card,
     observed = read_board(reader, repository=repository, root_issue=root_issue,
                           run=run, logical_board=logical_board,
                           recipient_role="manager", recipient_session=None,
-                          extra_types=extra_types)
+                          extra_types=extra_types, receipt_policy=receipt_policy)
     merged, ready = [], []
     for item in observed.messages:
         message = item.message

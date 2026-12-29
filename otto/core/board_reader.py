@@ -26,8 +26,8 @@ import re
 import subprocess
 import tempfile
 
-from .board_receipts import BoardCommentLocation, BoardReceiptPolicy
-from .trusted_receipts import ReceiptUnavailableError
+from .board_receipts import BoardCommentLocation, BoardReceiptPolicy, receipt_policy_for_read
+from .trusted_receipts import ReceiptStoreUnavailableError, ReceiptUnavailableError
 from .board_codec import (
     BoardFormatError,
     BoardMessage,
@@ -247,6 +247,10 @@ def interrupt_gate(message_type: str, *, interrupt: bool, reason: str | None,
 
 class BoardReadError(ValueError):
     """A board observation is incomplete or unverifiable; never an empty board."""
+
+
+class BoardReceiptReadError(BoardReadError):
+    """Receipt evidence is temporarily unavailable. Retry with the cursor held."""
 
 
 @dataclass(frozen=True)
@@ -650,13 +654,19 @@ def _payload_digest(body: str) -> str:
     return hashlib.sha256(body.encode("utf-8")).hexdigest()
 
 
-def _board_attribution(reader, policy, repository, segment, comment_id, body, message, provenance):
+def verify_board_attribution(reader, policy, *, body, message, provenance):
+    """Verify exact provider bytes and current assignment for a parsed message."""
     if provenance.status != "verified_original":
         raise ValueError(f"receipt refused: {provenance.reason}")
-    repository_id = reader.get_repository_id(repository)
-    return policy.validate(BoardCommentLocation(repository_id, segment, comment_id),
-                           transport_scope=reader.scope, body=body,
-                           visible_role=message.from_role)
+    if _payload_digest(body) != provenance.digest:
+        raise ValueError("receipt refused: content differs from the native observation")
+    repository_id = reader.get_repository_id(provenance.repository)
+    location = BoardCommentLocation(repository_id, provenance.segment_issue, provenance.comment_id)
+    try:
+        return policy.validate(location, transport_scope=reader.scope, body=body,
+                               visible_role=message.from_role)
+    except ReceiptStoreUnavailableError as exc:
+        raise BoardReceiptReadError(f"board comment {location.comment_id}: {exc}") from exc
 
 
 def _classify(body: str, *, run: str, recipient_role: str,
@@ -820,6 +830,7 @@ class BoardRead:
     complete: bool
     coverage: dict
     cache_stats: dict
+    retry_observations: dict[tuple[int, int], ClassifiedComment] = field(default_factory=dict)
 
 
 def _scan_floor(scan, watermark, segment: int) -> int:
@@ -849,6 +860,41 @@ def _comment_fields(item, endpoint: str):
         raise BoardReadError(f"board comments page {endpoint} carries a malformed author")
     url = item.get("html_url") if isinstance(item.get("html_url"), str) else None
     return item["id"], body or "", author, url, item.get("created_at"), item.get("updated_at")
+
+
+def verify_board_payload(reader, policy, *, repository, segment, payload, extra_types=None):
+    """Verify a directly fetched comment using its exact provider permalink."""
+    observed = _native_comment(payload, repository, segment)
+    message = parse_message(observed.body, extra_types=extra_types)
+    validate_body_form(message, extra_types=extra_types)
+    verify_board_attribution(reader, policy, body=observed.body, message=message,
+                             provenance=observed.provenance)
+    return message
+
+
+def _native_comment(payload, repository, segment):
+    comment_id, body, author, url, created, updated = _comment_fields(payload, "board comment")
+    expected_url = f"https://github.com/{repository}/issues/{segment}#issuecomment-{comment_id}"
+    if not url or url.casefold() != expected_url.casefold():
+        raise ValueError("receipt refused: provider permalink differs from the board comment")
+    digest = _payload_digest(body)
+    proof = _original_provenance(repository, segment, comment_id, author, digest, created, updated)
+    return ClassifiedComment(comment_id, segment, author, url, ACTIONABLE, "current retry observation",
+                             digest, body, provenance=proof)
+
+
+def refresh_board_comment(reader, *, repository, segment, comment_id):
+    """Revalidate the exact native object immediately before an adapter attempt."""
+    endpoint = f"/repos/{repository}/issues/comments/{comment_id}"
+    reader.invalidate_endpoint(endpoint)
+    try:
+        payload = reader.get_json(endpoint)
+    except BoardReadError as exc:
+        raise BoardReceiptReadError(f"cannot refresh board comment {comment_id}: {exc}") from exc
+    observed = _native_comment(payload, repository, segment)
+    if observed.comment_id != comment_id:
+        raise BoardReadError("board provider returned a different comment")
+    return observed
 
 
 _MAX_PAGES_PER_SEGMENT = COMMENTS_CAP // _PAGE_SIZE + 1
@@ -895,7 +941,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                trusted_authors=None, known_comments=None, known_conflicts=None,
                known_logical=None, known_unrelated=None, known_filtered_edits=None,
                receipt_policy: BoardReceiptPolicy | None = None,
-               hold_for_receipts: bool = False) -> BoardRead:
+               hold_for_receipts: bool = False, retry_natives=()) -> BoardRead:
     """Read-only transport (section 5.2): classify every comment after the
     scan/watermark floor, in chain order, and propose a new scan position.
 
@@ -905,6 +951,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
     A receipt policy validates new authority without consuming evidence.
     Durable watches hold the poll when required evidence is unavailable.
     """
+    receipt_policy = receipt_policy_for_read(receipt_policy)
     scan = _validate_marks(scan, "scan")
     watermark = _validate_marks(watermark, "watermark")
     _validate_header_value("recipient_role", recipient_role)
@@ -918,7 +965,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                                      run=run, logical_board=logical_board)
     if (set(scan) | set(watermark)) - {n for n, _ in segments}:
         raise BoardReadError("board cursor names an issue outside the verified continuation chain")
-    messages, proposed, seen = [], {}, 0
+    messages, proposed, retry_observations, seen = [], {}, {}, 0
     # Include earlier observations (even below a scan cursor) when checking
     # identity. A native original receipt is not a second logical event.
     # None denotes a disputed identity with no verified original digest.
@@ -937,9 +984,17 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             prior = (known_comments or {}).get(native)
             provenance = _original_provenance(repository, segment, comment_id, author,
                                               digest, created, updated)
+            if native in retry_natives:
+                retry_observations[native] = ClassifiedComment(
+                    comment_id, segment, author, url, ACTIONABLE, "current retry observation",
+                    digest, body, provenance=provenance)
             recorded_conflict = (segment, comment_id, digest) in (known_conflicts or ())
-            already_scanned = comment_id <= floor and (not prior or (digest in prior and
-                (provenance.status == "verified_original" or recorded_conflict)))
+            unchanged = prior and digest in prior and (
+                provenance.status == "verified_original" or recorded_conflict
+                or receipt_policy is not None and native in (known_unrelated or ())
+                and provenance.status != "edited")
+            already_scanned = (comment_id <= floor and (not prior or unchanged)
+                               or receipt_policy is not None and unchanged)
             # A journalled disputed observation cannot become a verified
             # logical identity merely because its digest is now known and
             # the provider still reports equal timestamps.
@@ -957,24 +1012,33 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             # A malformed form is non-authoritative independently of the
             # timestamp evidence; an earlier authoritative native still
             # retains its edit-conflict protection below.
-            if classification in (ACTIONABLE, INFORMATIONAL):
+            eligible_form = (classification in (ACTIONABLE, INFORMATIONAL)
+                             or receipt_policy is not None and not hold_for_receipts
+                             and message is not None and message.run == run)
+            if eligible_form:
                 try:
                     validate_body_form(message, extra_types=extra_types)
                 except BoardFormatError as exc:
                     classification, reason = FILTERED_MALFORMED, str(exc)
+                    if receipt_policy is not None:
+                        message = None
             attribution_key = None
-            if receipt_policy is not None and classification in (ACTIONABLE, INFORMATIONAL):
+            wake_eligible = classification in (ACTIONABLE, INFORMATIONAL)
+            if receipt_policy is not None and message is not None and message.run == run and (
+                    wake_eligible or not hold_for_receipts):
                 try:
-                    attribution_key = _board_attribution(reader, receipt_policy, repository,
-                        segment, comment_id, body, message, provenance)
+                    attribution_key = verify_board_attribution(
+                        reader, receipt_policy, body=body, message=message, provenance=provenance)
                 except ReceiptUnavailableError as exc:
-                    if hold_for_receipts:
-                        raise BoardReadError(f"board comment {comment_id}: {exc}") from exc
+                    if hold_for_receipts and receipt_policy.clock() - _provider_time(created) < receipt_policy.max_age:
+                        raise BoardReceiptReadError(f"board comment {comment_id}: {exc}") from exc
                     classification, reason, message = FILTERED_UNTRUSTED_AUTHOR, str(exc), None
                 except BoardReadError:
                     raise
                 except ValueError as exc:
                     classification, reason, message = FILTERED_UNTRUSTED_AUTHOR, str(exc), None
+            elif receipt_policy is not None and not wake_eligible:
+                message = None
             was_filtered = native in (known_unrelated or ())
             still_filtered = was_filtered and classification in _NON_AUTHORITATIVE
             recorded_filtered_edit = (segment, comment_id, digest) in (known_filtered_edits or ())
@@ -1023,13 +1087,13 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
                 messages.append(ClassifiedComment(
                     comment_id, segment, author, url, classification, reason,
                     digest, body, message, provenance,
-                    attribution_key if classification in (ACTIONABLE, INFORMATIONAL,
-                                                          DUPLICATE_LOGICAL) else None))
+                    attribution_key if classification not in (EDIT_CONFLICT, LOGICAL_CONFLICT,
+                                                              UNVERIFIED_ORIGINAL) else None))
         proposed[segment] = highest
     return BoardRead(tuple(messages), proposed, tuple(n for n, _ in segments), True,
                      {"segments": len(segments), "comments_seen": seen,
                       "pages": sum(pages_by_segment.values())},
-                     reader.stats)
+                     reader.stats, retry_observations)
 
 
 def attempts_board_message(text: str) -> bool:
@@ -1091,6 +1155,7 @@ def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: s
     message -- so the ``comms`` callers that legitimately skip prose are
     unaffected.
     """
+    receipt_policy = receipt_policy_for_read(receipt_policy)
     segments = resolve_plan_segments(reader, repository=repository, root_issue=root_issue,
                                      run=run, logical_board=logical_board)
     records, findings = [], []
@@ -1104,11 +1169,14 @@ def read_messages_with_findings(reader: ConditionalBoardReader, *, repository: s
                     findings.append(MalformedComment(comment_id, segment, author, url, str(exc)))
                 continue
             if receipt_policy is not None:
+                if message.run != run:
+                    continue
                 try:
+                    validate_body_form(message, extra_types=extra_types)
                     provenance = _original_provenance(repository, segment, comment_id, author,
                                                       _payload_digest(body), created, updated)
-                    _board_attribution(reader, receipt_policy, repository, segment, comment_id,
-                                       body, message, provenance)
+                    verify_board_attribution(
+                        reader, receipt_policy, body=body, message=message, provenance=provenance)
                 except BoardReadError:
                     raise
                 except ValueError as exc:
@@ -1155,4 +1223,3 @@ def capture_watermark(reader: ConditionalBoardReader, *, repository: str,
             highest = max(highest, comment_id)
         watermark[segment] = highest
     return watermark
-

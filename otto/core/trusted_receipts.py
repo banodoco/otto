@@ -10,6 +10,7 @@ per (receipt ID, reader ID), including across processes and restarts.
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 import hashlib
@@ -40,6 +41,10 @@ class TrustedReceipt:
 
 class ReceiptUnavailableError(ValueError):
     """The broker record is not available yet. Keep this event pending."""
+
+
+class ReceiptStoreUnavailableError(ReceiptUnavailableError):
+    """A trusted receipt or assignment store could not be reached."""
 
 
 class ReceiptStore(Protocol):
@@ -89,7 +94,7 @@ def verify_trusted_receipt(store: ReceiptStore, receipt_id: str, *, reader_id: s
 
 def validate_trusted_receipt(store: ReceiptStore, receipt_id: str, *,
                              expected: AttributionContext, content: bytes,
-                             now: datetime, max_age: timedelta) -> TrustedReceipt:
+                             now: datetime | Callable[[], datetime], max_age: timedelta) -> TrustedReceipt:
     """Compare independent evidence without consuming it.
 
     For repeatable reads only. A durable admission journal must deduplicate
@@ -98,7 +103,7 @@ def validate_trusted_receipt(store: ReceiptStore, receipt_id: str, *,
     """
     if (not _exact_string(receipt_id)
             or not _valid_context(expected) or not isinstance(content, bytes)
-            or not _utc(now) or not isinstance(max_age, timedelta)
+            or not (callable(now) or _utc(now)) or not isinstance(max_age, timedelta)
             or max_age <= timedelta(0)):
         raise ValueError("receipt refused: invalid independent evidence or policy")
     receipt = store.load(receipt_id)
@@ -111,7 +116,9 @@ def validate_trusted_receipt(store: ReceiptStore, receipt_id: str, *,
             or receipt.content_sha256 != hashlib.sha256(content).hexdigest()
             or not _utc(receipt.issued_at) or not _utc(receipt.expires_at)):
         raise ValueError("receipt refused: missing or mismatched broker record. Check the broker audit record for this operation.")
-    if (receipt.issued_at > now or receipt.expires_at <= now
+    if callable(now):
+        now = now()
+    if (not _utc(now) or receipt.issued_at > now or receipt.expires_at <= now
             or receipt.expires_at < receipt.issued_at
             or now - receipt.issued_at > max_age):
         raise ValueError("receipt refused: stale or invalid freshness")

@@ -9,11 +9,43 @@ import json
 import os
 import re
 import time
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
+from functools import lru_cache, wraps
 
-from ..core.trusted_receipts import ReceiptUnavailableError
-from ..packs.boards.receipt_reader import BoardReceiptExpectation, BoardReceiptPolicy
+from ..core.board_reader import default_board_reader, verify_board_payload
+from ..core.board_receipts import (
+    BoardReceiptExpectation, BoardReceiptPolicy, board_receipt_factory, receipt_policy_for_read,
+)
+from ..core.trusted_receipts import ReceiptStoreUnavailableError
 from ..runtime.receipt_aws import AwsReceiptStore
+
+
+def with_board_receipts(command):
+    """Bind the host's lazy receipt reader for this command invocation."""
+    @wraps(command)
+    def run(*args, **kwargs):
+        reset = board_receipt_factory.set(lru_cache(maxsize=1)(configured_reader))
+        try:
+            return command(*args, **kwargs)
+        finally:
+            board_receipt_factory.reset(reset)
+
+    return run
+
+
+def configured_comment_check(*, cwd=None, extra_types=None):
+    """Bind receipt verification for readers of raw GitHub board comments."""
+    policy = receipt_policy_for_read(None)
+    if policy is None:
+        return None
+    reader = default_board_reader(cwd=cwd)
+
+    def check(payload, board):
+        repository, _, segment = board.partition("#")
+        verify_board_payload(reader, policy, repository=repository, segment=int(segment),
+                             payload=payload, extra_types=extra_types)
+
+    return check
 
 
 def configured_reader(*, env=None, clients=None, clock=time.time):
@@ -32,9 +64,13 @@ def configured_reader(*, env=None, clients=None, clock=time.time):
     if clients is None:
         try:
             import boto3
+            from botocore.config import Config
         except ImportError as exc:
             raise ValueError("Install boto3 on this receipt-verifying controller") from exc
-        clients = {key: boto3.client(key, region_name=config["region"]) for key in ("s3", "dynamodb")}
+        connection = Config(connect_timeout=2, read_timeout=3,
+                            retries={"total_max_attempts": 2, "mode": "standard"})
+        clients = {key: boto3.client(key, region_name=config["region"], config=connection)
+                   for key in ("s3", "dynamodb")}
     db = clients["dynamodb"]
     table = config["index_table"]
     # This store is only used for independent reads. Board journals commit
@@ -46,9 +82,15 @@ def configured_reader(*, env=None, clients=None, clock=time.time):
     def resolve(location):
         key = f"board/{location.repository_id}/{location.issue}/{location.comment_id}"
         try:
-            item = db.get_item(TableName=table, Key={"pk": {"S": key}}, ConsistentRead=True).get("Item")
-            if not item:
-                return None
+            response = db.get_item(TableName=table, Key={"pk": {"S": key}}, ConsistentRead=True)
+        except Exception as exc:
+            raise ReceiptStoreUnavailableError("Cannot read the current board assignment") from exc
+        if not isinstance(response, dict):
+            raise ValueError("receipt refused: invalid response from the trusted board assignment index")
+        item = response.get("Item")
+        if not item:
+            return None
+        try:
             expected = json.loads(item["record"]["S"])
             if (item["pk"]["S"] != key or type(expected["expires_at"]) is not int
                     or expected["expires_at"] <= int(clock() * 1000)
@@ -60,7 +102,8 @@ def configured_reader(*, env=None, clients=None, clock=time.time):
                 raise ValueError
             return BoardReceiptExpectation(**{name: expected[name] for name in
                                            ("receipt_id", "principal", "role", "job_id", "generation")})
-        except Exception as exc:
-            raise ReceiptUnavailableError("Refresh the trusted board assignment before delivery") from exc
+        except (KeyError, TypeError, ValueError) as exc:
+            raise ValueError("receipt refused: expired or invalid trusted board assignment") from exc
 
-    return BoardReceiptPolicy(store, scope, resolve, timedelta(minutes=5))
+    return BoardReceiptPolicy(store, scope, resolve, timedelta(minutes=5),
+                              lambda: datetime.fromtimestamp(clock(), timezone.utc))

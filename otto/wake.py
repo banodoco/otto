@@ -60,6 +60,8 @@ from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol, Sequence
 
 from .packs.boards import boards
+from .core.board_reader import verify_board_payload
+from .core.board_receipts import receipt_policy_for_read
 from .hosts import worker_checkpoint, worker_health
 from .shared_reads import EventRejected, verify_event
 from .runtime.brief import LAYER_TITLES
@@ -491,7 +493,8 @@ class TriggerComment:
         return asdict(self)
 
 
-def read_trigger_comment(reader: Any, *, repository: str, comment_id: int) -> TriggerComment:
+def read_trigger_comment(reader: Any, *, repository: str, comment_id: int,
+                         receipt_policy=None, run=None, role=None, session=None) -> TriggerComment:
     """Read the exact triggering comment; never a tail-of-page window.
 
     The read is one endpoint keyed by the comment ID, so a busy board, a
@@ -520,6 +523,17 @@ def read_trigger_comment(reader: Any, *, repository: str, comment_id: int) -> Tr
     author = user.get("login") if isinstance(user, Mapping) else None
     author = _text(author, "comment author")
     body = payload.get("body")
+    if receipt_policy is not None:
+        issue = _issue_of(payload.get("html_url"))
+        if issue is None:
+            raise WakeRefused("the triggering comment has no exact board issue")
+        try:
+            message = verify_board_payload(reader, receipt_policy, repository=repository,
+                                           segment=issue, payload=payload)
+        except ValueError as exc:
+            raise WakeRefused(f"the triggering comment has no valid receipt: {exc}") from exc
+        if (message.run, message.to_role, message.to_session) != (run, role, session):
+            raise WakeRefused("the triggering comment addresses another run, role or session")
     return TriggerComment(
         comment_id=comment_id, repository=repository, author=author,
         body=body if isinstance(body, str) else "",
@@ -639,7 +653,7 @@ class BoardTailEntry:
 
 
 def board_tail(reader: Any, *, repository: str, root_issue: int, run: str, role: str,
-               session: str = "", limit: int = 10) -> tuple[BoardTailEntry, ...]:
+               session: str = "", limit: int = 10, receipt_policy=None) -> tuple[BoardTailEntry, ...]:
     """The tail of the board this recipient already sees, read-only (GH-2)."""
     limit = _count(limit, "limit", minimum=0)
     repository = _text(repository, "repository")
@@ -651,7 +665,7 @@ def board_tail(reader: Any, *, repository: str, root_issue: int, run: str, role:
         result = boards.read_board(
             reader, repository=repository, root_issue=root_issue, run=run,
             recipient_role=_text(role, "role"),
-            recipient_session=session or None)
+            recipient_session=session or None, receipt_policy=receipt_policy)
     except Exception as exc:  # a failed read is a refusal, never a silent empty tail
         raise WakeRefused(
             f"cannot read the board tail on {repository}#{root_issue}: "
@@ -1109,7 +1123,7 @@ class WakeSeam:
                  trusted_senders: Sequence[str] = (), secret: str | bytes | None = None,
                  ttl_seconds: float = DEFAULT_TTL_SECONDS,
                  hooks: DeclaredHooks | None = None, renderer: Any = None,
-                 journal_reader: Any = None, clock=time.time) -> None:
+                 journal_reader: Any = None, clock=time.time, receipt_policy=None) -> None:
         trusted = tuple(str(sender).strip() for sender in (trusted_senders or ())
                         if str(sender).strip())
         if not trusted:
@@ -1132,6 +1146,7 @@ class WakeSeam:
         #: this seam still names no workspace, repository or operator path.
         self.renderer = renderer
         self.journal_reader = journal_reader
+        self.receipt_policy = receipt_policy
 
     # -- boot -------------------------------------------------------------
     def boot(self, request: WakeRequest, *, envelope: Any = None,
@@ -1148,8 +1163,13 @@ class WakeSeam:
         event = self._verify_envelope(envelope)
         target = self._bind_envelope(event, request)
 
+        try:
+            receipt_policy = receipt_policy_for_read(self.receipt_policy)
+        except ValueError as exc:
+            raise WakeRefused(str(exc)) from exc
         trigger = read_trigger_comment(self.reader, repository=request.repository,
-                                       comment_id=request.comment_id)
+                                       comment_id=request.comment_id, receipt_policy=receipt_policy,
+                                       run=request.run, role=request.role, session=request.session)
         self._bind_trigger_issue(target, request, trigger)
         check_trusted_sender(trigger, trusted_senders=self.trusted_senders)
         checkpoint = self._checkpoint_state(request.attempt_id)
@@ -1295,7 +1315,7 @@ class WakeSeam:
         return board_tail(self.reader, repository=request.repository,
                           root_issue=request.root_issue, run=request.run,
                           role=request.role, session=request.session,
-                          limit=request.tail_limit)
+                          limit=request.tail_limit, receipt_policy=self.receipt_policy)
 
     def _brief_render(self, request: WakeRequest) -> dict[str, Any]:
         """The workspace's ``render_brief`` result for this role, or ``{}``.
@@ -1548,7 +1568,7 @@ class LaunchOnWake:
     def __init__(self, *, route: WakeRoute | Mapping[str, Any], workspace: Path | str,
                  renderer: Any, jobs: JobObservation | None = None, backend: Any = None,
                  routes: Any = None, state_dir: Path | str | None = None,
-                 ttl_seconds: int | None = None, clock=time.time) -> None:
+                 ttl_seconds: int | None = None, clock=time.time, receipt_policy=None) -> None:
         self.route = route if isinstance(route, WakeRoute) else WakeRoute.from_route(route)
         self.workspace = Path(workspace).expanduser().resolve()
         if not callable(renderer):
@@ -1568,6 +1588,7 @@ class LaunchOnWake:
         if self.ttl_seconds <= 0:
             raise WakeRefused("an appointment needs a positive TTL")
         self.clock = clock
+        self.receipt_policy = receipt_policy
 
     # -- identity ---------------------------------------------------------
     def launch_key(self, logical_id: Any, digest: Any) -> str:
@@ -1669,6 +1690,8 @@ class LaunchOnWake:
         options: dict[str, Any] = {
             "adapter": self, "trusted_authors": frozenset(self.route.trusted)}
         options.update(watch_options)
+        if self.receipt_policy is not None:
+            options["receipt_policy"] = self.receipt_policy
         return boards.watch_board_file(reader, path, initial, capture=capture, **options)
 
     # -- internals --------------------------------------------------------
@@ -1788,7 +1811,7 @@ def wake_path(route: WakeRoute | Mapping[str, Any], *, workspace: Path | str,
               jobs: JobObservation | None = None, backend: Any = None, routes: Any = None,
               ttl_seconds: int | None = None, clock=time.time,
               thread: Any = None, fence: Any = None, bot_logins: Iterable[str] = (),
-              stop: Any = None) -> Any:
+              stop: Any = None, receipt_policy=None) -> Any:
     """HC-4b.5: the single wake path a role chat and a Quick chat both run on.
 
     A role's board and a Quick-chat thread are the same boarding act -- one
@@ -1803,7 +1826,7 @@ def wake_path(route: WakeRoute | Mapping[str, Any], *, workspace: Path | str,
     adapter = LaunchOnWake(
         route=route, workspace=workspace, renderer=renderer, jobs=jobs,
         backend=backend, routes=routes, state_dir=state_dir,
-        ttl_seconds=ttl_seconds, clock=clock)
+        ttl_seconds=ttl_seconds, clock=clock, receipt_policy=receipt_policy)
     if thread is None and fence is None:
         return adapter
     # Imported on use, exactly as ``_launch_module`` reaches ``launch``: a wheel

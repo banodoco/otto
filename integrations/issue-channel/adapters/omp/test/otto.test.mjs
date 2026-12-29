@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { startOttoTransport, defaultOttoImporter } from '../src/otto.mjs';
+import { configFromAssignment } from '../otto/index.mjs';
 
 const base = { config: { transport: 'otto', mode: 'board' }, sessionId: 's', stateDir: '/tmp/x' };
 
@@ -36,4 +37,17 @@ test('a malformed otto module is rejected', async () => {
 
 test('the default importer targets adapters/omp/otto/index.mjs', () => {
   assert.ok(defaultOttoImporter.toString().includes('../otto/index.mjs'), 'default importer references the sibling otto module');
+});
+
+test('a session assignment cannot set the host receipt binding', () => {
+  const assignment = {
+    board: 'https://github.com/example/repo/issues/1',
+    name: 'manager', trusted: ['otto-lead'], run: 'run-1', session: 'manager-1',
+    sessionId: '01234567-89ab-4cde-8123-456789abcdef',
+    python: '/usr/bin/python3', ottoPath: '/opt/otto', workspace: '/opt/workspace',
+  };
+  assert.equal(configFromAssignment(assignment).run, 'run-1');
+  assert.throws(() => configFromAssignment({
+    ...assignment, env: { OTTO_BOARD_RECEIPTS: '{}' },
+  }), /must be set by the watcher host/);
 });
