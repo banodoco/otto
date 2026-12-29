@@ -15,7 +15,7 @@
 
 **Go:** Authorized (owner 2026-12-22, [#174#issuecomment-7961773642](https://github.com/banodoco/otto/issues/174#issuecomment-7961773642)).
 
-**Orchestrator:** not yet assigned
+**Orchestrator:** [pack-integration-orchestrator](https://github.com/banodoco/otto/issues/863#issuecomment-8187770560)
 
 **Dispatcher:** not yet assigned
 
@@ -23,19 +23,17 @@
 
 ## Run start and limits
 
-Use the [pack plan](../../../projects/interoperable-packs/plan.md) and its [task order](../../../projects/interoperable-packs/tasks.md). Open only after the owner allocates the lane and Templates supplies the corrected selection and manifest contract. Check the installed reader before relying on a workspace feature.
-
-Authorized lanes run now: **`PK-1` → `RS1`** and the **`PK-0` glossary draft** may start immediately. **Hold the `PK-0` merge until `T1-SW` publishes**, because it edits shipped guidance; **`RS1` does not wait for `T1-SW`**. Everything downstream is gated — **`PK` code** (`PK-2`, `PK-3`, `PK-6`, `PK-11a`) waits for **`RS1` ACCEPT and both `SW R1` and `TM R1` closed**, **`PK-5b`** waits on `PK-4a` + `P1 R`, **`PK-4b-core`** waits on `P2 R`, and **`P3-2`** waits on `P2 R` + `PK-S`. No card here may delay `T1-SW` or `SW-8/9/10`, and Stage B (**`PK-4b-semantic`**, `PK-12`, `PK-13b`, `PK-14`, `PK-15`/`PK-16`) waits on the Stage-A `RA` review. Publication, live Hub adoption, billing credentials, timers and `PK-16` in `astrid-dev` are **not** granted by this authorization.
+Use the [pack plan](../../../projects/interoperable-packs/plan.md) and its [single task table](../../../projects/interoperable-packs/tasks.md#task-table). The template selection dependency is met. Keep the glossary merge on T1-SW publication. Preserve separate decisions for the released Otto Dev switch, Astrid adoption and any live accounting, scheduling, dispatch or spending.
 
 ## Projects and order
 
-1. Start with the PK-0 glossary. At PK-1, challenge the contract with both the default Desloppify example and the Accountant's scheduled duties. Keep trusted host binding separate from pack selection. Stop for RS1 before building the readers.
-2. Follow the project graph through composition, trusted execution, adaptation and removal. Coordinate edits to the loader and CLI with Templates and the [accounting lane](accounting.md). Agree who lands the shared entry point before either branch changes it.
-3. PK-17 can run after PK-13 and RT1 using synthetic receipts. It does not need CA-9, cloud access or a paid timer. For the other proof, PK-15 in Otto Dev precedes PK-16 in Astrid Dev. Exercise two overlapping packs and reverse the change. Final review requires both.
+1. Retain the [Stage A acceptance](https://github.com/banodoco/otto/issues/863#issuecomment-8140069444), earlier review budgets and [PK-15 evidence](https://github.com/banodoco/otto/issues/863#issuecomment-8158331523). Confirm exact checkouts, current reservations and grants. Reconcile this amendment with the existing holders on [the lane board](https://github.com/banodoco/otto/issues/863).
+2. Run the independent Stage B corrections and offline fixtures now within their recorded grants. Share the existing composer and rolling pin PR. Coordinate shared readers with Templates and P3. Keep the [manual route](../../../projects/interoperable-packs/reconcile-workspace.md) available without optional packs.
+3. Start the Otto Dev proof and disposable fixtures alongside the corrections. Run PK-16 when the two-pack safety checks pass and Astrid separately approves. Neither trial waits for the full five-workspace rehearsal. Join the rehearsal, both consumer proofs refreshed against the integrated candidate and the accepted Stage A review at R.
 
 ## Handoff
 
-Give the release Lead the pinned candidate and evidence that selecting, upgrading and removing the Accountant preserves unrelated roles and open findings. A workspace selecting only receipt capture must never schedule a second Accountant.
+Give the release Lead the accepted consumer revisions, evidence of effective changes, local edits and rollback, the pinned candidate and evidence that selecting, upgrading and removing the Accountant preserves unrelated roles and open findings. A workspace selecting only receipt capture must never schedule a second Accountant.
 
 ## Relationships
 
