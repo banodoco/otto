@@ -232,10 +232,17 @@ class ConsumerReviewInputTests(unittest.TestCase):
 
     def test_reviewed_packs_names_exactly_the_packs_with_live_reviews(self):
         self.workspace()
-        # No tracked shard is no review at all: the pack is simply absent.
+        # No tracked shard is no review at all: the pack is simply absent, never
+        # read as reviewed -- a reviewless pack fails closed.
         self.assertEqual(pack_cli.reviewed_packs(self.root, self.selection(), config),
-                         ("one", "two"))
+                         ())
         self.assertEqual(self.rows("one"), [])
+        # A pack with a current review is named; the still-reviewless sibling
+        # stays absent, and only the reviewed pack is ever released against.
+        self.shard("one", "bind", [*self.declarations("one"),
+                                   A.Input("pack:one", self.revision("one"))])
+        self.assertEqual(pack_cli.reviewed_packs(self.root, self.selection(), config),
+                         ("one",))
 
     def test_status_reports_the_live_review_inputs(self):
         self.workspace()
@@ -278,6 +285,34 @@ class ReleaseHoldTests(TrainTestCase):
         state = R.PackState("one", reviewed=False)
         self.assertEqual(R.packs_adapted_gate({}, {}, packs=[state], reviewed=("one",)),
                          ["one: has no current independent review of its live inputs"])
+
+    def test_a_missing_reviewed_set_is_refused_by_name_not_read_as_agreement(self):
+        # ``reviewed=None`` is what every caller starts from.  It refuses each
+        # covered pack by name rather than reading the absence as agreement.
+        unsigned = ("one: no reviewed set was supplied; a release that covers "
+                    "packs must say which of them an independent review has signed")
+        self.assertEqual(R.packs_adapted_gate({}, {}, packs=[R.PackState("one")]),
+                         [unsigned])
+        self.assertEqual(
+            R.packs_adapted_gate({}, {}, packs=[R.PackState("one")], reviewed=None),
+            [unsigned])
+        # A state that records no review of its own is refused without a set too.
+        self.assertEqual(
+            R.packs_adapted_gate({}, {}, packs=[R.PackState("one", reviewed=False)]),
+            ["one: has no current independent review of its live inputs"])
+        # A gate over no packs still passes: a train that covers nothing adapts
+        # nothing.
+        self.assertEqual(R.packs_adapted_gate({}, {}, packs=()), [])
+
+    def test_freeze_refuses_a_covered_pack_with_no_reviewed_set(self):
+        # The refusal the docstring promised: an omitted reviewed set can never
+        # read as a clean release, because ``freeze`` refuses it by name.
+        graph, _ = self.graph()
+        with self.assertRaises(R.InvalidTrainError) as refused:
+            R.freeze("release-2", graph_dumps(graph), steps=self.steps(), owner=OWNER,
+                     gates=(R.GRAPH_GATE,), packs=[R.PackState("one")])
+        self.assertIn("packs-adapted", str(refused.exception))
+        self.assertIn("one: no reviewed set was supplied", str(refused.exception))
 
     def test_a_retiring_pack_is_held_against_the_reviewed_set_too(self):
         state = R.PackState("one", state=R.RETIRING, reviewed=True)

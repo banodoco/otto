@@ -504,7 +504,7 @@ def packs_adapted_gate(manifest: Mapping, graph: Mapping, *,
     """
     states = _pack_states(packs)
     reviewed_set = None if reviewed is None else frozenset(str(item) for item in reviewed)
-    problems = []
+    problems: list[str] = []
     if reviewed_set is not None:
         # A pack the release covers and an independent review has signed, but for
         # which no live pack state was supplied, is *omitted state*: the join
@@ -518,7 +518,14 @@ def packs_adapted_gate(manifest: Mapping, graph: Mapping, *,
         if not state.reviewed:
             problems.append(f"{state.pack}: has no current independent review of "
                             "its live inputs")
-        elif reviewed_set is not None and state.pack not in reviewed_set:
+        elif reviewed_set is None:
+            # No reviewed set was supplied: *refused by name* rather than read as
+            # agreement, because a release that covers packs must say which of
+            # them an independent review has signed.
+            problems.append(f"{state.pack}: no reviewed set was supplied; a release "
+                            "that covers packs must say which of them an independent "
+                            "review has signed")
+        elif state.pack not in reviewed_set:
             problems.append(f"{state.pack}: is not in the reviewed set -- its live "
                             "review inputs are stale or absent")
         if state.retiring or state.semantic:
@@ -537,9 +544,17 @@ def packs_adapted_gate(manifest: Mapping, graph: Mapping, *,
 
 
 def adapted_packs(packs: Sequence[object]) -> tuple[str, ...]:
-    """Exactly the packs a release may name as adapted: the ones the gate clears."""
+    """Exactly the packs a release may name as adapted: the ones the gate clears.
+
+    This join carries no live reviewed set of its own, so each pack stands in for
+    its own reviewed id: the review dimension is neutral here and a pack is
+    decided by its recorded verdict (``PackState.reviewed``) and its other
+    dimensions.  A *release* still supplies the live set through ``reviewed`` and
+    refuses a pack it does not name (PK-24).
+    """
     return tuple(state.pack for state in _pack_states(packs)
-                 if not packs_adapted_gate({}, {}, packs=[state]))
+                 if not packs_adapted_gate({}, {}, packs=[state],
+                                           reviewed=(state.pack,)))
 
 
 def pack_states(root: str | Path, selection: Sequence[object] = (), *,

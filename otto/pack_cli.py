@@ -1289,10 +1289,14 @@ def reviewed_packs(root: Path, selections, config) -> tuple[str, ...]:
     reopened review -- or with no recorded review at all -- is simply absent, so
     an omitted or stale input can never read as reviewed.
     """
-    stale = {row.pack for entry in selections
-             for row in _live_review_inputs(root, entry, selections, config)
-             if not row.current}
-    return tuple(sorted(entry.id for entry in selections if entry.id not in stale))
+    rows = {entry.id: _live_review_inputs(root, entry, selections, config)
+            for entry in selections}
+    # A pack is reviewed only while it has at least one recorded review *and*
+    # every reviewed input still resolves: a pack with no review at all has no
+    # row to be stale, so absence is refused here rather than read as agreement.
+    return tuple(sorted(entry.id for entry in selections
+                        if rows[entry.id]
+                        and all(row.current for row in rows[entry.id])))
 
 
 def _unselected_new_items(entry, old_manifest, new_manifest) -> list[dict]:

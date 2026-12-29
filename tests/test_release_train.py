@@ -78,11 +78,12 @@ class TrainTestCase(unittest.TestCase):
                 {"id": "web", "repository": "web", "needs": ["core"]},
                 {"id": "docs", "repository": "web", "needs": ["core"]}]
 
-    def frozen(self, graph=None, steps=None, gates=DEFAULT_GATES, owner=OWNER, packs=()):
+    def frozen(self, graph=None, steps=None, gates=DEFAULT_GATES, owner=OWNER,
+               packs=(), reviewed=None):
         graph = self.graph()[0] if graph is None else graph
         text = graph_dumps(graph)
         manifest = freeze("release-2", text, steps=self.steps() if steps is None else steps,
-                          owner=owner, gates=gates, packs=packs)
+                          owner=owner, gates=gates, packs=packs, reviewed=reviewed)
         return manifest, text
 
     def approval(self, manifest, **overrides):
@@ -551,7 +552,8 @@ class PackGateFreezeTests(TrainTestCase):
             self.frozen(gates=[SCOPE_GATE, SCOPE_GATE])
 
     def test_a_train_that_covers_a_pack_carries_the_pack_gate(self):
-        manifest, _ = self.frozen(gates=CORE_GATES, packs=[PackState("demo")])
+        manifest, _ = self.frozen(gates=CORE_GATES, packs=[PackState("demo")],
+                                  reviewed=("demo",))
         self.assertEqual(manifest["gates"], [GRAPH_GATE, PACK_GATE])
 
     def test_freeze_refuses_an_unadapted_pack_and_succeeds_once_adapted(self):
@@ -559,9 +561,9 @@ class PackGateFreezeTests(TrainTestCase):
         text = graph_dumps(graph)
         with self.assertRaisesRegex(InvalidTrainError, "demo: is due"):
             freeze("release-2", text, steps=self.steps(), owner=OWNER,
-                   packs=[PackState("demo", due=("update",))])
+                   packs=[PackState("demo", due=("update",))], reviewed=("demo",))
         manifest = freeze("release-2", text, steps=self.steps(), owner=OWNER,
-                          packs=[PackState("demo")])
+                          packs=[PackState("demo")], reviewed=("demo",))
         self.assertIn(PACK_GATE, manifest["gates"])
 
 
