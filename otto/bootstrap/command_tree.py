@@ -51,7 +51,7 @@ _PACK_VERBS: dict[str, tuple[str, ...]] = {
 #: workspace's selection so the epilog moves with the body rather than naming
 #: verbs the workspace did not select.
 _COMMAND_LIST: tuple[str, ...] = (
-    "plan", "today", "work", "new", "settings", "upgrade", "list", "check",
+    "plan", "today", "work", "new", "settings", "pin-instructions", "upgrade", "list", "check",
     "views generate", "skills build", "skills check", "skills install",
     "pipeline list", "pipeline show", "guidance list", "guidance show",
     "workstreams", "broker schema", "broker verify", "wake-role", "lanes",
@@ -242,6 +242,11 @@ def _parser() -> argparse.ArgumentParser:
                         description="Inspect the selected guidance settings. In otto.toml, set an "
                         "overridable key under [organisation.overrides] to a positive integer in "
                         "the indicated unit. Remove the key to inherit the selected default.")
+    notice = commands.add_parser("pin-instructions", help="read or acknowledge this pin's instructions offline")
+    notice.add_argument("--for", dest="for_role", metavar="ROLE", help="show only pending instructions for this role")
+    notice.add_argument("--actor-session", metavar="SESSION", help="scope the receipt to this holder")
+    notice.add_argument("--ack", metavar="ID", help="acknowledge the exact instructions locally for --for ROLE")
+    notice.add_argument("--json", action="store_true")
     upgrade = commands.add_parser("upgrade", help="preview a pinned workspace against this Otto package",
                                   description="Compare the selected template with this package. "
                                   "Apply only a reviewed preview under confirmed local custody. "

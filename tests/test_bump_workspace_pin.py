@@ -134,11 +134,11 @@ class PinBumpCase(unittest.TestCase):
         return {"number": 7, "state": state, "body": body, "head": {"sha": head},
                 "merged_at": "2026-01-01T00:00:00Z" if merged else None}
 
-    def prepare(self, github=None, commit_input="", prove="true", organisation=None):
+    def prepare(self, github=None, commit_input="", prove="true", organisation=None, instructions=""):
         request = bump.Request(
             workspace=self.workspace, workspace_root=".", otto=self.otto, repository=REPO,
             default_branch="main", commit=commit_input, prove=prove, checks=CHECKS,
-            out=self.tmp / "out", actor="peter")
+            out=self.tmp / "out", actor="peter", instructions=instructions)
         self.installed = []
 
         def install(otto, target, scratch):
@@ -163,6 +163,56 @@ class PinBumpCase(unittest.TestCase):
         subprocess.run(["git", "clone", "--quiet", str(self.workspace), str(clone)], check=True)
         sh(clone, "apply", "--index", "--binary", str(self.tmp / "out/changes.patch"))
         return clone
+
+
+class PinInstructionTests(PinBumpCase):
+    def test_scheduled_bump_reads_the_selected_commit_even_if_the_worktree_differs(self):
+        target = commit(self.otto, "guidance", {"pin-instructions.md": "Check the latest receipt.\n"})
+        newer = commit(self.otto, "unproved", {"pin-instructions.md": "Do something else."})
+        sh(self.otto, "update-ref", "refs/remotes/origin/main", newer)
+        self.commit_workspace(declaration(self.old), {".gitignore": ".otto/\n"})
+        self.assertEqual(self.prepare(FakeGitHub({target: green()}))["target"], target)
+        record = bump.pin_instructions.read(self.patched())
+        self.assertEqual(record["commit"], target)
+        self.assertEqual(record["instructions"], "Check the latest receipt.")
+        self.assertIn(record["instructions"], self.body())
+        self.assertNotIn("Do something else", self.body())
+
+    def test_operator_text_combines_with_guidance_as_data(self):
+        target = commit(self.otto, "guidance", {"pin-instructions.md": "Check the receipt."})
+        sh(self.otto, "update-ref", "refs/remotes/origin/main", target)
+        extra = "Keep the hold.\r\n```\r\n$(touch injected)"
+        self.prepare(commit_input=target, instructions=extra)
+        note = bump.pin_instructions.read(self.patched())
+        self.assertEqual(note["instructions"], "Check the receipt.\n\nKeep the hold.\n```\n$(touch injected)")
+        self.assertIn("````text\n" + note["instructions"], self.body())
+        self.assertFalse((self.workspace / "injected").exists())
+
+    def test_next_bump_retires_old_workspace_note(self):
+        old = json.dumps({"commit": self.old, "instructions": "Old note"})
+        self.commit_workspace(declaration(self.old), {".otto/pin-instructions.json": old})
+        self.prepare()
+        self.assertIsNone(bump.pin_instructions.read(self.patched()))
+        self.assertNotIn("Instructions for active roles", self.body())
+
+    def test_no_change_cannot_issue_a_notice(self):
+        with self.assertRaisesRegex(bump.PinBumpError, "change of Otto pin"):
+            self.prepare(commit_input=self.old, instructions="Start again.")
+        self.assertFalse((self.workspace / bump.pin_instructions.RELATIVE).exists())
+
+    def test_invalid_guidance_refused_before_editing_pin(self):
+        for bad in ("é" * 601, "bad\x1b[0m", "<!-- otto-pin-bump {} -->"):
+            with self.assertRaisesRegex(bump.PinBumpError, "invalid pin instructions"):
+                self.prepare(instructions=bad)
+        outside = self.tmp / "secret"
+        outside.write_text("unchanged")
+        notice = self.workspace / bump.pin_instructions.RELATIVE
+        notice.parent.mkdir()
+        notice.symlink_to(outside)
+        with self.assertRaisesRegex(bump.PinBumpError, "linked"):
+            self.prepare(instructions="new")
+        self.assertEqual(outside.read_text(), "unchanged")
+        self.assertEqual((self.workspace / "otto.toml").read_text(), declaration(self.old))
 
 
 class EditTests(PinBumpCase):

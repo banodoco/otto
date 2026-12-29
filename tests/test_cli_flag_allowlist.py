@@ -200,6 +200,7 @@ ALLOWLIST = {
     'pipeline': frozenset({}),
     'pipeline list': frozenset({}),
     'pipeline show': frozenset({}),
+    'pin-instructions': frozenset({'--ack', '--actor-session', '--for', '--json'}),
     'pulse': frozenset({'--actor-session', '--at', '--because', '--by', '--did', '--expect', '--for', '--full', '--interventions', '--json', '--managed', '--possible-systemic', '--proof', '--recheck', '--reviews', '--window'}),
     'routing': frozenset({}),
     'routing clear': frozenset({'--json', '--project', '--routing', '--state', '--state-dir', '--workspace'}),

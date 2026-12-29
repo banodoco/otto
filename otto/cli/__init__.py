@@ -34,7 +34,7 @@ import subprocess
 import traceback
 import re
 import json
-from ..bootstrap import board_watch, host_control, task_dispatch, workspace_setup
+from ..bootstrap import board_watch, host_control, pin_instructions, task_dispatch, workspace_setup
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
 # §2: ``engine`` (``declarations``) may not import ``packs``, but a workspace's
@@ -548,6 +548,31 @@ def _pulse_load_failure(args, exc: BaseException) -> int:
     return exits.FAILURE
 
 
+def _pin_instructions_command(args) -> int:
+    if (args.ack is not None or args.actor_session is not None) and not args.for_role:
+        raise ValueError("use --for ROLE with --ack or --actor-session")
+    if args.ack is not None:
+        pin_instructions.acknowledge(args.root, args.for_role, args.actor_session, args.ack)
+        if args.json:
+            emitter.document({"acknowledged": args.ack})
+        else:
+            emitter.out(f"Acknowledged {args.ack} locally for {args.for_role}")
+        return exits.OK
+    record = (pin_instructions.pending(args.root, args.for_role, args.actor_session)
+              if args.for_role else pin_instructions.read(args.root))
+    if args.json:
+        emitter.document({"notice": record})
+    elif record:
+        emitter.out(pin_instructions.render(record))
+    return exits.OK
+
+
+def _remind(root, role, session=None):
+    reminder = pin_instructions.reminder(root, role, session)
+    if reminder:
+        emitter.err(reminder)
+
+
 def _pulse_command(args) -> int:
     """``otto pulse``: load the workspace, then render one report for one viewer.
 
@@ -561,6 +586,7 @@ def _pulse_command(args) -> int:
     from ..pulse_render import render_interventions
     windows = tuple(args.window)
     viewer = args.for_role
+    _remind(args.root, viewer, getattr(args, "actor_session", None))
     progress = (lambda line: emitter.err(f"pulse: {line}")) if not args.json else (lambda line: None)
     progress(f"loading {args.root}")
     try:
@@ -1296,6 +1322,10 @@ def _comms_command(args) -> int:
     from ..packs.boards.boards import BoardMessage, post_message
     from ..packs.boards.correspondence import binding_for_session
 
+    if args.comms_command == "inbox":
+        _remind(args.root, args.role, args.session)
+    elif args.comms_command == "check-in":
+        _remind(args.root, args.role, args.actor_session)
     workspace = load_workspace(args.root, validate_registrations=False)
     config = workspace.config.comms
     if args.comms_command == "lines":
@@ -2344,6 +2374,8 @@ def main(argv: list[str] | None = None) -> int:
                                   pin_tag=args.pin_tag, ci=args.ci)
         if args.command == "setup":
             return _setup_command(args)
+        if args.command == "pin-instructions":
+            return _pin_instructions_command(args)
         if args.command == "settings":
             from ..config import _read_validator
             config, _, _ = _read_validator(args.root).declaration()
@@ -2464,6 +2496,8 @@ def main(argv: list[str] | None = None) -> int:
             return _task_views_dispatch(args, workspace)
         if args.command == "wake-role":
             from ..wake import run_wake_command
+            if not args.exit:
+                _remind(args.root, args.role, args.session)
             return run_wake_command(args)
         if args.command == "lanes":
             from ..runtime.lanes import run_lanes_command

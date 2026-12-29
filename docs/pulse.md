@@ -5,6 +5,9 @@ and why" at every zoom of a workspace **for one viewer**. It reads output, flow,
 causes and effort over one or more windows and prints one verdict per scope. It
 writes nothing: no claim, resume, wake, close or publication follows from it.
 
+If a pin has [instructions for your role](pin-instructions.md), Pulse prints them
+on stderr before it reads GitHub. The report on stdout keeps its usual format.
+
 ```sh
 otto pulse                              # the workspace, the viewer's windows (1h, 3h, 24h)
 otto pulse --for chairman               # the same read from the Chairman's seat

@@ -8,6 +8,7 @@ Otto no longer ships, the exact shape an out-of-date consumer adapter takes.
 from contextlib import redirect_stderr, redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -77,6 +78,57 @@ class PulseLoadDiagnostics(unittest.TestCase):
         (self.root / "otto.toml").write_text(DECLARATION, encoding="utf-8")
         (self.root / "reader.py").write_text(
             "from otto.skills.documents import document_snapshot\n", encoding="utf-8")
+
+    def notice(self, text="Reconcile the receipt before retrying.", pin=COMMIT):
+        notice = self.root / ".otto/pin-instructions.json"
+        notice.parent.mkdir(exist_ok=True)
+        notice.write_text(json.dumps({"commit": pin, "instructions": text}), encoding="utf-8")
+
+    def test_instruction_precedes_failed_pulse_and_stays_pending_until_ack(self):
+        self.broken_adapter()
+        self.notice()
+        role = "steerable-motion-orchestrator"
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state")):
+            status, out, err = self.invoke("pulse", "--for", role)
+            self.assertEqual(status, 1)
+            self.assertLess(err.index("Reconcile"), err.index("pulse: loading"))
+            status, out, err = self.invoke("pulse", "--for", role, "--json")
+            self.assertEqual(json.loads(out)["verdict"], "LOAD_FAILED")
+            self.assertIn("Reconcile", err)
+            args = ("pin-instructions", "--for", role, "--json")
+            current = json.loads(self.invoke(*args)[1])["notice"]
+            self.assertNotEqual(self.invoke(*args, "--ack", "stale")[0], 0)
+            self.assertNotEqual(self.invoke("pin-instructions", "--ack", current["id"])[0], 0)
+            self.assertIn("Reconcile", self.invoke(*args)[1])
+            self.assertEqual(self.invoke(*args, "--ack", current["id"])[0], 0)
+            self.assertIsNone(json.loads(self.invoke(*args)[1])["notice"])
+            self.assertNotIn("Reconcile", self.invoke("pulse", "--for", role)[2])
+            self.assertIn("Reconcile", self.invoke("pulse", "--for", "lead")[2])
+            self.assertIn("Reconcile", self.invoke("pin-instructions")[1])
+            self.notice("Escalate any unreconciled receipt.")
+            self.assertIn("Escalate", self.invoke("pulse", "--for", role)[2])
+
+    def test_ack_is_local_to_this_holder_and_survives_identical_guidance(self):
+        self.broken_adapter()
+        self.notice()
+        with mock.patch.dict(os.environ, XDG_STATE_HOME=str(self.root / "state")):
+            args = ("pin-instructions", "--for", "lead", "--actor-session")
+            notice = json.loads(self.invoke(*args, "one", "--json")[1])["notice"]
+            self.assertEqual(self.invoke(*args, "one", "--ack", notice["id"])[0], 0)
+            new = "b" * 40
+            (self.root / "otto.toml").write_text(DECLARATION.replace(COMMIT, new))
+            self.notice(pin=new)
+            self.assertEqual(self.invoke(*args, "one")[1], "")
+            self.assertIn("Reconcile", self.invoke(*args, "two")[1])
+
+    def test_mismatched_pin_does_not_show_stale_advice_or_break_pulse_diagnostics(self):
+        self.broken_adapter()
+        self.notice(pin="a" * 40)
+        status, out, err = self.invoke("pulse", "--json")
+        self.assertEqual(json.loads(out)["verdict"], "LOAD_FAILED")
+        self.assertIn("instructions unavailable", err)
+        self.assertNotIn("Reconcile", err)
+        self.assertNotEqual(self.invoke("pin-instructions")[0], 0)
 
     def test_json_load_failure_is_one_parseable_diagnostic(self):
         self.broken_adapter()
