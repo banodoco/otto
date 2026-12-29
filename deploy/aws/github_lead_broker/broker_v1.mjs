@@ -326,6 +326,13 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
           api = await github.connect(policy.app, repo, request, capability);
           const observed = await api.observe(request);
           if (observed) {
+            if (observed === "approved" || observed === "dismissed") {
+              const status = observed === "dismissed" ? "a dismissed review" : "an approval";
+              refuse(409, "reconciliation-required", `GitHub shows ${status} for this commit. A merge is unconfirmed. Reconcile both writes before proceeding.`);
+            }
+            if (observed === "merged") {
+              refuse(409, "reconciliation-required", "GitHub shows a merged pull request at this commit. Reconcile the merge and review history before proceeding.");
+            }
             refuse(409, "reconciliation-required", "GitHub shows a matching effect. Reconcile it with the durable intent before proceeding.");
           }
         }
@@ -415,7 +422,10 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
           post_board_comment: "commented" }[request.action];
         if (!validResult(result, expected) || result.state !== expected) throw new Error("Unacknowledged effect");
       }
-      await audit.append(receipt, {
+      // Pending intents make no provider write and expose no receipt. A lost
+      // append acknowledgement must not poison the next attempt's audit key.
+      const resultKey = result.state === "pending" ? `${auditPrefix}/result.json` : receipt;
+      await audit.append(resultKey, {
         schema: 1, ...auditContext, state: result.state,
         ...(result.state === "pending" ? {} : { receipt: receiptRecord(context, request, result, now()) }),
       });

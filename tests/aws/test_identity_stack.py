@@ -1,5 +1,6 @@
 """Deployment, host invocation and reusable workflow invariants. No live calls."""
 import json
+import textwrap
 from pathlib import Path
 import re
 import runpy
@@ -40,6 +41,17 @@ class IdentityStackTests(unittest.TestCase):
             self.assertTrue(any("iam:*" in r["Action"] and "lambda:*" in r["Action"]
                                 for r in rules if r["Effect"] == "Deny"))
 
+    def test_cleanup_warning_log_streams_are_isolated_and_retained(self):
+        for label in ("Author", "Merge"):
+            group = self.resources[label + "Logs"]
+            function = self.resources[label + "Function"]["Properties"]["FunctionName"]
+            self.assertEqual(group["Properties"]["LogGroupName"], "/aws/lambda/" + function)
+            self.assertEqual(group["DeletionPolicy"], "Retain")
+            rules = self.resources[label + "Runtime"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+            logs = [rule for rule in rules if "logs:" in str(rule["Action"])]
+            self.assertEqual(logs, [{"Action": ["logs:CreateLogStream", "logs:PutLogEvents"], "Effect": "Allow",
+                                     "Resource": {"Fn::GetAtt": [label + "Logs", "Arn"]}}])
+
     def test_invocation_guard_covers_unqualified_and_qualified_functions(self):
         rules = invocation_guard(self.config)["Statement"]
         self.assertEqual(len(rules), 4)
@@ -54,6 +66,41 @@ class IdentityStackTests(unittest.TestCase):
         self.config["author"]["secret_version"] = "AWSCURRENT"
         with self.assertRaises(ValueError):
             render(self.config)
+
+    def test_operator_recovery_rows_cannot_be_written_by_either_runtime(self):
+        for label in ("Author", "Merge"):
+            rules = self.resources[label + "Runtime"]["Properties"]["Policies"][0]["PolicyDocument"]["Statement"]
+            for operation in ("dynamodb:UpdateItem", "dynamodb:PutItem", "dynamodb:DeleteItem"):
+                allowed, denied = [], []
+                for rule in rules:
+                    if operation not in rule["Action"]:
+                        continue
+                    if rule["Effect"] == "Deny":
+                        denied.extend(rule["Condition"]["ForAnyValue:StringLike"]["dynamodb:LeadingKeys"])
+                    else:
+                        allowed.extend(rule["Condition"]["ForAllValues:StringLike"]["dynamodb:LeadingKeys"])
+                self.assertIn("v1/*/recovery/*", denied)
+                self.assertTrue(all("/recovery/" not in path for path in allowed))
+
+    def test_conflicting_principals_absent_checks_and_unsupported_federation_refuse(self):
+        callers = self.config["author"]["policy"]["callers"]
+        merge = self.config["merge"]["policy"]["callers"]
+        worker = next(iter(callers))
+        lead = next(iter(merge))
+        callers[lead] = callers.pop(worker)
+        with self.assertRaisesRegex(ValueError, "different principals"):
+            render(self.config)
+        callers[worker] = callers.pop(lead)
+        callers[worker]["principal"] = "pin-author"
+        with self.assertRaisesRegex(ValueError, "does not hold"):
+            render(self.config)
+        callers[worker]["principal"] = "worker"
+        grant = next(iter(merge[lead]["repositories"].values()))
+        check = grant["required_checks"][0]
+        for checks in (None, [], [check, check], [{**check, "source_id": True}], [{**check, "name": ""}]):
+            grant["required_checks"] = checks
+            with self.assertRaisesRegex(ValueError, "source-bound"):
+                render(self.config)
 
     def test_workflow_trust_and_direct_invocation_fence(self):
         pin = next(r["Properties"] for r in self.resources.values()
@@ -98,16 +145,19 @@ class IdentityStackTests(unittest.TestCase):
         for word in ("download-artifact", "checkout@", "app_private_key", "github.token", "inputs.prove"):
             self.assertNotIn(word, merge)
         self.assertNotIn("merge_app", workflow)
-        self.assertIn("env.HAS_APP == 'false' && steps.wait.outputs.state", publish)
+        self.assertIn("inputs.identity_mode == 'built-in' && steps.wait.outputs.state", publish)
+        self.assertNotIn("outputs.token || github.token", publish)
+        self.assertIn("verify-diff --repo . --base", publish)
+        self.assertIn('run cleanup', cleanup)
         self.assertIn("gh workflow run", publish)
         self.assertIn("--force-with-lease", cleanup)
         self.assertNotIn("ref: main", publish.split("\n  publish:\n")[1])
         for version in re.findall(r"uses: [^@\s]+@(\S+)", workflow + publish):
             self.assertRegex(version, "^[a-f0-9]{40}$")
-        scripts = re.findall(r"^        run: [|]\n((?:          [^\n]*\n)+)", workflow + publish, re.M)
+        scripts = re.findall(r"^        run: [|]\n((?:          [^\n]*\n)+)", workflow + "\n" + publish, re.M)
         self.assertGreater(len(scripts), 8)
         for script in scripts:
-            subprocess.run(["bash", "-n"], input=script, text=True, check=True)
+            subprocess.run(["bash", "-n"], input=textwrap.dedent(script), text=True, check=True)
         planning = (ROOT / ".github/workflows/otto-contribution-auto-merge.yml").read_text()
         for word in ("id-token:", ": write", "enablePullRequestAutoMerge", "disablePullRequestAutoMerge"):
             self.assertNotIn(word, planning)

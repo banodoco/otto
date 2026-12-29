@@ -22,7 +22,7 @@ function fixture(patch = {}) {
     const path = new URL(target).pathname;
     let value;
     switch (path) {
-      case "/app": value = { id: 8, slug: app.slug, owner: { id: 9 } }; break;
+      case "/app": value = { id: 8, slug: app.slug, owner: { id: 9 }, public: false }; break;
       case "/app/installations": value = [{ id: 12, app_id: 8, account: { id: 9 }, repository_selection: "selected", suspended_at: null }]; break;
       case "/app/installations/12/access_tokens": {
         const body = JSON.parse(options.body);
@@ -38,7 +38,7 @@ function fixture(patch = {}) {
       case `/repos/demo/project/commits/${head}/check-runs`: value = { total_count: (patch.runs ?? [run]).length, check_runs: patch.runs ?? [run] }; break;
       case `/repos/demo/project/commits/${head}/check-suites`: value = { total_count: 0, check_suites: [] }; break;
       case `/repos/demo/project/commits/${head}/status`: value = { sha: patch.statusSha ?? head, total_count: (patch.statuses ?? [status]).length, statuses: patch.statuses ?? [status] }; break;
-      case "/repos/demo/project/pulls/4": value = { number: 4, merged: false, base: { repo: { id: 11 } }, head: { sha: head } }; break;
+      case "/repos/demo/project/pulls/4": value = { number: 4, merged: patch.merged ?? false, base: { repo: { id: 11 } }, head: { sha: head } }; break;
       case "/repos/demo/project/pulls/4/reviews": value = patch.reviews ?? []; break;
       default: throw new Error(`unexpected path ${path}`);
     }
@@ -69,9 +69,12 @@ test("adapter independently checks every required name, source, and combined sta
 });
 
 test("an approval is observed independently of merge acknowledgement", async () => {
-  const api = await connect({ reviews: [{ id: 7, user: { id: 10 }, commit_id: head, state: "APPROVED" }] });
-  assert.equal(await api.observe(request), true);
-  await api.revoke();
+  for (const [merged, state, expected] of [[false, "APPROVED", "approved"], [false, "DISMISSED", "dismissed"],
+    [true, "APPROVED", "merged"], [false, "PENDING", false]]) {
+    const api = await connect({ merged, reviews: [{ id: 7, user: { id: 10 }, commit_id: head, state }] });
+    assert.equal(await api.observe(request), expected);
+    await api.revoke();
+  }
   const noApproval = await connect({ reviews: [{ id: 7, user: { id: 99 }, commit_id: head, state: "APPROVED" }] });
   assert.equal(await noApproval.observe(request), false);
   await noApproval.revoke();

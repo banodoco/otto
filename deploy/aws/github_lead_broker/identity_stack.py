@@ -45,7 +45,7 @@ def workflow_trust(account, binding):
                    "Condition": {"StringEquals": {f"{issuer}:{k}": v for k, v in claims.items()}}})
 
 
-def runtime_policy(cap, secret, table, bucket):
+def runtime_policy(cap, secret, table, bucket, log_group):
     prefix = f"v1/{cap}/"
 
     def rows(*suffixes):
@@ -53,6 +53,7 @@ def runtime_policy(cap, secret, table, bucket):
                 "Null": {"dynamodb:LeadingKeys": "false"}}
 
     return policy(
+        statement(["logs:CreateLogStream", "logs:PutLogEvents"], {"Fn::GetAtt": [log_group, "Arn"]}),
         statement("secretsmanager:GetSecretValue", secret),
         {"Effect": "Deny", "Action": "secretsmanager:GetSecretValue", "NotResource": secret},
         statement(["dynamodb:GetItem", "dynamodb:ConditionCheckItem"], table, rows("control", "effects", "recovery")),
@@ -137,11 +138,15 @@ def render(config):
             raise ValueError("Author and Merge must describe one account and selection")
         label = cap.title()
         role, function = label + "Runtime", label + "Function"
+        log_group = label + "Logs"
+        resources[log_group] = {"Type": "AWS::Logs::LogGroup", "DeletionPolicy": "Retain",
+                                "UpdateReplacePolicy": "Retain", "Properties": {
+                                    "LogGroupName": "/aws/lambda/" + function_name(config, cap)}}
         resources[role] = {"Type": "AWS::IAM::Role", "Properties": {
             "AssumeRolePolicyDocument": policy({"Effect": "Allow", "Action": "sts:AssumeRole",
                                                  "Principal": {"Service": "lambda.amazonaws.com"}}),
             "Policies": [{"PolicyName": "Custody", "PolicyDocument":
-                          runtime_policy(cap, secret, table_arn, bucket)}]}}
+                          runtime_policy(cap, secret, table_arn, bucket, log_group)}]}}
         env = {"BROKER_V1_ENABLED": "false",
                "BROKER_V1_SECRET_VERSION": exact(binding["secret_version"], r"[a-zA-Z0-9-]{32,64}", "key version"), "BROKER_V1_WRITER": exact(config["writer"], r"[\w.-]+", "writer"),
                "BROKER_V1_POLICY_JSON": json.dumps(binding["policy"], separators=(",", ":")),

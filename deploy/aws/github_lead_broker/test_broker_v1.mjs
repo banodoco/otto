@@ -272,7 +272,13 @@ test("handoff after approval holds the partial effect and reconciles without rep
   assert(context.trace.includes("approval.json"));
   assert(context.trace.includes("unknown.json"));
   context.independent = undefined;
-  assert.equal((await context.call()).error, "reconciliation-required");
+  for (const [result, message] of [["approved", /an approval/], ["dismissed", /dismissed review/], ["merged", /merged pull request/]]) {
+    context.api.observe = async () => { context.trace.push("observe"); return result; };
+    const replay = await context.call();
+    assert.equal(replay.error, "reconciliation-required");
+    assert.match(replay.message, message);
+  }
+  assert(!context.trace.includes("merge"));
   assert.equal(context.trace.filter((item) => item === "approve").length, 1);
   assert(context.trace.includes("observe"));
 });
@@ -363,7 +369,7 @@ function githubFixture({ installations = [install], grant = {}, membership = [re
     }
     let value;
     switch (url.pathname) {
-      case "/app": value = { id: 8, slug: "example-merge", owner: { id: 9 } }; break;
+      case "/app": value = { id: 8, slug: "example-merge", owner: { id: 9 }, public: false }; break;
       case "/app/installations": value = installations; break;
       case "/app/installations/12/access_tokens": {
         const requested = JSON.parse(options.body);
@@ -410,6 +416,12 @@ test("real RS256 signature, exact selected scope, identity drift and extra insta
   assert.equal(Object.hasOwn(api, "token"), false);
   await api.revoke();
   const unexpected = githubFixture({ installations: [install, { ...install, id: 99 }] });
+  for (const visibility of [true, undefined, "false"]) {
+    const invalid = githubFixture({ override: (path, value) =>
+      path === "/app" ? { ...value, public: visibility } : value });
+    await assert.rejects(connect(invalid), { code: "github-installation-mismatch" });
+    assert(!invalid.paths.some(([path]) => path.endsWith("access_tokens")));
+  }
   await assert.rejects(connect(unexpected), { code: "github-installation-mismatch" });
   assert(!unexpected.paths.some(([path]) => path.endsWith("access_tokens")));
   const extraRepo = githubFixture({ membership: [repo, { ...repo, id: 99 }] });
@@ -546,6 +558,32 @@ test("pre-write failures retry once authorized and concurrent attempts cannot du
     assert([...context.audits.keys()].some((key) => key.endsWith("/attempts/2/intent.json")));
     if (kind !== "audit") assert([...context.audits.keys()].some((key) => key.endsWith("/attempts/1/held.json")));
     assert.deepEqual(await context.call(), success);
+  }
+});
+
+test("pending intents recover from lost audit and completion acknowledgements with create-only storage", async () => {
+  for (const stage of ["audit", "complete"]) {
+    const c = fixture();
+    const { append } = c.audit;
+    const { mark } = c.control;
+    const intent = { ...defaultRequest, action: "request-merge" };
+    if (stage === "audit") c.audit.append = async (key, data) => {
+      await append(key, data);
+      if (key.endsWith("/result.json")) throw Error("acknowledgement lost");
+    };
+    else c.control.mark = (effect, state, result) => {
+      if (state === "complete") throw Error("temporarily unavailable");
+      return mark(effect, state, result);
+    };
+    assert.equal((await c.call(intent)).ok, false);
+    c.audit.append = append;
+    c.control.mark = mark;
+    const result = await c.call(intent);
+    assert.equal(result.state, "pending");
+    assert.equal(result.receipt, null);
+    assert.equal([...c.audits.keys()].filter((key) => key.endsWith("/result.json")).length, 2);
+    assert.deepEqual(await c.call(intent), result);
+    assert(!c.trace.includes("approve") && !c.trace.includes("merge"));
   }
 });
 

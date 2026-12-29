@@ -150,7 +150,7 @@ async function verifiedGrant({ readSigningKey, fetch, now, app, pin, request }) 
   const appCall = (path, method, body) => installationCall(jwt, path, method, body);
   const profile = await appCall("/app");
   if (profile?.id !== app.id || profile.slug !== app.slug || profile.owner?.id !== app.owner_id
-    || (Object.hasOwn(profile, "public") && profile.public !== false)) mismatch();
+    || profile.public !== false) mismatch();
   const installs = await pages(appCall, "/app/installations");
   if (installs.length !== app.installation_ids.length || new Set(installs.map((item) => item?.id)).size !== installs.length
     || !installs.every((item) => app.installation_ids.includes(item?.id) && item.app_id === app.id
@@ -224,12 +224,15 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
         }
         const pr = await pull(intent.pull_number);
         if (pr?.base?.repo?.id !== pin.repository_id || pr.number !== intent.pull_number) return false;
-        if (pr.merged === true && pr.head?.sha === intent.commit) return true;
+        if (pr.merged === true && pr.head?.sha === intent.commit) return "merged";
         // Approval can have reached GitHub even when merge did not. A later
         // dismissal does not undo the fact that the write was submitted.
         const reviews = await pages(api, `/pulls/${intent.pull_number}/reviews`);
-        return reviews.some((review) => review.user?.id === app.bot_id && review.commit_id === intent.commit
-          && review.state === "APPROVED" && positive(review.id));
+        const submitted = reviews.filter((review) => review.user?.id === app.bot_id
+          && review.commit_id === intent.commit && positive(review.id));
+        if (submitted.some((review) => review.state === "APPROVED")) return "approved";
+        if (submitted.some((review) => review.state === "DISMISSED")) return "dismissed";
+        return false;
       };
       if (capability === "author") {
         return {

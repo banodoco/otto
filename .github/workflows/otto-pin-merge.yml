@@ -17,13 +17,17 @@ on:
         type: string
         required: true
       dispatch:
-        description: Workflow file to dispatch on the bump branch, for the built-in token
+        description: Optional workflow file to dispatch on the bump branch after publication
         type: string
         default: ''
       workspace_root:
         description: Directory holding otto.toml
         type: string
         default: '.'
+      generated_paths:
+        description: JSON array of exact repository-relative generated file paths permitted in the pin diff.
+        type: string
+        default: '[]'
       bot_login:
         description: Login the automation commits as; with an App, "<app-slug>[bot]"
         type: string
@@ -40,16 +44,7 @@ on:
         description: What the run decided
         value: ${{ jobs.publish.outputs.status }}
 jobs:
-  check-author:
-    runs-on: ubuntu-latest
-    permissions: {}
-    steps:
-      - name: Reject empty credentials before publication
-        env:
-          HAS_AUTHOR: ${{ inputs.app_id != '' && secrets.app_private_key != '' }}
-        run: test "$HAS_AUTHOR" = true
   publish:
-    needs: check-author
     permissions:
       contents: write
       pull-requests: write
@@ -62,6 +57,8 @@ jobs:
       checks: ${{ inputs.checks }}
       dispatch: ${{ inputs.dispatch }}
       workspace_root: ${{ inputs.workspace_root }}
+      identity_mode: app
+      generated_paths: ${{ inputs.generated_paths }}
       bot_login: ${{ inputs.bot_login }}
       app_id: ${{ inputs.app_id }}
     secrets:
@@ -118,25 +115,39 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: read
+    env:
+      PIN_IDENTITY_MODE: app
+      PIN_AUTHOR_APP_ID: ${{ inputs.app_id }}
+      PIN_EXPECTED_APP_ID: ${{ vars.OTTO_PIN_AUTHOR_APP_ID }}
+      PIN_EXPECTED_APP_OWNER_ID: ${{ vars.OTTO_PIN_AUTHOR_OWNER_ID }}
+      PIN_EXPECTED_BOT_ID: ${{ vars.OTTO_PIN_AUTHOR_BOT_ID }}
+      PIN_EXPECTED_INSTALLATION_ID: ${{ vars.OTTO_PIN_AUTHOR_INSTALLATION_ID }}
+      PIN_EXPECTED_REPOSITORY_IDS: ${{ vars.OTTO_PIN_AUTHOR_REPOSITORY_IDS }}
+      PIN_REPOSITORY_ID: ${{ github.repository_id }}
+      PIN_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
+      BOT_LOGIN: ${{ inputs.bot_login }}
     steps:
-      - uses: actions/create-github-app-token@fee1f7d63c2ff003460e3d139729b119787bc349
-        id: author
+      - name: Check out the reviewed Author verifier
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          app-id: ${{ inputs.app_id }}
-          private-key: ${{ secrets.app_private_key }}
-          permission-contents: write
+          repository: banodoco/otto
+          ref: b478a86b5013f80542998156b852fc1c16aad665
+          path: otto
+          persist-credentials: false
       - name: Remove only the published Author tip
         env:
-          GH_TOKEN: ${{ steps.author.outputs.token }}
+          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
           HEAD_SHA: ${{ needs.publish.outputs.head }}
         run: |
           set -euo pipefail
           [[ "$HEAD_SHA" =~ ^[0-9a-f]{40}$ ]]
+          python3 -I otto/scripts/verify_pin_publication.py run cleanup -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
           git init --quiet
-          gh auth setup-git
+          auth=(-c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f')
           ref=refs/heads/chore/otto-pin-bump
           url="https://github.com/$GITHUB_REPOSITORY.git"
-          current="$(git ls-remote "$url" "$ref")"
+          current="$(git "${auth[@]}" ls-remote "$url" "$ref")"
           if [[ "${current%%[[:space:]]*}" == "$HEAD_SHA" ]]; then
-            git push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
+            git "${auth[@]}" push --force-with-lease="$ref:$HEAD_SHA" "$url" ":$ref"
           fi
+          SCRIPT
