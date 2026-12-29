@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-otto-hub-chat; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
 <!-- block:delivery-links:end -->
 
 **Project:** Otto Hub Chat
