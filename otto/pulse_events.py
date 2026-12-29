@@ -1497,7 +1497,9 @@ _PR_REF = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)'
                      r'|(?<![\w/])(?:([\w.-]+/[\w.-]+))?#(\d+)\b')
 _WAKE = re.compile(r'\s*CLAIM\s+[A-Za-z][\w-]*@\S+\s+lane=([\w.-]+)')
 _LOOP = re.compile(r'^\W{0,4}LOOP:\s*(.+)$')
-_RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(\S+)', re.IGNORECASE)
+#: Mirrors ``_LOOP`` — the ref is the whole line — so a ref carrying spaces can still
+#: close the loop that opened it; :func:`_loop_ref` cuts it at the first ``|``.
+_RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(.+)$', re.IGNORECASE)
 _OPEN_LOOPS = frozenset({'PENDING', 'RE_STALLED'})
 #: ``expect`` words a merge of the loop's pull request already satisfies, and the
 #: words naming an outcome past the merge, which the merge alone does not prove.
@@ -2015,7 +2017,7 @@ def _answered(request: _Post, lead: str, addressees, later, resolutions) -> bool
             return True
         if replied and post.role in addressees and post.type not in _NOT_AN_ANSWER:
             return True
-        if any((match := _RESOLVED.match(line)) and match[1].strip('`') in refs
+        if any((match := _RESOLVED.match(line)) and _loop_ref(match[1]) in refs
                for line in post.body.splitlines()):
             return True
     return False
@@ -2221,6 +2223,13 @@ def _pull_comments(read, pulls, trusted, end, gaps) -> list[tuple[datetime, str,
     return comments
 
 
+def _loop_ref(value: str) -> str:
+    """The ref a ``LOOP:`` or ``resolved:`` line names: the field before the first
+    ``|``, backticks and surrounding whitespace stripped, so a ref carrying spaces
+    (``org/app#31:p3 join rs3``) closes the loop that opened it."""
+    return value.split('|', 1)[0].replace('`', '').strip()
+
+
 def _canonical_ref(ref: str, repository: str, repositories) -> str:
     """``ref`` with its repository spelled whole: a bare ``#N`` is the board's,
     ``name#N`` the one declared repository so named."""
@@ -2255,12 +2264,13 @@ def _loops(posts, repositories):
         for line in post.body.splitlines():
             line = line.replace('`', '')
             if match := _LOOP.match(line):
-                ref, *parts = (part.strip() for part in match[1].split('|'))
+                ref = _loop_ref(match[1])
+                parts = [part.strip() for part in match[1].split('|')[1:]]
                 state = parts[0].split()[0].upper() if parts and parts[0] else ''
                 mentioned[_canonical_ref(ref, repository, repositories)].append(
                     (state, dict(part.partition('=')[::2] for part in parts[1:])))
             elif match := _RESOLVED.match(line):
-                resolved.add(_canonical_ref(match[1], repository, repositories))
+                resolved.add(_canonical_ref(_loop_ref(match[1]), repository, repositories))
         if resolved:
             for table in (carried, dropped):
                 for key in [key for key in table if key[2] in resolved]:

@@ -541,6 +541,38 @@ class Collected(unittest.TestCase):
         self.assertEqual(result.boards_unread, 0)
         self.assertEqual(json.loads(result.to_json())['dropped'][0]['sender'], 'alpha-orchestrator')
 
+    def test_a_loop_ref_carrying_spaces_is_one_ask_a_matching_resolved_line_closes(self):
+        ref = 'org/app#31:p3 join rs3'
+        line = f'LOOP: {ref} | PENDING | owner=otto-lead | expect=rule'
+        opened = {10: [post(1, 2, message('alpha-orchestrator', 'STATUS', line))]}
+        _, events = self.collect(Reader(opened))
+        self.assertEqual([(a.id, a.ref, a.subject) for a in events.asks],
+                         [(ref, 'org/app#31', 'p3 join rs3')])
+        closed = {10: [*opened[10],
+                       post(2, 1, message('alpha-orchestrator', 'STATUS', f'resolved: {ref}'))]}
+        _, events = self.collect(Reader(closed))
+        self.assertEqual(list(events.asks), [])
+
+    def test_a_space_carrying_loop_left_out_of_a_newer_ledger_is_dropped_unless_resolved(self):
+        ref = 'org/app#31:p3 join rs3'
+
+        def ledger(sender, *lines):
+            return message(sender, 'STATUS', '\n'.join(lines))
+
+        def loop(value, state='PENDING'):
+            return f'LOOP: {value} | {state} | owner=otto-lead | expect=rule'
+
+        later = loop('org/app#32')
+        boards = {10: [post(1, 5, ledger('alpha-orchestrator', loop(ref))),
+                       post(2, 4, ledger('alpha-orchestrator', later))]}
+        _, events = self.collect(Reader(boards))
+        self.assertEqual([(d.sender, d.refs) for d in events.dropped],
+                         [('alpha-orchestrator', (ref,))])
+        resolved = {10: [*boards[10],
+                         post(3, 1, ledger('alpha-orchestrator', later, f'resolved: {ref}'))]}
+        _, events = self.collect(Reader(resolved))
+        self.assertEqual(list(events.dropped), [])
+
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'
         waiting = dict(requested_reviewers=('boss',), title='Pin the tool', url=url, updated_at=ago(1))
