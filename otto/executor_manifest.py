@@ -224,7 +224,7 @@ _TOP_LEVEL = (
 )
 _REQUIRED_TOP_LEVEL = ("schema", "id", "binary", "argv", "prompt", "install")
 _PROCESS_KEYS = ("grace_seconds", "exit", "signal")
-_OUTPUT_KEYS = ("format", "pointers", "reducers")
+_OUTPUT_KEYS = ("format", "pointers", "reducers", "final_when", "complete_when", "usage_keys")
 _SECURITY_KEYS = ("key_env",)
 _INSTALL_KEYS = ("source", "version", "artifact_sha256")
 _BILLING_KEYS = ("metered", "basis")
@@ -405,6 +405,9 @@ class ExecutorManifest:
     output_format: str
     pointers: Mapping[str, str]
     reducers: Mapping[str, str]
+    final_when: Mapping[str, str]
+    complete_when: Mapping[str, str]
+    usage_keys: Mapping[str, str]
     requested_key_env: tuple[str, ...]
     key_env: tuple[str, ...]
     install_source: str
@@ -434,6 +437,9 @@ class ExecutorManifest:
             "output_format": self.output_format,
             "pointers": dict(self.pointers),
             "reducers": dict(self.reducers),
+            "final_when": dict(self.final_when),
+            "complete_when": dict(self.complete_when),
+            "usage_keys": dict(self.usage_keys),
             "requested_key_env": list(self.requested_key_env),
             "key_env": list(self.key_env),
             "install_source": self.install_source,
@@ -499,7 +505,21 @@ def _parse_output(table, label):
             raise ExecutorManifestError(
                 f"{label}.reducers[{role!r}] must name a core reducer ({', '.join(REDUCERS)}): {reducer!r}")
         reducers[role] = reducer
-    return fmt, MappingProxyType(pointers), MappingProxyType(reducers)
+    # Optional literal event selectors. An item containing text (a command,
+    # progress report or tool output) need not be the assistant's final reply.
+    def selector(key):
+        rules = _table(table.get(key, {}), f"{label}.{key}")
+        if rules and fmt == "text":
+            raise ExecutorManifestError(f"{label}.{key} needs structured output")
+        return MappingProxyType({_pointer(k, key): _text(v, key) for k, v in rules.items()})
+
+    usage_keys = _table(table.get("usage_keys", {}), f"{label}.usage_keys")
+    _no_unknown_keys(usage_keys, USAGE_KEYS, f"{label}.usage_keys")
+    if usage_keys and "usage" not in pointers:
+        raise ExecutorManifestError(f"{label}.usage_keys requires a usage pointer")
+    return (fmt, MappingProxyType(pointers), MappingProxyType(reducers),
+            selector("final_when"), selector("complete_when"),
+            MappingProxyType({k: _text(v, k) for k, v in usage_keys.items()}))
 
 
 def _parse_security(table, label):
@@ -648,7 +668,8 @@ def parse_executor_manifest(
         capabilities[name] = False
 
     grace, exit_codes, signals = _parse_process(data.get("process", {}), f"{source}: process")
-    output_format, pointers, reducers = _parse_output(data.get("output", {}), f"{source}: output")
+    output_format, pointers, reducers, final_when, complete_when, usage_keys = _parse_output(
+        data.get("output", {}), f"{source}: output")
     delivery_resume_argv = _parse_delivery(
         data.get("delivery", {}), f"{source}: delivery", capabilities, pointers)
     requested_key_env = _parse_security(data.get("security", {}), f"{source}: security")
@@ -699,6 +720,7 @@ def parse_executor_manifest(
         output_format=output_format,
         pointers=pointers,
         reducers=reducers,
+        final_when=final_when, complete_when=complete_when, usage_keys=usage_keys,
         requested_key_env=requested_key_env,
         key_env=granted,
         install_source=install_source,
@@ -725,7 +747,7 @@ def load_executor_manifest(
     from pathlib import Path
 
     file = Path(path)
-    text = file.read_text(encoding="utf-8")
+    text = file.read_bytes().decode("utf-8")
     return parse_executor_manifest(text, approved=approved, source=str(file))
 
 

@@ -41,18 +41,30 @@ class InheritanceTests(unittest.TestCase):
 
     @contextmanager
     def release_two(self, **changes):
-        catalogue = {"projects": replace(self.second, **changes)}
+        entries = {"projects": replace(self.second, **changes)}
         # A normal in-place upgrade retains the canonical generated repo links.
         settings = self.assets / "guidance/settings.md"
         plan = self.assets / "guidance/workstreams/plan.md"
         inputs = self.assets / "templates/project/inputs.md"
         original = {p: p.read_bytes() for p in (settings, plan, inputs)}
+        # The workspace declares the pack that publishes its template (PK-20),
+        # so release two is simulated where that pack is read: the entry the
+        # candidate's own resolution returns. A previous package supplies its
+        # catalogue explicitly — ``catalogue=`` — and is never touched.
+        declared = templates._declared_template
+
+        def second_release(name, packs=(), *, catalogue=None):
+            resolved = declared(name, packs, catalogue=catalogue)
+            if catalogue is None and name in entries:
+                return replace(resolved, entry=entries[name])
+            return resolved
+
         try:
             settings.write_text(settings.read_text().replace("Hourly.", "Every thirty minutes.")
                                 .replace("At most ten lines", "At most eight lines"))
             plan.write_text(plan.read_text() + "\nReconfirm the current owner before resuming.\n")
             inputs.write_text(inputs.read_text() + "\nRecord the decision date.\n")
-            with patch.object(templates, "ORGANISATION_CATALOGUE", catalogue):
+            with patch.object(templates, "_declared_template", second_release):
                 yield
         finally:
             for path, content in original.items():

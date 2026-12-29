@@ -55,6 +55,8 @@ Proposed targets: planning-only merge gate at most 45 seconds; a representative 
 
 ## Interfaces and handoff
 
+**Navigation and project templates.** [Workspace operating practices](../workspace-operating-practices/plan.md) owns the [new findings and trigger rules](../workspace-operating-practices/checks.md#trigger-rules) and the publisher's ordinary CI wiring. Feed the resolved inputs and reverse dependencies into the existing impact analysis. Use the [additional cases](tasks.md#representative-proof-matrix) in the next authorised routing rehearsal. Keep the full required control. CI-5S and CI-5T remain separate, unlaunched prerequisites for any switch. This handoff changes neither the closed release nor its accepted evidence.
+
 Consumes Otto's check registry and workspace configuration, agent-case `covers` and `after` metadata, declared view sources, and the exact verified base/candidate tree pair. Produces a deterministic selection receipt with selected and not-applicable groups, reasons, dependencies, input identities and actual test results. A missing or ambiguous receipt is not a pass. The full command remains available locally and in CI. Dev's local entry point and the common entry point must agree where they govern the same checks; the proposed CLI spelling is not an accepted API.
 
 Any new Otto pin is adopted through the existing pin discipline, with its own source identity and review. Before switching required gates, record a full-proof control on the same candidate and a second-workspace fixture with different vocabulary. No work starts until the source, authority and branch destination are recorded.

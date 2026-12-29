@@ -640,6 +640,11 @@ def load_host_profile(path: Path | str | None = None) -> HostProfile:
         if not isinstance(config, dict):
             raise ValueError(f"{resolved}: [backends.{name}] must be a table")
         backends[str(name)] = dict(config)
+    if (backends.get("local") or {}).get("executors"):
+        info = resolved.stat()
+        if (not resolved.is_absolute() or resolved.is_symlink()
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("executor host profile must be an absolute private file owned by the operator")
     raw_readiness = document.get("readiness") or {}
     if not isinstance(raw_readiness, dict):
         raise ValueError(f"{resolved}: 'readiness' must be a table")
@@ -748,6 +753,7 @@ class LaunchRequest:
     effort: str = "default"
     read_only: bool = False
     allocation: dict[str, Any] | None = None
+    authorize: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
     @property
     def payload_bytes(self) -> int:
@@ -1057,7 +1063,7 @@ LOCAL_CLI_ADAPTERS: Mapping[str, Callable[[LaunchRequest], tuple[str, ...]]] = {
 }
 
 
-def supported_local_executors(*, which=None) -> frozenset[str]:
+def supported_local_executors(*, which=None, profile=None) -> frozenset[str]:
     """The executors ``local`` can actually deliver to on this host.
 
     The native harness is always available; a registry entry counts only when
@@ -1068,6 +1074,14 @@ def supported_local_executors(*, which=None) -> frozenset[str]:
     which = shutil.which if which is None else which
     names = {DEFAULT_LOCAL_EXECUTOR}
     names.update(name for name in LOCAL_CLI_ADAPTERS if which(name))
+    if profile is not None:
+        from ..executor_host import load_profile
+        specs = profile.backend_config("local").get("executors", {})
+        if not isinstance(specs, Mapping):
+            raise ValueError("[backends.local.executors] must be a table")
+        for pack_id, spec in specs.items():
+            load_profile(pack_id, spec)
+            names.add(pack_id)
     return frozenset(names)
 
 
@@ -1246,6 +1260,33 @@ class LocalBackend(ExecBackend):
         return classify_executor_output(request.executor or "", completed.stdout or "")
 
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
+        specs = self.config.get("executors", {})
+        if request.transport == "cli" and isinstance(specs, Mapping) and request.executor in specs:
+            from ..executor_host import deliver
+            try:
+                result = deliver(request, specs[request.executor])
+            except (ValueError, OSError) as exc:
+                # The runner may have started before raising; never replay an
+                # execution whose outcome is not known.
+                return DeliveryOutcome(self.name, UNCERTAIN_AFTER_START,
+                                       detail=f"executor could not complete: {exc}")
+            if request.dry_run:
+                return DeliveryOutcome(self.name, "dry-run", detail="would run pinned CLI executor",
+                                       payload_bytes=request.payload_bytes)
+            status = result.receipt.classification
+            identity = {"executor_receipt": result.receipt.to_dict(),
+                        "cleanup_complete": result.cleanup_complete, "adopted": result.adopted}
+            classification = ExecutorClassification(
+                quota_exhausted=status == "quota",
+                observed_model=result.receipt.observed_model, source=request.executor)
+            if status == "success":
+                return DeliveryOutcome(self.name, "delivered", detail="pinned CLI executor completed",
+                                       payload_bytes=request.payload_bytes, identity=identity,
+                                       classification=classification)
+            return DeliveryOutcome(self.name, UNCERTAIN_AFTER_START,
+                                   detail=f"CLI executor ended {status}",
+                                   payload_bytes=request.payload_bytes, identity=identity,
+                                   classification=classification)
         argv, refusal = self._resolve_local(request)
         if refusal:
             return DeliveryOutcome(self.name, "refused", detail=refusal,
@@ -1781,7 +1822,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
                          allocation_path: Path | str | None,
                          state_path: Path | str | None,
                          project: str | None = None,
-                         supported_executors: Sequence[str] | None = None) -> dict | None:
+                         supported_executors: Sequence[str] | None = None,
+                         capabilities=None) -> dict | None:
     """Freeze one allocation decision before the brief is rendered, or ``None``.
 
     A routing document is never invented here: with none discoverable and no
@@ -1799,7 +1841,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         route, role=role, model=model, routing=table,
         routing_path=(table or {}).get("path"), workspace=root,
         allocation_path=allocation_path, state_path=state_path, target=target,
-        project=project, supported_executors=supported_executors)
+        project=project, supported_executors=supported_executors,
+        capabilities=capabilities)
 
 
 def _frozen_allocation_refusal(appointment: Appointment, backend: str,
@@ -1965,12 +2008,20 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
 
     primary_backend = resolve_backend_name(backend or profile.default_backend)
     try:
+        local_profile = profile if primary_backend == "local" else None
+        supported = supported_local_executors(profile=local_profile)
+        specs = local_profile.backend_config("local").get("executors", {}) if local_profile else {}
+        # Explicit profiles have already validated the absolute artifact. Legacy
+        # adapters in supported have already been checked with which().
+        capabilities = (allocation_runtime.TargetCapabilities(
+            "local", supported, frozenset(allocation_runtime.TRANSPORTS))
+            if specs else None)
         decision = _allocation_decision(
             role=role, route=route, model=model, root=root,
             target=_allocation_target(primary_backend),
             allocation_path=allocation_path, state_path=state_path, project=project,
-            supported_executors=supported_local_executors())
-    except allocation_runtime.AllocationError as exc:
+            supported_executors=supported, capabilities=capabilities)
+    except (allocation_runtime.AllocationError, ValueError, OSError) as exc:
         return _refused_launch(role, target, [str(exc)])
     effective_model = decision["binding"]["model"] if decision is not None else model
     allocation_selection = decision["selection"] if decision is not None else None
@@ -2048,8 +2099,13 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                          if allocation_path is not None else None),
         state_path=(str(Path(state_path).expanduser().resolve())
                     if state_path is not None else None))
+    # A pinned executor has a private HOME and does not inherit OTTO_HOME.
+    selected_profile = specs.get((allocation_selection or {}).get("executor"))
+    child_default = (Path(selected_profile["home"]) / ".otto" / LAUNCH_STATE_SUBDIR
+                     if selected_profile else None)
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
+        default_state_dir_path=child_default,
         board=board, release=resolved_release, lane=resolved_lane,
         rubric=rendered.get("lead_rubric"))
     # Invariant 4: nothing credential-shaped reaches a store, a prompt or a diff.
@@ -2071,10 +2127,12 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         transport=binding["transport"] if binding else "native",
         effort=binding["effort"] if binding else "default",
         read_only=bool(binding["read_only"]) if binding else False,
-        allocation=allocation_selection)
+        allocation=allocation_selection,
+        authorize=_launch_authority(appointment, _state_directory(state_dir)))
     attempts = _backend_attempts(appointment.backend, profile, fallback_policy)
     delivery, fallbacks = _deliver(request, attempts, profile, stream=stream)
-    next_command = claim_command(appointment, state_dir=_state_directory(state_dir))
+    next_command = claim_command(appointment, state_dir=_state_directory(state_dir),
+                                 default_state_dir_path=child_default)
     return {
         "ok": delivery.ok,
         "refused": not delivery.ok,
@@ -2109,6 +2167,38 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
 def _state_directory(state_dir: Path | str | None) -> Path:
     return Path(state_dir).expanduser().resolve() if state_dir is not None \
         else default_state_dir().resolve()
+
+
+def _launch_authority(appointment: Appointment, state: Path) -> Callable[[], bool]:
+    """Recheck the original appointment, custody fence and allocation permit."""
+    def authorize() -> bool:
+        try:
+            appointments = AppointmentStore(state)
+            bindings = BindingStore(state / "custody")
+            with appointments.locked() as data:
+                raw = data["appointments"].get(appointment.appointment_id)
+                if not isinstance(raw, Mapping):
+                    return False
+                current = Appointment.from_dict(raw)
+                # Compare immutable fields, allowing only the redemption fields to change.
+                baseline = replace(current, state=appointment.state, redeemed_at=appointment.redeemed_at,
+                                   redeemed_by=appointment.redeemed_by,
+                                   claim_receipt_id=appointment.claim_receipt_id)
+                if baseline != appointment or current.expired(_utc(None)):
+                    return False
+                if _frozen_allocation_refusal(current, current.backend) is not None:
+                    return False
+                epoch = custody_epoch(bindings, current.slot)
+                if current.state == STATE_PENDING:
+                    return epoch == current.expected_epoch
+                holder = active_holder(bindings, current.slot)
+                return (current.state == STATE_REDEEMED and holder is not None
+                        and holder.get("appointment_id") == current.appointment_id
+                        and holder.get("receipt_id") == current.claim_receipt_id
+                        and epoch == current.expected_epoch + 1)
+        except (ValueError, OSError, TypeError, KeyError):
+            return False
+    return authorize
 
 
 def _backend_attempts(primary: str, profile: HostProfile, fallback_policy: str) -> list[str]:

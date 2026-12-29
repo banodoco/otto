@@ -16,4 +16,5 @@ repo = "https://example.invalid/banodoco/interop-demo.git"
 commit = "4444444444444444444444444444444444444444"
 vendor = ".otto/packs/interop-demo"
 sha256 = "70904082c029053846273e9df58439dd0bddc3605aa643145b2c66383bd14cf4"
-select = ["drafter", "reconcile", "freshness"]
+# The pack contributes `reconcile` under two kinds, so each is named by kind:id.
+select = ["drafter", "workstreams:reconcile", "tools:reconcile", "freshness"]

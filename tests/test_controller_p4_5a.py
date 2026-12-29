@@ -147,6 +147,17 @@ cli = sorted(m for m in new if m == "otto.cli" or m.startswith("otto.cli."))
 print(json.dumps({"runtime": runtime, "cli": cli}))
 """
 
+    #: The shared CAS leaf on its own: its whole import closure must add nothing
+    #: beyond itself (and the package parents), so delegating to it cannot smuggle
+    #: ``otto.runtime`` or ``otto.cli`` back into the controller's closure.
+    GIT_CAS_LEAF_PROBE = r"""
+import json, sys
+before = set(sys.modules)
+import otto.core.git_cas
+new = set(sys.modules) - before
+print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))
+"""
+
     def _probe(self, source: str) -> dict:
         result = subprocess.run([sys.executable, "-c", source], capture_output=True, text=True,
                                 cwd=str(_REPO_ROOT), check=True)
@@ -163,12 +174,21 @@ print(json.dumps({"runtime": runtime, "cli": cli}))
             'print(json.dumps({"runtime": runtime, "cli": cli}))',
             'print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))')
         seen = self._probe(source)
-        # The leaf's own modules and nothing else: no otto.wake, no otto.hosts,
-        # no otto.coordination, no otto.runtime, no otto.cli. ``otto`` itself is
-        # the three-line package header (``__version__``) and nothing more.
+        # The leaf's own modules, the shared dependency-free CAS leaf it delegates
+        # its Git transport to (``otto.core.git_cas``), and nothing else: no
+        # otto.wake, no otto.hosts, no otto.coordination, no otto.runtime, no
+        # otto.cli. ``otto`` itself is the three-line package header
+        # (``__version__``) and nothing more.
+        allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.controller")
         unexpected = [m for m in seen["otto"] if not (
-            m in ("otto", "otto.controller") or m.startswith("otto.controller."))]
+            m in allowed or m.startswith("otto.controller."))]
         self.assertEqual([], unexpected, f"the leaf reached outside itself: {unexpected}")
+        # Delegation is only safe while the shared leaf is itself a leaf: prove its
+        # transitive closure adds nothing beyond ``otto.core.git_cas`` (and the
+        # package parents), so it can carry no runtime and no cli into the controller.
+        leaf = self._probe(self.GIT_CAS_LEAF_PROBE)
+        self.assertEqual(["otto", "otto.core", "otto.core.git_cas"], leaf["otto"],
+                         f"otto.core.git_cas is not a leaf: {leaf['otto']}")
 
     def test_otto_coordination_is_not_dependency_isolated_which_is_why_cas_is_local(self):
         # The recorded reason this package carries its own CAS primitive: the

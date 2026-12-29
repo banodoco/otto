@@ -59,6 +59,11 @@ from .outcomes import Outcome, Refused
 PathLike = Union[str, Path]
 
 _NAME = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
+#: One ``[[packs]].select`` entry: a bare ``id`` or the unambiguous ``kind:id``
+#: pair that disambiguates an id two ``contributes.*`` kinds declare (contract
+#: §11). The kind is a ``contributes`` key (``roles``, ``workstreams``, ...),
+#: the id the composed name, so both keep the kebab-case id shape.
+_SELECT_NAME = re.compile(r"[a-z0-9]+(?:[-_][a-z0-9]+)*(?::[a-z0-9]+(?:-[a-z0-9]+)*)?")
 _NAMESPACE = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*-")
 _CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f]")
 _DEFAULT_PATHS = {
@@ -1800,7 +1805,7 @@ class WorkspaceReader:
             if "select" in body:
                 select = self.strings(body["select"], where + ("select",), nonempty=False)
                 for name in select:
-                    if not _NAME.fullmatch(name):
+                    if not _SELECT_NAME.fullmatch(name):
                         self.fail(where + ("select",),
                                   f"select entry {name!r} must name one contribution; "
                                   "wildcards and implicit activation are refused")

@@ -20,6 +20,7 @@ import fcntl
 import os
 from pathlib import Path
 import subprocess
+import sys
 import threading
 import time
 
@@ -116,10 +117,21 @@ class GitMirror:
         if remaining <= 0:
             raise MirrorError("no time left for git")
         try:
-            result = subprocess.run(
-                ["git", f"--git-dir={self.path}", *args], capture_output=True, encoding="utf-8",
-                errors="replace", timeout=remaining, check=False,
-                env={**os.environ, "GIT_TERMINAL_PROMPT": "0"})
+            argv = ["git", f"--git-dir={self.path}", *args]
+            env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+            if sys.platform == "linux" and "fetch" in args:
+                # The network operation may leave a transport, upload-pack or
+                # indexer alive after git exits. Do not daemonize maintenance.
+                from .executor_process import run_process
+                argv[2:2] = ["-c", "maintenance.auto=false", "-c", "gc.auto=0"]
+                fetch = run_process(argv, cwd=os.getcwd(), env=env, stdin=b"",
+                                    timeout=remaining, grace_seconds=0.15)
+                if (fetch.returncode != 0 or fetch.timed_out or fetch.overflow
+                        or not fetch.cleanup_complete):
+                    raise MirrorError("fetch or descendant cleanup incomplete")
+                return fetch.stdout.decode("utf-8", errors="replace")
+            result = subprocess.run(argv, capture_output=True, encoding="utf-8",
+                                    errors="replace", timeout=remaining, check=False, env=env)
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise MirrorError("git could not complete") from exc
         if result.returncode:

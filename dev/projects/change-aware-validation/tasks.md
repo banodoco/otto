@@ -33,6 +33,8 @@ In a scratch checkout with real workspace configuration and known fixtures, run 
 | Role/workstream or shared guidance | Skill/index checks and actual dependent case selection; a broken reference or chain is visible. |
 | Case edit, renamed/deleted document | Changed case and downstream chain included; removed input or unresolved reference refuses. |
 | Template/pipeline | All affected records and conformance checks included. |
+| Moved guide, deleted heading or source-only description edit | Include untouched callers, opted-in outputs and old and new targets. Check the [navigation regressions](../workspace-operating-practices/checks.md#regression-cases) against full results. A new hint alone keeps CI green. |
+| Project manifest, template provider or selector changed | Cover all affected project instances, preview and creation, method links and companion structure. Detect a removed selector against a verified base. Run full proof on pin, policy or unknown impact. |
 | Python or test edit | Changed tests and dependent groups run; injected implementation regression refuses. |
 | Export source/consumer contract | Changed semantic payload or unknown equivalence runs consumer proof. |
 | Mixed PR | Union, including cross-group effects. |

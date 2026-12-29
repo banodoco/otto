@@ -1,6 +1,6 @@
 # Reconcile a workspace with an upstream update
 
-Use this procedure today in a review branch, including in a workspace with no optional packs. It also specifies the installed workstream for [PK-21 and PK-25](tasks.md). A person can perform the entire comparison by hand. Keep normal edits in the workspace. A local pack, an AI pass and a fork are all optional.
+Use this procedure today in a review branch, including in a workspace with no optional packs. It also specifies the installed workstream for [PK-21 and PK-25](tasks.md): PK-21 landed it as [Reconcile a workspace](../../../guidance/workstreams/reconcile-workspace.md) and PK-25 carries the same effective comparison into the rolling pin PR. A person can perform the entire comparison by hand. Keep normal edits in the workspace. A local pack, an AI pass and a fork are all optional.
 
 ## When to use
 
@@ -57,6 +57,26 @@ The existing pack checklist addresses local packs and overrides. Reuse its reaso
 - A team adds “show the missing result first” to release qualification. Keep that local sentence. Take an upstream fix requiring a result for each expected ID. With green aggregate and B absent, the brief must still name B, its owner and next check. A local replacement hiding the fix needs an explicit port or a hold.
 - A local worker brief says “schedule hourly”. The updated workstream says “milestones only”. There is no overlapping line. Verify a worker sets no timer and a continuing manager proves its wake path. If either fails, keep the old pin and repair the conflicting instruction.
 - A team manually improves a benchmark procedure. Other teams can adopt the method without the hardware budget. Extract a pack only if useful. Keep the original until the consumer selects the shared version and its local fixture passes.
+
+## Reproducible cases
+
+Two recorded cases exercise the comparison above. Each names its exact identities and the mechanical command, so a reviewer repeats it with no model call.
+
+### A skipped upgrade whose shared change hides behind a local replacement
+
+`astrid-dev` moved from `0c7b924e` to `40075d19` in one step — 43 commits ([compare](https://github.com/banodoco/astrid-dev/compare/0c7b924e...40075d19)). The declaration kept **template version `1`** and moved only the catalogue digest, `d116a9f5…` → `9a3ef9ef…`, while the Otto pin moved `1e0354c5` → `9af3c763`. The workspace already replaced the shared rule in its own `[guidance.replacements]`: `"otto:workstreams/check-in" = "workspace:astrid-dev:shared/workstreams/check-in"`. The masked rule's own digest moved `fd226dc8…` → `af1390a8…` (verified with `git show <pin>:guidance/workstreams/check-in.md | sha256sum`) because the `resolved:` line reader changed from `^\W{0,4}resolved:\s*(\S+)` to `^\W{0,4}resolved:\s*(.+)$`. The local replacement keeps the workspace rendering the old rule, so the change is invisible until the two effective versions are compared.
+
+- **Local edit location:** `otto.toml` (`[otto] commit`, `[organisation] sha256`, the `[guidance.replacements]` line above) and the local replacement `agent/shared/workstreams/check-in.md`, named as `otto:workstreams/check-in` in generated navigation.
+- **Both effective versions, hidden change surfaced:** compare the **digests**, not the version number — equal `version = "1"` with a different `sha256` is a real change, and a masking local file hides it. Run `otto settings` and `otto packs status` on both revisions and diff the effective set.
+- **Decision:** port the changed rule into the local replacement or drop the local one deliberately. A same-version digest move is never a no-op.
+
+### A same-version update with an untouched sample file
+
+The wheel ships an inert sample, `model-allocation.example.yaml` ([`templates.py`](../../../otto/templates.py)), into every new workspace's starter tree and hands it to an existing one **once**: `otto setup` and `otto upgrade` supply it only when no copy exists and never rewrite one afterwards ([`workspace_setup.py`](../../../otto/bootstrap/workspace_setup.py)). A workspace with an existing copy keeps it byte for byte.
+
+- **Set aside, do not “reconcile”:** a sample file whose bytes are **identical to the candidate's** is not a local edit; the comparison shows no divergence, so there is nothing to port or hold.
+- **Preserve:** a pre-existing or user-edited copy (different bytes) stays local, is never overwritten by the update, and is compared against the candidate as the workspace's own file.
+- **Reproduce:** preview the move on a disposable copy (`otto upgrade … --preview`) and confirm the sample is neither re-supplied nor listed as a local change when the bytes match, and is left untouched when they differ.
 
 ## Completion
 

@@ -221,7 +221,11 @@ class CatalogueTests(unittest.TestCase):
         self.command("new", self.root, "--template", "projects")
         declaration = self.root / "otto.toml"
         original = declaration.read_text()
+        # Creation also writes the pack selection the template came from
+        # (``[[packs]]``), so only the ``[organisation]`` pin is taken here: each
+        # subtest corrupts one field of the pin, not the selection beside it.
         before, section = original.split("[organisation]")
+        section = section.split("\n[[packs]]")[0]
         for bad in (section.replace('"projects"', '"absent"'), section.replace('"1"', '"2"'),
                     section.replace('sha256 = "', 'sha256 = "0'), '\nname = "projects"\n',
                     '\nsource = "other"\n' + section):

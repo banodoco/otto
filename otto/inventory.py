@@ -67,12 +67,16 @@ __all__ = [
     "SITE",
     "ORIGINS",
     "PACK_KIND",
+    "SELECT_SEPARATOR",
     "InventoryRefused",
     "PackSelection",
     "PackRef",
     "Contribution",
     "Inventory",
     "compose",
+    "effective_items",
+    "explicit_selection",
+    "select_refusals",
     "ResolvedPack",
     "ComposedInventory",
     "resolve_pack",
@@ -88,6 +92,12 @@ ORIGINS = ("wheel", "git", "local")
 #: ``PackRef.kind`` — every selected pack is one ``pack``; the field is carried
 #: because the frozen contract sorts by ``(kind, id)``.
 PACK_KIND = "pack"
+
+#: The one separator that turns a bare ``select`` id into an unambiguous
+#: ``kind:id`` pair when two kinds declare the same id (contract §11: "Persist
+#: accepted contributions with unambiguous pack, kind and ID"). A bare id that
+#: names more than one kind is refused rather than silently activating both.
+SELECT_SEPARATOR = ":"
 
 
 class InventoryRefused(Refused):
@@ -244,22 +254,139 @@ def compose(selections: Iterable[PackSelection], *,
         tuple(sorted(set(refusals), key=lambda r: (r.site, r.code, r.detail))))
 
 
+def _resolve(manifest: PackManifest, select: Iterable[str], refuse) -> set[tuple[str, str]]:
+    """The ``(kind, id)`` contributions one ``select`` activates on one manifest.
+
+    The **one** rule for what a selection means (contract §11), shared by the
+    composer (:func:`_activate`) and the upgrade preview
+    (:func:`otto.pack_cli.plan_update`), so a preview can never disagree with the
+    installed inventory:
+
+    - An **empty** ``select`` is the legacy all-selection: it activates every
+      contribution the manifest declares ("If an omitted or empty selection meant
+      all, preserve exactly that old set"). A workspace that never named its
+      items keeps exactly the set it had.
+    - A non-empty ``select`` names items by bare ``id`` or by unambiguous
+      ``kind:id``.
+    - A **wildcard**, a name the pack never contributes, and a bare id that names
+      more than one kind are each **refused** by name — a new duty that shares a
+      selected role's id can never silently ride in beside it.
+
+    ``refuse(code, detail)`` collects the refusals, so a caller may pass a
+    no-op to read the resolved set alone. Pure: it reads no bytes.
+    """
+    pack_id = manifest.id
+    pairs = {(kind, ident) for kind, ident, _where in _declared_names(manifest)}
+    chosen = tuple(select)
+    if "*" in chosen:
+        refuse("wildcard-select",
+               f"pack {pack_id}: select = [\"*\"]; name each id explicitly")
+        return set()
+    if not chosen:
+        return pairs
+    by_id: dict[str, list[str]] = {}
+    for kind, ident in pairs:
+        by_id.setdefault(ident, []).append(kind)
+    binding_ids = {binding.id for binding in manifest.bindings}
+    wanted: set[tuple[str, str]] = set()
+    for name in chosen:
+        kind, separator, ident = name.partition(SELECT_SEPARATOR)
+        if separator:
+            if (kind, ident) in pairs:
+                wanted.add((kind, ident))
+            else:
+                refuse("unknown-select", f"pack {pack_id}: select names {name!r}, "
+                                         "which the pack never contributes")
+            continue
+        kinds = by_id.get(name, [])
+        if not kinds:
+            # A declared ``binding`` is activated by selecting the pack, never by
+            # naming it (contract §9), so a ``select`` entry that names one is a
+            # no-op rather than an unknown item.
+            if name not in binding_ids:
+                refuse("unknown-select", f"pack {pack_id}: select names {name!r}, "
+                                         "which the pack never contributes")
+        elif len(kinds) > 1:
+            refuse("ambiguous-select",
+                   f"pack {pack_id}: select {name!r} names {', '.join(sorted(kinds))}; "
+                   f"select one by kind:id (for example {sorted(kinds)[0]}"
+                   f"{SELECT_SEPARATOR}{name})")
+        else:
+            wanted.add((kinds[0], name))
+    return wanted
+
+
+def select_refusals(manifest: PackManifest,
+                    select: Iterable[str] = ()) -> tuple[PackRefusal, ...]:
+    """Every refusal one ``select`` list earns against one manifest (§11).
+
+    The same rule :func:`_resolve` applies, surfaced for a reader that must
+    report rather than compose — the upgrade preview refuses an ambiguous or
+    unknown ``select`` at its own line instead of silently selecting nothing.
+    Pure; reads no bytes.
+    """
+    refusals: list[PackRefusal] = []
+    _resolve(manifest, select, lambda code, detail: refusals.append(PackRefusal(SITE, code, detail)))
+    return tuple(refusals)
+
+
+def effective_items(manifest: PackManifest,
+                    select: Iterable[str] = ()) -> tuple[tuple[str, str], ...]:
+    """The frozen ``(kind, id)`` set a selection activates on one manifest (§11).
+
+    The one pure rule the composer and the upgrade preview both read, expressed
+    as a set rather than a refusal list so a comparison of two revisions is a
+    difference of two totals. It is :func:`_resolve`'s answer — an empty
+    ``select`` therefore reports *every* declared contribution — with every
+    declared ``binding`` added as ``("binding", id)``: bindings are activated by
+    *selecting the pack* and are never named by ``select`` (contract §9), so
+    "the previously effective bindings, including bindings coupled to selected
+    contributions outside the old ID list" is what a caller sees rather than only
+    the ``contributes.*`` items.
+
+    Pure and total: a wildcard, an unknown name or a bare id that names more than
+    one kind is left out rather than guessed (the composer refuses it by name),
+    so the set never overstates what a composition activates.
+    """
+    pairs = _resolve(manifest, select, lambda code, detail: None)
+    bindings = {("binding", declaration.id) for declaration in manifest.bindings}
+    return tuple(sorted(pairs | bindings))
+
+
+def explicit_selection(manifest: PackManifest) -> tuple[str, ...]:
+    """The ``select`` ids that name *every* contribution a pack declares (§11).
+
+    The frozen form of the legacy all-selection, written when a pack is added so
+    the workspace persists the accepted contributions by pack, kind and ID
+    (contract §11) instead of leaving ``select`` empty — an empty list is the
+    all-selection, so a later pin move would activate whatever the pack grows.
+    An id two kinds share is written ``kind:id``; any other id keeps its bare
+    spelling, the form the contract's own examples use. Sorted, because
+    declaration order is not meaning. Pure; reads no bytes.
+    """
+    pairs = [(kind, ident) for kind, ident, _where in _declared_names(manifest)]
+    counts: dict[str, int] = {}
+    for _kind, ident in pairs:
+        counts[ident] = counts.get(ident, 0) + 1
+    return tuple(sorted(
+        ident if counts[ident] == 1 else f"{kind}{SELECT_SEPARATOR}{ident}"
+        for kind, ident in pairs))
+
+
 def _activate(sel: PackSelection, refuse) -> list[Contribution]:
     """The contributions one selection activates, refusing a malformed ``select``."""
-    pack_id = sel.manifest.id
-    declared = _declared(sel.manifest, refuse)
-    names = {c.id for c in declared}
-    chosen = tuple(sel.select)
-    if "*" in chosen:
-        refuse("wildcard-select", f"pack {pack_id}: select = [\"*\"]; name each id explicitly")
-        return []
-    unknown = sorted(set(chosen) - names)
-    for name in unknown:
-        refuse("unknown-select", f"pack {pack_id}: select names {name!r}, "
-                                 "which the pack never contributes")
-    if not chosen:
-        return declared
-    return [c for c in declared if c.id in set(chosen)]
+    wanted = _resolve(sel.manifest, sel.select, refuse)
+    return [c for c in _declared(sel.manifest, refuse) if (c.kind, c.id) in wanted]
+
+
+def _declared_names(manifest: PackManifest) -> list[tuple[str, str, Any]]:
+    """Every ``(kind, id, where)`` a manifest declares, without refusing."""
+    found: list[tuple[str, str, Any]] = []
+    for kind, entry in manifest.contributes.items():
+        for name, _body, where in contribution_entries(kind, entry):
+            if isinstance(name, str) and name:
+                found.append((kind, name, where))
+    return found
 
 
 def _declared(manifest: PackManifest, refuse) -> list[Contribution]:
