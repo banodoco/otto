@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "GPU qualification scope answer",
+  "description": "The workspace's answer to the qualification-scope binding: the candidate, the required cells, the baseline and the cleanup obligation the evidence bundle is checked against.",
+  "type": "object",
+  "required": ["candidate", "required_cells", "baseline", "cleanup"],
+  "properties": {
+    "candidate": {
+      "type": "object",
+      "required": ["app", "model", "build", "image"],
+      "properties": {
+        "app": {"type": "string"},
+        "model": {"type": "string"},
+        "build": {"type": "string"},
+        "image": {"type": "string"}
+      }
+    },
+    "required_cells": {
+      "type": "array",
+      "items": {"type": "string", "pattern": "^[a-z0-9]+(?:[-:_][a-z0-9]+)*$"}
+    },
+    "baseline": {
+      "type": "object",
+      "required": ["build", "image"],
+      "properties": {
+        "build": {"type": "string"},
+        "image": {"type": "string"}
+      }
+    },
+    "cleanup": {
+      "type": "object",
+      "required": ["required"],
+      "properties": {
+        "required": {"enum": [true, false]}
+      }
+    }
+  }
+}

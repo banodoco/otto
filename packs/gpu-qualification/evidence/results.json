@@ -1,0 +1,26 @@
+[
+  {
+    "cell": "runpod:default-generation",
+    "build": "b7f2c1a4e9",
+    "generation": {"frames": 121, "expected_frames": 121, "fallback": false},
+    "collector_exit": 0
+  },
+  {
+    "cell": "runpod:h3_av",
+    "build": "b7f2c1a4e9",
+    "generation": {"frames": 81, "expected_frames": 81, "fallback": false},
+    "collector_exit": 0
+  },
+  {
+    "cell": "local-managed:default-generation",
+    "build": "b7f2c1a4e9",
+    "generation": {"frames": 121, "expected_frames": 121, "fallback": false},
+    "collector_exit": 0
+  },
+  {
+    "cell": "attached:default-generation",
+    "build": "b7f2c1a4e9",
+    "generation": {"frames": 121, "expected_frames": 121, "fallback": false},
+    "collector_exit": 0
+  }
+]
