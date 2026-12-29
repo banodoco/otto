@@ -688,7 +688,6 @@ packs.delivery.delivery_guards -> packs.boards.boards
 packs.delivery.dispatch_commands -> packs.boards.boards
 packs.delivery.dispatch_ports -> packs.boards.boards
 packs.delivery.dispatch_state -> packs.boards.boards
-packs.delivery.work_supply -> packs.boards.checkin
 ready -> packs.boards.boards
 records -> checks
 runtime.brief -> packs.boards.comms_inbox

@@ -10,7 +10,7 @@ against **trusted effective authority**: ``otto.permissions`` read through
 directly, which is inert while the declaration does not enrol a ledger.
 
 The supply signal is the existing ``FEED`` check-in word
-(``otto.packs.boards.checkin.FLOW_DECISIONS``, parsed by ``otto.packs.boards.checkin.parse_flow``);
+(``otto.core.flow.FLOW_DECISIONS``, parsed by ``otto.core.flow.parse_flow``);
 :func:`route_flow` reads it, it does not re-declare it. ``FEED`` is a
 **non-authorizing signal and ask**: it names the reference a Lead could place,
 and the placement is authorized only by the workspace's trusted effective
@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 import re
 
-from ..boards.checkin import FLOW_DECISIONS, parse_flow
+from ...core.flow import FLOW_DECISIONS, parse_flow
 
 if TYPE_CHECKING:  # pragma: no cover - typing only
     from .software_lifecycle import Delegation
@@ -298,7 +298,7 @@ def flow_decision(measurement) -> str | None:
     """The ``FEED``/``DRAIN`` word one measurement reads, or ``None``.
 
     Accepts an authored ``FLOW:`` line or a check-in body (parsed by
-    ``otto.packs.boards.checkin.parse_flow``) or a mapping carrying ``decision``. Anything
+    ``otto.core.flow.parse_flow``) or a mapping carrying ``decision``. Anything
     else -- a malformed line, an unknown word, a missing measurement -- is
     ``None``, so an unknown measurement never reads as a decision.
     """
