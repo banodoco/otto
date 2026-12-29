@@ -774,8 +774,13 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
         _slot(route, args.managed, args.actor_session, now)
     if respond:
         answer = _respond(args, workspace, binding, now)
-        emit(json.dumps({"staged": answer["id"], "slot": args.managed}) if args.json else
-             f"{args.handle} staged for STATUS · {args.decision} · verification pending")
+        result = {"staged": answer["id"], "slot": args.managed}
+        if writer.response_deferred(workspace.root, binding, answer):
+            result["deferred"] = True
+            status = f"{args.handle} was staged for a later STATUS · {args.decision} · original slot closed"
+        else:
+            status = f"{args.handle} staged for STATUS · {args.decision} · verification pending"
+        emit(json.dumps(result) if args.json else status)
         return 0
     sender = _sender_status(route) if args.managed else None
     scope = None if route.scope == binding["workspace"] else route.scope

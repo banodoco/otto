@@ -187,6 +187,11 @@ checked sender needs its existing poster and send store. It publishes one
 STATUS with changed answers. An unchanged pass may finish silently. A staged
 answer or a failed post cannot prove publication.
 
+If the STATUS was already frozen or the slot closed silently, `pulse respond`
+labels a late answer as staged for a later STATUS (`"deferred": true` in JSON).
+Do not repost the closed slot. Check the receipt at the next managed check-in
+from the same assignment and checkout.
+
 The compact pass presents at most three findings. Use `--full` before closing
 a folded pass. Handles belong to the delivered revision in that slot. For each
 actionable item, use one of these responses, always with `--proof`.
