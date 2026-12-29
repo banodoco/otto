@@ -145,14 +145,21 @@ def blocker_identities(text: Any) -> tuple:
 def parse_pulse(text: Any) -> dict | None:
     """A check-in line plus the blocker identities its evidence names.
 
-    :func:`parse_checkin` returns the line's own six fields, exactly as both
-    parsers read them; this adds the one derived field the pulse comparison
-    needs. ``None`` exactly when there is no parseable line.
+    Add blocker identities and any explanation lines to the six fields from
+    :func:`parse_checkin`. Leave evidence and expiry checks to the Pulse reader.
     """
     pulse = parse_checkin(text)
     if pulse is None:
         return None
-    return {**pulse, "blockers": blocker_identities(text)}
+    result = {**pulse, "blockers": blocker_identities(text)}
+    # Like gate evidence, compare the authored values without a second parser.
+    # Preserve case-sensitive receipt paths. Pulse also accepts Markdown code spans.
+    explanations = {tuple(part.strip() for part in value.split("|"))
+                    for value in re.findall(r"^[ \t]*EXPLAINED:[ \t]*(\S.*)$",
+                                            str(text).replace("`", ""), re.I | re.M)}
+    if explanations:
+        result["explained"] = tuple(sorted(explanations))
+    return result
 
 
 #: The pulse fields a silent pulse shares with the last one on the board.
@@ -187,6 +194,9 @@ def is_unchanged(previous: dict | None, current: dict) -> bool:
     if bool(previous.get("next")) != bool(current.get("next")):
         return False
     if any(previous.get(key) != current.get(key) for key in _UNCHANGED_KEYS):
+        return False
+    # Only new or changed declarations post. Omission does not withdraw a wait.
+    if any(entry not in (previous.get("explained") or ()) for entry in current.get("explained") or ()):
         return False
     return tuple(previous.get("blockers") or ()) == tuple(current.get("blockers") or ())
 

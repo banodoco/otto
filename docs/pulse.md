@@ -116,6 +116,8 @@ alone cannot establish deployment or qualification. Check the precise step.
 
 For an intentional wait, put one line in the responsible role's next `STATUS`.
 Copy the ID from `--full`. Use a reason specific to the next step.
+`otto comms check-in` posts a new or changed explanation even when the counts
+stay the same. Repeating the same explanation alone keeps the check-in quiet.
 
 ```text
 EXPLAINED: handoff:project:checkout | reason=Second host reserved for the two-host test | receipt=https://github.com/acme/app/issues/9#issuecomment-42 | recheck=2027-01-05T18:00Z
