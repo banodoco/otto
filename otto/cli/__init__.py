@@ -90,6 +90,36 @@ def _chat_authority(args):
     return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
 
 
+def _github_read():
+    """The live GitHub GET the production thread reader is bound to."""
+    from .. import gh
+
+    return gh.read
+
+
+def _file_reader(path):
+    """A comments file read *for one thread only*.
+
+    The file is a projection of one thread's comments, but it is the reader that
+    must honour ``repository``/``issue``: a row naming a different repository or
+    issue is dropped here rather than folded into this thread's transcript, so two
+    threads can never bleed into one another.  Rows that name no thread at all are
+    dropped as well -- a comment whose thread cannot be read is never assumed to
+    belong to this one.
+    """
+    from ..runtime import quick_chat
+
+    comments = _read_json_file(path, what="comments")
+
+    class _FileReader:
+        def comments_after(self, *, repository, issue, after_id):
+            scoped = quick_chat.scope_comments(comments, repository=repository, issue=issue)
+            return [row for row in scoped
+                    if int(row.get("comment_id") or 0) > after_id]
+
+    return _FileReader()
+
+
 def _chat_command(args) -> int:
     """Dispatch one ``otto chat`` verb over the one thread contract."""
     from ..runtime import directory as directory_mod
@@ -116,39 +146,27 @@ def _chat_command(args) -> int:
             return exits.OK
 
         if args.chat_command == "next":
-            from ..runtime import quick_chat
-            from ..runtime.quick_chat import read_next
+            from ..runtime.quick_chat import GitHubThreadReader, read_next, resolve_cursor
 
             if args.owner_id is None:
                 raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
             binding = _chat_binding(args)
-            comments = (_read_json_file(args.comments, what="comments")
-                        if args.comments else [])
-
-            class _FileReader:
-                """A comments file read *for one thread only*.
-
-                The file is a projection of one thread's comments, but it is the
-                reader that must honour ``repository``/``issue``: a row naming a
-                different repository or issue is dropped here rather than folded
-                into this thread's transcript, so two threads can never bleed
-                into one another.  Rows that name no thread at all are dropped as
-                well -- a comment whose thread cannot be read is never assumed to
-                belong to this one.
-                """
-
-                def comments_after(self, *, repository, issue, after_id):
-                    scoped = quick_chat.scope_comments(
-                        comments, repository=repository, issue=issue)
-                    return [row for row in scoped
-                            if int(row.get("comment_id") or 0) > after_id]
-
-            event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
-                              cursor=args.cursor, wait=args.wait, timeout=args.timeout)
+            cursor_file = Path(args.cursor_file) if args.cursor_file is not None else None
+            cursor = resolve_cursor(args.cursor, cursor_file)
+            # A local projection when one is given (offline proof), else the live
+            # paginated GitHub read: one contract, one reader shape, two bindings.
+            reader = (_file_reader(args.comments) if args.comments is not None
+                      else GitHubThreadReader(_github_read()))
+            event = read_next(reader, binding=binding, owner_id=args.owner_id,
+                              cursor=cursor, wait=args.wait, timeout=args.timeout)
             if event is None:
                 if args.json:
                     emitter.out(json.dumps({"event": None}))
                 return exits.FAILURE
+            if cursor_file is not None:
+                # Persist the cursor so a restart resumes after this event: the
+                # last handled comment id is the one thing a fresh terminal needs.
+                cursor_file.write_text(f"{event.comment_id}\n", encoding="utf-8")
             emitter.out(json.dumps({"event": event.to_dict()}, sort_keys=True)
                   if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
             return exits.OK
@@ -982,7 +1000,8 @@ def _board_repair_root(args) -> int:
     """Reconcile a conflicting local `board_routing` `root` row against the root issue body."""
     from ..packs.boards.boards import repair_board_root_run
 
-    result = repair_board_root_run(args.repo, args.issue, run=args.run, dry_run=args.dry_run)
+    result = repair_board_root_run(args.repo, args.issue, run=args.run, poster=args.poster,
+                                   dry_run=args.dry_run)
     if args.json:
         emitter.out(json.dumps(result, sort_keys=True))
     else:
@@ -1296,7 +1315,9 @@ def _comms_command(args) -> int:
     if args.comms_command == "dive-record":
         return _comms_dive_record(args, workspace, config)
     if args.comms_command == "check-in":
-        return _comms_check_in(args, workspace, config)
+        from ..pulse_review_cli import checkin_sender
+        with checkin_sender(args, workspace):
+            return _comms_check_in(args, workspace, config)
 
     binding = binding_for_session(config, args.actor_session)
     if binding is None:
@@ -2372,8 +2393,13 @@ def main(argv: list[str] | None = None) -> int:
             return run_command(workspace, args,
                                composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
         if args.command == "board":
+            if args.board_command == "sender":
+                from ..pulse_review_cli import sender_command
+                return sender_command(args, load_workspace(args.root), emitter.out)
             if args.board_command == "post":
-                return _board_post(args)
+                from ..bootstrap.board_watch import post_as
+                with post_as(args.actor, args.actor_session):
+                    return _board_post(args)
             if args.board_command == "ensure":
                 return _board_ensure(args)
             if args.board_command == "repair-root":

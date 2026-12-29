@@ -841,9 +841,25 @@ def _review_compact(row):
     return _clip(' · '.join(parts))
 
 
+def _sender_warnings(reviews):
+    sender = reviews.get('sender') or {}
+    if sender.get('state') == 'blocked':
+        yield 'PUBLICATION BLOCKED · ' + sender['reason']
+        yield 'Keep answers staged. Include “pulse-sender: blocked” on its own line in the usual fallback STATUS.'
+    for report in reviews.get('reports') or ():
+        if report.get('sender_fault') and report.get('assignment') == reviews.get('assignment'):
+            yield f"PUBLICATION · {report['assignment']} reported blocked delivery · {report['sender_fault']}"
+
+
 def _review_entries(reviews, full):
     rows = list(reviews.get('rows') or ())
     entries = [(_KEEP, _field('REVIEWS', f"{reviews.get('total', len(rows))} total"), '')]
+    for warning in _sender_warnings(reviews):
+        entries.extend((_KEEP, line, '') for line in _wrap_detail(warning))
+    if not full:
+        for fault in reviews.get('exceptions') or ():
+            if fault.get('reason') == 'publication-blocked':
+                entries.append((_KEEP, _clip(f"  PUBLICATION BLOCKED · {fault['owner']} · check sender"), ''))
     for row in rows:
         entries.append((_KEEP, _review_compact(row), 'review'))
         if full:
@@ -891,6 +907,8 @@ def render_reviews(reviews, *, full: bool = False) -> str:
     rows = list(reviews.get('rows') or ())
     mode = str(reviews.get('mode') or 'all')
     lines = [f'REVIEWS  {mode} · {reviews.get("total", len(rows))} total']
+    for warning in _sender_warnings(reviews):
+        lines.extend(_wrap_detail(warning))
     for row in rows:
         lines.append(_review_compact(row))
         lines.extend(_review_detail(row))
@@ -970,7 +988,12 @@ def _gap_lines(doc, full):
     if not gaps:
         return []
     if full:
-        return ['GAPS'] + [f'  - {_clip(gap)}' for gap in gaps]
+        wrapped = []
+        for gap in gaps:
+            wrapped.extend(textwrap.wrap(
+                f'  - {gap}', WIDTH, subsequent_indent='    ',
+                break_long_words=False, break_on_hyphens=False) or [f'  - {gap}'])
+        return ['GAPS', *wrapped]
     kinds = list(OrderedDict.fromkeys(_short_gap(gap) for gap in gaps))
     shown = (list(OrderedDict((_short_gap(gap), gap) for gap in gaps).values())
              if len(kinds) <= GAP_KINDS else gaps[:2])
@@ -981,7 +1004,7 @@ def _gap_lines(doc, full):
 
 def _short_gap(gap):
     """A gap's leading clause: plain words, never the whole paragraph."""
-    return str(gap).split(':')[0].strip()
+    return str(gap).split(': ')[0].strip()
 
 
 # --- what is being done, and the line budget ----------------------------------------
@@ -1116,7 +1139,8 @@ def _workspace_view(doc, *, full, viewer):
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
-    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
     return _finish(_fit(entries, full))
 
 
@@ -1758,7 +1782,8 @@ def _lane_view(doc, *, full, viewer):
     entries.extend(_open_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
     entries.extend(_stale_entries(doc, actions))
-    entries.extend(_entries(_gap_lines(doc, full), head=1 if not full else len(doc.get('gaps') or ()) + 1))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
     return _finish(_fit(entries, full))
 
 

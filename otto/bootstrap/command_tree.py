@@ -452,9 +452,20 @@ def _parser() -> argparse.ArgumentParser:
     board_mark.add_argument("--cache-dir", type=Path)
     board_mark.add_argument("--json", action="store_true")
 
+    sender = board_commands.add_parser(
+        "sender", help="check the assigned board sender without posting, or enroll an existing journal")
+    sender.add_argument("--for", dest="assignment", required=True, help="current assignment")
+    sender.add_argument("--actor-session", required=True, help="current holder session")
+    enrollment = sender.add_mutually_exclusive_group()
+    enrollment.add_argument("--initialize", action="store_true",
+                            help="deployment only: initialize a new shared journal after confirming sole custody")
+    enrollment.add_argument("--install", metavar="ABSOLUTE_DB",
+                        help="deployment only: bind the existing authoritative send journal to this assignment")
+    sender.add_argument("--json", action="store_true")
+
     board_post = board_commands.add_parser(
         "post", help="post or reconcile one checked message by its stable message_id",
-        epilog=("Requires OTTO_BOARD_SEND_STORE (one absolute authoritative SQLite database "
+        epilog=("Use a provisioned sender or OTTO_BOARD_SEND_STORE (one absolute authoritative SQLite database "
                 "shared by all callers/clones) and OTTO_BOARD_POSTER (permitted GitHub login). "
                 "Never change message_id to retry an unknown outcome."))
     board_post.add_argument("--repo", required=True, help="authorized owner/name")
@@ -482,7 +493,7 @@ def _parser() -> argparse.ArgumentParser:
         "ensure", help="provision one scope's board from its binding (HB-11)",
         epilog=("Binds one canonical scope ID to its board in the caller's --bindings file "
                 "(conventionally dev/hosts/boards.json). A bound scope is returned with no "
-                "GitHub call; the first create needs OTTO_BOARD_SEND_STORE and "
+                "GitHub call; the first create needs a provisioned sender or OTTO_BOARD_SEND_STORE and "
                 "OTTO_BOARD_POSTER like any other board write."))
     board_ensure.add_argument("scope",
                               help="canonical scope ID, e.g. lane:boards-and-hosts")
@@ -501,12 +512,14 @@ def _parser() -> argparse.ArgumentParser:
     board_repair_root = board_commands.add_parser(
         "repair-root",
         help="reconcile a conflicting local board_routing root row to the root issue's run header and canonical [bot] poster",
-        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Preserves segment, "
+        epilog=("Requires a provisioned sender or OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Preserves segment, "
                 "message, and sends rows intact; refuses if a continuation link exists."))
     board_repair_root.add_argument("--repo", required=True, help="owner/name of the board repository")
     board_repair_root.add_argument("--issue", type=int, required=True, help="root board issue number")
     board_repair_root.add_argument("--run",
-                                   help="optional expected canonical run to verify against the root issue")
+                                   help="explicit canonical run to write, proved against the root issue when it names one")
+    board_repair_root.add_argument("--poster",
+                                   help="explicit canonical poster login to write in place of the bound sender")
     board_repair_root.add_argument("--dry-run", action="store_true",
                                    help="inspect and report the planned repair without modifying SQLite")
     board_repair_root.add_argument("--json", action="store_true")
@@ -514,7 +527,7 @@ def _parser() -> argparse.ArgumentParser:
     board_reset_reserved = board_commands.add_parser(
         "reset-reserved",
         help="clear one orphaned pre-attempt reserved row in the board send store",
-        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Fail-closed: refuses "
+        epilog=("Requires a provisioned sender or OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER. Fail-closed: refuses "
                 "missing, non-reserved, confirmed, attempt-mismatched, or foreign-poster rows."))
     board_reset_reserved.add_argument("--operation-id", required=True,
                                       help="exact operation_id of the orphaned reserved row")
@@ -560,7 +573,7 @@ def _parser() -> argparse.ArgumentParser:
 
     comms_send = comms_commands.add_parser(
         "send", help="send one declared line; resolve, validate and print the observed receipt",
-        epilog=("Requires OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
+        epilog=("Requires a provisioned sender or OTTO_BOARD_SEND_STORE and OTTO_BOARD_POSTER like any board write. "
                 "The (line, kind) decision sets interruptibility; there is deliberately no "
                 "--interrupt and no --queue."))
     comms_send.add_argument("line_name", metavar="LINE", help="the declared line name to address")
@@ -1292,6 +1305,10 @@ def _chat_parser(commands) -> None:
                      else None,
                      help="the verified owner's numeric id (env OTTO_OWNER_ID)")
     nxt.add_argument("--cursor", type=int, default=0, help="the last comment id already handled")
+    nxt.add_argument("--cursor-file", type=Path,
+                     default=os.environ.get("OTTO_CHAT_CURSOR"),
+                     help="persist the last handled comment id here and resume from it "
+                          "(env OTTO_CHAT_CURSOR)")
     nxt.add_argument("--wait", action="store_true", help="block until an actionable event arrives")
     nxt.add_argument("--timeout", type=float, default=0.0, help="how long --wait blocks, seconds")
     nxt.add_argument("--json", action="store_true")

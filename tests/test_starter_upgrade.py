@@ -58,7 +58,7 @@ OLD_DELTAS = (
      '        elif row.task_id in seen:\n'
      '            report(f"duplicate task ID {row.task_id!r}")\n',
      ""),
-    ("otto/packs/boards/boards.py",
+    ("otto/core/board_codec.py",
      r'    separator = re.search(r"\r?\n\r?\n", text)',
      r'    separator = re.search(r"\n\n", text)'),
     ("otto/packs/guidance/agent_tests.py",

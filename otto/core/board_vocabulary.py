@@ -30,3 +30,12 @@ _NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
                                 FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
                                 FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
                                 FILTERED_UNKNOWN_TYPE})
+
+# Types that already wake their recipient by design, so `--interrupt` is a
+# no-op. This is the **sole** authoritative home of the interrupt vocabulary
+# (reliability architecture §6.1/§7 Phase 3): ``correspondence`` and
+# ``comms_inbox`` import it rather than re-declaring a drifting subset, and it
+# is exported verbatim to the relay. A tuple, in this declared order, so the
+# exported vocabulary is deterministic (a frozenset's iteration order is not).
+INTERRUPT_TYPES = ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED",
+                   "TOOL-FAULT", "NACK")

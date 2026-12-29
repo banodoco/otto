@@ -1497,7 +1497,9 @@ _PR_REF = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)'
                      r'|(?<![\w/])(?:([\w.-]+/[\w.-]+))?#(\d+)\b')
 _WAKE = re.compile(r'\s*CLAIM\s+[A-Za-z][\w-]*@\S+\s+lane=([\w.-]+)')
 _LOOP = re.compile(r'^\W{0,4}LOOP:\s*(.+)$')
-_RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(\S+)', re.IGNORECASE)
+#: Mirrors ``_LOOP`` — the ref is the whole line — so a ref carrying spaces can still
+#: close the loop that opened it; :func:`_loop_ref` cuts it at the first ``|``.
+_RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(.+)$', re.IGNORECASE)
 _OPEN_LOOPS = frozenset({'PENDING', 'RE_STALLED'})
 #: ``expect`` words a merge of the loop's pull request already satisfies, and the
 #: words naming an outcome past the merge, which the merge alone does not prove.
@@ -2015,7 +2017,7 @@ def _answered(request: _Post, lead: str, addressees, later, resolutions) -> bool
             return True
         if replied and post.role in addressees and post.type not in _NOT_AN_ANSWER:
             return True
-        if any((match := _RESOLVED.match(line)) and match[1].strip('`') in refs
+        if any((match := _RESOLVED.match(line)) and _loop_ref(match[1]) in refs
                for line in post.body.splitlines()):
             return True
     return False
@@ -2221,6 +2223,13 @@ def _pull_comments(read, pulls, trusted, end, gaps) -> list[tuple[datetime, str,
     return comments
 
 
+def _loop_ref(value: str) -> str:
+    """The ref a ``LOOP:`` or ``resolved:`` line names: the field before the first
+    ``|``, backticks and surrounding whitespace stripped, so a ref carrying spaces
+    (``org/app#31:p3 join rs3``) closes the loop that opened it."""
+    return value.split('|', 1)[0].replace('`', '').strip()
+
+
 def _canonical_ref(ref: str, repository: str, repositories) -> str:
     """``ref`` with its repository spelled whole: a bare ``#N`` is the board's,
     ``name#N`` the one declared repository so named."""
@@ -2255,12 +2264,13 @@ def _loops(posts, repositories):
         for line in post.body.splitlines():
             line = line.replace('`', '')
             if match := _LOOP.match(line):
-                ref, *parts = (part.strip() for part in match[1].split('|'))
+                ref = _loop_ref(match[1])
+                parts = [part.strip() for part in match[1].split('|')[1:]]
                 state = parts[0].split()[0].upper() if parts and parts[0] else ''
                 mentioned[_canonical_ref(ref, repository, repositories)].append(
                     (state, dict(part.partition('=')[::2] for part in parts[1:])))
             elif match := _RESOLVED.match(line):
-                resolved.add(_canonical_ref(match[1], repository, repositories))
+                resolved.add(_canonical_ref(_loop_ref(match[1]), repository, repositories))
         if resolved:
             for table in (carried, dropped):
                 for key in [key for key in table if key[2] in resolved]:
@@ -3088,6 +3098,27 @@ def _lineage(post: _Post, origin: str, by_url, codec) -> tuple[str, bool]:
     return root, False
 
 
+def _superseded_attempts(read_urls, by_url, codec) -> set[str]:
+    """Every post url a read ``INTERVENTION`` reaches through its ``origin:`` links.
+
+    A replacement names the attempt it stands in for, so a malformed record a
+    read replacement still points at is a superseded lower bound, not a gap a
+    reader needs to see.
+    """
+    named: set[str] = set()
+    for url in read_urls:
+        post = by_url.get(url)
+        seen, origin = {url}, _origin(post, codec)
+        while origin and origin not in seen and len(seen) <= ORIGIN_HOPS:
+            seen.add(origin)
+            named.add(origin)
+            held = by_url.get(origin)
+            if held is None or held.type != INTERVENTION_TYPE or held.edited:
+                break
+            origin = _origin(held, codec)
+    return named
+
+
 def _names_subject(ruling: _Post, record) -> bool:
     """Whether ``ruling`` names what ``record`` is about: its ``ref:`` or
     ``request:``, or a pull request or card its ``expect:`` names."""
@@ -3110,6 +3141,8 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     by_url = {post.url: post for post in (*older, *posts)}
     loops: dict = defaultdict(dict)
     unverified = set()
+    malformed: list = []
+    read_urls: list = []
     for post in posts:
         if post.type != INTERVENTION_TYPE:
             continue
@@ -3125,8 +3158,9 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
             if unknown:
                 raise ValueError('unknown scope or card ' + ', '.join(unknown))
         except ValueError as exc:
-            gaps.append(f'intervention {post.url}: malformed: {exc}')
+            malformed.append((post, str(exc)))
             continue
+        read_urls.append(post.url)
         if post.edited:
             # Its claimed origin and message id could be another loop's: only its own post is its own.
             root, identity = post.url, post.url
@@ -3138,6 +3172,12 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         key = (envelope['run'], root)
         if identity not in loops[key] or post.at >= loops[key][identity][0].at:
             loops[key][identity] = (post, record)
+    # A read replacement supersedes the attempt it names, so that attempt's
+    # malformed record is not reported once the replacement is in.
+    superseded = _superseded_attempts(read_urls, by_url, codec)
+    for post, reason in malformed:
+        if post.url not in superseded:
+            gaps.append(f'intervention {post.url}: malformed: {reason}')
 
     def proof(kind, target, posted):
         if kind in ('pr', 'closed'):
@@ -3212,7 +3252,12 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         # A first attempt that was not counted above still happened.
         uncounted = all(p.url != origin for p, _ in attempts.values()) and (
             (run, origin) in unverified or bool(first and first.edited))
-        proofs = tuple(proof(kind, target, post.at) for kind, target in record['proofs'])
+        # A replacement re-states the loop's proofs from where it began: with
+        # lineage known, judge them from the origin attempt's own post, not the
+        # replacement's later one. Unknown lineage keeps the replacement's time.
+        lineage_known = first is not None and not first.edited and (run, origin) not in unverified
+        posted = first.at if lineage_known else post.at
+        proofs = tuple(proof(kind, target, posted) for kind, target in record['proofs'])
         request = ''
         if record['receipt'] and launched(record['receipt'], post.at):
             label = 'acted'

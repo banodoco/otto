@@ -541,6 +541,38 @@ class Collected(unittest.TestCase):
         self.assertEqual(result.boards_unread, 0)
         self.assertEqual(json.loads(result.to_json())['dropped'][0]['sender'], 'alpha-orchestrator')
 
+    def test_a_loop_ref_carrying_spaces_is_one_ask_a_matching_resolved_line_closes(self):
+        ref = 'org/app#31:p3 join rs3'
+        line = f'LOOP: {ref} | PENDING | owner=otto-lead | expect=rule'
+        opened = {10: [post(1, 2, message('alpha-orchestrator', 'STATUS', line))]}
+        _, events = self.collect(Reader(opened))
+        self.assertEqual([(a.id, a.ref, a.subject) for a in events.asks],
+                         [(ref, 'org/app#31', 'p3 join rs3')])
+        closed = {10: [*opened[10],
+                       post(2, 1, message('alpha-orchestrator', 'STATUS', f'resolved: {ref}'))]}
+        _, events = self.collect(Reader(closed))
+        self.assertEqual(list(events.asks), [])
+
+    def test_a_space_carrying_loop_left_out_of_a_newer_ledger_is_dropped_unless_resolved(self):
+        ref = 'org/app#31:p3 join rs3'
+
+        def ledger(sender, *lines):
+            return message(sender, 'STATUS', '\n'.join(lines))
+
+        def loop(value, state='PENDING'):
+            return f'LOOP: {value} | {state} | owner=otto-lead | expect=rule'
+
+        later = loop('org/app#32')
+        boards = {10: [post(1, 5, ledger('alpha-orchestrator', loop(ref))),
+                       post(2, 4, ledger('alpha-orchestrator', later))]}
+        _, events = self.collect(Reader(boards))
+        self.assertEqual([(d.sender, d.refs) for d in events.dropped],
+                         [('alpha-orchestrator', (ref,))])
+        resolved = {10: [*boards[10],
+                         post(3, 1, ledger('alpha-orchestrator', later, f'resolved: {ref}'))]}
+        _, events = self.collect(Reader(resolved))
+        self.assertEqual(list(events.dropped), [])
+
     def test_a_green_pull_request_awaiting_a_code_owner_is_one_owner_ask(self):
         url = 'https://github.com/org/app/pull/7'
         waiting = dict(requested_reviewers=('boss',), title='Pin the tool', url=url, updated_at=ago(1))
@@ -704,6 +736,89 @@ class WorkspaceBoard(unittest.TestCase):
         self.assertEqual([(a.lead, a.subject) for a in events.asks], [('owner', 'Approve the spend')])
         self.assertEqual([item.on_scopes for item in events.interventions], [('project:a',)])
         self.assertFalse([gap for gap in events.gaps if 'board' in gap])
+
+
+def intervention_body(*, do='restart it', origin=None, expect='pr:org/app#5',
+                      deadline='2026-12-10T15:00Z'):
+    lines = ['on: project:a', 'stall: silent', f'do: {do}', f'expect: {expect}',
+             f'deadline: {deadline}']
+    if origin is not None:
+        lines.append(f'origin: {origin}')
+    return '\n'.join(lines)
+
+
+class InterventionLineage(unittest.TestCase):
+    """A repeated INTERVENTION is judged from the attempt it replaces."""
+
+    BOARD = 'https://github.com/org/app/issues/10#issuecomment-{}'
+
+    def collect(self, posts, *, changes=()):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'otto.toml').write_text(HUB)
+            (root / 'projects/a').mkdir(parents=True)
+            (root / 'projects/a/plan.md').write_text('# A\n\n**Status:** active\n')
+            git(root, 'init', '-q', '-b', 'main')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-qm', 'base', at=ago(48))
+            workspace = load_workspace(root)
+            scope_graph, records, _ = workspace_scope_graph(workspace)
+            return collect_pulse_events(
+                workspace, graph=scope_graph, changes=list(changes), since=SINCE, end=END,
+                read=Reader({10: posts}), records=records, board_codec=_board_codec(workspace))
+
+    def test_a_replaced_attempt_is_proved_from_the_origin_attempts_time(self):
+        # Attempt 1 posts at T-6h; its replacement at T-2h names it as origin and
+        # the proof PR merges at T-4h — after the origin attempt, before the
+        # replacement. Judged from the origin, the proof is met.
+        first = intervention_body(deadline='2026-12-10T15:00Z')
+        posts = [dict(post(1, 6, message('lead', 'INTERVENTION', first, message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1)),
+                 dict(post(2, 2, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(1)),
+                                         message_id='i2'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(2))]
+        events = self.collect(posts, changes=[merged(5, 4)])
+        rows = events.interventions
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.origin, self.BOARD.format(1))
+        self.assertEqual(row.attempt, 2)
+        self.assertFalse(row.lineage_unknown)
+        self.assertEqual(row.proofs[0].met, True)
+        self.assertEqual(row.fixed_ago_s, 4 * 3600)
+
+    def test_a_replacement_with_unknown_lineage_keeps_the_replacement_time(self):
+        # The named origin cannot be read, so lineage is unknown and the proof is
+        # still judged from the replacement's own post: the merge at T-4h is
+        # earlier than the T-3h post, so it does not count.
+        posts = [dict(post(1, 3, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(99)),
+                                         message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1))]
+        events = self.collect(posts, changes=[merged(5, 4)])
+        rows = events.interventions
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.origin, self.BOARD.format(99))
+        self.assertTrue(row.lineage_unknown)
+        self.assertEqual(row.proofs[0].met, False)
+
+    def test_a_malformed_attempt_superseded_by_a_read_replacement_is_not_a_gap(self):
+        # Attempt 1 is malformed (`expect:` names nothing verifiable); attempt 2
+        # is a valid replacement that names it. Once the replacement is read, the
+        # superseded malformed record is no longer reported as a gap.
+        bad = intervention_body(expect='it recovers')
+        posts = [dict(post(1, 5, message('lead', 'INTERVENTION', bad, message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1)),
+                 dict(post(2, 2, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(1)),
+                                         message_id='i2'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(2))]
+        events = self.collect(posts)
+        self.assertEqual([gap for gap in events.gaps
+                          if gap.startswith(f'intervention {self.BOARD.format(1)}:')], [])
+        self.assertEqual([item.origin for item in events.interventions], [self.BOARD.format(1)])
 
 
 class EveryZoom(unittest.TestCase):

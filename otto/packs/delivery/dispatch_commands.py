@@ -12,7 +12,7 @@ from hashlib import sha256
 import json
 import re
 
-from ..boards import boards
+from ...core.board_codec import parse_message
 from ...declarations import RuleRegistry, RuleEntry, StateRead, DecisionEvidence, _canonical_role_word
 from .dispatch_admission import (AdmissionContext, OperationIds, PostBinding,
     card_admission, checked_post_spec, commit_admission, evaluate_admission,
@@ -703,7 +703,7 @@ def observed_request(session, event):
     require(event.evidence.provenance == "verified_original" and
             sha256(event.evidence.body.encode("utf-8")).hexdigest() == event.evidence.digest,
             "custody-coverage-unknown", "original event bytes not verified")
-    msg = boards.parse_message(event.evidence.body, extra_types=session.ports.extra_types)
+    msg = parse_message(event.evidence.body, extra_types=session.ports.extra_types)
     payload = read_wire_payload(session.ports.manifest.forms, msg, session.ports.extra_types)
     board = board_binding(session, event.ref.logical_board)
     sender = resolve_sender(session.snapshot.actors, msg, event.evidence.provider_author,

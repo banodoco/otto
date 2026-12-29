@@ -48,7 +48,6 @@ from otto.packs.delivery.dispatch_ports import (  # noqa: F401
     StateRead,
     bind_capacity_store,
     bind_dispatch_rules,
-    boards,
     command_port,
     dataclass,
     datetime,
