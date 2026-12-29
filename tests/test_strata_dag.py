@@ -723,8 +723,6 @@ packs.delivery.dispatch_ports -> hosts.schedule
 packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
-templates -> packs.delivery.delivery_navigation
-views -> packs.delivery.delivery_navigation
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
@@ -732,9 +730,8 @@ BASELINE_CLI_IMPORTS = _pairs("""
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
 adherence builtins checks config conformance declarations effects managed_models
 packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health packs.delivery.delivery_navigation pipelines records relationships runtime
-runtime.allocation runtime.brief runtime.lanes runtime.launch runtime.supervisor templates
-transitions views
+packs.boards.health pipelines records relationships runtime runtime.allocation runtime.brief
+runtime.lanes runtime.launch runtime.supervisor templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
