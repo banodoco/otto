@@ -344,7 +344,8 @@ class VoidInterventionRetirements(InterventionCase):
         super().setUp()
         config = self.root / "otto.toml"
         with config.open("a", encoding="utf-8") as file:
-            file.write('\n[bindings.owner]\nrole = "owner"\ntrusted = ["workspace-owner"]\n')
+            file.write('\n[role.owner]\nlines = []\n'
+                       '[bindings.owner]\nrole = "owner"\ntrusted = ["workspace-owner"]\n')
         self.workspace = load_workspace(self.root)
         self.closed = {"/repos/org/app/pulls/5": {
             "state": "closed", "merged_at": None, "closed_at": stamp(ago(7)),

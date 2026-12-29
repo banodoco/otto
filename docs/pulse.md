@@ -441,6 +441,21 @@ whose lineage could not be followed prints its **attempt count** — `try 2`, or
 escalate it without counting the board itself. Attempts are counted from the
 records already on the board, never from anything the author declares.
 
+**Retire an invalid intervention.** If the premise for a recorded intervention was wrong, the original human author in the same role or a human explicitly trusted as the workspace owner can post a separate `DECISION` on the same board and run. Use `to: all` and `reply_to: none`. Give the exact comment URL and the original set of scopes. The body has three lines.
+
+```text
+void-intervention: <full URL of the current intervention comment>
+on: <original scopes>
+reason: <why the premise was wrong>
+```
+
+Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
+
+**Resolving a reference.** Keep topic spaces in the ref. For `LOOP: my-org/app#41:ship today | …` write
+`resolved: my-org/app#41:ship today | verified`. The first `|` ends the ref.
+Pulse also drops a trailing receipt URL separated by whitespace. Any other
+prose before the first `|` changes the ref and can leave the loop open.
+
 **The loop ledger.** A role carries its open loops as `LOOP:` lines in the
 check-in `LAST` label, and the read follows those lines, never the prose beside
 them. `resolved: <repo#N>` closes the loop it names, for any sender, and is the
