@@ -22,7 +22,7 @@ from uuid import uuid4
 from types import MappingProxyType, ModuleType
 from typing import Callable, Iterable, Mapping, Union
 
-from .packs.boards.boards import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
+from .core.board_codec import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
 from .checks import CheckPolicy
 from .core.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
@@ -1523,7 +1523,7 @@ class WorkspaceReader:
                 if section == "boards":
                     # Validate the optional field declaration at its authored
                     # type location, using the same registry as post/read.
-                    from .packs.boards.boards import body_form_registry
+                    from .core.board_codec import body_form_registry
                     body_form_registry({name: description})
             except ValueError as exc:
                 self.fail(key + (name,), str(exc))
@@ -1981,7 +1981,7 @@ class WorkspaceReader:
         neither table keeps today's behaviour exactly.
         """
 
-        from .packs.boards.boards import INTERRUPT_TYPES
+        from .core.board_vocabulary import INTERRUPT_TYPES
         from .packs.boards.correspondence import LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 

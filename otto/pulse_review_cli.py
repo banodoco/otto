@@ -239,6 +239,9 @@ def _respond(args, workspace, binding, now):
     if len(items) != 1:
         raise ValueError(f"{args.handle} is outside this pass or has changed. Read the managed slot again.")
     item = items[0]
+    prior = writer.existing_response(workspace.root, binding, receipt["id"], item["id"])
+    # Resolve relative times against the original answer on an idempotent retry.
+    answered = instant(prior["at"]) if prior else now
     required = {"fixed": ("did",), "explained": ("because", "recheck"),
                 "follow": ("did", "expect", "by")}[args.decision]
     response = {k: item[k] for k in ("id", "occurrence", "revision")}
@@ -255,18 +258,15 @@ def _respond(args, workspace, binding, now):
         if len(value) > 500 or not value.isprintable():
             raise ValueError(f"{option} needs one short line")
         if key in ("by", "recheck"):
-            value = _until(value, now)
-            if item.get("due") and instant(value) > instant(item["due"]):
+            value = _until(value, answered)
+            deadline = item.get("spec", {}).get("deadline", item.get("due"))
+            if deadline and answered < instant(deadline) < instant(value):
                 raise ValueError("This would extend the source deadline")
         response[key] = value
-    for row in writer.history(workspace.root, binding):
-        if row["receipt"]["id"] != receipt["id"]:
-            continue
-        for prior in row["responses"]:
-            if prior["id"] == item["id"] and prior.get("pass_id") == receipt["id"]:
-                if any(response.get(k) != prior.get(k) for k in set(prior) | set(response) if k != "at"):
-                    raise ValueError("Already answered in this pass. Re-read changed evidence before replacing it.")
-                return prior
+    if prior:
+        if any(response.get(k) != prior.get(k) for k in set(prior) | set(response) if k != "at"):
+            raise ValueError("Already answered in this pass. Re-read changed evidence before replacing it.")
+        return prior
     writer.stage_response(workspace.root, binding, response)
     return response
 
@@ -484,8 +484,21 @@ def _answer(response, systemic):
     return data
 
 
+def _checkpoint(finding, assignment):
+    """Keep the last elapsed check stable after the holder renews a follow-up."""
+    end = instant(finding.as_of)
+    for answer in reversed(finding.responses):
+        if answer.actor.assignment != assignment or answer.revision != finding.revision:
+            continue
+        when = answer.checkpoint
+        if when and instant(when) <= end:
+            return when
+        end = instant(answer.at)
+    return ""
+
+
 def _view(args, workspace, document, route, routes, observations, read_source):
-    from .pulse_reviews import review_routes, reviews_for, systemic_reviews
+    from .pulse_reviews import review_answered, review_routes, reviews_for, systemic_reviews
     binding = route.binding(workspace, args.managed)
     records = _records(workspace, observations, binding, args.managed)
     findings, passes, responses = _findings(workspace, document, routes, route, records,
@@ -518,15 +531,24 @@ def _view(args, workspace, document, route, routes, observations, read_source):
     rows = []
     comparison = []
     index = 0
+    targets = [finding.spec.target for finding in selected]
     for finding in selected:
         key = finding.id, finding.occurrence, finding.revision
-        comparison.append((*key, finding.state, finding.due))
+        # A checked answer was already published with the previous receipt.
+        # Compare source facts and exceptions, not the echo of that answer.
+        ex = escalated.get(finding.id)
+        latest_miss = ex.latest_miss if ex else ""
+        attention = _checkpoint(finding, name)
+        if finding.state in ("contradicted", "authority-gap", "superseded", "verified"):
+            attention = finding.state
+        comparison.append((*key, attention, ex.reason if ex else "", latest_miss))
         new = (*key, finding.state) not in seen
         if mode == "fast" and (finding.state == "superseded" or
                                not new and finding.state in ("verified", "explained", "follow")):
             continue
-        required = (finding.spec.assignment == name or finding.id in escalated) and (
-            finding.state not in ("verified", "explained", "superseded", "follow"))
+        answered = review_answered(finding, name, latest_miss)
+        required = (finding.spec.assignment == name or ex is not None) and (
+            finding.state not in ("verified", "superseded") and not answered)
         handle = ""
         if args.managed and required:
             while _handle(index) in by_id.values():
@@ -544,16 +566,19 @@ def _view(args, workspace, document, route, routes, observations, read_source):
                    hold=asdict(finding.hold) if finding.hold else None,
                    response=_answer(finding.response, mode == "systemic"),
                    responses=[_answer(answer, mode == "systemic") for answer in finding.responses])
-        if finding.id in escalated:
-            ex = escalated[finding.id]
+        if ex:
             row.update(action=ex.detail or "Review with the holder and agree a new route",
                        reason=ex.reason)
+            if answered:
+                report = next(a for a in finding.satisfied_responses if a.actor.assignment == name)
+                row.update(actor=name, response=_answer(report, mode == "systemic"),
+                           response_state="recorded", due=report.checkpoint or finding.due,
+                           action="Check the result of your review")
         if mode == "systemic":
             row["systemic"] = next((a.possible_systemic for a in reversed(finding.responses)
                                     if a.possible_systemic), "")
         rows.append(row)
     rows.sort(key=lambda row: (not row["required"], not row["new"]))
-    targets = [row["spec"]["target"] for row in rows]
     total = len(rows)
     if args.managed and not args.full:
         rows = rows[:3]

@@ -26,6 +26,9 @@ def run_views(args, workspace, *, out, err, snapshot_provider=None, health_provi
         return 1
     from ..declarations import Invocation
     arguments = {"at": args.at} if args.task_command == "pulse" and args.at else {}
+    if args.task_command == "ready" and args.scope:
+        # A named scope observes only its own boards; readiness reads one scope.
+        arguments = {**arguments, "scope": args.scope}
     inv_value = Invocation(f"task-{args.task_command}", workspace.root, arguments, workspace=workspace)
     next_mover_opportunities = None
     window_seconds = int(args.hours * 3600) if getattr(args, "hours", None) else args.window_seconds

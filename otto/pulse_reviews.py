@@ -196,6 +196,10 @@ class ReviewResponse:
     attempt: str = ''
     published_at: str = ''
 
+    @property
+    def checkpoint(self):
+        return {'follow': self.by, 'explained': self.recheck}.get(self.kind, '')
+
 
 @dataclass(frozen=True)
 class ReviewFinding:
@@ -248,6 +252,7 @@ class ReviewException:
     recipient: str
     reason: str
     detail: str = ''
+    latest_miss: str = ''
 
 
 @dataclass(frozen=True)
@@ -454,7 +459,7 @@ def review_records(history: Iterable[Mapping]) -> tuple[tuple[ReviewPass, ...],
             if prior:
                 passes.add(prior)
                 delivered[prior.id].add(prior.actor)
-        if not url:
+        if not url or row.get('completed') is False:
             continue
         for raw in _rows(row.get('responses')):
             if not isinstance(raw, Mapping):
@@ -493,7 +498,7 @@ def response_delivered(response: ReviewResponse, passes: Iterable[ReviewPass]) -
         valid = bool(response.because and recheck and answer_at < recheck <= answer_at + _MAX_HOLD)
     elif response.kind == 'follow':
         by = _time(response.by)
-        valid = bool(response.did and response.expect and by and answer_at < by)
+        valid = bool(response.did and response.expect and by and answer_at < by <= answer_at + _MAX_HOLD)
     else:
         valid = False
     if not valid:
@@ -502,7 +507,7 @@ def response_delivered(response: ReviewResponse, passes: Iterable[ReviewPass]) -
     return any(managed.actor == response.actor and _time(managed.at) is not None
                and _time(managed.at) <= answer_at
                and (not response.pass_id or managed.id == response.pass_id)
-               and any(_item_key(item) == key for item in managed.items)
+               and any(item.required and _item_key(item) == key for item in managed.items)
                for managed in passes)
 
 
@@ -672,7 +677,7 @@ def _pass_state(row):
     return 'completed' if row.complete else 'coverage-gap'
 
 
-def _coverage(finding, passes, *, now, allow_miss, owner=None, required=False):
+def _coverage(finding, passes, *, now, allow_miss, owner=None, required=False, revisit=None):
     owner = finding.spec.assignment if owner is None else owner
     same = [row for row in passes if owner and row.actor.assignment == owner]
     matching = [row for row in same if any(_item_key(item) == _item_key(finding)
@@ -696,6 +701,7 @@ def _coverage(finding, passes, *, now, allow_miss, owner=None, required=False):
         finished = _time(row.completed_at or row.at)
         duty = any(_item_key(item) == _item_key(finding) and item.required for item in row.items)
         if (allow_miss and duty and state == 'completed' and eligible and eligible <= instant(row.at)
+                and (not revisit or revisit <= instant(row.at))
                 and finished and instant(row.at) <= finished <= now and (not due or due <= now)):
             missed.append((finished, row.id))
     if missed:
@@ -728,6 +734,10 @@ def _proofs(answer, evidence, *, exact_outcome=None):
 
 
 def _answer_state(finding, owner_answers, exact, context, now):
+    """Return proof status, whether the reporting duty is covered, and next check.
+
+    A checked report can answer this revision without proving its outcome.
+    """
     if not owner_answers:
         return '', False, None
     answer = owner_answers[-1]
@@ -736,11 +746,14 @@ def _answer_state(finding, owner_answers, exact, context, now):
     if answer.kind == 'fixed':
         if finding.state == 'verified' and _proofs(answer, exact, exact_outcome=finding.spec.outcome):
             return 'verified', True, None
-        if finding.state == 'still-failing' and exact and instant(exact[0].at) >= answered:
+        if finding.state == 'still-failing' and exact and instant(exact[0].at) > answered:
             return 'contradicted', False, None
         if answer.revision != finding.revision:
             return 'stale', False, None
-        return 'reported-fixed', False, None
+        # A missing read cannot verify a repair. Keep it pending for inspection
+        # without requiring the same assertion on every wake.
+        deadline = _time(finding.spec.deadline)
+        return 'reported-fixed', finding.state == 'unknown' and (not deadline or now < deadline), None
     if answer.kind == 'explained':
         same_proof = [instant(row.recheck) for row in owner_answers
                       if row.kind == 'explained' and row.proof == answer.proof]
@@ -748,7 +761,9 @@ def _answer_state(finding, owner_answers, exact, context, now):
                         and answered < min(same_proof) <= instant(hold.recheck))
         if accepted and now < min(same_proof):
             return 'explained', True, min(same_proof)
-        return 'recheck-due' if min(same_proof) <= now else 'unverified', False, None
+        if min(same_proof) <= now:
+            return 'recheck-due', False, min(same_proof) if accepted else None
+        return 'unverified', False, None
 
     by = instant(answer.by)
     # A follow-up promises an observation after the answer. An older success
@@ -757,10 +772,15 @@ def _answer_state(finding, owner_answers, exact, context, now):
                                              if row.met is True and not row.edited
                                              and (not answer.attempt or row.attempt == answer.attempt))):
         return 'verified', True, None
+    if answer.revision != finding.revision:
+        return 'stale', False, None
+    deadline = _time(finding.spec.deadline)
+    if deadline and answered < deadline:
+        by = min(deadline, by)
+    if now >= by:
+        return 'follow-due', False, by
     attempted = any(_evidence_time(row) <= answered for row in _proofs(answer, context))
-    if attempted:
-        return ('follow', True, by) if now < by else ('follow-due', False, by)
-    return 'unverified', False, by
+    return 'follow' if attempted else 'unverified', True, by
 
 
 def _subject_passes(spec, outcome, passes):
@@ -925,10 +945,15 @@ def reconcile_reviews(specs: Iterable[ReviewSpec], evidence: Iterable[ReviewEvid
                 reason, action = 'The reported fix still fails', 'Inspect the response and its proof'
             elif response_state == 'reported-fixed':
                 action = 'Verify the reported fix independently'
+            elif response_state == 'unverified' and satisfied:
+                action = 'Follow-up recorded. Verify the promised outcome'
             elif response_state == 'follow-due':
                 action = 'Check the promised outcome and update the next step'
         if recheck:
-            finding = replace(finding, due=_iso(min(deadline, recheck) if deadline else recheck))
+            # Keep the original deadline on the spec. A late follow-up has
+            # its own next check, without retroactively moving that deadline.
+            due = min(deadline, recheck) if deadline and instant(answer.at) < deadline else recheck
+            finding = replace(finding, due=_iso(due))
         pass_rows = tuple(row for row in passes if (row.actor.workspace, row.actor.run) ==
                           (spec.workspace, spec.run))
         # A known admission blocker still needs an answer to a stated deadline.
@@ -936,7 +961,8 @@ def reconcile_reviews(specs: Iterable[ReviewSpec], evidence: Iterable[ReviewEvid
         allow_miss = not (satisfied or pending or guard == 'coverage-gap' or
                           state in ('verified', 'superseded', 'authority-gap', 'contradicted') or
                           not deadline and (guard or state == 'unknown'))
-        coverage, missed = _coverage(finding, pass_rows, now=now, allow_miss=allow_miss)
+        coverage, missed = _coverage(finding, pass_rows, now=now, allow_miss=allow_miss,
+                                     revisit=recheck)
         if coverage == 'missed' and state in ('still-failing', 'unknown'):
             state = 'unanswered'
         results.append(replace(finding, state=state, coverage=coverage, response=answer,
@@ -986,29 +1012,42 @@ def review_parent(routes: Iterable[ReviewRoute], *, workspace: str, run: str, as
     return (parent, '') if parent else (None, 'Missing reporting parent')
 
 
-def _exception(finding, recipient, reason, detail='', *, owner=''):
+def _exception(finding, recipient, reason, detail='', *, owner='', missed=()):
     ident = 'exception:' + _digest((finding.id, finding.occurrence, recipient, reason))
-    return ReviewException(ident, finding.id, finding.occurrence, owner or finding.spec.assignment,
-                           recipient, reason, detail)
+    owner = owner or finding.spec.assignment
+    times = _miss_times(finding, owner, missed)
+    return ReviewException(ident, finding.id, finding.occurrence, owner,
+                           recipient, reason, detail, _iso(times[-1]) if times else '')
+
+
+def _miss_times(finding, owner, missed):
+    return sorted(instant(row.completed_at or row.at) for row in finding.deliveries
+                  if row.actor.assignment == owner and row.id in missed and _time(row.completed_at or row.at))
+
+
+def review_answered(finding, assignment, latest_miss=''):
+    """A supervisor can cover their own review, never the holder's duty."""
+    after = _time(latest_miss)
+    return any(row.actor.assignment == assignment and (not after or instant(row.at) >= after)
+               for row in finding.satisfied_responses)
 
 
 def _supervisor_misses(finding, parent):
     """Visibility is passive unless a checked pass explicitly delivers review duty."""
-    if not finding.missed_passes or not finding.as_of:
+    misses = _miss_times(finding, finding.spec.assignment, finding.missed_passes)
+    if not misses or not finding.as_of or review_answered(finding, parent.assignment, _iso(misses[-1])):
         return ()
-    child_coverage = [instant(row.completed_at or row.at) for row in finding.deliveries
-                      if row.actor.assignment == finding.spec.assignment
-                      and row.id in finding.missed_passes and _time(row.completed_at or row.at)]
-    if not child_coverage:
-        return ()
-    after = min(child_coverage)
     completed = [row for row in finding.deliveries if row.actor.assignment == parent.assignment
-                 and instant(row.at) >= after]
-    if any(row.actor.assignment == parent.assignment and instant(row.at) >= after
-           for row in finding.satisfied_responses):
-        return ()
+                 and instant(row.at) >= misses[0]]
+    answers = [a for a in finding.responses if a.actor.assignment == parent.assignment
+               and a.revision == finding.revision and a.kind == 'follow']
+    revisit = None
+    if answers:
+        # A new child omission reopens review even before the promised check.
+        answer = answers[-1]
+        revisit = min([instant(answer.by)] + [t for t in misses if t > instant(answer.at)])
     _, missed = _coverage(finding, completed, now=instant(finding.as_of), allow_miss=True,
-                          owner=parent.assignment, required=True)
+                          owner=parent.assignment, required=True, revisit=revisit)
     return missed
 
 
@@ -1034,7 +1073,7 @@ def review_routes(findings: Iterable[ReviewFinding], routes: Iterable[ReviewRout
             detail = finding.reason
             if finding.missed_passes and not detail:
                 detail = 'Change the holder or follow-up mechanism'
-            exception = _exception(finding, parent.assignment, reason, detail)
+            exception = _exception(finding, parent.assignment, reason, detail, missed=finding.missed_passes)
             exceptions[exception.id] = exception
             missed = _supervisor_misses(finding, parent)
             if missed:
@@ -1045,7 +1084,7 @@ def review_routes(findings: Iterable[ReviewFinding], routes: Iterable[ReviewRout
                         if above else 'parent-routing-gap'
                     exception = _exception(finding, above.assignment if above else '', reason,
                                            above_gap or 'The responsible supervisor missed review',
-                                           owner=parent.assignment)
+                                           owner=parent.assignment, missed=missed)
                     exceptions[exception.id] = exception
     return tuple(exceptions[key] for key in sorted(exceptions))
 

@@ -86,7 +86,7 @@ The mechanical allowlist checks the full current parser.
 | `board watermark` | — | `--board`, `--cache-dir`, `--issue`, `--json`, `--repo`, `--run` | output, path/state |
 | `board post` | — | `--actor`, `--actor-session`, `--board`, `--interrupt`, `--issue`, `--json`, `--message-file`, `--project`, `--reason`, `--reconcile`, `--repo`, `--run` | role/actor, output |
 | `board ensure` | `scope` | `--bindings`, `--body`, `--json`, `--reconcile`, `--repo`, `--title` | output |
-| `board repair-root` | — | `--dry-run`, `--issue`, `--json`, `--repo`, `--run` | output |
+| `board repair-root` | — | `--dry-run`, `--issue`, `--json`, `--poster`, `--repo`, `--run` | output |
 | `board reset-reserved` | — | `--attempt-id`, `--dry-run`, `--evidence`, `--json`, `--operation-id` | output |
 | `board sender` | — | `--actor-session`, `--for`, `--initialize`, `--install`, `--json` | role/actor, output, path/state |
 | `board health` | — | `--board`, `--cache-dir`, `--fixture`, `--issue`, `--json`, `--now`, `--repo`, `--run`, `--settings`, `--tick-receipts`, `--trusted-author` | output, path/state |

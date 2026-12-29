@@ -29,7 +29,7 @@ from unittest.mock import patch
 from otto import cli, templates, views
 from otto.config import load_workspace
 from otto.inventory import compose_workspace
-from otto.pack_manifest import load_pack
+from otto.pack_manifest import load_pack, pack_digest
 
 REPO = Path(__file__).resolve().parents[1]
 OTTO = REPO / "otto"
@@ -286,6 +286,36 @@ class ThirdPartyPackTests(CommandTestCase):
                                                     package_root=OTTO).packs]
         self.assertEqual(templates.organisation_selection("software", packs=layers),
                          templates.organisation_selection("software"))
+
+    def test_previous_catalogue_preserves_local_and_git_selection_filters(self):
+        root, pack = self.workspace()
+        with (pack / "pack.toml").open("a") as manifest:
+            manifest.write('\n[contributes.roles.spotter]\ndescription = "Find the asteroid."\n')
+        previous = self.outer / "previous/otto"
+        shutil.copytree(OTTO / "starter", previous / "starter")
+        declaration = root / "otto.toml"
+        local = declaration.read_text()
+        commit, digest = "1" * 40, pack_digest(pack)
+        vendored = local.replace('origin = "local"\npath =',
+                                 'origin = "git"\nrepo = "example/asteroid"\n'
+                                 f'commit = "{commit}"\nsha256 = "{digest}"\nvendor =')
+
+        for configured in (local, vendored):
+            declaration.write_text(configured + 'select = ["asteroid"]\n')
+            selected = templates.organisation_selection("asteroid", packs=templates.workspace_packs(root))
+            previous_bundle = templates.previous_organisation_bundle(
+                root, "asteroid", "3", package=previous, assets=REPO)
+            self.assertEqual(previous_bundle.selection, selected)
+
+            declaration.write_text(configured + 'select = ["spotter"]\n')
+            with self.assertRaisesRegex(ValueError, "unknown organisation template 'asteroid'"):
+                templates.previous_organisation_bundle(root, "asteroid", "3", package=previous, assets=REPO)
+
+        declaration.write_text(vendored + 'select = ["asteroid"]\n')
+        with (pack / "procedures/procedure.md").open("a") as changed:
+            changed.write("\nUnauthenticated change.\n")
+        with self.assertRaisesRegex(ValueError, "vendored bytes hash"):
+            templates.previous_organisation_bundle(root, "asteroid", "3", package=previous, assets=REPO)
 
 
 if __name__ == "__main__":

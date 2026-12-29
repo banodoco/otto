@@ -199,12 +199,31 @@ def _scope_span(live, heading, heading_level, document, owner_source, table):
     return start + 1, stop, SourceLocation(document, start + 1)
 
 
+def _holds_key(item, header, key_column, leading_token, key_value) -> bool:
+    """Whether one physical ``(header, location, rows)`` table carries ``key_value``.
+
+    The key is read exactly as :func:`_build_rows` reads it: the leading token
+    of ``key_column`` under ``leading_token``, otherwise the trimmed cell. A
+    malformed or scaffold row carries no key and never selects a table.
+    """
+    index = header.index(key_column)
+    for _line, cells in item[2]:
+        if len(cells) != len(header) or not any(cells):
+            continue
+        raw = cells[index]
+        key = _task_cell(raw)[0] if leading_token else (raw or None)
+        if key is not None and key == key_value:
+            return True
+    return False
+
+
 def select_table(text: str, *, owner, table: str, header: tuple[str, ...],
                  document: str = ".", heading: str | None = None,
                  heading_level: int = 2, match: str = "one",
                  layout: str = "exclusive", key_column: str | None = None,
                  leading_token: bool = False, holder_column: str | None = None,
-                 owner_source: SourceLocation | None = None) -> LocatedTable:
+                 owner_source: SourceLocation | None = None,
+                 key_value: str | None = None) -> LocatedTable:
     """Select one declared logical table from ``text`` with full provenance.
 
     ``owner`` is a ``Record`` or a ``RecordRef`` (with ``owner_source``).
@@ -212,10 +231,13 @@ def select_table(text: str, *, owner, table: str, header: tuple[str, ...],
     owner-relative sibling such as ``"tasks.md"``. ``heading`` scopes the
     selection to one exact heading section (whole document when omitted).
     ``match="one"`` refuses a second exact-header table naming both
-    headers; ``match="all"`` combines matched tables in document order.
-    ``layout="exclusive"`` refuses any other well-formed table in scope at
-    its header; ``layout="omit"`` returns those headers as omitted and
-    attributes their rows to them. Keys come from an explicit
+    headers, unless ``key_value`` scopes the search to the one table that
+    carries that key: several identical-header tables then resolve to the
+    single one holding the key (zero is "no row", more than one is an
+    ambiguous key). ``match="all"`` combines matched tables in document
+    order. ``layout="exclusive"`` refuses any other well-formed table in
+    scope at its header; ``layout="omit"`` returns those headers as
+    omitted and attributes their rows to them. Keys come from an explicit
     ``key_column`` or, with ``leading_token``, from the leading token of
     that column through the frozen task-cell reader. No key column means
     read-only rows whose count is preserved.
@@ -278,11 +300,29 @@ def select_table(text: str, *, owner, table: str, header: tuple[str, ...],
             f"no {table!r} table with header {header!r} in {canonical} "
             f"(scope {scope_text}); owner at {_at(source)}")
     if match == "one" and len(matched) > 1:
+        if key_value is None or key_column is None:
+            locations = ", ".join(_at(item[1]) for item in matched)
+            raise LocatedError(
+                matched[1][1],
+                f"ambiguous {table!r} tables in {canonical} (scope {scope_text}): "
+                f"exact header at {locations}")
+        # The key scopes the search to the one table that actually holds it.
         locations = ", ".join(_at(item[1]) for item in matched)
-        raise LocatedError(
-            matched[1][1],
-            f"ambiguous {table!r} tables in {canonical} (scope {scope_text}): "
-            f"exact header at {locations}")
+        holding = [item for item in matched
+                   if _holds_key(item, header, key_column, leading_token, key_value)]
+        if len(holding) == 1:
+            matched = holding
+        elif not holding:
+            raise LocatedError(
+                scope_location or SourceLocation(canonical, source.line),
+                f"no row with key {key_value!r} in {canonical} (scope {scope_text}, "
+                f"table {table!r}): {len(matched)} tables share the exact header at {locations}")
+        else:
+            raise LocatedError(
+                holding[1][1],
+                f"ambiguous key {key_value!r} in {canonical} (scope {scope_text}, "
+                f"table {table!r}): {len(holding)} tables sharing the exact header "
+                f"carry it, at {', '.join(_at(item[1]) for item in holding)}")
     return _build_rows(ref, source, table, canonical, heading, scope_location,
                        scope_text, header, physical, matched, omitted, start, stop,
                        live, key_column, leading_token, holder_column)

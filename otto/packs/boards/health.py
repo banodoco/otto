@@ -74,6 +74,7 @@ Health is read-only: a finding is not authority to act.
 """
 from __future__ import annotations
 
+from collections import defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -1389,32 +1390,42 @@ def ask_threads(observations, settings):
     Strictly read-only. The same ``_answered_by``/``_superseded_by`` rules that
     drive ``_ask_findings`` decide which asks are discharged, so a caller never
     re-derives them. An observation with no parsed message is not an ask."""
-    threads = []
     ordered = _ordered(observations)
+    # Restrict the scans to exact references, retaining the original order and
+    # the usual actor, session, timing and Markdown checks in both predicates.
+    answers, supersessions = defaultdict(list), defaultdict(list)
+    for item in ordered:
+        message = item.message
+        if message is None:
+            continue
+        if message.message_type in settings.get("answer_types"):
+            answers[message.run, message.reply_to].append(item)
+        if (message.message_type in settings.get("supersession_types")
+                and "supersedes" in (message.body or "")):
+            target = _field_value(_body_lines(message.body), "supersedes")
+            if target:
+                supersessions[message.run, target].append(item)
+    threads = []
     for ask in ordered:
         message = ask.message
         if message is None or message.message_type not in settings.get("ask_types"):
             continue
+        key = message.run, message.message_id
         threads.append(AskThread(ask,
-                                 _answered_by(ordered, ask, settings),
-                                 _superseded_by(ordered, ask, settings)))
+                                 _answered_by(answers.get(key, ()), ask, settings),
+                                 _superseded_by(supersessions.get(key, ()), ask, settings)))
     return tuple(threads)
 
 
 def _ask_findings(observations, settings, now):
     findings = []
-    ask_types = set(settings.get("ask_types"))
     threshold_hours = settings.get("unanswered_ask_after_hours")
     threshold = f"unanswered_ask_after_hours={threshold_hours}"
-    ordered = _ordered(observations)
-    for ask in ordered:
+    for thread in ask_threads(observations, settings):
+        if not thread.open:
+            continue
+        ask = thread.opener
         message = ask.message
-        if message is None or message.message_type not in ask_types:
-            continue
-        if _superseded_by(ordered, ask, settings) is not None:
-            continue
-        if _answered_by(ordered, ask, settings) is not None:
-            continue
         if ask.observed_at is None:
             coverage = "unknown"
             observed = f"ask {message.message_id} has no timing evidence"
