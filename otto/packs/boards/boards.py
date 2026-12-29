@@ -73,6 +73,7 @@ from ...core.board_vocabulary import (
     FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNTRUSTED_AUTHOR,
     FILTERED_BROADCAST, FILTERED_UNKNOWN_TYPE, EDIT_CONFLICT, UNVERIFIED_ORIGINAL,
     LOGICAL_CONFLICT, DUPLICATE_LOGICAL, FILTERED_EDIT, _NON_AUTHORITATIVE,
+    INTERRUPT_TYPES,
 )
 
 
@@ -225,14 +226,9 @@ MAX_SEGMENTS = 100
 UNKNOWN = "UNKNOWN"
 #: The states in which a recipient is live and may be woken.
 LIVE_STATES = frozenset({"running", "active"})
-#: Types that already wake their recipient by design, so `--interrupt` is a
-#: no-op. This is the **sole** authoritative home of the interrupt vocabulary
-#: (reliability architecture §6.1/§7 Phase 3): ``correspondence`` and
-#: ``comms_inbox`` import it rather than re-declaring a drifting subset, and it
-#: is exported verbatim to the relay. A tuple, in this declared order, so the
-#: exported vocabulary is deterministic (a frozenset's iteration order is not).
-INTERRUPT_TYPES = ("DECISION", "REQUEST", "RULING", "ANSWER", "BLOCKED",
-                   "TOOL-FAULT", "NACK")
+#: ``INTERRUPT_TYPES`` is the shared vocabulary in :mod:`otto.core.board_vocabulary`;
+#: ``correspondence`` and ``comms_inbox`` import it rather than re-declaring a
+#: drifting subset.
 #: The default promotion window and cap: at most this many `--interrupt` promotions
 #: per recipient per window, so a promoted post can never become an off-cron loop.
 INTERRUPT_WINDOW_SECONDS = 3600.0

@@ -674,24 +674,22 @@ def _names(text: str) -> frozenset:
 BASELINE_EDGES = _pairs("""
 cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
     skills.builder skills.installer templates transitions views
-config -> checks packs.boards.boards skills
+config -> checks skills
 coordination -> hosts.issue_handoff
 gh -> effects
 hosts.fleet_observer -> wake
 hosts.session_index -> usage
 hosts.worker_helpers -> worker_brief
 hosts.worker_start -> worker_brief
-idle_detection -> hosts.worker_health packs.boards.boards
+idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
 packs.delivery.delivery_guards -> packs.boards.boards
 packs.delivery.dispatch_ports -> packs.boards.boards
-ready -> packs.boards.boards
 records -> checks
 runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
 runtime.quick_chat -> packs.boards.boards packs.boards.comms
-runtime.sweep -> packs.boards.boards
 session_logs.archive -> hosts.worker_checkpoint
 session_logs.capture -> hosts.omp_controller
 session_logs.inventory -> hosts hosts.omp_controller
