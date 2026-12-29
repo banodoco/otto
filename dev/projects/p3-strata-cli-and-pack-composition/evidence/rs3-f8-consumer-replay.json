@@ -942,27 +942,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "37ee3c5d146447a340d1d6c36edf729156a6f1060f89b328d0b4ad2be58aa572",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "79064018915974e7aae887c018aba56a3cef612f0f1b1dc930b16f20ab5c59de",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       }
      },
@@ -2548,275 +2548,275 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
+       "after": "b547f9412024f3e86d8db36a6cb99e1fdea909b1c1d1394cd15c5611bf22547d",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
+       "after": "9288f9a107cdf20c59230fb5bb366605542a742693360786bc0bd8f373dfa515",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
+       "after": "bb46e74ad4a622dba03b2c64808ae34726cf2aed910d760ec3fbc7a9af7949e9",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
+       "after": "bffa7b486ecf6c5fbec92ea11f64de76806abbb6e49b24b71eded867d01ca6eb",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
+       "after": "2c9ac839f003d8c5882c6d30b63e01141c352a8ff8df1f2c5a8c546b77fdfc8c",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
+       "after": "61420fbe1c9879cf7ad483d5dc0b0ff9d814e55ace0c50cfba2ab47bc67f890b",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
+       "after": "e53d41c8e3ded02a2e6d9f2334d01f90c94ef405da501d46cff02bd293cfa877",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
+       "after": "9d5f43e812d257a880477af1ebe3a8c4739837d4716e813aab66f4cfd55f6856",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
+       "after": "7c26655bf9c456b8e91aa21b4473a7a7e4d0e6dbe25998501bd53fc61737cb58",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
+       "after": "4ac1386f25f3734658b998cc157f5f8b5b343ca38d4184c546092ae379737e83",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
+       "after": "f64a247051807741da04d6a1dc57959df6332f6fcf7f1cce7be0d9c840fae7c5",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
+       "after": "6f968404e9994b4149f6a610969a7d24303cd5811d2fac1ad3d0e4b2d85e9d0d",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
+       "after": "3fab54d2a780e7907d386fb7b5a74bf4d04dc53f147b632684685bc8d9869d75",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
+       "after": "75d9723f9bc635e0e092398fa582c457361c39beb6ed6f3d01ae9ec4b99cd321",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
+       "after": "b78235511d2b3c48cd7ef5c2dd9f1d0561df57159036b2d3f1f3e969f72cc124",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
+       "after": "9e6eb57ae6fde8a2423a8fcc35a63f65cd93e845a22d231ec2606dcc223e925c",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
+       "after": "bbe6ad953603cba6e7e64ee230361dad4957e795fc33fed186ac457c39b6c5c1",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
+       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
+       "after": "e45fd94e7718d5817f4d8aa53b5631673101d7384b08634653fc86f57544aaaa",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
+       "after": "1c7f3beb3b47c268bcf970c280b252f0af5f47bee69b153895c93390254fb00c",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
+       "after": "ffe0098fc37dbefb86b0185a5afc7584a374ed02a8d939219c7fc374c11b6db8",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
+       "after": "793692b2ba8da01f1c1075dfcee71f7aabd53ece6d785e6f8b0ffff97971fcba",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
+       "after": "bace6130a5c0990f324a5f41dcad84e2bdf19b98597ba1e4f1c5990ee8d3de38",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
+       "after": "70a42652ea4f037dfc1e7abafb2efcb719f9035cd34036dbea26c8a647e456e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
+       "after": "11459a6f3bbade680850aaefd939d1923558b7a1064e41e8241717379adc54e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
+       "after": "483363a32b2a7c1a7fab98a36b607175d30a3b4ff099cd4de91184ca013878fc",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
+       "after": "523b4d7d4f6fcfbca965a8f302e519867ee7cfd2912137d0698e33302ccc7100",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
+       "after": "24905e5844108d6f1bb1c6746e266742e77cec5391cbb06b675042a2a7d4ad8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
+       "after": "49eb409aac322507c9879594805960861947955bcdb4db15d0167e5c1cb9eff6",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
+       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
+       "after": "a2034a77a82040c94a93d4cfc2dc8849e3b56940e35c2cab944b4b0a54812245",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
+       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
+       "after": "cdb81c49b98b211aafdf2b55abae957ad6406cd6057eaf8d11151f4702cd140b",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
+       "after": "60b2b7e560797df405edcaf717214e9e5a0a6717b6559a1040d60d17f12523dd",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
+       "after": "3314a4ef34429d34247004944d5424a12b8e655802305dad79866db2e7e5f7a9",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
+       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
+       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
+       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
+       "after": "aebbc5d83a89dfa42737daa4b330ac627171ee045b0f06502c36140c1219dcdc",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
+       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
+       "after": "6d355ca66e2c19fa67945398f7e00fe4e60420640659ae698e142071e929e8f3",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
+       "after": "8c736ebff52439f1be842f48e023a65e279e30e2d460aad8176d3eae8de731d2",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
+       "after": "51ab15d0cfccf10254be323d005ada0cf678a6f7f739488f859ca74294c1f432",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
+       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
+       "after": "9d626942e492e763f30bfb4f7bee7f1307829399e507d7fd64117fbe37e80307",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
+       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "37ee3c5d146447a340d1d6c36edf729156a6f1060f89b328d0b4ad2be58aa572",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "79064018915974e7aae887c018aba56a3cef612f0f1b1dc930b16f20ab5c59de",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
+       "after": "057ecc26f5ca17a46853be7e498c91f34ac10adabe5fa1b2bb3886d309891cae",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
+       "after": "a4db74e8edef8900605827e3a642d4aa153d9e0e5e546acd7b76e77386939cf1",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
+       "after": "b00e48a143bc5dd01158bb6ddd3a8f2f0f8a9bf7f7c07fe962a68e9a27ccee68",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
+       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
+       "after": "7737fa784feef5b325a7251f184b9e33382941ab05679fc220a9546f16782d81",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
+       "after": "241815253237931e0981ac055130cf04398c4851c9c2538a005e3cc04501af4c",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
+       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
+       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
+       "after": "94fb189705c2460dc91dcdd5b57b39332ecaeb3e28708699716c98680ccdd283",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
+       "after": "00294f8a146561b7ba11b0d6c49e10d6ef39c6309791ba1f138a78f9521a47d2",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
+       "after": "ffded6ac23cf3f3adc7f01188d764c303b07b07e8af34d4be711c88c5a61f84c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
+       "after": "ad5bb7cd17da2ae7568662df2684bdfef6548b37063350fe60be287706aac653",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
+       "after": "00e1268721a4a1d874bb46106ed7bbbca56b8f3888a64a66022b50d7838d8a86",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
+       "after": "bb2126cdd02e9a6024d2ca01fa11ce84adfe6da50526d5491ad7996b66307deb",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "20aed132a0a8544de36f7a64467eb79f476e2259104ffa0a4586c1aa38da9151",
+       "after": "911f63ccb512c51893b3d09f72fb35abb674307c5f20f0df42488c1ccb7695d7",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "4f774f749b1b95cf8ea5449b6de9c3ced726d28e7a2442b08617c6df1b6b1b2c",
+       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
        "before": null
       }
      },
@@ -3824,27 +3824,27 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "37ee3c5d146447a340d1d6c36edf729156a6f1060f89b328d0b4ad2be58aa572",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "79064018915974e7aae887c018aba56a3cef612f0f1b1dc930b16f20ab5c59de",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       }
      },
@@ -5430,275 +5430,275 @@
      ],
      "generated_refresh": {
       ".generated/skills/otto-adapt-pack/.astrid-marketing-generated": {
-       "after": "d8b4d3198bbe447f12b894c7cc34e010b503f1c6df0e9dfcaf7ad145974b4f86",
+       "after": "b547f9412024f3e86d8db36a6cb99e1fdea909b1c1d1394cd15c5611bf22547d",
        "before": null
       },
       ".generated/skills/otto-adapt-pack/SKILL.md": {
-       "after": "312c8ad4333f45098e8b2fefd1bb6865b1f224f491ccb6c0af8ec74f945a7465",
+       "after": "9288f9a107cdf20c59230fb5bb366605542a742693360786bc0bd8f373dfa515",
        "before": null
       },
       ".generated/skills/otto-amend-plan/.astrid-marketing-generated": {
-       "after": "030ed8bc04edf5de7bc869789432fe0288fc45264b9330f3767d2487353d895d",
+       "after": "bb46e74ad4a622dba03b2c64808ae34726cf2aed910d760ec3fbc7a9af7949e9",
        "before": null
       },
       ".generated/skills/otto-amend-plan/SKILL.md": {
-       "after": "2b0c34868232f7a42a4379bcb855150974bf938b6f2140540cc17afbd3472785",
+       "after": "bffa7b486ecf6c5fbec92ea11f64de76806abbb6e49b24b71eded867d01ca6eb",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/.astrid-marketing-generated": {
-       "after": "c387650d9878349f6e228e1c45a63dc7269b3c4909872a737400f85c40794da5",
+       "after": "2c9ac839f003d8c5882c6d30b63e01141c352a8ff8df1f2c5a8c546b77fdfc8c",
        "before": null
       },
       ".generated/skills/otto-architecture-audit-and-refactor-lane/SKILL.md": {
-       "after": "7a833810699ced38112b4fadaf76e33f3949713a98278788fafd05bf7650f52c",
+       "after": "61420fbe1c9879cf7ad483d5dc0b0ff9d814e55ace0c50cfba2ab47bc67f890b",
        "before": null
       },
       ".generated/skills/otto-author-pack/.astrid-marketing-generated": {
-       "after": "580dd5e020eecf5a617e657fda63bb66374a9419a2efdac0353fc2683085207d",
+       "after": "e53d41c8e3ded02a2e6d9f2334d01f90c94ef405da501d46cff02bd293cfa877",
        "before": null
       },
       ".generated/skills/otto-author-pack/SKILL.md": {
-       "after": "1ade16472f7dd2b38fba603cd7bddab0aba2c1c98e37c704b708b59c93ea4f54",
+       "after": "9d5f43e812d257a880477af1ebe3a8c4739837d4716e813aab66f4cfd55f6856",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
-       "after": "ae800368d0c03d1fd2e5cfceab5dcb3e670be4c54cc0d59d10943281f0a98cb6",
+       "after": "7c26655bf9c456b8e91aa21b4473a7a7e4d0e6dbe25998501bd53fc61737cb58",
        "before": null
       },
       ".generated/skills/otto-battle-test/SKILL.md": {
-       "after": "6ec1ca260ace470d3452ea2d7cdedefcd058af67a1bfe7d33b5b3cac2197908b",
+       "after": "4ac1386f25f3734658b998cc157f5f8b5b343ca38d4184c546092ae379737e83",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/.astrid-marketing-generated": {
-       "after": "4f30fbc38850df4d00e654c6d6620944387f985b0c42f22d2b8dc6f8e7e90223",
+       "after": "f64a247051807741da04d6a1dc57959df6332f6fcf7f1cce7be0d9c840fae7c5",
        "before": null
       },
       ".generated/skills/otto-calibration-capture/SKILL.md": {
-       "after": "78a30d7c5d9ba8e87a7ebeb5ffd783c96080c35d755df20368f5b12cd52a6c1a",
+       "after": "6f968404e9994b4149f6a610969a7d24303cd5811d2fac1ad3d0e4b2d85e9d0d",
        "before": null
       },
       ".generated/skills/otto-calibration-review/.astrid-marketing-generated": {
-       "after": "5f1d4e120190d57d280375817eb1abe2b1861a5bb6e799654b3b80dca0331fe7",
+       "after": "3fab54d2a780e7907d386fb7b5a74bf4d04dc53f147b632684685bc8d9869d75",
        "before": null
       },
       ".generated/skills/otto-calibration-review/SKILL.md": {
-       "after": "fb9b73891cdfab7a04fcf1a06fa33c33816172e2d77e9347a1e382f345a7b433",
+       "after": "75d9723f9bc635e0e092398fa582c457361c39beb6ed6f3d01ae9ec4b99cd321",
        "before": null
       },
       ".generated/skills/otto-calibration-run/.astrid-marketing-generated": {
-       "after": "f229439b76e69411eadd755754e995096b63a704247161212c9e95138c4f986b",
+       "after": "b78235511d2b3c48cd7ef5c2dd9f1d0561df57159036b2d3f1f3e969f72cc124",
        "before": null
       },
       ".generated/skills/otto-calibration-run/SKILL.md": {
-       "after": "b0277ef9f2df3b64b3b6361bce07f9f96e801d23617e1914d81d787ccc101cdf",
+       "after": "9e6eb57ae6fde8a2423a8fcc35a63f65cd93e845a22d231ec2606dcc223e925c",
        "before": null
       },
       ".generated/skills/otto-chairman/.astrid-marketing-generated": {
-       "after": "8215771f3a6c147076a8e7ee766294a2affbe1d155d2e85f586c669c8dd78070",
+       "after": "bbe6ad953603cba6e7e64ee230361dad4957e795fc33fed186ac457c39b6c5c1",
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ded0920d3531dec9e8b23c1d0aecd507a52c77b34d988859a098071ebbb14e91",
+       "after": "6aea86fc43c54767f2bf5e58a8ca55572a162372aa6a6325dd25f1f00de15f8a",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
-       "after": "6371979d25dbdacb56fd6d4a6942caeccfe2a4bf28abeb5a71427af9d043b243",
+       "after": "e45fd94e7718d5817f4d8aa53b5631673101d7384b08634653fc86f57544aaaa",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/SKILL.md": {
-       "after": "ec3f04a88e920d428a0fc2a626a796b6831726179c2e31f400877d1f872f28ed",
+       "after": "1c7f3beb3b47c268bcf970c280b252f0af5f47bee69b153895c93390254fb00c",
        "before": null
       },
       ".generated/skills/otto-dated-work/.astrid-marketing-generated": {
-       "after": "72919c8cb59047c153f42437e8eeed0b91c642a1f245f914871549b66b656753",
+       "after": "ffe0098fc37dbefb86b0185a5afc7584a374ed02a8d939219c7fc374c11b6db8",
        "before": null
       },
       ".generated/skills/otto-dated-work/SKILL.md": {
-       "after": "821e200a7ad04b6669e262bf578505e59419e6f9d9cd00d270730d4032ab33b0",
+       "after": "793692b2ba8da01f1c1075dfcee71f7aabd53ece6d785e6f8b0ffff97971fcba",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/.astrid-marketing-generated": {
-       "after": "549607fec961618532983b543a8888e6606d7974fbb224d6800d2212b58b9129",
+       "after": "bace6130a5c0990f324a5f41dcad84e2bdf19b98597ba1e4f1c5990ee8d3de38",
        "before": null
       },
       ".generated/skills/otto-declare-a-command/SKILL.md": {
-       "after": "4bb7bdfc35c44bd44dc9a33d572e9a27fb67276fe784acdb0898d2dc9a732e7b",
+       "after": "70a42652ea4f037dfc1e7abafb2efcb719f9035cd34036dbea26c8a647e456e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/.astrid-marketing-generated": {
-       "after": "bb553ab4c3e78fbfdbfa506b7c69cf048fc028ece4905ba1cf1dd1c0469eea84",
+       "after": "11459a6f3bbade680850aaefd939d1923558b7a1064e41e8241717379adc54e3",
        "before": null
       },
       ".generated/skills/otto-farm-worker-tasks/SKILL.md": {
-       "after": "5e7ff5bcbda21d23f17a38f45d63852fe542434818233da89870ab81b7f8da5e",
+       "after": "483363a32b2a7c1a7fab98a36b607175d30a3b4ff099cd4de91184ca013878fc",
        "before": null
       },
       ".generated/skills/otto-find-workstream/.astrid-marketing-generated": {
-       "after": "4512c92b6ef5a87eb88c7227cd9833dfd59937a8f56c5436590291d9dea30c47",
+       "after": "523b4d7d4f6fcfbca965a8f302e519867ee7cfd2912137d0698e33302ccc7100",
        "before": null
       },
       ".generated/skills/otto-find-workstream/SKILL.md": {
-       "after": "64f9eb37338fe41131fd311bdd293f3634e10cc9fee41d464dfc897987be8f8b",
+       "after": "24905e5844108d6f1bb1c6746e266742e77cec5391cbb06b675042a2a7d4ad8b",
        "before": null
       },
       ".generated/skills/otto-improve/.astrid-marketing-generated": {
-       "after": "9fd383c6326758711a6cf85a910cca5229db8836c0f4409e123687bf6f56a875",
+       "after": "49eb409aac322507c9879594805960861947955bcdb4db15d0167e5c1cb9eff6",
        "before": null
       },
       ".generated/skills/otto-improve/SKILL.md": {
-       "after": "79e175abb06665fecf91fcb918c8f44d3f6a396f99008f251c56c34ee153ed75",
+       "after": "f7badbc27b2a2d35cae26a01c625102d2213e4b12b1298a1c936c61779ec5675",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/.astrid-marketing-generated": {
-       "after": "402c5d21fd86a1f17fa5501a1f08ebbb60d264c3d5e9402e9a75f4f160fc4b8b",
+       "after": "a2034a77a82040c94a93d4cfc2dc8849e3b56940e35c2cab944b4b0a54812245",
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "e4705e57c690382915d0a3dd86957dce2a3265c62d7e9342f994a91b9e283bd6",
+       "after": "db7cc97563843247efe8aa6c214fb884872b99334eba78ca0624e1e608df556b",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
-       "after": "c655d18d316375eb1ff13d6e813ac58c435b165763dd816b23d75ea1138a92f6",
+       "after": "cdb81c49b98b211aafdf2b55abae957ad6406cd6057eaf8d11151f4702cd140b",
        "before": null
       },
       ".generated/skills/otto-iterate/SKILL.md": {
-       "after": "5c7d4b8a71ac1d839bc359f68885da2d229889f7f2edb5ca9e4f80ab47954e30",
+       "after": "60b2b7e560797df405edcaf717214e9e5a0a6717b6559a1040d60d17f12523dd",
        "before": null
       },
       ".generated/skills/otto-leader/.astrid-marketing-generated": {
-       "after": "7434c0e0c7f98effaf3896ae05db7165418edb8a0fcbd35a2b1f7b587be0df5b",
+       "after": "3314a4ef34429d34247004944d5424a12b8e655802305dad79866db2e7e5f7a9",
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "d37d300702eb0c3efb39dfc59c55912c3fa5657883758f6b9647ed36f740ff42",
+       "after": "cc6ab03105ce9678d7f41b5a18ddeb32717721c91917aba38f6b3db7bd5b1e6b",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
-       "after": "9c1cf1c8fa14b503bf54371669142d36f74a0dd2d65fc83e457e230ad33043e8",
+       "after": "a719fa07e2cde510880be485176af73bcf11cbd51fab6472e1226215b538b929",
        "before": null
       },
       ".generated/skills/otto-live-loop/SKILL.md": {
-       "after": "be99fd9f7041b56c48cd3ebcb18b8837871c489ba5275fba588ea8bf48578168",
+       "after": "5792bdb614b5b68a71941f04599505513271c73ad416e5e30de053b5862d631c",
        "before": null
       },
       ".generated/skills/otto-manage-packs/.astrid-marketing-generated": {
-       "after": "7f9221514589385aa75edb06e1ff6471485970e570e035b318175ed6758de63f",
+       "after": "529e21915df3582510557a1d2ac6a30b34d8fba28de878e05c5467b39a261634",
        "before": null
       },
       ".generated/skills/otto-manage-packs/SKILL.md": {
-       "after": "f8ab71d13e6ec59c06025d79a5d0c61099f5d2541599241c2f234e7adfe4bf79",
+       "after": "595e53c78aa0374dc4cd90a84f7d8d0b453678209a95c975654b3e475689f664",
        "before": null
       },
       ".generated/skills/otto-manager/.astrid-marketing-generated": {
-       "after": "74df5f19406c91ce243b1a80f79c2812dd22afba2b679e47bfd1634749be9a86",
+       "after": "aebbc5d83a89dfa42737daa4b330ac627171ee045b0f06502c36140c1219dcdc",
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "4817f43ff98d21d8b66edc401768da032c2e127efc1f363b3a32477686c9274b",
+       "after": "8fdb0f8376145c90e1b24fae2f4816c4be2d9d30afe0a632c053de6a29eeac51",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
-       "after": "406cd4d124ff738c8b82abd03a2f69193c05bf54aa546e4114de5becba1017d5",
+       "after": "6d355ca66e2c19fa67945398f7e00fe4e60420640659ae698e142071e929e8f3",
        "before": null
       },
       ".generated/skills/otto-merge/SKILL.md": {
-       "after": "8b5b44adfcee81c9e34aec05f07768a932009e764610927545aaefd1d2b509e3",
+       "after": "8c736ebff52439f1be842f48e023a65e279e30e2d460aad8176d3eae8de731d2",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "a5c5e63cd2785d12352664ae66a36db65550c3691b76e426015be8e8e3040039",
+       "after": "51ab15d0cfccf10254be323d005ada0cf678a6f7f739488f859ca74294c1f432",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "84e56fc4cdbfcfa35e9309b627323fb0b6d036adaa62f91fadbb3adc8c82b4ae",
+       "after": "0e353697e22ef6b5fadef9b8e1ca82f33f7749b5738df629942404ac4c8ff550",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "b0aac1dae520a756be77c4c9a167406a7748abd110d422f03825d3909fd71204",
+       "after": "9d626942e492e763f30bfb4f7bee7f1307829399e507d7fd64117fbe37e80307",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "cce2b4fcd0949959aee4cdcf41f35e0dd8512e6e682fcd0fe47376d4e0ad821a",
+       "after": "58c1b96cf78315ac3fbda23521ce14b290460c4b080b49eebbcd6feb72ec7577",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
-       "after": "37ee3c5d146447a340d1d6c36edf729156a6f1060f89b328d0b4ad2be58aa572",
+       "after": "901d4f6fdf5106c97d22fafbf077f0fef668ee792602f7c8d780f701d6ce8856",
        "before": null
       },
       ".generated/skills/otto-plan/SKILL.md": {
-       "after": "79064018915974e7aae887c018aba56a3cef612f0f1b1dc930b16f20ab5c59de",
+       "after": "623fef4485a3b4978cc3ddba7915ab2134af17bbfcf868f90dddb69e3a1060dd",
        "before": null
       },
       ".generated/skills/otto-programme-triage/.astrid-marketing-generated": {
-       "after": "0e7b602982e30a10d2e3c5a557dd41ffc8ec1a3ef08c4a9640b89586a4796302",
+       "after": "057ecc26f5ca17a46853be7e498c91f34ac10adabe5fa1b2bb3886d309891cae",
        "before": null
       },
       ".generated/skills/otto-programme-triage/SKILL.md": {
-       "after": "caa785a38e90abd4acbfbbb7d025f8624b3660f8ec06b17f38672ce2d005c3b8",
+       "after": "a4db74e8edef8900605827e3a642d4aa153d9e0e5e546acd7b76e77386939cf1",
        "before": null
       },
       ".generated/skills/otto-qualifier/.astrid-marketing-generated": {
-       "after": "29f5de24252d6c6b1346f161b54b1956e45d5d08e95af28e89455a7556aa4b6f",
+       "after": "b00e48a143bc5dd01158bb6ddd3a8f2f0f8a9bf7f7c07fe962a68e9a27ccee68",
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "d6c3dc6be70df46da90dd4258d6aadca2ba8e2eb2c55d297670c21c37305122d",
+       "after": "5a1f5335b337425d8f9b6875d2399dc1932ca4a8d672c97b676368c6edcd3efc",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
-       "after": "da842e15cd04bef762b6c1eda24305595bbfe5872a03b045f8560fa65fedbcef",
+       "after": "7737fa784feef5b325a7251f184b9e33382941ab05679fc220a9546f16782d81",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/SKILL.md": {
-       "after": "08ab581b90497ff955b1750d2e633444ad6cccb9408ef1b7aa0b284585dfb683",
+       "after": "241815253237931e0981ac055130cf04398c4851c9c2538a005e3cc04501af4c",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/.astrid-marketing-generated": {
-       "after": "9ad9894a07b1d108cac390be02f1ce1def0b32ec89c3c73eb53f264000f4f45f",
+       "after": "962a0053526b0b747c894b5c78dade33164311c88320d64a34f68a354177ddd4",
        "before": null
       },
       ".generated/skills/otto-rebase-pack/SKILL.md": {
-       "after": "2dafd3ec9e8ed9ad83ec83882ddf68e791b01ba7ab94f62977de6665afd9fdac",
+       "after": "a572314360216167be146ab368a0f5ce9e6285a7346f079d3518ad86f82084b7",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "f4ab19b0785755256947659b58d002450f9700f48a9c1ca5cc3a0068cfef0eca",
+       "after": "94fb189705c2460dc91dcdd5b57b39332ecaeb3e28708699716c98680ccdd283",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "5072b6506553f0c0dd47855c9004eba9d5ba51ccf1a23fecbb5e64e485da6f18",
+       "after": "00294f8a146561b7ba11b0d6c49e10d6ef39c6309791ba1f138a78f9521a47d2",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
-       "after": "3c89de40a58e587dbd9b5cd328a2c92100a501ccb363a4a2ef02d45b72322d74",
+       "after": "9878562a25a41f7dbee7be5204394a1b359bf3ffa68c1eea3d4e3767d2ecef0a",
        "before": null
       },
       ".generated/skills/otto-stand-up/SKILL.md": {
-       "after": "2b7f76d4fe61b9f6341a227288bd9673fe53b29a90f9ee271e623d6440a28b6e",
+       "after": "d3ce9d40a4e11bf92fadf3fa19e49f035254ce211b1a061fca20ac9549b0cbae",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/.astrid-marketing-generated": {
-       "after": "ac7769242a26cb825336dbb4855885ae8f917b261dcee600f307f9c3c7c1624c",
+       "after": "ffded6ac23cf3f3adc7f01188d764c303b07b07e8af34d4be711c88c5a61f84c",
        "before": null
       },
       ".generated/skills/otto-sync-guidance/SKILL.md": {
-       "after": "32193f35c970df1ed88bd319cc97b00f5fa69f382e4476ab44872ffe3f45f5ad",
+       "after": "ad5bb7cd17da2ae7568662df2684bdfef6548b37063350fe60be287706aac653",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/.astrid-marketing-generated": {
-       "after": "fcde544a692fe641e5ea64bb864054600ade829c4eed8d397c7779be16ec4ee0",
+       "after": "00e1268721a4a1d874bb46106ed7bbbca56b8f3888a64a66022b50d7838d8a86",
        "before": null
       },
       ".generated/skills/otto-technical-philosophy/SKILL.md": {
-       "after": "0104e3763dfe5aa6c4d176a68a15f6ccdca6df6fc32df471c6f4417a65fc9fc0",
+       "after": "bb2126cdd02e9a6024d2ca01fa11ce84adfe6da50526d5491ad7996b66307deb",
        "before": null
       },
       ".generated/skills/otto-worker/.astrid-marketing-generated": {
-       "after": "20aed132a0a8544de36f7a64467eb79f476e2259104ffa0a4586c1aa38da9151",
+       "after": "911f63ccb512c51893b3d09f72fb35abb674307c5f20f0df42488c1ccb7695d7",
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "4f774f749b1b95cf8ea5449b6de9c3ced726d28e7a2442b08617c6df1b6b1b2c",
+       "after": "3c52d1efd55660ecc74604019145ddcecc3cffd529444af8f593ee5559aac9f1",
        "before": null
       }
      },

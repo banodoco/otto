@@ -134,6 +134,84 @@ interventions](#stalls-and-what-is-being-done-about-them).
 The optional `accountability`, `accountability_evidence` and `concerns` fields
 share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
 
+## Managed review in the normal check-in
+
+A normal Pulse read never records delivery. For a managed pass, use the
+current assignment, actor session and existing check-in slot. These examples
+assume the host supplies those three variables. Run in the workspace or use
+`--root dev` from the Otto repository root.
+
+```sh
+otto pulse --for "$assignment" --managed "$slot" --actor-session "$session" --full
+otto pulse respond A fixed --for "$assignment" --managed "$slot" --actor-session "$session" \
+  --did "Restored the project to its assigned lane" --proof "banodoco/otto#1144"
+otto comms check-in --role "$assignment" --actor "$assignment" --actor-session "$session" \
+  --slot "$slot" --run "$run" --repo "$repo" --issue "$issue" --to "$recipient" \
+  --to-session "$recipient_session" --state ok --did 1 --next "$next_utc" --body-file "$body"
+```
+
+Keep the normal recipients, counts, acknowledgements, evidence, open loops
+and gates. The body file contains everything below the check-in line.
+Use minute precision for `--next`, for example `2026-12-29T04:00Z`. The usual
+checked sender needs its existing poster and send store. It publishes one
+STATUS with changed answers. An unchanged pass may finish silently. A staged
+answer or a failed post cannot prove publication.
+
+The compact pass presents at most three findings. Use `--full` before closing
+a folded pass. Handles belong to the delivered revision in that slot. For each
+actionable item, use one of these responses, always with `--proof`.
+
+| Decision | Required fields | What it establishes |
+| --- | --- | --- |
+| `fixed` | `--did` | State the exact change. Fresh source evidence verifies the result. |
+| `explained` | `--because`, `--recheck 6h` | Cite independent evidence for the specific wait. An unverified explanation stays visible. |
+| `follow` | `--did`, `--expect`, `--by 13:00Z` | Name what happened and when its result should be visible. |
+
+A deadline may be at most 24 hours away. Earlier source deadlines win. Check
+the actual authority and leases before dispatch. A repaired record or a
+reservation alone cannot prove an implementation start. Immediate requests,
+faults and interventions still use their usual routes.
+
+Read `otto pulse --for "$assignment" --reviews all` for direct reports and
+the holder's history. Use `pending` for outstanding work, `fixed` for reported
+or verified fixes and `systemic` to inspect optional `--possible-systemic`
+notes. Collect blind facts in Deep Dive Pass 1 before comparing those notes
+in Pass 2. Compare independent lanes before grouping a mechanism. One
+hypothesis sends no message. Route confirmed faults through the existing
+fault path. Use a separate issue only for a distinct deliverable.
+
+The actor comes from a complete workspace comms binding. Where none exist,
+the optional `pulse-reviews.toml` pilot uses a current host, a trusted existing
+claim and a pinned assignment. It never schedules a wake. Rotate the binding
+when the holder changes. Missing credentials or an unavailable binding mean
+use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
+managed writes without deleting receipts. No automatic notices are sent.
+
+### Evidence and pilot limits
+
+A board post from a shared bot alone cannot establish who reviewed a finding.
+Pulse labels the response count as reported until the exact checked send can
+be matched to independent custody. Silent check-ins leave only a local receipt.
+A remote supervisor sees unknown coverage when that receipt is unavailable.
+The pilot permits no automatic escalation outside the declared reporting graph.
+
+For a supported wait, cite the permalink of an independent holder's check-in or
+a configured owner ruling. The body must contain a single `pulse-review-hold-v1:`
+line with a JSON object naming `instruction` (the authority URL or finding ID),
+`scope`, `target`, `outcome`, `status` (`held` or `lifted`), `reason`, `next_actor`
+and an absolute UTC `recheck`. The current holder cannot attest their own hold.
+Unsupported proof stays unverified.
+
+The included implementation-start check compares a named Python source file
+(up to 1 MB) against its base using a pinned GitHub pull request. The instruction
+sets allowed paths, identifiers and authors. For the Lead pilot, the operator
+also pins the Git blob of a reviewed change in `implementation_blobs`. Inspect
+the source against the instruction before adding a pin. A changed file needs
+fresh inspection. A later commit to a different file leaves the pin valid.
+This verifies that code work began.
+It does not establish correctness, merge, CI success or release. Other source
+types need a suitable verifier. See the [pilot bindings](../dev/pulse-reviews.toml).
+
 ## Stalls and what is being done about them
 
 A stalled row, an open block and a stale wait each show what is recorded about

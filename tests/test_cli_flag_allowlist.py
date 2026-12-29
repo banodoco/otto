@@ -132,7 +132,7 @@ ALLOWLIST = {
     'claim': frozenset({'--appointment', '--claimant', '--json', '--receipt-file', '--state-dir'}),
     'comms': frozenset({}),
     'comms ack': frozenset({'--issue', '--json', '--repo', '--run', '--session', '--state-dir'}),
-    'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to'}),
+    'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to', '--to-session'}),
     'comms dive-brief': frozenset({'--board', '--json', '--pass', '--scope', '--window'}),
     'comms dive-record': frozenset({'--actor', '--actor-session', '--body-file', '--json', '--role', '--run', '--slot', '--to'}),
     'comms inbox': frozenset({'--issue', '--json', '--repo', '--role', '--run', '--session', '--state-dir'}),
@@ -199,7 +199,7 @@ ALLOWLIST = {
     'pipeline': frozenset({}),
     'pipeline list': frozenset({}),
     'pipeline show': frozenset({}),
-    'pulse': frozenset({'--at', '--for', '--full', '--interventions', '--json', '--window'}),
+    'pulse': frozenset({'--actor-session', '--at', '--because', '--by', '--did', '--expect', '--for', '--full', '--interventions', '--json', '--managed', '--possible-systemic', '--proof', '--recheck', '--reviews', '--window'}),
     'routing': frozenset({}),
     'routing clear': frozenset({'--json', '--project', '--routing', '--state', '--state-dir', '--workspace'}),
     'routing override': frozenset({'--for', '--json', '--project', '--reason', '--routing', '--state', '--state-dir', '--until', '--workspace'}),
@@ -301,7 +301,7 @@ class FlagAllowlistTests(unittest.TestCase):
             ['schedules', 'workstreams'])
         self.assertEqual(
             sorted(v for v, f in inventory.items() if {'--to', '--to-session'} <= f),
-            ['board outstanding', 'board read', 'board watch'])
+            ['board outstanding', 'board read', 'board watch', 'comms check-in'])
 
 
 if __name__ == "__main__":

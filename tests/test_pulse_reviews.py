@@ -1,0 +1,407 @@
+from dataclasses import asdict, replace
+from datetime import timedelta
+import unittest
+
+from otto.pulse_events import ChildRow, Concern, PulseV2
+from otto.pulse_reviews import (ReviewActor, ReviewCustody, ReviewDelivery, ReviewEvidence,
+                                ReviewHold, ReviewPass, ReviewResponse, ReviewRoute, ReviewSpec,
+                                reconcile_reviews, response_delivered, review_evidence, review_parent,
+                                review_records, review_routes, review_specs, reviews_for,
+                                systemic_reviews)
+from otto.surfaces import instant
+
+
+WORKSPACE = 'workspace:otto'
+RUN = 'test-run'
+PROJECT = 'project:chat'
+CARD = 'task:chat/HC-4c.1'
+LANE = 'lane:runtime'
+ASSIGNMENT = 'runtime-orchestrator'
+BASE = instant('2026-12-29T00:00:00Z')
+
+
+def at(minute):
+    return (BASE + timedelta(minutes=minute)).isoformat()
+
+
+def spec(outcome='implementation-started', **changes):
+    row = ReviewSpec(WORKSPACE, RUN, 'implementation', CARD, PROJECT, outcome, ASSIGNMENT,
+                     'board:lead-ruling', at(0), 'Check the authorized implementation',
+                     'A substantive attributable implementation change', lane=LANE,
+                     instruction='board:lead-ruling', future_work=True)
+    return replace(row, **changes)
+
+
+def proof(subject, minute, source, met=True, **changes):
+    row = ReviewEvidence(subject.workspace, subject.run, subject.scope, subject.target,
+                         subject.outcome, at(minute), source, met, authoritative=True,
+                         complete=True, revision='source-head', condition=subject.condition)
+    return replace(row, **changes)
+
+
+def gates(subject, minute, **changes):
+    row = ReviewCustody(subject.workspace, subject.run, subject.scope, subject.target,
+                        subject.outcome, subject.assignment, at(minute), 'admission:task',
+                        authorized=True, complete=True, ready=True, held=False,
+                        lease_conflict=False)
+    return replace(row, **changes)
+
+
+def wait(subject, **changes):
+    row = ReviewHold(subject.workspace, subject.run, subject.scope, subject.target,
+                     subject.outcome, at(1), 'board:lease-owner', at(25), 'Conflicting lease',
+                     'dispatcher', revision='lease1', actor='lead', verified=True)
+    return replace(row, **changes)
+
+
+def actor(assignment=ASSIGNMENT, slot=1, **changes):
+    row = ReviewActor(WORKSPACE, RUN, assignment, 'orchestrator', LANE,
+                      'old-session', 1, f'slot:{assignment}/{slot}', assignment, 'acme/otto', 590)
+    return replace(row, **changes)
+
+
+def pass_for(findings, *, holder=None, minute=10, complete=True, completed=True,
+             state='', required=True):
+    items = tuple(ReviewDelivery(row.id, row.occurrence, row.revision, required, row.state)
+                  for row in findings)
+    holder = holder or actor()
+    return ReviewPass(holder, f'pass:{holder.slot}', at(minute), items, complete, completed,
+                      state=state, completed_at=at(minute + 1) if completed else '')
+
+
+def respond(finding, managed, kind='fixed', **changes):
+    row = ReviewResponse(managed.actor, finding.id, finding.occurrence, finding.revision,
+                         kind, at(12), 'pr:acme/otto#42', did='Checked the action',
+                         because='Waiting on the lease', expect='Implementation starts',
+                         by=at(30), recheck=at(24), pass_id=managed.id, receipt='board:published')
+    return replace(row, **changes)
+
+
+def one(subject, evidence=(), *, minute=20, **options):
+    result, = reconcile_reviews([subject], evidence, now=at(minute), **options)
+    return result
+
+
+class PulseReviewTests(unittest.TestCase):
+    def test_pulse_adapter_is_viewer_independent_and_absence_is_not_proof(self):
+        summary = ChildRow(LANE, 'lane', None, 'QUIET', (), 0, 0, None)
+        concern = Concern('ownership:' + PROJECT, PROJECT, 'The assigned lane omits the project',
+                          'Restore membership', ASSIGNMENT, ('plan', 'lane'))
+        document = PulseV2(LANE, at(5), (), summary, concerns=(concern,),
+                           workspace=WORKSPACE, viewer='lane')
+        other = replace(document, scope=WORKSPACE, viewer='lead', generated_at=at(8))
+        assignments = {ASSIGNMENT: ASSIGNMENT}
+        first, = review_specs(document, run=RUN, assignments=assignments)
+        second, = review_specs(other.to_dict(), run=RUN, assignments=assignments)
+        observations = (*review_evidence(document, run=RUN), *review_evidence(other, run=RUN))
+        self.assertEqual(first.id, second.id)
+        self.assertEqual(one(first, observations[:1]).revision,
+                         reconcile_reviews([second, first], reversed(observations), now=at(20))[0].revision)
+        folded = replace(other, concerns=(), omitted={'concerns': 1})
+        self.assertEqual(review_evidence(folded, run=RUN), ())
+        self.assertEqual(one(first, observations).state, 'still-failing')
+
+    def test_membership_repair_leaves_implementation_and_different_outcomes_open(self):
+        place = spec('membership-restored', condition='placement', scope=PROJECT,
+                     target=PROJECT, future_work=False)
+        start = spec(depends_on=(place.id,), dispatch=True)
+        initial = [proof(place, 1, 'tree:before', False), proof(start, 1, 'attempts', None)]
+        blockers = reconcile_reviews([start, place], initial, now=at(3), custody=[gates(start, 3)])
+        self.assertFalse(next(f for f in blockers if f.id == start.id).dispatch_ready)
+
+        repaired = [*initial, proof(place, 4, 'pr:acme/otto#1144')]
+        other = [proof(start, 8, 'pr:acme/otto#1152', outcome='records-updated'),
+                 proof(start, 9, 'provider:reserved', outcome='reservation'),
+                 proof(start, 10, 'provider:launched', outcome='launch'),
+                 proof(start, 11, 'task:tick', outcome='ticked'),
+                 proof(start, 12, 'pr:wrong-scope', target='task:other/HC-4c.1')]
+        results = reconcile_reviews([start, place], reversed([*repaired, *other]), now=at(13),
+                                    custody=[gates(start, 13)])
+        after = {row.id: row for row in results}
+        self.assertTrue(after[start.id].dispatch_ready)
+        self.assertEqual(after[place.id].state, 'verified')
+        self.assertEqual(after[start.id].state, 'unknown')
+        self.assertEqual(after[start.id].eligible_at, at(4))
+
+        held_in_custody = gates(start, 13, attempt='worker-1')
+        results = reconcile_reviews([start, place], repaired, now=at(13), custody=[held_in_custody])
+        in_custody = next(row for row in results if row.id == start.id)
+        self.assertFalse(in_custody.dispatch_ready)
+        self.assertEqual(in_custody.reason, 'in-custody')
+        self.assertEqual(in_custody.custody.attempt, 'worker-1')
+
+        changes = [*repaired, *other, proof(start, 16, 'pr:acme/otto#1154')]
+        merge = spec('implementation-merged')
+        deploy = spec('implementation-deployed')
+        results = reconcile_reviews([start, place, merge, deploy], changes, now=at(20))
+        self.assertEqual({row.id: row.state for row in results},
+                         {place.id: 'verified', start.id: 'verified', merge.id: 'unknown',
+                          deploy.id: 'unknown'})
+
+    def test_recovery_then_regression_gets_one_new_occurrence_in_either_order(self):
+        subject = spec(future_work=False)
+        before = proof(subject, 1, 'tree:one', False)
+        fixed = proof(subject, 5, 'tree:two')
+        unread = proof(subject, 9, 'tree:unread', None)
+        regression = proof(subject, 15, 'tree:three', False)
+        beginning = one(subject, [before])
+        recovered = one(subject, [before, fixed], minute=8)
+        self.assertEqual((beginning.id, beginning.occurrence), (recovered.id, recovered.occurrence))
+        self.assertNotEqual(beginning.revision, recovered.revision)
+        self.assertEqual(one(subject, [before, fixed, unread], minute=10).state, 'unknown')
+
+        replay = [before, fixed, unread, regression]
+        reopened = one(subject, replay)
+        self.assertEqual(reopened, one(subject, [regression, unread, fixed, before, regression]))
+        self.assertEqual(reopened.id, beginning.id)
+        self.assertNotEqual(reopened.occurrence, beginning.occurrence)
+        self.assertEqual(reopened.first_seen, at(15))
+        copies = [*replay, replace(regression, at=at(18))]
+        self.assertEqual(one(subject, copies).revision, reopened.revision)
+        self.assertEqual(one(subject, copies).occurrence, reopened.occurrence)
+
+    def test_future_instruction_does_not_consume_a_retrospective_artifact(self):
+        future = spec(issued_at=at(7))
+        old = proof(future, 15, 'pr:before-instruction', occurred_at=at(6))
+        future_fact = proof(future, 25, 'pr:after-observation', occurred_at=at(12))
+        self.assertEqual(one(future, [old, future_fact]).state, 'unknown')
+        self.assertEqual(one(replace(future, future_work=False), [old]).state, 'verified')
+        self.assertEqual(one(future, [old, future_fact], minute=26).state, 'verified')
+
+    def test_due_requires_delivery_of_the_current_required_revision_and_a_completed_cycle(self):
+        subject = spec(deadline=at(15))
+        evidence = [proof(subject, 3, 'provider:missing', False)]
+        finding = one(subject, evidence)
+        given = pass_for([finding])
+        self.assertEqual(one(subject, evidence, minute=14, passes=[given]).coverage, 'completed')
+        self.assertEqual(one(subject, evidence, passes=[given]).state, 'unanswered')
+        self.assertEqual(one(subject, evidence, passes=[replace(given, items=())]).coverage, 'coverage-gap')
+        passive = pass_for([finding], required=False)
+        self.assertEqual(one(subject, evidence, passes=[passive]).coverage, 'completed')
+        self.assertEqual(one(subject, evidence, passes=[replace(given, complete=False)]).coverage,
+                         'coverage-gap')
+        interrupted = replace(given, completed=False, state='interrupted')
+        self.assertEqual(one(subject, evidence, passes=[interrupted]).coverage, 'interrupted')
+        running = replace(given, completed=False, state='running')
+        self.assertEqual(one(subject, evidence, passes=[running]).coverage, 'running')
+        changed = proof(subject, 12, 'provider:changed', False)
+        self.assertEqual(one(subject, [*evidence, changed], passes=[given]).coverage, 'coverage-gap')
+        replace_same_slot = replace(given, id='pass:second-copy',
+                                    actor=replace(given.actor, generation=2, session='replacement'))
+        self.assertEqual(len(one(subject, evidence, passes=[given, replace_same_slot]).missed_passes), 1)
+
+    def test_edited_self_authored_and_wrong_proof_cannot_clear_a_delivered_item(self):
+        subject = spec()
+        missing = proof(subject, 2, 'independent:missing', False)
+        finding = one(subject, [missing])
+        managed = pass_for([finding])
+        answer = respond(finding, managed)
+        wrong_scope = proof(subject, 14, answer.proof, scope='project:other')
+        self_authored = proof(subject, 15, answer.proof, actor=ASSIGNMENT)
+        final = one(subject, [missing, wrong_scope, self_authored], passes=[managed], responses=[answer])
+        self.assertEqual((final.state, final.coverage), ('reported-fixed', 'missed'))
+        edited = proof(subject, 16, answer.proof, edited=True)
+        final = one(subject, [missing, edited], passes=[managed], responses=[answer])
+        self.assertNotEqual(final.state, 'verified')
+        verified = proof(subject, 16, answer.proof)
+        final = one(subject, [missing, verified], passes=[managed], responses=[answer])
+        self.assertEqual((final.state, final.response_state), ('verified', 'verified'))
+        contradiction = replace(missing, at=at(18))
+        final = one(subject, [missing, contradiction], passes=[managed], responses=[answer])
+        self.assertEqual(final.state, 'contradicted')
+        self.assertEqual(reviews_for([final], (), workspace=WORKSPACE, run=RUN,
+                                     assignment=ASSIGNMENT, mode='fixed'), (final,))
+
+    def test_receipt_rejects_replaced_session_other_board_or_reused_role(self):
+        finding = one(spec())
+        managed = pass_for([finding])
+        answer = respond(finding, managed)
+        self.assertTrue(response_delivered(answer, [managed]))
+        for altered in (replace(managed.actor, session='replacement', generation=2),
+                        replace(managed.actor, repo='other/repo'),
+                        replace(managed.actor, issue=174),
+                        replace(managed.actor, assignment='other-orchestrator'),
+                        replace(managed.actor, actor='another-actor')):
+            self.assertFalse(response_delivered(replace(answer, actor=altered), [managed]))
+        self.assertFalse(response_delivered(replace(answer, occurrence='other'), [managed]))
+
+    def test_valid_wait_answers_the_deadline_and_lift_recovers_same_obligation(self):
+        subject = spec(deadline=at(17), dispatch=True)
+        missing = proof(subject, 1, 'attempts:missing', False)
+        hold = wait(subject)
+        finding = one(subject, [missing], holds=[hold], custody=[gates(subject, 8, held=True)], minute=9)
+        managed = pass_for([finding])
+        answer = respond(finding, managed, 'explained', proof=hold.source)
+        waiting = one(subject, [missing], holds=[hold], custody=[gates(subject, 8, held=True)],
+                      passes=[managed], responses=[answer])
+        self.assertEqual((waiting.state, waiting.coverage), ('explained', 'completed'))
+        self.assertEqual(waiting.due, at(17))
+        self.assertIsNone(waiting.verified_at or None)
+        self.assertFalse(waiting.dispatch_ready)
+
+        later = replace(hold, at=at(7), recheck=at(40))
+        expired = one(subject, [missing], holds=[later, hold], custody=[gates(subject, 27, held=True)],
+                      passes=[managed], responses=[answer], minute=27)
+        self.assertIsNone(expired.hold)
+        self.assertFalse(expired.dispatch_ready)
+        self.assertEqual(expired.response_state, 'recheck-due')
+
+        lifted = replace(hold, lifted_at=at(21))
+        resumed = one(subject, [missing], holds=[hold, lifted], custody=[gates(subject, 22)],
+                      passes=[managed], responses=[answer], minute=24)
+        self.assertEqual((resumed.id, resumed.occurrence), (waiting.id, waiting.occurrence))
+        self.assertEqual(resumed.eligible_at, at(21))
+        self.assertTrue(resumed.dispatch_ready)
+        self.assertNotEqual(resumed.revision, waiting.revision)
+
+    def test_only_a_proven_fact_change_can_end_a_verified_hold_early(self):
+        subject = spec(deadline=at(17), dispatch=True)
+        initial = proof(subject, 0, 'attempts:missing', False)
+        unread = ReviewEvidence(WORKSPACE, RUN, PROJECT, CARD, subject.outcome, at(9),
+                                'unread', None, authoritative=True)
+        hold = wait(subject)
+        before = one(subject, [initial], custody=[gates(subject, 8, held=True)], minute=8)
+        delivered = pass_for([before])
+        answer = respond(before, delivered, 'explained', proof=hold.source)
+
+        observations = {
+            'no reads': [],
+            'first read unavailable': [unread],
+            'unread after a failure': [initial, unread],
+            'same fact after an unread interval': [initial, unread, replace(initial, at=at(13))],
+            'first negative read': [replace(initial, at=at(13))],
+            'incomplete read': [initial, replace(initial, at=at(13), complete=False,
+                                                 revision='partial-read')],
+        }
+        for case, observed in observations.items():
+            with self.subTest(case=case):
+                waiting = one(subject, observed, holds=[hold], custody=[gates(subject, 19, held=True)],
+                              passes=[delivered], responses=[answer])
+                self.assertEqual(waiting.state, 'explained')
+                self.assertEqual(waiting.hold.recheck, hold.recheck)
+                self.assertEqual(waiting.due, at(17))
+                self.assertFalse(waiting.missed_passes)
+                self.assertFalse(waiting.dispatch_ready)
+                self.assertEqual(waiting.verified_at, '')
+
+        changed = replace(initial, at=at(6), revision='new-attempt-evidence')
+        later_change = replace(changed, at=at(8), revision='another-attempt-evidence')
+        recheck = one(subject, [initial, changed, later_change, unread], holds=[hold],
+                      custody=[gates(subject, 19, held=True)], passes=[delivered], responses=[answer])
+        self.assertIsNone(recheck.hold)
+        self.assertEqual(recheck.state, 'unknown')
+        self.assertFalse(recheck.dispatch_ready)
+
+        started = one(subject, [unread, proof(subject, 14, 'pr:acme/otto#42')], holds=[hold],
+                      passes=[delivered], responses=[answer])
+        self.assertIsNone(started.hold)
+        self.assertEqual(started.state, 'verified')
+        self.assertEqual(started.verified_at, at(14))
+
+        for existing, end in ((hold, 25), (replace(hold, lifted_at=at(21)), 21)):
+            past_end = one(subject, [unread], holds=[existing], minute=end,
+                           custody=[gates(subject, end, complete=False)],
+                           passes=[delivered], responses=[answer])
+            self.assertIsNone(past_end.hold)
+            self.assertEqual(past_end.eligible_at, at(end))
+            self.assertEqual(past_end.occurrence, before.occurrence)
+            self.assertFalse(past_end.dispatch_ready)
+
+    def test_distinct_independent_lanes_group_but_same_lane_cards_do_not(self):
+        a = spec(target='task:chat/A')
+        b = spec(target='task:chat/B')
+        c = spec(target='task:other/C', scope='project:other', lane='lane:delivery')
+        evidence = [proof(row, 2, f'proof:{row.target}', False, mechanism='assignment-sync')
+                    for row in (a, b, c)]
+        rows = reconcile_reviews([a, b, c], evidence, now=at(20))
+        self.assertEqual(systemic_reviews(row for row in rows if row.spec.lane == LANE), ())
+        group, = systemic_reviews(rows)
+        self.assertEqual(group.lanes, ('lane:delivery', LANE))
+        self.assertEqual(set(group.findings), {a.id, b.id, c.id})
+
+    def test_routes_one_level_and_escalate_only_required_supervisor_omissions(self):
+        subject = spec()
+        evidence = [proof(subject, 1, 'independent:missing', False)]
+        initial = one(subject, evidence)
+        routes = [ReviewRoute(WORKSPACE, RUN, ASSIGNMENT, 'orchestrator', LANE, 'lead'),
+                  ReviewRoute(WORKSPACE, RUN, 'lead', 'release-lead', 'release:core', 'owner'),
+                  ReviewRoute(WORKSPACE, RUN, 'owner', 'chairman', WORKSPACE, root=True)]
+        first = pass_for([initial])
+        child_miss = one(subject, evidence, passes=[first])
+        exception, = review_routes([child_miss], routes)
+        self.assertEqual((exception.reason, exception.recipient), ('missed', 'lead'))
+        self.assertEqual(reviews_for([child_miss], routes, workspace=WORKSPACE, run=RUN,
+                                     assignment='owner'), ())
+
+        parent = actor('lead', 2, issue=174, scope='release:core', role='release-lead')
+        passive = pass_for([child_miss], holder=parent, minute=13, required=False)
+        with_passive = one(subject, evidence, passes=[first, passive])
+        self.assertEqual(review_routes([with_passive], routes), (exception,))
+        responsible = pass_for([child_miss], holder=parent, minute=13)
+        with_miss = one(subject, evidence, passes=[first, responsible])
+        self.assertEqual({(e.reason, e.recipient) for e in review_routes([with_miss], routes)},
+                         {('missed', 'lead'), ('parent-missed', 'owner')})
+        self.assertEqual(reviews_for([with_miss], routes, workspace=WORKSPACE, run=RUN,
+                                     assignment='owner'), (with_miss,))
+        replacement = replace(routes[1], reports_to=ASSIGNMENT)
+        self.assertEqual(review_parent([routes[0], replacement], workspace=WORKSPACE, run=RUN,
+                                       assignment=ASSIGNMENT)[1], 'Cyclic reporting relationship')
+
+    def test_checked_history_preserves_original_times_and_unpublished_answers_do_not_count(self):
+        finding = one(spec())
+        managed = replace(pass_for([finding]), completed_at=at(13))
+        answer = respond(finding, managed, published_at=managed.completed_at)
+        wire = asdict(answer)
+        wire['id'] = wire.pop('finding_id')
+        wire.pop('actor')
+        envelope = dict(binding=asdict(managed.actor), receipt={
+            'id': managed.id, 'at': managed.at, 'complete': True,
+            'items': [asdict(item) for item in managed.items],
+        }, responses=[wire], completed=True, completed_at=managed.completed_at, url=answer.receipt)
+        passed, answered = review_records([envelope])
+        self.assertEqual(passed, (replace(managed, url=answer.receipt),))
+        self.assertEqual(answered, (answer,))
+        self.assertTrue(response_delivered(answered[0], passed))
+        self.assertEqual(review_records([dict(envelope, url=None)])[1], ())
+
+        current = pass_for([], holder=actor(slot=2), minute=15)
+        envelope['binding'] = asdict(current.actor)
+        old = dict(envelope['receipt'], binding=asdict(managed.actor))
+        envelope['receipt'] = dict(id=current.id, at=current.at, complete=True, items=[], prior=[old])
+        envelope['completed_at'] = at(16)
+        passed, answered = review_records([envelope])
+        self.assertEqual(answered, (replace(answer, published_at=at(16)),))
+        self.assertTrue(response_delivered(answered[0], passed))
+        self.assertEqual(one(finding.spec, passes=passed, responses=answered, minute=14).responses, ())
+        old['binding']['session'] = 'another-session'
+        self.assertEqual(review_records([envelope])[1], ())
+
+    def test_four_items_show_one_miss_or_one_coverage_gap(self):
+        subjects = [spec(target=f'task:chat/{card}') for card in ('A', 'B', 'C', 'D')]
+        evidence = [proof(subject, 1, 'source:missing', False) for subject in subjects]
+        holds = [wait(subject, source=f'board:{subject.target}') for subject in subjects[:2]]
+        findings = reconcile_reviews(subjects, evidence, holds=holds, now=at(9))
+        by_target = {row.spec.target[-1]: row for row in findings}
+        managed = replace(pass_for(findings), completed_at=at(16))
+        answers = [respond(by_target[card], managed, 'explained', proof=hold.source)
+                   for card, hold in zip(('A', 'B'), holds)]
+        answers.append(respond(by_target['C'], managed, proof='pr:Acme/Otto#42'))
+        evidence.append(proof(subjects[2], 14, 'https://github.com/acme/otto/pull/42'))
+        complete = reconcile_reviews(subjects, evidence, holds=holds, passes=[managed],
+                                     responses=answers, now=at(20))
+        self.assertEqual({row.spec.target[-1]: row.state for row in complete},
+                         {'A': 'explained', 'B': 'explained', 'C': 'verified', 'D': 'unanswered'})
+        self.assertEqual(next(row for row in complete if row.spec.target[-1] == 'C').response_state,
+                         'verified')
+
+        folded = replace(managed, complete=False, items=tuple(item for item in managed.items
+                                                              if item.id != by_target['D'].id))
+        incomplete = reconcile_reviews(subjects, evidence, holds=holds, passes=[folded],
+                                       responses=answers, now=at(20))
+        self.assertFalse(any(row.missed_passes for row in incomplete))
+        self.assertEqual(next(row for row in incomplete if row.spec.target[-1] == 'D').coverage,
+                         'coverage-gap')
+
+
+if __name__ == '__main__':
+    unittest.main()

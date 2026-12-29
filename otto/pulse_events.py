@@ -1344,6 +1344,7 @@ class BoardCodec:
     waiting: Callable[..., dict] | None = None
     evidence: Callable[[str], PostEvidence] | None = None
     checkin: Callable[[str], dict | None] | None = None
+    review_reader: Callable | None = None
 
     def header(self, body: str) -> dict | None:
         """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
@@ -3304,6 +3305,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     # speaking, starting a card or keeping a ledger.
     signals = [post for post in posts if post.type != INTERVENTION_TYPE]
     history = [post for post in older if post.type != INTERVENTION_TYPE] + signals
+    if board_codec and board_codec.review_reader:
+        board_codec.review_reader(history, whole)
     wakes, heard = _wakes(graph, declared, signals)
     listening = {scope for board in answered for scope in declared.boards[board]}
     listening.update(heard)

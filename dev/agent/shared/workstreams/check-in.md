@@ -47,6 +47,17 @@ Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened a
 
 The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.
 
+When the workspace has a fully bound review assignment, its holder can run
+`otto pulse --for <assignment> --managed <existing-check-in-slot>` and answer a
+handle with `otto pulse respond <handle> fixed|explained|follow` on that same
+assignment and slot. The response is staged for the normal checked
+`otto comms check-in` STATUS post. Use `--reviews all|pending|fixed|systemic`
+for a read-only view by the holder or direct supervisor. Do not add a wake,
+standalone review post or issue per finding. If no valid route is configured,
+continue with ordinary Pulse and the existing process. See
+[Managed review in the normal check-in](../../../../docs/pulse.md#managed-review-in-the-normal-check-in)
+for response fields, pilot fallback and Deep Dive evidence rules.
+
 ### Act on what the pulse shows
 
 This is the only home of these rules. They apply to managers, orchestrators, Leads and the Chairman. Bounded workers do not read the pulse or post an `INTERVENTION`.

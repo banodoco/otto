@@ -96,7 +96,7 @@ The mechanical allowlist checks the full current parser.
 | `comms send` | `line_name` | `--actor`, `--actor-session`, `--body-file`, `--for-ask`, `--issue`, `--json`, `--kind`, `--message-id`, `--reply-to`, `--repo`, `--run` | role/actor, output |
 | `comms ack` | `message_id` | `--issue`, `--json`, `--repo`, `--run`, `--session`, `--state-dir` | role/actor, output, path/state |
 | `comms resolve` | `message_id` | `--issue`, `--json`, `--note`, `--reply-to`, `--repo`, `--run`, `--session`, `--state-dir` | role/actor, output, path/state |
-| `comms check-in` | — | `--ack`, `--actor`, `--actor-session`, `--blocked`, `--body-file`, `--did`, `--issue`, `--json`, `--next`, `--repo`, `--role`, `--run`, `--slot`, `--state`, `--to` | role/actor, output, path/state |
+| `comms check-in` | — | `--ack`, `--actor`, `--actor-session`, `--blocked`, `--body-file`, `--did`, `--issue`, `--json`, `--next`, `--repo`, `--role`, `--run`, `--slot`, `--state`, `--to`, `--to-session` | role/actor, output, evidence |
 | `comms dive-brief` | — | `--board`, `--json`, `--pass`, `--scope`, `--window` | output |
 | `comms dive-record` | — | `--actor`, `--actor-session`, `--body-file`, `--json`, `--role`, `--run`, `--slot`, `--to` | role/actor, output |
 | `usage` | — | — | — |
@@ -142,7 +142,7 @@ The mechanical allowlist checks the full current parser.
 | `transitions` | — | — | — |
 | `transitions list` | — | — | — |
 | `transitions show` | `name` | — | — |
-| `pulse` | `scope` | `--at`, `--for`, `--full`, `--json`, `--window` | output, role/actor |
+| `pulse` | `scope` or `respond handle decision` | `--actor-session`, `--at`, `--because`, `--by`, `--did`, `--expect`, `--for`, `--full`, `--interventions`, `--json`, `--managed`, `--possible-systemic`, `--proof`, `--recheck`, `--reviews`, `--window` | role/actor, output, evidence |
 | `task` | — | — | — |
 | `task ready` | `scope` | `--at`, `--free`, `--json`, `--window-seconds` | output |
 | `task flow` | `scope` | `--at`, `--json`, `--window-seconds` | output |

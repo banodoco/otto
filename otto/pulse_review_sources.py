@@ -1,0 +1,558 @@
+"""Read standing review instructions and verify their exact source evidence.
+
+``pulse-reviews.toml`` is operator-controlled configuration, not an evidence
+ledger. Each [[instructions]] entry supplies ReviewSpec fields plus the proof
+controls described by ``_instructions`` below. A board post can attest a wait by
+placing a single JSON object after ``pulse-review-hold-v1:`` on its own line.
+No observation here gives permission to dispatch.
+"""
+from __future__ import annotations
+
+import ast
+import base64
+import hashlib
+import json
+import re
+import tomllib
+from dataclasses import asdict, fields, is_dataclass, replace
+from datetime import timedelta
+from pathlib import Path
+from urllib.parse import quote
+from collections.abc import Mapping
+
+from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs,
+                            review_evidence, review_proof_ref)
+from .surfaces import instant
+from .gh import GitHubUnavailable
+from .packs.delivery.dispatch_types import workspace_scope_graph
+from .packs.boards.boards import BoardFormatError, parse_message
+
+
+def _get(row, key, default=None):
+    return row.get(key, default) if isinstance(row, Mapping) else getattr(row, key, default)
+
+
+def _time(value):
+    try:
+        return instant(value)
+    except (ValueError, TypeError):
+        return None
+
+
+def _login(value):
+    return value.strip().lstrip('@').casefold() if isinstance(value, str) else ''
+
+
+def _hash(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True, default=str).encode()).hexdigest()
+
+
+def _spec(row):
+    if not isinstance(row, Mapping):
+        return None
+    names = {field.name for field in fields(ReviewSpec)}
+    data = {k: v for k, v in row.items() if k in names}
+    for key in ('depends_on', 'supersedes'):
+        value = data.get(key, ())
+        if not isinstance(value, (list, tuple)) or any(not isinstance(x, str) for x in value):
+            return None
+        data[key] = tuple(value)
+    for key in names - {'depends_on', 'supersedes', 'future_work', 'dispatch'}:
+        if key in data and not isinstance(data[key], str):
+            return None
+    if any(key in data and type(data[key]) is not bool for key in ('future_work', 'dispatch')):
+        return None
+    try:
+        result = ReviewSpec(**data)
+    except TypeError:
+        return None
+    if not all((result.workspace, result.run, result.condition, result.target, result.scope,
+                result.outcome, result.issued_at)) or not _time(result.issued_at):
+        return None
+    return result
+
+
+def _instructions(workspace, document, run, assignments):
+    """The instruction is authority, not its own independent proof.
+
+    Required controls for PR proof: proof_repo, implementation_paths,
+    implementation_authors and implementation_terms (exact Python identifiers).
+    Optional implementation_blobs maps exact paths to reviewed Git blob SHAs. Wait controls: hold_board, hold_roles, hold_authors.
+    Paths are exact repository paths or directory prefixes ending in '/'.
+    """
+    path = Path(workspace.root) / 'pulse-reviews.toml'
+    if not path.is_file():
+        return []
+    try:
+        with path.open('rb') as stream:
+            data = tomllib.load(stream)
+    except (OSError, tomllib.TOMLDecodeError) as exc:
+        raise ValueError('Cannot read Pulse review instructions') from exc
+    if data.get('workspace') != _get(document, 'workspace', '').removeprefix('workspace:'):
+        raise ValueError('Pulse review instructions have a different workspace')
+    rows = data.get('instructions', [])
+    if not isinstance(rows, list):
+        raise ValueError('Invalid Pulse review instructions')
+    result = []
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Invalid Pulse review instruction')
+        if isinstance(row.get('run'), str) and row['run'] != run:
+            continue
+        spec = _spec(dict(row, workspace=_get(document, 'workspace')))
+        if not spec or not spec.instruction or not spec.authority or not spec.role or not spec.assignment or not spec.success_test:
+            raise ValueError('Invalid Pulse review instruction')
+        bound = assignments.get(spec.role) == spec.assignment
+        # Preserve the standing obligation through a route change, but never
+        # claim independent proof while its configured assignment is unbound.
+        result.append((spec, row if bound else {}))
+    return result
+
+
+def _delivered(records, workspace, run):
+    for envelope in records:
+        binding = _get(envelope, 'binding', {})
+        if _get(binding, 'workspace') != workspace or _get(binding, 'run') != run:
+            continue
+        receipt = _get(envelope, 'receipt', {})
+        for entry in (receipt, *(_get(receipt, 'prior', []) or [])):
+            delivery = _get(entry, 'receipt', entry)
+            if not isinstance(delivery, Mapping):
+                continue
+            for item in _get(delivery, 'items', []) or []:
+                spec = _spec(_get(item, 'spec'))
+                at = _time(_get(delivery, 'at'))
+                if (spec and spec.workspace == workspace and spec.run == run
+                        and spec.id == _get(item, 'id') and _get(item, 'revision')
+                        and _get(item, 'occurrence') and at and _time(spec.issued_at) <= at):
+                    yield spec
+
+
+def _resolved(workspace, document, specs, run, bindings):
+    """Only a covered assessment can resolve a previous ownership concern."""
+    if (_get(document, 'omitted', {}) or {}).get('accountability_evidence'):
+        return []
+    states = _get(document, 'accountability', {}) or {}
+    facts = _get(document, 'accountability_evidence', {}) or {}
+    concerns = _get(document, 'concerns', ()) or ()
+    at = _get(document, 'generated_at')
+    result = []
+    graph = None
+    try:
+        graph, _, _ = workspace_scope_graph(workspace)
+    except (OSError, ValueError, TypeError, AttributeError, KeyError):
+        pass
+    for spec in specs:
+        if (spec.condition != 'ownership' or spec.target != 'ownership:' + spec.scope
+                or spec.outcome != 'review:ownership'
+                or any(_get(c, 'id') == spec.target for c in concerns)):
+            continue
+        fact = facts.get(spec.scope)
+        if not isinstance(fact, Mapping) or not fact.get('owner') or not fact.get('refs'):
+            continue
+        state = states.get(spec.scope)
+        # An initially unowned project is reviewed by the workspace holder.
+        # Its new lane can establish placement without transferring the original
+        # review or claiming that any work on that project actually started.
+        holder = spec.assignment if spec.role else fact["owner"]
+        route = bindings.get(holder, {})
+        lane = route.get('scope', '') if isinstance(route, dict) else ''
+        if (state not in ('accounted', 'moving', 'waiting', 'parked', 'unknown')
+                or not graph or not lane.startswith('lane:')
+                or route.get("run", run) != run
+                or spec.scope not in graph.lane_projects.get(lane, ())
+                or _login(fact['owner']) not in {_login(spec.role), _login(holder)}):
+            continue
+        result.append(ReviewEvidence(spec.workspace, run, spec.scope, spec.target, spec.outcome,
+                      at, str(fact['refs'][0]), True, revision=_hash((states[spec.scope], fact, lane, sorted(graph.lane_projects[lane]))),
+                      authoritative=True, complete=True, condition=spec.condition))
+    return result
+
+
+_PR = re.compile(r'^(?:https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)|([\w.-]+/[\w.-]+)#([1-9]\d*))$')
+
+
+_HUNK = re.compile(r'^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@')
+
+
+def _source(read, repo, path, ref, expected=''):
+    """Read and validate a Git blob at an immutable revision."""
+    row = read(f'/repos/{repo}/contents/{quote(path, safe="/")}?ref={ref}')
+    if (not isinstance(row, dict) or row.get('type') != 'file' or row.get('path') != path
+            or row.get('encoding') != 'base64' or not isinstance(row.get('content'), str)
+            or type(row.get('size')) is not int or row['size'] > 1_000_000 or row['size'] < 0):
+        return None
+    try:
+        blob = base64.b64decode(''.join(row['content'].split()), validate=True)
+        sha = hashlib.sha1(b'blob ' + str(len(blob)).encode() + b'\0' + blob).hexdigest()
+        if row.get('sha') != sha or expected and expected != sha or row.get('size') != len(blob):
+            return None
+        return blob.decode('utf-8')
+    except (ValueError, UnicodeError):
+        return None
+
+
+def _added_lines(before, after, row):
+    """Apply every hunk to both full files; truncated or inconsistent patches fail."""
+    patch = row.get('patch')
+    if not isinstance(patch, str) or not patch:
+        return None
+    old, new = before.splitlines(), after.splitlines()
+    lines = patch.splitlines()
+    oi = ni = index = additions = deletions = 0
+    added = set()
+    while index < len(lines):
+        match = _HUNK.match(lines[index])
+        if not match:
+            return None
+        a, b = int(match[1]), int(match[3])
+        # Explicit zero is distinct from an omitted length.
+        ac = int(match[2]) if match[2] is not None else 1
+        bc = int(match[4]) if match[4] is not None else 1
+        start_old, start_new = a if ac == 0 else a - 1, b if bc == 0 else b - 1
+        if (start_old < oi or start_new < ni or old[oi:start_old] != new[ni:start_new]):
+            return None
+        oi, ni, index = start_old, start_new, index + 1
+        oc = nc = 0
+        while index < len(lines) and not lines[index].startswith('@@ '):
+            line = lines[index]
+            if not line or line[0] not in ' +-':
+                return None
+            kind, text = line[0], line[1:]
+            if kind in ' -':
+                if oi >= len(old) or old[oi] != text:
+                    return None
+                oi += 1
+                oc += 1
+            if kind in ' +':
+                if ni >= len(new) or new[ni] != text:
+                    return None
+                ni += 1
+                nc += 1
+            if kind == '+':
+                added.add(ni)
+                additions += 1
+            elif kind == '-':
+                deletions += 1
+            index += 1
+        if oc != ac or nc != bc:
+            return None
+    if (old[oi:] != new[ni:] or additions != row.get('additions')
+            or deletions != row.get('deletions')
+            or before and after and before.endswith('\n') != after.endswith('\n')):
+        return None
+    return added
+
+
+def _changed_code(before, after, added, terms):
+    """Compare relevant statements, ignoring strings and comments as evidence."""
+    try:
+        old, new = ast.parse(before), ast.parse(after)
+    except (SyntaxError, ValueError):
+        return False
+
+    def reference(node):
+        if isinstance(node, ast.Name):
+            return (node.id,)
+        if isinstance(node, ast.Attribute) and (parent := reference(node.value)):
+            return (*parent, node.attr)
+        return ()
+
+    def meaningful(stmt):
+        # Logging and identity assignments do not move the named work forward.
+        if isinstance(stmt, ast.Assign) and len(stmt.targets) == 1:
+            target = reference(stmt.targets[0])
+            if target and target == reference(stmt.value):
+                return False
+        if isinstance(stmt, ast.AnnAssign):
+            target = reference(stmt.target)
+            if target and target == reference(stmt.value):
+                return False
+        if isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call):
+            func = stmt.value.func
+            if isinstance(func, ast.Name) and func.id == 'print':
+                return False
+            # Conservatively treat these methods as logging regardless of how
+            # the receiver was obtained; ambiguity cannot establish progress.
+            if (isinstance(func, ast.Attribute) and func.attr in
+                    {'debug', 'info', 'warning', 'warn', 'error', 'critical', 'exception', 'log'}):
+                return False
+        if isinstance(stmt, ast.If):
+            return any(meaningful(child) for child in (*stmt.body, *stmt.orelse))
+        return not isinstance(stmt, (ast.Pass, ast.Break, ast.Continue))
+
+    def relevant(tree, changed=None):
+        rows = set()
+        parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+        for node in ast.walk(tree):
+            term = node.id if isinstance(node, ast.Name) else node.attr if isinstance(node, ast.Attribute) else ''
+            if term not in terms or changed is not None and getattr(node, 'lineno', None) not in changed:
+                continue
+            parent = parents.get(node)
+            while parent is not None and not isinstance(parent, ast.stmt):
+                parent = parents.get(parent)
+            if (parent is not None and meaningful(parent) and not (isinstance(parent, ast.Expr)
+                    and isinstance(parent.value, (ast.Name, ast.Attribute, ast.Constant, ast.JoinedStr)))):
+                rows.add(ast.dump(parent, include_attributes=False))
+        return rows
+    return bool(relevant(new, added) - relevant(old))
+
+
+def _proof(spec, config, ref, at, read):
+    ref = review_proof_ref(ref or '')
+    match = _PR.fullmatch(ref)
+    if (not match or read is None or spec.condition != 'implementation'
+            or spec.outcome != 'implementation-started'):
+        return None
+    repo, number = (match[1], match[2]) if match[1] else (match[3], match[4])
+    paths, authors = config.get('implementation_paths'), config.get('implementation_authors')
+    terms = config.get('implementation_terms')
+    pins = config.get('implementation_blobs')
+    if (repo.casefold() != str(config.get('proof_repo', '')).casefold()
+            or not isinstance(paths, list) or not paths or any(not isinstance(p, str) or not p for p in paths)
+            or not isinstance(authors, list) or not authors
+            or any(not _login(x) for x in authors)
+            or not isinstance(terms, list) or not terms
+            or any(not isinstance(x, str) or not x.isidentifier() for x in terms)
+            or pins is not None and (not isinstance(pins, Mapping) or not pins
+                or any(not isinstance(path, str) or not path or not isinstance(blobs, list)
+                       or not blobs or any(not isinstance(blob, str)
+                           or not re.fullmatch(r'[0-9a-f]{40}', blob) for blob in blobs)
+                       for path, blobs in pins.items()))):
+        return None
+    try:
+        pr = read(f'/repos/{repo}/pulls/{number}')
+        if not isinstance(pr, dict):
+            return None
+        author = (pr.get('user') or {}).get('login', '')
+        created = _time(pr.get('created_at'))
+        head = (pr.get('head') or {}).get('sha', '')
+        base = (pr.get('base') or {}).get('sha', '')
+        body = pr.get('body') or ''
+        # The full target, not a bare card number, must be independently associated.
+        if (not _login(author) or _login(author) not in {_login(x) for x in authors}
+                or not created or created < _time(spec.issued_at) or created > _time(at)
+                or not isinstance(body, str) or not (re.search(r'(?<![\w/.-])' + re.escape(spec.target) + r'(?![\w/.-])', body)
+                    or spec.instruction.startswith('https://') and spec.instruction in body
+                    and re.search(r'(?<![\w/.-])' + re.escape(spec.target.rsplit('/', 1)[-1]) + r'(?![\w/.-])', body))
+                or ((pr.get('head') or {}).get('repo') or {}).get('full_name', '').casefold() != repo.casefold()
+                or not isinstance(head, str) or not re.fullmatch(r'[0-9a-fA-F]{40,64}', head)
+                or not isinstance(base, str) or not re.fullmatch(r'[0-9a-fA-F]{40,64}', base)):
+            return None
+        commits = []
+        for page in range(1, 11):
+            batch = read(f'/repos/{repo}/pulls/{number}/commits?per_page=100&page={page}')
+            if not isinstance(batch, list):
+                return None
+            commits.extend(batch)
+            if len(batch) < 100:
+                break
+        else:
+            return None
+        if (not commits or type(pr.get('commits')) is not int
+                or len(commits) != pr['commits'] or commits[-1].get('sha') != head):
+            return None
+        times = []
+        for commit in commits:
+            if not isinstance(commit, dict):
+                return None
+            when = _time(((commit.get('commit') or {}).get('author') or {}).get('date'))
+            if not when or when < _time(spec.issued_at) or when > _time(at):
+                return None
+            times.append(when)
+        files = []
+        for page in range(1, 11):
+            batch = read(f'/repos/{repo}/pulls/{number}/files?per_page=100&page={page}')
+            if not isinstance(batch, list):
+                return None
+            files.extend(batch)
+            if len(batch) < 100:
+                break
+        else:
+            return None
+        if (type(pr.get('changed_files')) is not int or len(files) != pr['changed_files']
+                or any(not isinstance(f, dict) or not isinstance(f.get('filename'), str)
+                       or type(f.get('additions')) is not int or type(f.get('deletions')) is not int
+                       or f['additions'] < 0 or f['deletions'] < 0 for f in files)
+                or len({f['filename'] for f in files}) != len(files)
+                or type(pr.get('additions')) is not int or type(pr.get('deletions')) is not int
+                or sum(f['additions'] for f in files) != pr['additions']
+                or sum(f['deletions'] for f in files) != pr['deletions']):
+            return None
+        substantive = False
+        for f in files:
+            name = f['filename']
+            if (not any(name == p or p.endswith('/') and name.startswith(p) for p in paths)
+                    or not name.endswith('.py') or f.get('status') not in ('added', 'modified')
+                    or not f.get('additions')
+                    or pins is not None and f.get('sha') not in pins.get(name, ())):
+                continue
+            before = '' if f['status'] == 'added' else _source(read, repo, name, base)
+            after = _source(read, repo, name, head, f.get('sha', ''))
+            if before is None or after is None or not f.get('sha'):
+                continue
+            added = _added_lines(before, after, f)
+            if added and _changed_code(before, after, added, set(terms)):
+                substantive = True
+                break
+        if not substantive:
+            return None
+        # A concurrent push invalidates the sampled file list.
+        again = read(f'/repos/{repo}/pulls/{number}')
+        if (not isinstance(again, dict) or (again.get('head') or {}).get('sha') != head
+                or (again.get('base') or {}).get('sha') != base
+                or ((again.get('head') or {}).get('repo') or {}).get('full_name', '').casefold() != repo.casefold()
+                or _login((again.get('user') or {}).get('login')) != _login(author)
+                or any(again.get(key) != pr.get(key) for key in
+                       ('body', 'created_at', 'commits', 'changed_files', 'additions', 'deletions'))):
+            return None
+        return ReviewEvidence(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                              at, ref, True,
+                              revision=f'{head}:{base}', actor='', authoritative=True, complete=True,
+                              occurred_at=min(times).isoformat(), condition=spec.condition,
+                              mechanism='implementation-present-in-authorized-pull')
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError, GitHubUnavailable):
+        return None
+
+
+def _holds(spec, config, answers, posts, bindings, *, allow_owner=False):
+    roles, authors = config.get('hold_roles'), config.get('hold_authors')
+    if not isinstance(roles, list) or not isinstance(authors, list):
+        return []
+    eligible = []
+    for post in posts:
+        at = _get(post, 'at')
+        at = at.isoformat() if hasattr(at, 'isoformat') else at
+        if (not _time(at) or _time(at) < _time(spec.issued_at) or _get(post, 'edited')
+                or _get(post, 'run') != spec.run or _get(post, 'board') != config.get('hold_board')
+                or _login(_get(post, 'role')) not in {_login(role) for role in roles}
+                or not _login(_get(post, 'author', ''))
+                or _login(_get(post, 'author', '')) not in {_login(a) for a in authors}):
+            continue
+        role = _get(post, 'role')
+        author = _login(_get(post, 'author', ''))
+        if _login(role) in {_login(spec.assignment), _login(spec.role)} or author in {
+                _login(spec.assignment), _login(spec.role)}:
+            continue
+        owner_ruling = (allow_owner and _login(role) == 'owner' and _get(post, 'type') == 'RULING'
+                        and not _get(post, 'bot') and not author.endswith('[bot]'))
+        try:
+            message = parse_message(_get(post, 'body', ''),
+                                    extra_types={'RULING': 'Owner ruling'} if owner_ruling else None)
+        except BoardFormatError:
+            continue
+        if message.run != spec.run:
+            continue
+        if owner_ruling:
+            if message.message_type != 'RULING' or _login(message.from_role) not in (author, 'owner'):
+                continue
+        else:
+            binding = bindings.get(role, {})
+            if (not isinstance(binding, dict) or binding.get('run') != spec.run
+                    or binding.get('board') != _get(post, 'board')
+                    or author not in {_login(a) for a in binding.get('trusted', [])}):
+                continue
+            # Session and role headers alone cannot authenticate a shared bot.
+            owners = [name for name, route in bindings.items() if isinstance(route, dict)
+                      and author in {_login(x) for x in route.get('trusted', [])}]
+            if owners != [role] or _login(message.from_role) != _login(role) or message.from_session != binding.get('session'):
+                continue
+        lines = [line.removeprefix('pulse-review-hold-v1:').strip()
+                 for line in str(_get(post, 'body', '')).splitlines()
+                 if line.startswith('pulse-review-hold-v1:')]
+        if len(lines) != 1:
+            continue
+        try:
+            row = json.loads(lines[0])
+        except (ValueError, TypeError):
+            continue
+        if not isinstance(row, dict) or any(row.get(k) != v for k, v in (
+                ('instruction', spec.instruction or spec.id), ('scope', spec.scope), ('target', spec.target),
+                ('outcome', spec.outcome))):
+            continue
+        eligible.append((post, row, at))
+    holds = []
+    for post, row, at in eligible:
+        recheck = _time(row.get('recheck'))
+        if (row.get('status') != 'held' or not row.get('reason') or not row.get('next_actor')
+                or not recheck or not _time(at) < recheck <= _time(at) + timedelta(hours=24)):
+            continue
+        url = _get(post, 'url', '')
+        answers_for_post = [a for a in answers if _get(a, 'finding_id') == spec.id
+                            and _get(a, 'kind') == 'explained' and _get(a, 'proof') == url
+                            and _time(_get(a, 'at')) and _time(_get(a, 'at')) >= _time(at)
+                            and _time(_get(a, 'recheck')) and _time(_get(a, 'recheck')) <= recheck]
+        if not answers_for_post:
+            continue
+        lifts = [_time(t) for _, r, t in eligible if r.get('status') == 'lifted' and _time(t) > _time(at)]
+        holds.append(ReviewHold(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                     at, url, row['recheck'], row['reason'], row['next_actor'],
+                     revision=_hash(row), actor=_login(_get(post, 'author', '')), verified=True,
+                     lifted_at=min(lifts).isoformat() if lifts else ''))
+    return holds
+
+
+def collect_sources(workspace, document, *, run, assignments, records, posts, responses, read=None):
+    """Rebuild facts without writes. ``read`` is the authenticated GitHub reader."""
+    name = _get(document, 'workspace', '')
+    at = _get(document, 'generated_at', '')
+    if not name or not run or not _time(at):
+        return (), (), (), ()
+    configured = _instructions(workspace, document, run, assignments)
+    path = Path(workspace.root) / 'pulse-reviews.toml'
+    if path.is_file():
+        with path.open('rb') as stream:
+            bindings = tomllib.load(stream).get('bindings', {})
+    else:
+        bindings = {}
+    comms = getattr(getattr(getattr(workspace, 'config', None), 'comms', None), 'bindings', {})
+    if comms:
+        bindings = {name: asdict(value) if is_dataclass(value) else dict(value)
+                    for name, value in comms.items()}
+    if not isinstance(bindings, dict):
+        raise ValueError('Invalid Pulse review bindings')
+    specs = list(review_specs(document, run=run, assignments=assignments))
+    specs.extend(_delivered(records, name, run))
+    specs.extend(spec for spec, _ in configured)
+    specs = list(dict.fromkeys(specs))
+    # Group only observed failures. A theory supplied in a response does
+    # not turn unrelated findings into independent evidence of a shared fault.
+    specs = [replace(s, lane=bindings[s.assignment]["scope"])
+             if not s.lane and s.assignment in bindings and
+             str(bindings[s.assignment].get("scope", "")).startswith("lane:") else s for s in specs]
+    evidence = [replace(e, mechanism=e.condition)
+                for e in review_evidence(document, run=run)]
+    evidence.extend(_resolved(workspace, document, specs, run, bindings))
+    holds = []
+    def earliest(spec):
+        return min((s for s in specs if s.id == spec.id and s.instruction == spec.instruction
+                    and s.assignment == spec.assignment and s.role == spec.role),
+                   key=lambda s: _time(s.issued_at), default=spec)
+    for spec, config in configured:
+        candidates = set()
+        configured_proof = config.get('proof', '')
+        if isinstance(configured_proof, str):
+            candidates.add(configured_proof)
+        candidates.update(_get(response, 'proof', '') for response in responses
+                          if _get(response, 'finding_id') == spec.id
+                          and _get(response, 'kind') == 'fixed')
+        for row in (*(_get(document, 'open_prs', ()) or ()),
+                    *(_get(document, 'changes', ()) or ())):
+            if _get(row, 'scope') == spec.target:
+                candidates.add(_get(row, 'id', ''))
+        for ref in sorted(x for x in candidates if isinstance(x, str) and x):
+            item = _proof(spec, config, ref, at, read)
+            if item:
+                evidence.append(item)
+        holds.extend(_holds(earliest(spec), config, responses, posts, bindings, allow_owner=True))
+    configured_ids = {spec.id for spec, _ in configured}
+    for spec in specs:
+        if spec.id in configured_ids:
+            continue
+        for role, binding in bindings.items():
+            if not isinstance(binding, dict):
+                continue
+            config = dict(hold_roles=[role], hold_authors=binding.get('trusted', []),
+                          hold_board=binding.get('board'))
+            holds.extend(_holds(earliest(spec), config, responses, posts, bindings))
+    return tuple(specs), tuple(dict.fromkeys(evidence)), tuple(dict.fromkeys(holds)), ()
