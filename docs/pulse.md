@@ -208,7 +208,8 @@ names another role — not the record's own author — and the author posted a
 `RULING` to that owner about the same subject (the record's `ref:`, its
 `request:`, or a pull request or card its `expect:` names) in the same run,
 between the post and its `deadline`. It reads `WORKED` only when the proof
-has come true **and** the stall is gone; if the stall remains, it reads
+has come true **and** the stall is gone — for a bottleneck, only when that kind's
+population and evidence (reviews, takers, gates) were read; if the stall remains, it reads
 `fix landed … ago, still silent · NO RECORDED ACTION`. An edited post reads as
 unknown. After a missed deadline, a repeat must change `do:` or `owner:`, and the
 third attempt is warned about. A check-in line `intervention: <comment URL>`
@@ -402,7 +403,7 @@ wins, and a card that is completed or removed is in none:
 
 | Bucket | A card is counted here when |
 | --- | --- |
-| `to_tick` | it has landed, the record is not ticked, and nothing newer is outstanding — a live deliverable pull request or later work keeps it out of this bucket |
+| `to_tick` | it has landed, the record is not ticked, and nothing newer is outstanding — a live deliverable pull request, a later claim, `task:` field or `did-ref: … started`, or a later task-event hold keeps it out of this bucket |
 | `review` | its work is a live, non-draft deliverable pull request |
 | `running` | it is claimed (readiness `HELD`), or otherwise seen in progress |
 | `parked` | a project or card hold names it |
@@ -410,6 +411,10 @@ wins, and a card that is completed or removed is in none:
 | `waiting` | another open card is ahead of it |
 | `ready` | nothing open is ahead of it |
 | `idle` | its project is queued, paused or finished — counted once, and not work to take |
+
+A check-in reports a card's start as `did-ref: <project>/<card>
+started|implemented|tested <GitHub URL>`; a bare card id, an unknown project or
+a post that is no check-in names none, and only `started` reopens a landed card.
 
 `READY` means startable **by the task table**, and nothing more: a card whose plan
 says in prose that it waits on another project's review still counts as ready, so
@@ -430,9 +435,14 @@ zero.
 | `CARD` | one head holds **7 or more** open cards, spread **1.5 or more abreast** per step behind it | staff or split it |
 | `SERIAL` | a chain **7 or more** steps long, thinner than 1.5 abreast | reorder or overlap |
 | `READY` | **10 or more** ready cards, and ready is at least **10×** what was taken in the last 24h | add takers or find the gate |
-| `REVIEW` | **5 or more** live pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
+| `REVIEW` | **5 or more** reviewable pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
 | `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
-| `GATE` | the latest check-ins of **two or more** lanes name the same `gate:` key | same gate reported by N lanes |
+| `GATE` | the latest check-ins of **two or more** lanes of one release name the same `gate:` key | same gate reported by N lanes |
+
+*Reviewable* is positively established: head checks green, mergeable, not sent
+back, and a request list read whole that names one login and no team. Pending or
+unread checks, unknown mergeability (as over REST) or a cut list never count
+against a reviewer — and never read as the queue having cleared either.
 
 *Taken* means the cards running, in review, or positively started or landed in the
 last 24 hours, counted once each however they were seen, and an unread taker
@@ -440,7 +450,10 @@ population makes a `READY` entry provisional rather than a proven shortage. A
 head several cards all wait on, where none of them starts on it alone, is a
 **joint gate**: the line says `clear the shared prerequisite first`, because
 staffing a card that frees nothing by landing is not a move. A head that landed
-and was never ticked always names `tick it`, the cheapest unblock there is.
+and was never ticked always names `tick it`, the cheapest unblock there is. A
+review round consumed by a `HOLD` is never a head: nobody can take it again. A
+claim released and taken again, or work started after a landing, is aged from
+that new start.
 
 Each zoom computes its own and inherits what is below it:
 
@@ -486,6 +499,9 @@ lanes naming one key is a `GATE`:
 gate: native-consumer | owner=astrid-lead | receipt=<url> | expect=<url>
 ```
 
+A lane counts in the first release that lists it (a lane in no release, in the
+workspace), so another release naming the same key never changes an entry's id.
+
 The key is a **correlation, never a proven cause**: Core does not interpret it, so
 a shared key says two lanes report the same thing — a shared gate across N lanes —
 and never proves that one fix clears them all; the fix is owed by whoever owns the
@@ -502,7 +518,9 @@ adds `(also red on base)` only when the complete set of its failing checks was
 proved to fail on its base as well. That remark says where a failure was seen,
 never whose it is: `own`-basis and unproven reds print plainly, a comparison is
 drawn only from a complete list, a check the base never ran leaves the basis empty
-rather than assumed, and a truncated list can prove red but never green. So a red
+rather than assumed, and a truncated list can prove red but never green. A GitHub
+Actions job is compared only with its workflow named, which REST cannot do, and
+only a `success` conclusion on the base proves a failure `own`. So a red
 head is named as its own problem, and a green one never stands in for a review or
 an approval.
 

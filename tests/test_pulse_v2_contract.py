@@ -16,7 +16,7 @@ from otto.pulse import duration
 from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, PORTFOLIO_SCHEMA,
                                REVIEW_STATES, SCOPE_KINDS, STATES, VERDICTS, AskItem, BlockerItem,
                                Bottleneck, BranchCheck, CardCheckpoint, CardFlow, CardRow,
-                               CheckContext, ChildRow, JoinRecord, OpenPull, PortfolioDocument,
+                               CheckContext, ChildRow, InterventionRow, JoinRecord, OpenPull, PortfolioDocument,
                                PortfolioWorkspaceRow, PulseV2, StaleWait, UnownedScope,
                                WindowCounts, bottleneck_order, change_row, open_pull_row)
 from otto.surfaces import Change, instant
@@ -368,6 +368,31 @@ class PulseV2Contract(unittest.TestCase):
         whole = json.loads(document.to_json(full=True))
         self.assertEqual((len(whole['bottlenecks']), len(whole['joins']), whole['omitted']),
                          (200, 800, {}))
+
+    def test_any_workspace_emits_inside_the_bound_and_keeps_bottleneck_ids_whole(self):
+        sample = parse(HOLISTIC['workspace'])
+        stall = 'bottleneck gate:release:extensions|a-correlation-key-longer-than-24'
+        intervention = InterventionRow(
+            id='run|o', run='run', origin='o', on_scopes=(sample.scope,), stall=stall, do='x' * 160,
+            launcher='otto-lead', owner='otto-lead', posted_at=sample.generated_at, acted_ago_s=60,
+            deadline=None, due_in_s=None, state='ACTING', kind_label='reported', proofs=())
+        asks = tuple(replace(sample.asks[0], id=f'ask-{n}', ref=f'banodoco/otto#{n}')
+                     for n in range(3000))
+        pulls = tuple({**sample.open_prs[0], 'id': f'banodoco/otto#{n}'} for n in range(3000))
+        document = replace(sample, interventions=(intervention,), asks=asks, open_prs=pulls)
+        text = document.to_json()
+        emitted = json.loads(text)
+        self.assertLess(len(text.encode()), 100_000)
+        for table, rows in (('asks', asks), ('open_prs', pulls)):
+            with self.subTest(table=table):
+                self.assertEqual(len(emitted.get(table, ())) + emitted['omitted'][table], len(rows))
+        # The most urgent asks are the ones kept.
+        self.assertEqual([row['id'] for row in emitted.get('asks', ())],
+                         [ask.id for ask in asks[:len(emitted.get('asks', ()))]])
+        # A trim short of the last resort shortens reader text, never a machine id.
+        trimmed = json.loads(replace(sample, interventions=(intervention,),
+                                     changes=sample.changes * 40).to_json())
+        self.assertEqual([row['stall'] for row in trimmed['interventions']], [stall])
 
     def test_a_portfolio_drops_quiet_bottlenecks_first_and_stalls_name_only_listed_ones(self):
         rows = tuple({**asdict(card_bottleneck(i, loud=i < 30, refs=40)), 'workspace': 'otto-dev'}

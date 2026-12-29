@@ -450,13 +450,16 @@ class QualificationTests(unittest.TestCase):
     def test_dev_delivery_registry_selects_packaged_guards(self):
         workspace = load_workspace(SOURCE / "dev")
         self.assertEqual(workspace.config.adapters.module, "dispatch_rules.py")
+        # P3-F1b lifted the guard reads into the engine (``otto.transitions``), so
+        # these entries' callables are engine code; the ``[package: …]`` label
+        # still names the delivery pack that contributes them.
         for name in ("delivery-invariants", "delivery-qualification-policy"):
             entries = [e for e in workspace_registry(workspace, listing=True) if e.id == name]
             self.assertEqual(len(entries), 1, name)
             self.assertIn("[package: otto.packs.delivery.delivery_guards]", entries[0].description)
-            self.assertEqual(entries[0].run.__module__, guards.__name__)
+            self.assertEqual(entries[0].run.__module__, "otto.transitions")
         for name in ("delivery-ready", "delivery-completion", "delivery-qualification"):
             entries = [e for e in transitions(workspace) if e.name == name]
             self.assertEqual(len(entries), 1, name)
             self.assertIn("[package: otto.packs.delivery.delivery_guards]", entries[0].description)
-            self.assertEqual(entries[0].guards[-1].run.__module__, guards.__name__)
+            self.assertEqual(entries[0].guards[-1].run.__module__, "otto.transitions")

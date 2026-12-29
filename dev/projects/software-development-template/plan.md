@@ -20,7 +20,7 @@ It needs no file from astrid-dev. A fresh development workspace started from the
 
 **Estimate:** not given. The largest piece of the route; size it at SW-1.
 
-**Waiting on:** The SW-1 contract stage is complete. SW-7 can prepare independently under the accepted contract. Integration requires D1. SW-2 also needs its upstream joins. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+**Waiting on:** `SW-9` (the released release-and-lane workflow adopted once in astrid-dev, under its owner's landing decision), `SW-11` (the owner names the next development workspace) and the owner-held `T1-SW` tag and live switch — the only remaining gates. Every other card through `R`/`R1.9`, including `SW-10`, has landed on `main`; publication, live switches and consumer pins stay owner-gated. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
 
 ## Outcome and scope
 

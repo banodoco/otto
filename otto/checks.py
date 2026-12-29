@@ -428,8 +428,9 @@ def _software_changes(workspace, base, batch, name):
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
     from . import records, templates
     from .core import lifecycle
+    from .core.delivery import _state
     from .core.records import Record
-    from .packs.delivery.delivery_guards import _project_done, _state
+    from .transitions import _project_done
 
     base = templates._base_commit(workspace.root, context.base)
     context = replace(context, base=base)
@@ -532,8 +533,8 @@ def _planning_changed(kind, record, before, after):
 
 def _require_evidence(record, required):
     from .builtins import guard
+    from .core.delivery import PLACEHOLDERS
     from .declarations import RecordHandle
-    from .packs.delivery.delivery_guards import PLACEHOLDERS
     from .markdown import is_placeholder
 
     source = record.source.path
@@ -547,7 +548,7 @@ def _require_evidence(record, required):
 
 
 def _review_amended(ref, before, after, reviews):
-    from .packs.delivery.dispatch_review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
+    from .core.review import MultiRepositoryReviewRequest, ReviewReport, ReviewRequest
 
     def ledger(documents):
         stops = reviews(ref, documents)
@@ -589,8 +590,8 @@ def _review_amended(ref, before, after, reviews):
 
 def _approval_errors(workspace, context, batch, approvals, required=None):
     from .builtins import guard
+    from .core.delivery import _present, _sha
     from .declarations import DecisionEvidence, StateRead
-    from .packs.delivery.delivery_guards import _present, _sha
     from .templates import COMMON
 
     def observe():
@@ -3203,12 +3204,12 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
     from . import transitions
-    from .packs.delivery import delivery_guards
-    if not delivery_guards.delivery_selected(workspace):
+    from .transitions import delivery_selected, inactive_checks, register_checks
+    if not delivery_selected(workspace):
         local_ids = {entry.id for entry in local}
-        return generic + local + tuple(entry for entry in delivery_guards.inactive_checks(workspace)
+        return generic + local + tuple(entry for entry in inactive_checks(workspace)
                                        if entry.id not in local_ids)
-    common = delivery_guards.register_checks(workspace, composed=composed)
+    common = register_checks(workspace, composed=composed)
     common_ids = {entry.id for entry in common}
     local_ids = {entry.id for entry in local}
     local = tuple(replace(entry, description=f"{entry.description} [adapter: {workspace.config.adapters.module}]")

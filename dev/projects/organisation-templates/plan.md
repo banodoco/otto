@@ -18,7 +18,7 @@
 
 **Estimate:** not given. Size it at TM-1.
 
-**Waiting on:** The TM-1 contract stage is complete. TM-2 can prepare after DS-8 and resolved declared workspace shapes R. Integration requires D1. TM-4 and TM-5 can overlap after TM-3. See the [release joins](../../releases/organisations.md#joins-with-the-dispatch-mechanism).
+**Waiting on:** The project is gated on the owner-held `T1-TM` Marketing live switch and consumer pin — the one [completion](#completion) item still open (`Astrid Marketing runs on the marketing template`). Every card in [tasks.md](tasks.md) has landed (`TM-1`…`TM-8`, `RS1`, `R`); publication, live switches and consumer pins stay owner-gated per [templates.md:14](../../releases/organisations/briefs/templates.md) and the [23 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7972308637). Current owner ask: [#174/8168726741](https://github.com/banodoco/otto/issues/174#issuecomment-8168726741).
 
 ## Outcome and scope
 
