@@ -1030,6 +1030,22 @@ class Drills(unittest.TestCase):
         self.assertEqual(len([line for line in lines(render_pulse(document, full=True))
                               if line.startswith('  - board ')]), 5)
 
+    def test_full_wraps_long_malformed_intervention_gap_without_hiding_reason(self):
+        """RM#22/8181005194: a long URL in --full GAPS wraps instead of clipping the malformed reason."""
+        document = copy('lane')
+        gap = (
+            'intervention https://github.com/banodoco/astrid-dev/issues/5141#issuecomment-8164959466: '
+            'malformed: unknown scope or card project:41 — extra prose'
+        )
+        document['gaps'] = [gap]
+        rendered = render_pulse(document, full=True)
+        for line in lines(rendered):
+            self.assertLessEqual(len(line), WIDTH, line)
+        self.assertIn('malformed: unknown scope or card project:41', rendered)
+        self.assertIn('https://github.com/banodoco/astrid-dev/issues/5141#issuecomment-8164959466:', rendered)
+        folded = next(line for line in lines(render_pulse(document)) if line.startswith('GAPS'))
+        self.assertNotIn('intervention https ', folded)
+
     def test_full_opens_an_active_row_to_its_cards_without_another_read(self):
         text = render('workspace', full=True)
         self.assertIn('RS3', text)
