@@ -14,6 +14,10 @@ import zipfile
 from otto import views
 from otto.config import load_workspace
 from otto.ids import RecordRef
+# The engine reads guidance documents through a declared seam that the guidance
+# pack fills when its readers are imported (§2: the engine never imports packs),
+# so a caller that drives ``views`` directly composes it first.
+from otto.packs.guidance import workstreams as _guidance_readers  # noqa: F401
 from otto.records import load_records
 from otto.tables import select_table
 

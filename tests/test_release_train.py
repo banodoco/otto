@@ -17,6 +17,10 @@ from unittest import mock
 
 from otto import checks, templates
 from otto.config import load_workspace
+# The engine reads guidance documents through a declared seam that the guidance
+# pack fills when its readers are imported (§2: the engine never imports packs),
+# so a caller that drives ``templates``/``views`` directly composes it first.
+from otto.packs.guidance import workstreams as _guidance_readers  # noqa: F401
 from otto.packs.delivery.release_graph import capture_graph
 from otto.packs.delivery.release_graph import dumps as graph_dumps
 from otto.packs.delivery.release_graph import loads as graph_loads

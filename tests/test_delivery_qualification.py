@@ -22,6 +22,10 @@ from otto.packs.delivery import delivery_guards as guards
 from otto import checks
 from otto.checks import Context, workspace_registry
 from otto.config import load_workspace
+# The engine reads guidance documents through a declared seam that the guidance
+# pack fills when its readers are imported (§2: the engine never imports packs),
+# so a caller that drives ``views``/``templates`` directly composes it first.
+from otto.packs.guidance import workstreams as _guidance_readers  # noqa: F401
 from otto.templates import create_project
 from otto.transitions import invoke, workspace_registry as transitions
 from otto.views import load_views
