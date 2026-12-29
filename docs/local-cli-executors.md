@@ -1,5 +1,18 @@
 # Local CLI executor profiles
 
+## Try a new CLI offline
+
+Run this from a scratch directory with the current Otto package on Linux.
+
+```sh
+python3 -m otto.executor_conformance init claude-code --from claude-code
+python3 -m otto.executor_conformance check claude-code
+```
+
+This copies the [Claude Code recipe](../packs/claude-code/executor.toml.in) and its [test cases](../packs/claude-code/conformance.json). No real CLI runs. Use `--from codex` to see separate final and completion events, or omit `--from` and pass `--binary mytool` to start a new pack. Follow [Add a CLI executor](../guidance/workstreams/add-cli-executor.md) or the generated `otto-add-cli-executor` skill for the fixture format, negative controls and offline rendering. The workstream is available where the inherited procedure is selected.
+
+## Enroll a reviewed local installation
+
 A local executor is opt-in. The host operator installs an executable and
 reviews a data-only `otto-cli-executor/1` manifest, including its argv and
 its read-only or workspace-write behavior. The profile's scope is the
@@ -33,8 +46,9 @@ this path, and prompts and profiles must not embed credentials.
 The manifest's id must match the table id, the executable basename must match
 its `binary`, and the approved artifact hash must match both its declared hash
 and installed executable bytes. The exact manifest bytes must match the
-approved manifest hash. The argv must use `{provider}`, `{model}` and
-`{effort}`, with mappings for the chosen provider and effort. The pinned
+approved manifest hash. The argv must bind `{model}` and `{effort}`. Bind `{provider}` as well, or explicitly
+declare one `fixed_provider` and its identical single entry in `[models]`.
+The chosen provider and effort must appear in the mappings. The pinned
 recipe must enforce the profile's stated scope, which must equal the frozen
 allocation. No executable is probed during selection or dry run. A version
 probe, if declared, runs only after pin validation and live authorization.
@@ -48,3 +62,14 @@ before dispatch and after completion. If execution may have started and its
 outcome is uncertain, Otto stops instead of replaying on another backend.
 The offline example in `tests/test_executor_host.py` builds and runs a toy
 CLI from a temporary directory, without contacting any provider.
+
+## Claude Code compatibility
+
+The disabled example targets the [print-mode CLI](https://code.claude.com/docs/en/cli-reference)
+and [structured result fields](https://github.com/anthropics/claude-agent-sdk-python/blob/6194733/src/claude_agent_sdk/types.py#L1966-L1995).
+Use a version that emits the required terminal reason. The recipe requests no built-in
+tools, restricts MCP configuration and disables session persistence. Test the actual
+account and effective configuration on a disposable host, including any managed settings.
+The example is scoped to a verified non-metered installation. API keys, overage billing,
+live watchers and writable role claims require separate arrangements. No machine is
+enrolled by copying a pack.

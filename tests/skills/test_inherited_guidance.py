@@ -39,7 +39,7 @@ PACKAGE_DOCUMENTS = {
     "roles/mr-backstop", "roles/orchestrator", "roles/qualifier", "roles/worker",
     "workstreams/programme-triage", "workstreams/sync-guidance",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
-    "workstreams/manage-packs", "workstreams/author-pack",
+    "workstreams/manage-packs", "workstreams/author-pack", "workstreams/add-cli-executor",
     "workstreams/adapt-pack", "workstreams/rebase-pack", "workstreams/reconcile-workspace",
     "workstreams/improve", "workstreams/improve/diagnose-role-behaviour",
     "workstreams/live-loop",
@@ -94,7 +94,7 @@ PACKAGE_SKILLS = {
     "otto-architecture-audit-and-refactor-lane", "otto-codebase-inventory",
     "otto-technical-philosophy",
     "otto-programme-triage", "otto-sync-guidance",
-    "otto-manage-packs", "otto-author-pack",
+    "otto-manage-packs", "otto-author-pack", "otto-add-cli-executor",
     "otto-adapt-pack", "otto-rebase-pack", "otto-reconcile-workspace",
 }
 DECLARATION = """version = 1
