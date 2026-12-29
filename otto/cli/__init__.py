@@ -323,7 +323,7 @@ def _board_codec(workspace, *, findings=None):
     from ..packs.boards.boards import (BoardFormatError, attempts_board_message,
                                        continuation_link, parse_message)
     from ..packs.boards.comms import (RESOLUTION_MESSAGE_TYPES, parse_field_block,
-                                      parse_intervention, post_evidence)
+                                      parse_intervention, parse_pulse, post_evidence)
     from ..packs.boards.correspondence import outstanding
     from ..packs.boards.health import ObservedMessage, health_settings
     from ..pulse_events import BoardCodec, PostEvidence
@@ -360,7 +360,7 @@ def _board_codec(workspace, *, findings=None):
 
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
-                      lambda body: PostEvidence(**post_evidence(body)))
+                      lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse)
 
 
 def _report_malformed_finding(finding, progress) -> None:
