@@ -156,7 +156,10 @@ class AstridDispatchObserverTests(unittest.TestCase):
         self.args.pass_schedule_id = 'sm-lane-dispatch'
         self.assertFalse(self._observe(at(20, 17))['expectations'][0]['admission_busy'])
         self.args.pass_schedule_id = 'sm-native-parent'
-        self.assertTrue(self._observe(at(20, 17))['expectations'][0]['admission_busy'])
+        observed = self._observe(at(20, 17))['expectations'][0]
+        self.assertTrue(observed['admission_busy'])
+        self.assertNotIn(str(self.args.state_dir.parent), json.dumps(observed))
+        self.assertIn('dispatch-pass:' + self.args.latest_pass.name, observed['refs'])
         self.assertFalse(self._observe(at(20, 30))['expectations'][0]['admission_busy'])
 
     def test_ready_card_uncovered_by_permit_remains_visible(self):

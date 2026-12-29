@@ -204,8 +204,9 @@ def _scope(dispatch, workspace, *, lane, state_dir, permit, brief, now):
                                          or any(row['holder'] == binding and row['status'] == 'DIED' for row in local))
                 refs = tuple(dict.fromkeys(str(ref) for ref in (
                     board_ref, holder.get('board') if holder else None,
-                    state_dir / f'{binding}.json' if holder else None,
-                    state_dir / f'{conflict["holder"]}.json' if conflict else None) if ref))
+                    f'dispatch-receipt:{binding}' if holder else None,
+                    f'dispatch-receipt:{conflict["holder"]}' if conflict else None)
+                    if ref and not str(ref).startswith(('/', '~'))))
                 observations.append((key, repo, route, binding, holder, take, retained, stale_reservation, refs, True))
     return observations, complete
 
@@ -231,7 +232,7 @@ def _busy_pass(args, now):
     except ValueError:
         return None
     if isinstance(result, dict) and result.get('deferred') == 'admission busy, retry next pass':
-        return str(source)
+        return f"dispatch-pass:{source.name}"
     return None
 
 
@@ -307,7 +308,8 @@ def observe(dispatch, args, *, now):
             permit_expires_at=expires.isoformat(), dirty_checkout=dirty,
             handoff_missed=take.get('state') == 'timed-out' and not retained, stale_reservation=stale,
             retained_receipt=retained,
-            refs=[str(brief), str(permit['activation']), f'{args.schedules}#{selected}', *refs]))
+            refs=[f'lane:{args.lane}', f'permit:{permit["brief_sha256"]}',
+                  f'schedule:{selected}', *refs]))
     snapshot['complete'] = complete
     return snapshot
 

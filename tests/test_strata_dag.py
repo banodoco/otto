@@ -151,7 +151,7 @@ MODULE_OVERRIDES = {
 #: ``packs:<id>`` names the first-party pack (``guidance``, ``boards``,
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
-    "core": "ids markdown outcomes exits",
+    "core": "ids markdown outcomes exits executor_process",
     # ``policies`` reads ``.otto/branch-policy.toml`` — workspace-authored config,
     # exactly like ``permissions`` (``.otto/permissions.toml``) beside it — and
     # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
@@ -163,7 +163,7 @@ FLAT_MODULES = {
     # ``pulse_flow`` is the pure flow and bottleneck reduction beside them.
     "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
+               "runs impact send templates shrinkage executor_manifest executor_runner pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
                "plan plan_dates plan_changes "
                "task_events pulse_expected cadence"),
@@ -186,7 +186,7 @@ FLAT_MODULES = {
                        "milestones release_graph release_train snapshot software_lifecycle "
                        "time_snapshot work_supply"),
     "packs:guidance": "agent_tests workstreams",
-    "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
+    "packs:runtime": ("executor_host wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
     # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
