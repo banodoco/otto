@@ -1,6 +1,6 @@
 ---
 description: Reassess the cheapest sufficient route for a task or evidence question when planning or after a failed attempt.
-parent: workspace:otto-dev:shared/workstreams/plan
+parent: otto:workstreams/plan
 ---
 
 # Assess task difficulty

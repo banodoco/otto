@@ -20,7 +20,7 @@ The [release register](../../../releases/README.md), accepted master, lane brief
 ## Procedure
 
 1. Trace the [release hierarchy](otto:workstreams/release-lane-delivery) and inspect `python3 -m otto.cli --root dev pipeline show delivery release:SLUG` with the actual slug. Resolve stops and joins before starting dependent work.
-2. Verify integrated project heads, remaining claims and [qualification](release-qualification.md) for each milestone. Record carried items through [Move work](move-to-release.md).
+2. Verify integrated project heads, remaining claims and [qualification](otto:workstreams/release-qualification) for each milestone. Record carried items through [Move work](move-to-release.md).
 3. For package publication follow RELEASING.md only with the exact owner's decision on the qualified commit and version. Verify tag identity and distribution evidence. Keep consumer pin decisions separate.
 
 ## Completion

@@ -20,7 +20,7 @@ The work survives loss of the host and has an explicit receiver.
 
 1. [Verify the checkout](prepare-a-development-environment.md), remaining resources, repository access and the actual wake mechanism. Report unsupported actions before relying on them.
 2. Keep checkpoints at the approved durable destination. Record the exact head, proof and cursor before a long wait or host expiry.
-3. Confirm a successor can retrieve the candidate and [hand over](hand-over.md) before the allowance expires. Reconcile any pending remote activity.
+3. Confirm a successor can retrieve the candidate and [hand over](otto:workstreams/hand-over) before the allowance expires. Reconcile any pending remote activity.
 
 ## Completion
 

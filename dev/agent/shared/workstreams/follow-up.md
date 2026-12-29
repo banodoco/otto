@@ -19,7 +19,7 @@ The finding, reproduction, dependency, affected outcome and [project directory](
 ## Procedure
 
 1. Search existing tasks, gaps and issues for the same outcome. Separate a required fix for current acceptance from an independent improvement.
-2. For an existing project use [amendment](otto:workstreams/amend-plan). For new intake use [triage](triage.md). Propose a [new plan](plan.md) only for an independent outcome.
+2. For an existing project use [amendment](otto:workstreams/amend-plan). For new intake use [triage](triage.md). Propose a [new plan](otto:workstreams/plan) only for an independent outcome.
 3. Link the receiving record and owner from the finding. Keep unresolved acceptance claims visible on the original task.
 
 ## Completion

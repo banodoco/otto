@@ -30,6 +30,22 @@ control = ["dev/**"]
 target = "otto:workstreams/improve"
 source = "overlays/improve.md"
 
+[guidance.overlays.otto-hand-over]
+target = "otto:workstreams/hand-over"
+source = "overlays/hand-over.md"
+
+[guidance.overlays.otto-iterate]
+target = "otto:workstreams/iterate"
+source = "overlays/iterate.md"
+
+[guidance.overlays.otto-plan]
+target = "otto:workstreams/plan"
+source = "overlays/plan.md"
+
+[guidance.overlays.otto-release-qualification]
+target = "otto:workstreams/release-qualification"
+source = "overlays/release-qualification.md"
+
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"
 "otto:roles/manager" = "workspace:otto-dev:roles/manager"
@@ -37,11 +53,7 @@ source = "overlays/improve.md"
 "otto:roles/worker" = "workspace:otto-dev:roles/worker"
 "otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
 "otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
-"otto:workstreams/hand-over" = "workspace:otto-dev:shared/workstreams/hand-over"
-"otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
 "otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
-"otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
-"otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"
 "otto:workstreams/start-session" = "workspace:otto-dev:shared/workstreams/start-session"
 
 [kinds.vision]

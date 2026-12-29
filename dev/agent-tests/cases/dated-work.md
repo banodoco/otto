@@ -3,7 +3,7 @@ id: dated-work
 role: project planner
 covers:
   - agent/start.md
-  - agent/shared/workstreams/plan.md
+  - otto:workstreams/plan
 host: chatgpt-web
 actor: T
 ---
