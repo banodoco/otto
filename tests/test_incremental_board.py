@@ -51,7 +51,7 @@ class IncrementalBoardTests(unittest.TestCase):
                 body = found
             else:
                 body = {"number": 7, "body": "", "comments": len(self.rows)}
-            return SimpleNamespace(returncode=0, stdout="HTTP/1.1 200 OK\\r\\n\\r\\n" + json.dumps(body))
+            return SimpleNamespace(returncode=0, stdout="HTTP/1.1 200 OK\r\n\r\n" + json.dumps(body))
 
         def fetch(endpoint, media, owner):
             value = gh.read(endpoint, run=run)
