@@ -561,6 +561,23 @@ class CheckinPlanTests(unittest.TestCase):
         # The receipt still carries the **current** slot, so silence closes it.
         self.assertIn("slot=s@2026-12-22T21:00Z", plan.line)
 
+    def test_checkin_delivers_new_explanation_once_even_if_counts_are_unchanged(self):
+        prev = render_checkin(state="idle", slot="s1")
+        explanation = ("EXPLAINED: handoff:project:checkout | reason=Venue reserved | "
+                       "receipt=https://github.com/acme/app/issues/9#issuecomment-42 | "
+                       "recheck=2026-12-22T18:00Z")
+
+        def plan(last, slot, body):
+            return plan_checkin((self._checkin_record("lead", last),), workspace="w",
+                                role="lead", slot=slot, fields={"slot": slot, "state": "idle"},
+                                body=body)
+
+        changed = plan(prev, "s2", explanation)
+        self.assertTrue(changed.post)
+        self.assertIn(explanation, changed.body)
+        self.assertFalse(plan(changed.body, "s3", explanation).post)
+        self.assertTrue(plan(changed.body, "s3", explanation.replace("-42", "-43")).post)
+
     def test_a_declared_delta_posts_even_under_an_otherwise_unchanged_pulse(self):
         """BC-3: a failure, blocker, acknowledgement, terminal outcome or first wake posts."""
         prev = render_checkin(state="idle", slot="s@2026-12-22T18:00Z",
