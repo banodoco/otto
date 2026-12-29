@@ -613,12 +613,15 @@ def _pulse_command(args) -> int:
     _remind(args.root, viewer, getattr(args, "actor_session", None))
     progress = (lambda line: emitter.err(f"pulse: {line}")) if not args.json else (lambda line: None)
     progress(f"loading {args.root}")
+    from ..pulse_review_cli import review_command, wants_reviews
+    reviewing = wants_reviews(args)
     try:
-        workspace = load_workspace(args.root, validate_registrations=False)
+        # Only the plain read tolerates a stale organisation pin: the review path delivers and responds.
+        workspace = load_workspace(args.root, validate_registrations=False,
+                                   allow_catalogue_skew=not reviewing)
     except (OSError, ValueError, RuntimeError) as exc:
         return _pulse_load_failure(args, exc)
-    from ..pulse_review_cli import review_command, wants_reviews
-    if wants_reviews(args):
+    if reviewing:
         try:
             return review_command(args, workspace, read=_read_pulse, progress=progress,
                                   branch_checks=gh.branch_checks, emit=emitter.out)
@@ -663,7 +666,7 @@ def _portfolio_command(args, hub, progress) -> int:
     try:
         portfolio = read_portfolio(
             hub, read_member=partial(_read_pulse, branch_checks=gh.branch_checks),
-            load=partial(load_workspace, validate_registrations=False),
+            load=partial(load_workspace, validate_registrations=False, allow_catalogue_skew=True),
             records=lambda workspace: workspace_scope_graph(workspace)[1],
             read=partial(gh.read, operation="pulse"),
             dates=partial(gh.commit_dates, operation="branch-tips"),

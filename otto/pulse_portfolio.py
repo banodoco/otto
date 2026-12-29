@@ -44,6 +44,7 @@ import threading
 from time import monotonic
 from typing import NamedTuple
 
+from .config import CATALOGUE_SKEW
 from .core.observations import ActivitySnapshot
 from .git import git_result, git_show
 from .git_mirror import lock_before
@@ -713,6 +714,8 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             pieces_active=pieces.get(name, 0), board=member.board,
             boards_unread=document.boards_unread))
         gaps += [f'{name}: {gap}' for gap in document.gaps]
+    # A stale pin explains what follows it, so the bounded list never folds it away.
+    gaps.sort(key=lambda gap: CATALOGUE_SKEW not in gap)
     stalls.sort(key=lambda r: (r['action'] != NO_ACTION, _stall_rank(r['state']),
                                r['workspace'], r['scope']))
     interventions.sort(key=intervention_order)
@@ -894,9 +897,12 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
                 for v in (row.open_prs, row.asks_for_viewer, row.stalls)]
         # A workspace whose board was not read says so, and is never counted as no asks.
         asks_cell = _INBOX if counts and row.boards_unread != 0 else tail[1]
+        stale_pin = any(gap.startswith(f'{row.workspace}: PROVISIONAL {CATALOGUE_SKEW}:')
+                        for gap in document.gaps)
         table.append(f'  {row.verdict:<9}  {row.workspace:<22} {cells[0]:>10}'
                      + ''.join(f' {c:>5}' for c in cells[1:])
                      + f'  {tail[0]:>5} {asks_cell:>6} {tail[2]:>6}'
+                     + ('  PROVISIONAL' if stale_pin else '')
                      + (f'  pieces {row.pieces_active}' if row.pieces_active else ''))
         if row.error:
             table.append(f'      unread: {row.error}')

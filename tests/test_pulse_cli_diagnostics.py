@@ -20,6 +20,7 @@ import otto.pulse as pulse_module
 from otto.cli import (DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _PULSE_SCHEMA_VERSION, _parser,
                       _report_malformed_findings, main)
 from otto.pulse_events import SIZE_LIMIT, ChildRow, PulseV2
+from otto.templates import organisation_bundle
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -172,6 +173,68 @@ class PulseLoadDiagnostics(unittest.TestCase):
         status, output, error = self.invoke("pulse", "--json")
         self.assertEqual((status, error), (0, ""))
         self.assertEqual(json.loads(output)["schema"], "otto.pulse/2")
+
+
+class PulseCatalogueSkew(unittest.TestCase):
+    """A stale organisation pin blinds no read, and still stops every check and delivery."""
+
+    setUp = PulseLoadDiagnostics.setUp
+    invoke = PulseLoadDiagnostics.invoke
+
+    def declare(self, *, name="software", sha256="ab" * 32, extra=""):
+        version = organisation_bundle("software").selection.version
+        (self.root / "otto.toml").write_text(
+            HEALTHY + f'\n[organisation]\nname = "{name}"\nversion = "{version}"\n'
+            f'sha256 = "{sha256}"\n{extra}', encoding="utf-8")
+
+    def test_pulse_reads_a_skewed_workspace_and_names_the_skew(self):
+        self.declare()
+        installed = organisation_bundle("software").selection.sha256
+        status, output, error = self.invoke("pulse", "--json")
+        self.assertEqual(status, 0, error)
+        document = json.loads(output)
+        self.assertEqual(document["schema"], "otto.pulse/2")
+        self.assertEqual([gap for gap in document["gaps"] if "catalogue_skew" in gap], [
+            "PROVISIONAL catalogue_skew: organisation 'software' catalogue sha256 differs from "
+            f"installed otto (declared abababab, installed {installed[:8]})"])
+        for arguments in ((), ("--interventions",)):
+            with self.subTest(arguments):
+                status, output, _ = self.invoke("pulse", *arguments)
+                self.assertEqual(status, 0)
+                self.assertIn("PROVISIONAL catalogue_skew", output)
+
+    def test_an_adapter_that_rereads_its_declaration_strictly_is_never_run(self):
+        self.declare(extra='\n[adapters]\nmodule = "reader.py"\n')
+        (self.root / "reader.py").write_text(
+            "from pathlib import Path\nfrom otto.config import load_workspace\n"
+            "load_workspace(Path(__file__).parent)\n", encoding="utf-8")
+        status, output, error = self.invoke("pulse", "--json")
+        self.assertEqual(status, 0, error)
+        self.assertIn("adapter reader.py not run", json.loads(output)["gaps"][0])
+
+    def test_check_and_every_review_path_stay_strict(self):
+        self.declare()
+        status, output, error = self.invoke("check")
+        self.assertNotEqual(status, 0, output)
+        self.assertIn("organisation 'software' sha256 does not match the installed catalogue", error)
+        for arguments in (("--reviews", "all"), ("--for", "holder", "--managed", "S1"),
+                          ("respond", "H1", "fixed", "--managed", "S1")):
+            with self.subTest(arguments):
+                status, output, _ = self.invoke("pulse", *arguments, "--json")
+                self.assertEqual(status, 1, output)
+                self.assertEqual(json.loads(output)["verdict"], "LOAD_FAILED")
+
+    def test_an_invalid_declaration_is_still_load_failed(self):
+        for label, break_it in (
+                ("unknown organisation", lambda: self.declare(name="nowhere")),
+                ("mistyped digest", lambda: self.declare(sha256="abc")),
+                ("bad syntax", lambda: (self.root / "otto.toml").write_text(
+                    "version = = 1\n", encoding="utf-8"))):
+            with self.subTest(label):
+                break_it()
+                status, output, _ = self.invoke("pulse", "--json")
+                self.assertEqual(status, 1)
+                self.assertEqual(json.loads(output)["verdict"], "LOAD_FAILED")
 
 
 HEALTHY = 'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'

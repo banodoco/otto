@@ -66,7 +66,9 @@ class VerifiedPageTests(unittest.TestCase):
         self.assertEqual(self.pages.read(PAGE), [{"id": 1}])
         self.now += 1
         self.assertEqual(self.pages.read(PAGE), [{"id": 2}])
+        self.assertEqual(self.pages.coordinator.generation(scope, PAGE), 0)
         self.pages.coordinator.invalidate(scope, PAGE, REPRESENTATION)
+        self.assertEqual(self.pages.coordinator.generation(scope, PAGE), 1)
         self.assertEqual(self.pages.read(PAGE), [{"id": 3}])
         self.pages.coordinator.reconcile(scope)
         self.assertEqual(self.pages.read(PAGE), [{"id": 4}])

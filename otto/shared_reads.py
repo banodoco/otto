@@ -137,12 +137,16 @@ class SharedReadCoordinator:
             return generation
 
     def expire(self, scope, endpoint, representation, observed):
-        """One stale reader cannot invalidate a newer fill."""
+        """Drop only this expired fill, preserving the source generation."""
         key = ReadKey(scope, endpoint, representation)
         with self._lock:
             entry = self._cache.get(key)
             if entry is not None and entry[1] is observed:
-                self.invalidate(scope, endpoint, representation)
+                # Match timer eviction. Elapsed cache lifetime requires a
+                # refetch, but only a real change hint advances the generation
+                # that fences every page of an in-progress board walk.
+                self._cache.pop(key, None)
+                self._page_deadlines.pop(key, None)
 
     def reconcile(self, scope: str) -> int:
         """Staggered sweep: revalidate every read this scope has cached."""
