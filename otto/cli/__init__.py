@@ -89,11 +89,31 @@ def _chat_binding(args):
 
 
 def _chat_authority(args):
-    """The coordination authority the terminal writes through."""
-    from ..runtime.github_authority import FileCoordinationRef, GitHubBackedAuthority
+    """The coordination authority the terminal writes through.
 
+    One document, two transports, exactly one authority: a local file
+    (``--coordination`` / ``OTTO_CHAT_COORDINATION``) is the terminal's own
+    transport, and a Git remote (``OTTO_CHAT_COORDINATION_GIT``) is the *durable*
+    one -- the one Git compare-and-swap over ``refs/otto/coordination/document``
+    that two hosts with no shared filesystem fence each other through. Naming both
+    is refused rather than resolved into a silent choice, and the Git transport
+    proves its ref namespace clear (no colliding ``refs/otto/coordination``) before
+    the first write, so a parent/child ref collision is a refusal, not a lost write.
+    """
+    import os
+
+    from ..runtime.github_authority import (FileCoordinationRef, GitCoordinationRef,
+                                            GitHubBackedAuthority)
+
+    remote = os.environ.get("OTTO_CHAT_COORDINATION_GIT")
+    if remote and args.coordination is not None:
+        raise ValueError("otto chat takes a coordination file or a Git remote, never both "
+                         "(--coordination and OTTO_CHAT_COORDINATION_GIT)")
+    if remote:
+        return GitHubBackedAuthority(GitCoordinationRef(remote))
     if args.coordination is None:
-        raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION)")
+        raise ValueError("otto chat needs --coordination (or OTTO_CHAT_COORDINATION), "
+                         "or a Git remote in OTTO_CHAT_COORDINATION_GIT")
     return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
 
 

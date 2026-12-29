@@ -43,14 +43,33 @@ terminal holds. They are the same :class:`otto.runtime.store.FencedLease` record
 with the same generation-fenced TTL semantics, distinguished only by their scope
 (:func:`scoped_lease_key`), so either can disappear, expire or be taken over
 without disturbing the other -- and there is no second store.
+
+Two transports, one authority. :class:`CoordinationRef` is the seam and there are
+two implementations of it: :class:`FileCoordinationRef` (a terminal's own local
+file, a disposable transport) and :class:`GitCoordinationRef`, which is the
+*durable* one -- the one Git compare-and-swap over
+``refs/otto/coordination/document`` that two hosts with no shared filesystem fence
+each other through. The Git transport's ref carries this module's document and the
+WR-2 coordination document side by side in one tree (one ref, one CAS, two named
+sub-documents), so a runtime write can never drop the coordination document beside
+it and there is no second store to lose. That read and that one conditional push
+are not written here: :class:`GitCoordinationRef` is a thin caller of the
+dependency-free leaf :class:`otto.core.git_cas.GitTreeCas`, the same transport
+``otto.coordination`` writes through, so the two writers over one ref cannot drift
+apart. Identity is bound the same way it is keyed: a :class:`ThreadBinding`
+records the immutable ``(repo_id, issue_number)`` pair -- two identifiers that can
+never be re-pointed -- so a thread is never silently re-routed to another issue by
+a later write.
 """
 from __future__ import annotations
 
 import json
+import os
 import time
 from dataclasses import dataclass
 from typing import Any, Callable, Mapping, Protocol, runtime_checkable
 
+from ..core.git_cas import GitTreeCas
 from .store import (
     ASK_FIELDS,
     DEFAULT_TTL_SECONDS,
@@ -64,13 +83,18 @@ from .store import (
 __all__ = [
     "COORDINATOR",
     "CoordinationRef",
+    "GIT_DOCUMENT_REF",
+    "GIT_RUNTIME_BLOB",
     "FileCoordinationRef",
+    "GitCoordinationRef",
     "GitHubBackedAuthority",
     "LEASE_SCOPES",
+    "ThreadBinding",
     "VERSION",
     "WORKER",
     "lease_key",
     "parse_coordination",
+    "parse_thread_binding",
     "scoped_lease_key",
 ]
 
@@ -78,8 +102,25 @@ __all__ = [
 #: migrated, so a newer document is never read as an older one.
 VERSION = 1
 
-_DOCUMENT_KEYS = frozenset({"version", "leases", "asks", "resolutions"})
+#: ``bindings`` -- the immutable ``(repo_id, issue)`` thread bindings -- is the one
+#: section this module added beside the runtime records.  It is written and read
+#: under the same ETag, so a reader that predates it refuses the whole document
+#: rather than silently routing a thread to the wrong issue.
+_DOCUMENT_KEYS = frozenset({"version", "leases", "asks", "resolutions", "bindings"})
 
+#: The complete field set of one binding record.  ``repo_id`` and ``issue`` are
+#: immutable identifiers -- a repository id never changes and an issue number is
+#: never reused -- so a binding is never re-pointed, only re-read.
+BINDING_FIELDS = ("key", "repo_id", "issue")
+
+#: The ref the one coordination document lives on: a *child* of
+#: ``refs/otto/coordination``, so P4-5a's per-schedule refs coexist with it on a
+#: conventional Git ref store.  ``otto.coordination`` writes the WR-2 document to
+#: ``coordination.json`` at this same ref and spells it ``DOCUMENT_REF``; the two
+#: are one ref written by one shared transport, never two stores.
+GIT_DOCUMENT_REF = "refs/otto/coordination/document"
+#: The blob this authority's document is written as, at that ref's root tree.
+GIT_RUNTIME_BLOB = "runtime.json"
 #: The two custody slots one thread carries. A **worker** does the work; a
 #: **coordinator** is the terminal's seat. Both are generation-fenced TTL leases
 #: over the same thread key, so either can vanish independently.
@@ -113,6 +154,38 @@ def scoped_lease_key(key: str, scope: str = WORKER) -> str:
         raise StoreRefused(f"unknown lease scope {scope!r}; expected one of "
                            + ", ".join(LEASE_SCOPES))
     return key if scope == WORKER else f"{key}#scope:{scope}"
+
+
+@dataclass(frozen=True)
+class ThreadBinding:
+    """One immutable ``(repo_id, issue_number)`` thread identity.
+
+    A thread is bound by the two identifiers that can never be re-pointed: a
+    repository's numeric id and an issue number that is never reused. A binding is
+    frozen and compared by value, so a document that names a different issue for a
+    key already bound is refused rather than followed -- a thread can never be
+    silently re-routed to another issue by a later write.
+    """
+
+    repo_id: int
+    issue: int
+
+    def __post_init__(self) -> None:
+        lease_key(self.repo_id, self.issue)
+
+    @property
+    def key(self) -> str:
+        """The canonical coordination key this binding names."""
+        return lease_key(self.repo_id, self.issue)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"key": self.key, "repo_id": self.repo_id, "issue": self.issue}
+
+
+def parse_thread_binding(data: Any) -> ThreadBinding:
+    """Read one binding record, refusing anything but the exact field set."""
+    record = _binding_record(data)
+    return ThreadBinding(repo_id=record["repo_id"], issue=record["issue"])
 
 
 @runtime_checkable
@@ -246,6 +319,74 @@ class FileCoordinationRef:
             raise
 
 
+def _empty_document() -> str:
+    """The valid, empty coordination document every transport reads before the first write."""
+    return json.dumps({"version": VERSION, "leases": [], "asks": [], "resolutions": [],
+                       "bindings": {}})
+
+
+class GitCoordinationRef:
+    """A :class:`CoordinationRef` over the one shared Git ref: the durable transport.
+
+    The same coordination *document* the local file carries is written here over
+    :data:`GIT_DOCUMENT_REF`, a child of ``refs/otto/coordination`` (so P4-5a's
+    per-schedule refs coexist with it), with the one atomic step
+    ``git push --force-with-lease=<ref>:<etag>``. The ETag is the ref sha, so a
+    push based on a stale read is refused exactly as the local transport refuses
+    one, and no ``flock``, SQLite or S3 lock is involved: two hosts with no shared
+    filesystem fence each other through Git alone.
+
+    The ref's root tree may carry a sibling sub-document (the WR-2 coordination
+    document at ``coordination.json``, written by ``otto.coordination``), and every
+    write rebuilds the tree it read, so a runtime write never drops a document it
+    did not touch: two documents, one ref, one compare-and-swap.
+
+    The read and the one conditional push are the shared dependency-free leaf
+    :class:`otto.core.git_cas.GitTreeCas`; this class keeps only what is this
+    seam's own -- the ref, the blob name, the document envelope and the store's
+    refusal vocabulary. It writes *no* transport of its own, so the two writers
+    over the one ref cannot drift apart.
+    """
+
+    def __init__(self, remote: str, *, ref: str = GIT_DOCUMENT_REF,
+                 blob: str = GIT_RUNTIME_BLOB) -> None:
+        if not isinstance(remote, str) or not remote.strip():
+            raise StoreRefused("a coordination remote is required")
+        self.remote = remote.strip()
+        self.ref = ref
+        self.blob = blob
+        self._cas = GitTreeCas(self.remote, ref=ref, error=StoreRefused,
+                               conflict=StoreConflict)
+
+    def close(self) -> None:
+        """Drop the disposable mirror. A transport holds no other local state."""
+        self._cas.close()
+
+    # -- read and compare-and-swap write -----------------------------------
+    def read_tree(self) -> tuple[str | None, dict[str, bytes]]:
+        """Read the ref's whole root tree as ``{blob name: bytes}``, read-only.
+
+        The tree is read whole so a writer can rebuild it without dropping a
+        sibling sub-document, and the ref sha it returns is the ETag the push
+        leases on.
+        """
+        return self._cas.read_tree()
+
+    def fetch(self) -> tuple[str, str]:
+        """Return ``(document_text, etag)``: this authority's document and the ref sha."""
+        etag, blobs = self._cas.read_tree()
+        payload = blobs.get(self.blob)
+        text = "" if payload is None else payload.decode("utf-8")
+        return (text if text.strip() else _empty_document()), etag or ""
+
+    def push(self, text: str, *, expected_etag: str) -> str:
+        """Compare-and-swap the document at this ref, preserving its siblings."""
+        blobs = dict(self._cas.read_tree()[1])
+        blobs[self.blob] = text.encode("utf-8")
+        return self._cas.write_tree(blobs, expected=expected_etag,
+                                    message=f"coordination: {self.blob}")
+
+
 def _ask_record(data: Any, fields: tuple[str, ...], kind: str) -> Mapping[str, Any]:
     if not isinstance(data, Mapping):
         raise StoreRefused(f"a {kind} record must be a mapping")
@@ -258,14 +399,36 @@ def _ask_record(data: Any, fields: tuple[str, ...], kind: str) -> Mapping[str, A
     return data
 
 
-def parse_coordination(text: str) -> AuthoritySnapshot:
-    """Parse one coordination document into the cache's authoritative snapshot.
+def _binding_record(data: Any) -> Mapping[str, Any]:
+    """One binding record, checked against the key its numbers actually name."""
+    record = _ask_record(data, BINDING_FIELDS, "binding")
+    expected = lease_key(record["repo_id"], record["issue"])
+    if record["key"] != expected:
+        raise StoreRefused(
+            f"binding keyed {record['key']!r} names the thread {expected!r}")
+    return record
 
-    Every record is validated: a lease through :meth:`FencedLease.from_dict` and
-    an ask or resolution through its exact field set.  A document that is not
-    JSON, names another version, carries an unexpected key, or holds a malformed
-    record is refused rather than partly believed.
-    """
+
+def _bindings(document: Mapping[str, Any]) -> dict[str, ThreadBinding]:
+    """Every ``bindings`` entry, keyed by its canonical thread key, validated."""
+    raw = document.get("bindings") or {}
+    if not isinstance(raw, Mapping):
+        raise StoreRefused("coordination bindings must be a mapping")
+    bindings: dict[str, ThreadBinding] = {}
+    for key, record in raw.items():
+        try:
+            binding = parse_thread_binding(record)
+        except StoreRefused as exc:
+            raise StoreRefused(f"coordination binding {key!r}: {exc}") from exc
+        if binding.key != key:
+            raise StoreRefused(
+                f"binding keyed {key!r} names the thread {binding.key!r}")
+        bindings[key] = binding
+    return bindings
+
+
+def _document(text: str) -> Mapping[str, Any]:
+    """The document envelope: JSON, a known key set and the one version, or a refusal."""
     try:
         document = json.loads(text) if text.strip() else {}
     except json.JSONDecodeError as exc:
@@ -279,11 +442,25 @@ def parse_coordination(text: str) -> AuthoritySnapshot:
     if document.get("version") != VERSION:
         raise StoreRefused(f"unsupported coordination document version "
                            f"{document.get('version')!r}; expected {VERSION}")
+    return document
+
+
+def parse_coordination(text: str) -> AuthoritySnapshot:
+    """Parse one coordination document into the cache's authoritative snapshot.
+
+    Every record is validated: a lease through :meth:`FencedLease.from_dict`, an
+    ask or resolution through its exact field set, and a thread binding through
+    its immutable ``(repo_id, issue)`` pair.  A document that is not JSON, names
+    another version, carries an unexpected key, or holds a malformed record is
+    refused rather than partly believed.
+    """
+    document = _document(text)
     leases = tuple(FencedLease.from_dict(raw).to_dict()
                    for raw in document.get("leases") or ())
     asks = tuple(_ask_record(raw, ASK_FIELDS, "ask") for raw in document.get("asks") or ())
     resolutions = tuple(_ask_record(raw, RESOLUTION_FIELDS, "resolution")
                         for raw in document.get("resolutions") or ())
+    _bindings(document)  # validated, and refused whole if any record is malformed
     return AuthoritySnapshot(leases=leases, asks=asks, resolutions=resolutions, digest="")
 
 
@@ -294,6 +471,7 @@ class _Read:
     leases: tuple[FencedLease, ...]
     asks: tuple[Mapping[str, Any], ...]
     resolutions: tuple[Mapping[str, Any], ...]
+    bindings: Mapping[str, ThreadBinding]
     etag: str
 
 
@@ -327,6 +505,27 @@ class GitHubBackedAuthority:
     def current(self, key: str, *, scope: str = WORKER) -> FencedLease | None:
         """The latest record for ``key`` in ``scope``: highest generation, last written."""
         return self._current(self._read(), scoped_lease_key(key, scope))
+
+    def binding_for(self, key: str) -> ThreadBinding | None:
+        """The immutable ``(repo_id, issue)`` binding recorded for ``key``, or ``None``."""
+        return self._read().bindings.get(scoped_lease_key(key))
+
+    def bind_thread(self, binding: ThreadBinding) -> ThreadBinding:
+        """Record one immutable thread binding for ``binding.key``; idempotent.
+
+        The binding is the *identity* half of the coordination slot: a claim and a
+        generation fence who may act, and the ``(repo_id, issue)`` pair fences
+        *which thread* is acted on. It is immutable by construction -- frozen, and
+        keyed by the two identifiers that can never be re-pointed -- so re-binding
+        the same thread writes nothing, and a document whose record names other
+        numbers than its key is refused when it is read rather than followed.
+        """
+        read = self._read()
+        existing = read.bindings.get(binding.key)
+        if existing is not None:
+            return existing
+        self._write(read, bindings={**read.bindings, binding.key: binding})
+        return binding
 
     # -- compare-and-swap writes -------------------------------------------
     def claim(self, key: str, holder: str, operation_id: str, *,
@@ -526,7 +725,7 @@ class GitHubBackedAuthority:
         snapshot = parse_coordination(text)
         return _Read(leases=tuple(FencedLease.from_dict(raw) for raw in snapshot.leases),
                      asks=snapshot.asks, resolutions=snapshot.resolutions,
-                     etag=str(etag or ""))
+                     bindings=_bindings(_document(text)), etag=str(etag or ""))
 
     @staticmethod
     def _current(read: _Read, key: str) -> FencedLease | None:
@@ -546,12 +745,16 @@ class GitHubBackedAuthority:
                 current = lease
         return current
 
-    def _write(self, read: _Read, *, leases=None, asks=None, resolutions=None) -> str:
+    def _write(self, read: _Read, *, leases=None, asks=None, resolutions=None,
+               bindings=None) -> str:
         document = {
             "version": VERSION,
             "leases": [l.to_dict() for l in (read.leases if leases is None else leases)],
             "asks": list(read.asks if asks is None else asks),
             "resolutions": list(read.resolutions if resolutions is None else resolutions),
+            "bindings": {key: binding.to_dict()
+                         for key, binding in sorted((read.bindings if bindings is None
+                                                     else bindings).items())},
         }
         text = json.dumps(document, sort_keys=True, indent=2) + "\n"
         return self.ref.push(text, expected_etag=read.etag)
