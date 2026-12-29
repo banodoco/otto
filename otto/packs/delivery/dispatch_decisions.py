@@ -5,6 +5,7 @@ from hashlib import sha256
 import json
 import re
 
+from ...core.dispatch_vocabulary import GATE_PREFIX  # noqa: F401  (gate vocabulary: one home with the reader)
 from ...declarations import DecisionEvidence, MissingDecision
 from .dispatch_types import frozen, utc
 from .dispatch_ports import resolve_actor
@@ -25,8 +26,6 @@ SUBJECTS = {
     "claims-carried": frozenset({"repository", "attempt", "candidate_sha", "run",
         "run_attempt", "claims_digest", "claim_ids", "receiving_owner", "responsibility"}),
 }
-GATE_PREFIX = {"no-new-failures": "proof-result/", "forward-proof": "proof-binding/",
-               "holder-chain": "proof-author/", "claims-carried": "claims/"}
 
 
 def claims_digest(claims):

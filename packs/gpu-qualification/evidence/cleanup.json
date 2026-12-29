@@ -1,0 +1,13 @@
+{
+  "created": [
+    "pod-astrid-runpod-1",
+    "pod-astrid-runpod-2",
+    "gpu-astrid-local-1"
+  ],
+  "released": [
+    "pod-astrid-runpod-1",
+    "pod-astrid-runpod-2",
+    "gpu-astrid-local-1"
+  ],
+  "exit": 0
+}
