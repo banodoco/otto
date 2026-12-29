@@ -3,11 +3,16 @@
 #
 # This file is trusted policy, like the guard beside it: the workflow runs the
 # guard from the trusted BASE commit and the guard reads this manifest at the
-# same commit. A policy amendment therefore needs its own human-approved pull
-# request with the owner's recorded decision, ahead of any records pull
-# request that depends on it. A candidate cannot widen its own coverage, and a
-# project pack discovered under dev/projects that has no entry here fails the
-# check rather than dropping silently out of coverage.
+# same commit. Land the registration separately before the project records.
+# A candidate cannot widen its own coverage. Every project under dev/projects
+# must have an entry or the check fails.
+#
+# Standing owner approval (https://github.com/banodoco/otto/pull/1215) covers
+# equivalent new registrations. For one independent contract review (RS1)
+# and one final review (R), both on route review with linked verdicts, use
+# the entries below without asking the owner again. Keep existing limits and
+# spent verdicts intact. Changes to agreed limits, exemptions and different
+# arrangements need their own authority. Registration grants no run or spend.
 #
 # Fields, per project:
 #   stops     ordered review-stop names, exactly as they appear in tasks.md.
@@ -46,6 +51,7 @@
 # verdicts. Check each integration contract once and the joined candidate once.
 "pulse-recovery" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 "pulse-read-performance" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"role-appointments" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
