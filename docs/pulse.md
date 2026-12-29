@@ -187,6 +187,53 @@ when the holder changes. Missing credentials or an unavailable binding mean
 use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
 managed writes without deleting receipts. No automatic notices are sent.
 
+### Sender readiness and recovery
+
+Managed Pulse checks the sender before presenting the findings. In JSON, see
+`reviews.sender`. A blocked sender leaves the questions available and answers
+staged. A ready sender means that Otto resolved the assigned account and
+journal and could authenticate a read of the target repository. Only the
+ordinary STATUS write and exact readback prove publication.
+
+At deployment and after a replacement, run the same read-only probe in a
+fresh role shell. A blocked probe exits 1. It never creates a journal or
+posts a test comment.
+
+```sh
+otto board sender --for "$assignment" --actor-session "$session" --json
+```
+
+The deployment operator enrolls a role once. Prefer the existing authoritative
+journal. Supply its absolute path with `--install "$journal"` on the same
+command. The operator must verify custody across all writers and clones.
+Only for a new deployment with confirmed sole custody and no prior journal,
+use `--initialize` instead. It exclusively creates
+`~/.local/state/otto/board-send.sqlite3`. Never initialize to repair a missing
+mount, a moved host, an unknown attempt or an unavailable existing store.
+Machines sharing operations must all use the same durable journal with
+SQLite locking. Matching filenames on different disks do not share state.
+
+The private `~/.config/otto/board-senders/<assignment>.toml` profile binds
+the repository, session, poster and journal. The poster defaults to the
+single explicitly trusted App login including `[bot]`. Multiple choices or
+human accounts need an explicit permitted login. No credentials enter the
+profile. Checked posts and check-ins load it for their actor. The existing
+`OTTO_BOARD_POSTER` and `OTTO_BOARD_SEND_STORE` environment remains supported.
+A conflicting profile and environment block sending. Never copy a journal
+or overwrite a binding to change holders.
+
+If the checked sender cannot publish, keep the pending answers. Include
+`pulse-sender: blocked` on its own line in the existing authorized fallback
+STATUS when available. A supervisor sees one publication exception per
+affected direct report until a verified check-in returns. This reports a
+transport problem without claiming that the agent missed a finding.
+Without any posting channel, use the existing independent host fault route.
+After a definite pre-send refusal, use the next claimed slot from the same
+assignment and checkout. Answers carry their original receipts. If a send
+might have reached GitHub, reconcile the original operation before retrying.
+Verify the published message and read back `--reviews all` before closing
+the incident. A shared bot alone cannot prove which holder acted.
+
 ### Evidence and pilot limits
 
 A board post from a shared bot alone cannot establish who reviewed a finding.

@@ -50,6 +50,7 @@ from otto.runtime.github_authority import (  # noqa: E402
 from otto.runtime.quick_chat import (  # noqa: E402
     CONTEXT,
     COORDINATOR_PROMPT,
+    GitHubThreadReader,
     INSTRUCTION,
     WORKER_PROMPT,
     CoordinatorCommand,
@@ -501,6 +502,105 @@ class ReadNextTests(unittest.TestCase):
         event = read_next(_Reader(rows), binding=bound, owner_id=OWNER_ID)
         self.assertEqual(event.kind, "context")
         self.assertFalse(event.actionable)
+
+
+# --------------------------------------------------------------------------- #
+# HC-4c.3: the literal coordinator seat and the production paginated reader
+# --------------------------------------------------------------------------- #
+class CoordinatorSeatRoutingTests(unittest.TestCase):
+    """A worker's request reaches the *literal* coordinator seat, and only it."""
+
+    def _request_row(self, to_role, *, comment_id=4, login="worker-a"):
+        request = boards.format_message(boards.BoardMessage(
+            run=RUN, message_id="r", from_role="worker-a", to_role=to_role,
+            message_type="REQUEST", reply_to=None, body="a question for the seat",
+            from_session="worker-a", to_session="quick-chat-11"))
+        return {"comment_id": comment_id, "author_id": 9001, "author_login": login,
+                "body": request}
+
+    def test_a_request_to_the_literal_coordinator_seat_is_actionable(self):
+        bound = binding(11, trusted=("worker-a",))
+        event = read_next(_Reader(scoped([self._request_row(COORDINATOR)])),
+                          binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.kind, event.actionable), ("coordinator", True))
+
+    def test_a_request_to_the_route_role_is_not_the_seat(self):
+        # The route is called ``quick-chat``; addressing the role must not reach
+        # the seat, so routing is by the literal seat, never by ``route.role``.
+        bound = binding(11, trusted=("worker-a",), role="quick-chat")
+        event = read_next(_Reader(scoped([self._request_row("quick-chat")])),
+                          binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.kind, event.actionable), ("context", False))
+
+    def test_an_owner_only_ask_is_isolated_from_the_seat(self):
+        bound = binding(11, trusted=("worker-a",))
+        event = read_next(_Reader(scoped([self._request_row("owner")])),
+                          binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.kind, event.actionable), ("context", False))
+
+    def test_the_read_never_touches_the_worker_lease(self):
+        # A worker question wakes the coordinator; it never re-wakes or fences
+        # the worker, whose seat is untouched by the read.
+        bound = binding(11, trusted=("worker-a",))
+        auth = authority()
+        worker = auth.claim(bound.thread.name, "worker-a", "op-w", expected_generation=0)
+        event = read_next(_Reader(scoped([self._request_row(COORDINATOR)])),
+                          binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.kind, event.actionable), ("coordinator", True))
+        after = auth.current(bound.thread.name, scope=WORKER)
+        self.assertEqual((after.holder, after.generation),
+                         (worker.holder, worker.generation))
+
+
+class GitHubThreadReaderTests(unittest.TestCase):
+    """The production reader pages, scopes to one thread and resumes from a cursor."""
+
+    class _Fake:
+        """A paged ``gh.read``-shaped GET: one fixed page per ``page`` param."""
+
+        def __init__(self, pages):
+            self.pages = pages
+            self.calls = []
+
+        def __call__(self, endpoint):
+            self.calls.append(endpoint)
+            page = int(endpoint.rsplit("page=", 1)[1])
+            return self.pages[page - 1] if page <= len(self.pages) else []
+
+    def test_a_paginated_read_walks_every_page_oldest_first(self):
+        read = self._Fake([[{"id": 1}, {"id": 2}, {"id": 3}], [{"id": 4}, {"id": 5}]])
+        rows = GitHubThreadReader(read, page_size=3).comments_after(
+            repository=REPO, issue=11, after_id=0)
+        self.assertEqual([row["id"] for row in rows], [1, 2, 3, 4, 5])
+        self.assertEqual(read.calls[0],
+                         f"/repos/{REPO}/issues/11/comments?per_page=3&page=1")
+
+    def test_a_restart_after_the_persisted_cursor_re_reads_nothing(self):
+        read = self._Fake([[{"id": 1}, {"id": 2}, {"id": 3}], [{"id": 4}, {"id": 5}]])
+        rows = GitHubThreadReader(read, page_size=3).comments_after(
+            repository=REPO, issue=11, after_id=3)
+        self.assertEqual([row["id"] for row in rows], [4, 5])
+
+    def test_a_run_beyond_the_page_bound_refuses_rather_than_truncating(self):
+        full = [{"id": 1}, {"id": 2}, {"id": 3}]
+        reader = GitHubThreadReader(self._Fake([full, full]), page_size=3, max_pages=1)
+        with self.assertRaises(ValueError):
+            reader.comments_after(repository=REPO, issue=11, after_id=0)
+
+    def test_a_raw_github_row_routes_on_its_own_envelope(self):
+        # A live row carries no ``to_role``/``message_type`` fields and nests its
+        # author under ``user``: the reader stamps the thread and surfaces the
+        # author, and the read routes on the comment's own envelope text.
+        bound = binding(11, trusted=("worker-a",))
+        request = boards.format_message(boards.BoardMessage(
+            run=RUN, message_id="r", from_role="worker-a", to_role=COORDINATOR,
+            message_type="REQUEST", reply_to=None, body="reach the seat",
+            from_session="worker-a", to_session="quick-chat-11"))
+        page = [{"id": 7, "body": request, "user": {"login": "worker-a", "id": 9001}}]
+        reader = GitHubThreadReader(self._Fake([page]), page_size=5)
+        event = read_next(reader, binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.comment_id, event.kind, event.actionable),
+                         (7, "coordinator", True))
 
 
 # --------------------------------------------------------------------------- #
