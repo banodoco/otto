@@ -238,6 +238,11 @@ class SQLiteStore:
     def __init__(self, path):
         self.path = Path(path).resolve()
 
+    def initialize(self):
+        """Create the initial schema without sending or claiming an operation."""
+        with self._write():
+            pass
+
     @contextmanager
     def _write(self):
         with closing(sqlite3.connect(self.path, timeout=10)) as db:

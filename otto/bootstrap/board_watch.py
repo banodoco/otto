@@ -173,3 +173,9 @@ def run(args, *, out) -> int:
         if result.next_mover:
             out(f"next mover: {result.next_mover}")
     return 3 if result.pending else 0
+
+
+def post_as(actor, session):
+    """Select the actor's deployment profile for the duration of a board post."""
+    from ..engine.board_sender import assignment
+    return assignment(actor, session)
