@@ -29,7 +29,7 @@ For a proposed change to an existing project, follow [the strategy’s amendment
 
 Read the [operating contract](otto:operating-contract), [settings](otto:settings) and [role directory](README.md). Use [Take a role](shared/workstreams/take-a-role.md) to resolve an assignment or [Start a session](shared/workstreams/start-session.md) to brief a new holder. Preserve the governing release, lane and any explicitly bound execution procedure.
 
-For new work, [assess the gap](shared/workstreams/gap.md), [plan a project](shared/workstreams/plan.md) or [scope a release](shared/workstreams/scope-release.md). For an existing change, [prepare the checkout](shared/workstreams/prepare-a-development-environment.md), [iterate](shared/workstreams/iterate.md) and [verify the result](shared/workstreams/green.md). For the setup interview, use [Stand-up](stand-up.md).
+For new work, [assess the gap](shared/workstreams/gap.md), [plan a project](shared/workstreams/plan.md) or [scope a release](shared/workstreams/scope-release.md). For an existing change, [prepare the checkout](shared/workstreams/prepare-a-development-environment.md), [iterate](otto:workstreams/iterate) and [verify the result](shared/workstreams/green.md). For the setup interview, use [Stand-up](stand-up.md).
 
 From the Otto repository root run `python3 -m otto.cli --root dev guidance list` for the installed and local inventory, or `python3 -m otto.cli --root dev workstreams --role worker` with the assigned role. Use `guidance show` with a qualified identity to read a specific document. The [catalogue](README.md) explains skill publication and discovery.
 

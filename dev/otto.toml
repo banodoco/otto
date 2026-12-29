@@ -34,6 +34,10 @@ source = "overlays/improve.md"
 target = "otto:workstreams/hand-over"
 source = "overlays/hand-over.md"
 
+[guidance.overlays.otto-iterate]
+target = "otto:workstreams/iterate"
+source = "overlays/iterate.md"
+
 [guidance.replacements]
 "otto:roles/leader" = "workspace:otto-dev:roles/leader"
 "otto:roles/manager" = "workspace:otto-dev:roles/manager"
@@ -41,7 +45,6 @@ source = "overlays/hand-over.md"
 "otto:roles/worker" = "workspace:otto-dev:roles/worker"
 "otto:workstreams/check-in" = "workspace:otto-dev:shared/workstreams/check-in"
 "otto:workstreams/green" = "workspace:otto-dev:shared/workstreams/green"
-"otto:workstreams/iterate" = "workspace:otto-dev:shared/workstreams/iterate"
 "otto:workstreams/merge" = "workspace:otto-dev:shared/workstreams/merge"
 "otto:workstreams/plan" = "workspace:otto-dev:shared/workstreams/plan"
 "otto:workstreams/release-qualification" = "workspace:otto-dev:shared/workstreams/release-qualification"

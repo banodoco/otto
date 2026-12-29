@@ -19,7 +19,7 @@ Work within the task's grant. Leave acceptance, changes of scope and integration
 
 ## Responsibilities
 
-- [Prepare the checkout](../shared/workstreams/prepare-a-development-environment.md) and [iterate](../shared/workstreams/iterate.md) on the assigned outcome.
+- [Prepare the checkout](../shared/workstreams/prepare-a-development-environment.md) and [iterate](otto:workstreams/iterate) on the assigned outcome.
 - [Prove the change](../shared/workstreams/green.md) and inspect the diff for unrelated files. A [connector-only chat](worker/chatgpt-task.md) assigns unavailable checks to a named receiver.
 - Return blockers with the failing input, observed result and decision needed. Preserve the candidate for inspection.
 
