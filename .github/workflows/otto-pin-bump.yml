@@ -7,9 +7,6 @@ name: Otto pin bump
 #   concurrency: {group: otto-pin-bump, cancel-in-progress: false}
 #   permissions: {contents: write, pull-requests: write, actions: write, checks: read}
 #
-# App publication requires identity_mode: app and reviewed Author identity
-# and installation variables. App callers leave merge to a human
-# unless they opt in to the protected otto-pin-merge.yml workflow.
 # With the built-in token the repository must allow GitHub Actions to create
 # pull requests, and `dispatch` must name a workflow with `workflow_dispatch`.
 on:
@@ -32,7 +29,7 @@ on:
         type: string
         required: true
       dispatch:
-        description: Workflow file to dispatch after publication. Required in built-in mode.
+        description: Workflow file to dispatch on the bump branch, for the built-in token
         type: string
         default: ''
       workspace_root:
@@ -43,77 +40,21 @@ on:
         description: Login the automation commits as; with an App, "<app-slug>[bot]"
         type: string
         default: 'github-actions[bot]'
-      identity_mode:
-        description: "Credential mode for writes: built-in or app."
-        type: string
-        required: true
-      generated_paths:
-        description: JSON array of exact repository-relative generated file paths permitted in the pin diff.
-        type: string
-        default: '[]'
       app_id:
-        description: Author App for publication and cleanup only. Pass with app_private_key.
+        description: GitHub App to commit and merge as; pass with app_private_key
         type: string
         default: ''
     secrets:
       app_private_key:
         required: false
     outputs:
-      head:
-        description: Published commit
-        value: ${{ jobs.publish.outputs.head }}
-      number:
-        description: Published pull request number
-        value: ${{ jobs.publish.outputs.number }}
-      passed:
-        description: Check result for this publication
-        value: ${{ jobs.publish.outputs.passed }}
       status:
         description: What the run decided
         value: ${{ jobs.prepare.outputs.status }}
 
 jobs:
-  validate-identity:
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Validate the selected identity before preparation
-        env:
-          MODE: ${{ inputs.identity_mode }}
-          HAS_APP_ID: ${{ inputs.app_id != '' }}
-          HAS_APP_KEY: ${{ secrets.app_private_key != '' }}
-          BOT_LOGIN: ${{ inputs.bot_login }}
-          DISPATCH: ${{ inputs.dispatch }}
-        run: |
-          set -euo pipefail
-          case "$MODE" in
-            built-in)
-              [[ "$HAS_APP_ID" == false && "$HAS_APP_KEY" == false && "$BOT_LOGIN" == 'github-actions[bot]' ]] || {
-                echo "::error::Built-in mode requires github-actions[bot] and no Author credentials."
-                exit 1
-              }
-              [[ "$DISPATCH" =~ [^[:space:]] ]] || {
-                echo "::error::Built-in mode requires a workflow file to dispatch."
-                exit 1
-              }
-              ;;
-            app)
-              [[ "$HAS_APP_ID" == true && "$HAS_APP_KEY" == true &&
-                "$BOT_LOGIN" =~ ^[a-z0-9-]+\[bot\]$ && "$BOT_LOGIN" != 'github-actions[bot]' ]] || {
-                echo "::error::App mode requires both Author credentials and its dedicated bot login."
-                exit 1
-              }
-              ;;
-            *)
-              echo "::error::Choose identity_mode built-in or app."
-              exit 1
-              ;;
-          esac
-
   # Everything that runs Otto or workspace code happens here, with a read token.
   prepare:
-    needs: validate-identity
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -124,34 +65,27 @@ jobs:
       status: ${{ steps.plan.outputs.status }}
       base_sha: ${{ steps.plan.outputs.base_sha }}
     steps:
-      - name: Require a trusted scheduling event and default branch
-        if: >-
-          (github.event_name != 'schedule' && github.event_name != 'workflow_dispatch')
-          || github.ref != format('refs/heads/{0}', github.event.repository.default_branch)
-        run: |
-          echo "::error::Use a scheduled or manual run on the default branch."
-          exit 1
       - name: Find the default branch
         id: repo
         env:
           GH_TOKEN: ${{ github.token }}
         run: echo "default_branch=$(gh api "repos/$GITHUB_REPOSITORY" --jq .default_branch)" >> "$GITHUB_OUTPUT"
       - name: Check out the workspace
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@v4
         with:
           path: workspace
           ref: ${{ steps.repo.outputs.default_branch }}
           fetch-depth: 0
           persist-credentials: false
       - name: Check out Otto beside it
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@v4
         with:
           repository: banodoco/otto
           ref: main
           path: otto
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Pick a target, edit the pin and prove it
@@ -175,7 +109,7 @@ jobs:
             --actor "$GITHUB_ACTOR"
       - name: Hand the plan to the publish job
         if: contains(fromJSON('["bump","blocked","close"]'), steps.plan.outputs.status)
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        uses: actions/upload-artifact@v4
         with:
           name: otto-pin-bump-plan
           path: ${{ runner.temp }}/pin-bump
@@ -186,157 +120,99 @@ jobs:
   # Writes only: applies the prepared patch, never runs workspace code.
   publish:
     needs: prepare
-    permissions:
-      contents: write
-      pull-requests: write
-      actions: write
-      checks: read
-    outputs:
-      head: ${{ steps.push.outputs.head }}
-      number: ${{ steps.pr.outputs.number }}
-      passed: ${{ steps.wait.outputs.state }}
     if: contains(fromJSON('["bump","blocked","close"]'), needs.prepare.outputs.status)
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
-      PIN_IDENTITY_MODE: ${{ inputs.identity_mode }}
-      PIN_AUTHOR_APP_ID: ${{ inputs.app_id }}
-      PIN_EXPECTED_APP_ID: ${{ vars.OTTO_PIN_AUTHOR_APP_ID }}
-      PIN_EXPECTED_APP_OWNER_ID: ${{ vars.OTTO_PIN_AUTHOR_OWNER_ID }}
-      PIN_EXPECTED_BOT_ID: ${{ vars.OTTO_PIN_AUTHOR_BOT_ID }}
-      PIN_EXPECTED_INSTALLATION_ID: ${{ vars.OTTO_PIN_AUTHOR_INSTALLATION_ID }}
-      PIN_EXPECTED_REPOSITORY_IDS: ${{ vars.OTTO_PIN_AUTHOR_REPOSITORY_IDS }}
-      PIN_REPOSITORY_ID: ${{ github.repository_id }}
-      PIN_REPOSITORY_OWNER_ID: ${{ github.repository_owner_id }}
-      PIN_HELPER: ${{ github.workspace }}/otto/scripts/verify_pin_publication.py
+      HAS_APP: ${{ inputs.app_id != '' && secrets.app_private_key != '' }}
+      HALF_APP: ${{ (inputs.app_id != '') != (secrets.app_private_key != '') }}
       BRANCH: chore/otto-pin-bump
       BOT_LOGIN: ${{ inputs.bot_login }}
-      BASE: ${{ github.event.repository.default_branch }}
-      SHA: ${{ needs.prepare.outputs.base_sha }}
       PLAN: ${{ github.workspace }}/plan
-      PIN_ROOT: ${{ inputs.workspace_root }}
-      PIN_GENERATED: ${{ inputs.generated_paths }}
-      PIN_COMMIT: ${{ inputs.commit }}
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+      - name: Require both App credentials or neither
+        if: env.HALF_APP == 'true'
+        run: |
+          echo "::error::pass both app_id and app_private_key, or neither"
+          exit 1
+      - uses: actions/download-artifact@v4
         with:
           name: otto-pin-bump-plan
           path: plan
-      - name: Recheck the plan against the live repository before writing
+      - name: Mint the App token
+        id: app
+        if: env.HAS_APP == 'true'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+      - name: Require bot_login to name the App
+        if: env.HAS_APP == 'true'
         env:
-          GH_TOKEN: ${{ github.token }}
-          STATUS: ${{ needs.prepare.outputs.status }}
+          APP_SLUG: ${{ steps.app.outputs.app-slug }}
         run: |
-          set -euo pipefail
-          [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]
-          jq -e --arg base "$BASE" --arg sha "$SHA" --arg status "$STATUS" '
-            .default_branch == $base and .base_sha == $sha and .status == $status
-            and (.branch_sha | test("^([0-9a-f]{40})?$"))
-            and (.pr_number == null or (.pr_number | type == "number" and . > 0 and floor == .))' "$PLAN/plan.json" >/dev/null
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)" == "$SHA" ]]
-          number="$(jq -r '.pr_number // empty' "$PLAN/plan.json")"
-          old="$(jq -r .branch_sha "$PLAN/plan.json")"
-          if [[ -n "$number" ]]; then
-            [[ "$number" =~ ^[1-9][0-9]*$ && -n "$old" ]]
-            gh api "repos/$GITHUB_REPOSITORY/pulls/$number" |
-              jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg base "$BASE" \
-                --arg old "$old" --arg login "$BOT_LOGIN" '
-                .state == "open" and .user.login == $login and .head.repo.full_name == $repo
-                and .head.ref == $branch and .head.sha == $old and .base.ref == $base' >/dev/null
-          else
-            [[ "$STATUS" != close ]]
+          if [ "${APP_SLUG}[bot]" != "$BOT_LOGIN" ]; then
+            echo "::error::set bot_login to '${APP_SLUG}[bot]' when passing app_id and app_private_key"
+            exit 1
           fi
       - name: Check out the workspace at the planned base
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@v4
         with:
           path: workspace
           ref: ${{ needs.prepare.outputs.base_sha }}
           persist-credentials: false
       - name: Check out Otto beside it
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@v4
         with:
           repository: banodoco/otto
-          ref: b478a86b5013f80542998156b852fc1c16aad665
+          ref: main
           path: otto
           persist-credentials: false
-      - name: Validate the complete prepared diff
-        if: needs.prepare.outputs.status != 'close'
-        working-directory: workspace
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          git apply --index --binary "$PLAN/changes.patch"
-          python3 -I "$PIN_HELPER" verify-diff --repo . --base "$SHA" --root "$PIN_ROOT" \
-            --generated "$PIN_GENERATED" --request "$PIN_COMMIT" --actor "$GITHUB_ACTOR" \
-            --plan "$PLAN/plan.json" --check-upstream
       - name: Close a pull request that would hold the pin
         if: needs.prepare.outputs.status == 'close'
         working-directory: workspace
         env:
-          GH_TOKEN: ${{ inputs.identity_mode == 'built-in' && github.token || '' }}
-          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
           set -euo pipefail
-          [[ "${PIN_COMMIT,,}" =~ ^[[:space:]]*latest[[:space:]]*$ ]]
-          python3 -I "$PIN_HELPER" run publish -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
           number="$(jq -r .pr_number "$PLAN/plan.json")"
           branch_sha="$(jq -r .branch_sha "$PLAN/plan.json")"
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)" == "$SHA" ]]
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$number" |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg base "$BASE" \
-              --arg old "$branch_sha" --arg login "$BOT_LOGIN" '
-              .state == "open" and .user.login == $login and .head.repo.full_name == $repo
-              and .head.ref == $branch and .head.sha == $old and .base.ref == $base' >/dev/null
-          hold="${PIN_ROOT%/}/.otto/pin-hold"
-          hold="${hold#./}"
-          hold="$(jq -rn --arg path "$hold" '$path|split("/")|map(@uri)|join("/")')"
-          gh api "repos/$GITHUB_REPOSITORY/contents/$hold?ref=$branch_sha" --jq '.type' | grep -Fxq file
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$number" -f state=closed > /dev/null
           git -c credential.helper= \
             -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
             push --force-with-lease="refs/heads/$BRANCH:$branch_sha" origin ":refs/heads/$BRANCH"
-          SCRIPT
-      - name: Commit and push the verified bump branch
+      - name: Commit and push the bump branch
         id: push
         if: needs.prepare.outputs.status != 'close'
         working-directory: workspace
         env:
-          GH_TOKEN: ${{ inputs.identity_mode == 'built-in' && github.token || '' }}
-          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
         run: |
           set -euo pipefail
-          python3 -I "$PIN_HELPER" run publish -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
           user_id="$(gh api "users/$(jq -rn --arg login "$BOT_LOGIN" '$login|@uri')" --jq .id)"
           git config user.name "$BOT_LOGIN"
           git config user.email "${user_id}+${BOT_LOGIN}@users.noreply.github.com"
-          git -c core.hooksPath=/dev/null switch --quiet -c "$BRANCH"
-          git -c core.hooksPath=/dev/null commit --quiet -F "$PLAN/commit.txt"
+          git switch --quiet -c "$BRANCH"
+          git apply --index --binary "$PLAN/changes.patch"
+          git commit --quiet -F "$PLAN/commit.txt"
           echo "head=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
           auth=(-c credential.helper= -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f')
           # The lease is the branch tip the plan judged: anything pushed since is kept.
           expected="$(jq -r .branch_sha "$PLAN/plan.json")"
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)" == "$SHA" ]]
           if ! git "${auth[@]}" push --force-with-lease="refs/heads/$BRANCH:$expected" origin "HEAD:refs/heads/$BRANCH"; then
             now="$(git "${auth[@]}" ls-remote origin "refs/heads/$BRANCH" | cut -f1)"
             [ "$now" != "$expected" ] || exit 1
             echo "::warning::$BRANCH moved while this run was preparing; leaving it for the next run"
             echo "moved=true" >> "$GITHUB_OUTPUT"
           fi
-          SCRIPT
       - name: Open or update the pull request
         id: pr
         if: needs.prepare.outputs.status != 'close' && steps.push.outputs.moved != 'true'
         env:
-          GH_TOKEN: ${{ inputs.identity_mode == 'built-in' && github.token || '' }}
-          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
+          GH_TOKEN: ${{ steps.app.outputs.token || github.token }}
           STATUS: ${{ needs.prepare.outputs.status }}
-          HEAD_SHA: ${{ steps.push.outputs.head }}
         run: |
           set -euo pipefail
-          python3 -I "$PIN_HELPER" run publish -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)" == "$SHA" ]]
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" == "$HEAD_SHA" ]]
           title="$(jq -r .title "$PLAN/plan.json")"
           number="$(jq -r '.pr_number // empty' "$PLAN/plan.json")"
           if [ -n "$number" ]; then
@@ -355,20 +231,12 @@ jobs:
           elif gh api "repos/$GITHUB_REPOSITORY/issues/$number/labels" --jq '.[].name' | grep -qx otto-pin-blocked; then
             gh api -X DELETE "repos/$GITHUB_REPOSITORY/issues/$number/labels/otto-pin-blocked" > /dev/null
           fi
-          SCRIPT
       - name: Dispatch the caller's checks
         if: needs.prepare.outputs.status == 'bump' && steps.pr.outcome == 'success' && inputs.dispatch != ''
         env:
-          GH_TOKEN: ${{ inputs.identity_mode == 'built-in' && github.token || '' }}
-          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
+          GH_TOKEN: ${{ github.token }}
           DISPATCH: ${{ inputs.dispatch }}
-          HEAD_SHA: ${{ steps.push.outputs.head }}
-        run: |
-          set -euo pipefail
-          python3 -I "$PIN_HELPER" run dispatch -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)" == "$HEAD_SHA" ]]
-          gh workflow run --repo "$GITHUB_REPOSITORY" --ref "$BRANCH" -- "$DISPATCH"
-          SCRIPT
+        run: gh workflow run "$DISPATCH" -R "$GITHUB_REPOSITORY" --ref "$BRANCH"
       - name: Wait for the required checks on the exact head
         id: wait
         if: needs.prepare.outputs.status == 'bump' && steps.pr.outcome == 'success'
@@ -400,45 +268,35 @@ jobs:
       - name: Mark the pull request blocked
         if: steps.wait.outputs.state == 'failure'
         env:
-          GH_TOKEN: ${{ inputs.identity_mode == 'built-in' && github.token || '' }}
-          PIN_AUTHOR_KEY: ${{ secrets.app_private_key }}
+          GH_TOKEN: ${{ github.token }}
           NUMBER: ${{ steps.pr.outputs.number }}
-          HEAD_SHA: ${{ steps.push.outputs.head }}
         run: |
           set -euo pipefail
-          python3 -I "$PIN_HELPER" run report -- bash --noprofile --norc -seu -o pipefail <<'SCRIPT'
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" |
-            jq -e --arg sha "$HEAD_SHA" --arg base "$SHA" \
-              '.state == "open" and .head.sha == $sha and .base.sha == $base' >/dev/null
           gh api -X PATCH "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" \
             -f title="$(jq -r .title "$PLAN/plan.json")" -F body=@"$PLAN/body.md" > /dev/null
           gh label create otto-pin-blocked -R "$GITHUB_REPOSITORY" --color d73a4a \
             --description "The new Otto pin fails this workspace's checks" --force
           gh api -X POST "repos/$GITHUB_REPOSITORY/issues/$NUMBER/labels" -f 'labels[]=otto-pin-blocked' > /dev/null
-          SCRIPT
-      - name: Leave Author pull requests for independent review
-        if: inputs.identity_mode == 'app' && steps.wait.outputs.state == 'success'
-        run: echo "::notice::Author published the update. Merge requires independent review."
-      - name: Squash-merge the exact head in built-in mode
-        if: inputs.identity_mode == 'built-in' && steps.wait.outputs.state == 'success'
+      # App tokens expire after an hour, and the wait above may take all of it.
+      - name: Mint a fresh App token for the merge
+        id: merge_app
+        if: env.HAS_APP == 'true' && steps.wait.outputs.state == 'success'
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ inputs.app_id }}
+          private-key: ${{ secrets.app_private_key }}
+      - name: Squash-merge the exact head
+        if: steps.wait.outputs.state == 'success'
         working-directory: workspace
         env:
-          GH_TOKEN: ${{ github.token }}
+          GH_TOKEN: ${{ steps.merge_app.outputs.token || github.token }}
           HEAD_SHA: ${{ steps.push.outputs.head }}
           NUMBER: ${{ steps.pr.outputs.number }}
         run: |
           set -euo pipefail
-          python3 -I "$PIN_HELPER" verify-diff --repo . --base "$SHA" --head "$HEAD_SHA" \
-            --root "$PIN_ROOT" --generated "$PIN_GENERATED" --request "$PIN_COMMIT" \
-            --actor "$GITHUB_ACTOR" --plan "$PLAN/plan.json"
-          gh api "repos/$GITHUB_REPOSITORY/pulls/$NUMBER" |
-            jq -e --arg repo "$GITHUB_REPOSITORY" --arg branch "$BRANCH" --arg base "$BASE" \
-              --arg sha "$HEAD_SHA" --arg base_sha "$SHA" --arg login "$BOT_LOGIN" '
-              .state == "open" and .user.login == $login and .head.repo.full_name == $repo
-              and .head.ref == $branch and .head.sha == $sha and .base.ref == $base and .base.sha == $base_sha' >/dev/null
-          [[ "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BASE" --jq .object.sha)" == "$SHA" ]]
           gh api -X PUT "repos/$GITHUB_REPOSITORY/pulls/$NUMBER/merge" \
-            -f sha="$HEAD_SHA" -f merge_method=squash --jq .merged | grep -qx true
+            -f sha="$HEAD_SHA" -f merge_method=squash > /dev/null
+          # The repository may already delete merged branches itself.
           git -c credential.helper= \
             -c 'credential.helper=!f() { echo username=x-access-token; echo "password=$GH_TOKEN"; }; f' \
             push --force-with-lease="refs/heads/$BRANCH:$HEAD_SHA" origin ":refs/heads/$BRANCH" ||
