@@ -10,7 +10,14 @@ The [setup and migration guide](../../../docs/github-identity.md) covers the sep
 | `author_v1.mjs`, `merge_v1.mjs` | Separate function entrypoints |
 | `custody_v1.mjs`, `broker_v1.mjs` | Custody checks and effect handling |
 | `aws_v1.mjs`, `github_v1.mjs`, `publish_v1.mjs` | AWS, GitHub and Git adapters |
-| `test_broker_v1.mjs` | Offline conformance tests |
+| `test_broker_v1.mjs`, `test_preflight_v1.mjs` | Offline conformance, recovery, check provenance and cleanup tests |
+
+Version 1 keeps the receipt key stable across attempts. Each attempt has a
+separate intent and audit prefix. The operator owns the recovery records.
+Follow the [interrupted request procedure](../../../docs/github-identity.md#recover-an-interrupted-request)
+before releasing any unresolved effect. Record a submitted review even if it
+was later dismissed. Alert on grant cleanup warnings in S3 and in each
+function's retained CloudWatch log group.
 
 ## Legacy Lead-only GitHub broker
 

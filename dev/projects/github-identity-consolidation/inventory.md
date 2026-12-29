@@ -68,3 +68,18 @@ Technical review of the working candidate returned **HOLD**. This read does not 
 7. Recovery. Added a conditional transaction preview. Drain, partial failure, quota continuity and rollback must be demonstrated in isolation.
 
 No scratch domain, production canary or deletion target is inferred from this source change.
+
+## Follow-up to the security and robustness review
+
+The follow-up addresses the eight findings on `b247fa21` in the offline candidate. These are engineering checks. The review stops, deployment hold and dedicated Chairman rule remain in force.
+
+| Finding | Source change | Evidence to collect before activation |
+| --- | --- | --- |
+| 1. Interrupted effects | Each attempt reserves durable coordinates and quota. Only a known pre-submission refusal or an independently confirmed non-write allows a new attempt. | Abrupt termination, concurrent retries and recovery with the deployed stores |
+| 2. Delayed delivery | Refresh the exact native object, receipt and assignment before each known-unsent delivery. Reconcile unknown submissions separately. | Handoff and restart with the deployed journal and adapter |
+| 3. Pin identity | Pick an explicit credential mode. Verify the App, private owner, installation, membership, token scope and expiry before publication and cleanup. | Real GitHub responses, isolated Author key custody and caller configuration |
+| 4. Recovery ownership | Separate operator records from runtime writes. Bind the release to the disabled writer, state, attempt, input digest and lock. Enforce one principal per caller role. | Effective IAM including alternate access paths and immutable stores |
+| 5. Reader coverage | Bind CLI, watch, wake, dispatch, delivery, communications, health and Pulse reads. Under receipt policy, Quick Chat and the Lead digest demote login-only worker asks to context. | Trusted controller, relay, schedules, recipient sessions and every deployed consumer |
+| 6. Merge evidence | Match the reviewed base and head, explicit stack decision, required check names and sources, and the complete pin proof. | GitHub rulesets, check producers and base movement during the final request |
+| 7. Pin scope | Check the complete diff against the same base and permit only the declaration, hold and individually listed generated files. | Approved output lists and protected workflows in each consumer |
+| 8. Partial results | Distinguish approvals, dismissals and merges. Preserve redacted revocation warnings and hold the scan on temporary store failures. | Audit outage, log delivery, token expiry, interrupted reviews and receipt-store restoration |

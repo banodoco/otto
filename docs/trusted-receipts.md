@@ -53,6 +53,13 @@ Sessionless readers verify messages without assigning them automatic wake
 authority. Programmatic controllers can inject the same policy. If the host
 requires receipts, an unbound reader refuses.
 
+Quick Chat and the Lead digest also read GitHub threads directly. When the
+receipt policy is active, login-only worker requests in these readers are
+context only, even when the login appears on a trusted route. Quick Chat
+continues to identify the owner by numeric ID. Only the configured owner's
+asks remain actionable in the digest. Route worker requests through a
+receipt-verifying board reader.
+
 It has four required fields, `reader_id`, `bucket`, `index_table` and `region`.
 Use a stable reader ID per durable watch and install boto3 in the interpreter.
 The controller must own these settings, its Python checkout, credential
