@@ -624,6 +624,35 @@ class ActivityTests(GhTestCase):
                 self.assertEqual([r.event_id for r in snapshot.records], expected)
 
 
+class ReviewReadTests(GhTestCase):
+    """A review list is complete only when GitHub says nobody is missing from it."""
+
+    def test_teams_are_kept_and_a_cut_or_unnamed_request_list_is_incomplete(self):
+        def node(asked, more):
+            return {"mergeable": "MERGEABLE", "reviewDecision": None, "commits": {"nodes": []},
+                    "reviewRequests": {"pageInfo": {"hasNextPage": more},
+                                       "nodes": [{"requestedReviewer": who} for who in asked]}}
+
+        for label, asked, more, expected in (
+                ("a person and a team", [{"login": "bob"}, {"slug": "core"}], False,
+                 (["bob"], ["core"], True)),
+                ("more pages", [{"login": "bob"}], True, (["bob"], [], False)),
+                ("a team the token cannot see", [{"login": "bob"}, None], False,
+                 (["bob"], [], False))):
+            with self.subTest(label):
+                row = gh._review_fields(node(asked, more))
+                self.assertEqual(([who["login"] for who in row["requested_reviewers"]],
+                                  [team["slug"] for team in row["requested_teams"]],
+                                  row["reviewers_complete"]), expected)
+
+    def test_an_unread_open_listing_raises_rather_than_answering_no_reviews(self):
+        def run(command, text=""):
+            return subprocess.CompletedProcess(command, 1, "", "boom")
+
+        with self.assertRaises(ValueError):
+            gh.RepositoryBatch(REPOSITORY, run=run, scope="test").review_states(1, [1])
+
+
 class PullHeadTests(GhTestCase):
     def test_graphql_rows_date_their_head_and_name_their_merge_commit(self):
         node = {"number": 7, "title": "t", "url": "u", "isDraft": False,

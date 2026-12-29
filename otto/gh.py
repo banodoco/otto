@@ -964,8 +964,9 @@ _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: 
 #: on pages of mostly merged pull requests these fields triple the query time.
 _REVIEW_FIELDS = """
         mergeable reviewDecision
-        reviewRequests(first: 20) { nodes { requestedReviewer {
-          ... on User { login } ... on Bot { login } ... on Mannequin { login } } } }
+        reviewRequests(first: 20) { pageInfo { hasNextPage } nodes { requestedReviewer {
+          ... on User { login } ... on Bot { login } ... on Mannequin { login }
+          ... on Team { slug } } } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
 _MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
 #: Aliases per batched query: few requests, each well inside GitHub's time limit
@@ -974,22 +975,26 @@ _BATCH = 25
 
 
 def _review_fields(node: dict) -> dict:
-    """``requested_reviewers`` and ``mergeable`` as REST names them, with the review
-    decision, the head commit's ``SUCCESS``/``FAILURE``/``PENDING``/``None`` rollup and
-    its ``head_committed_at``, the commit's own time and never a push time.
+    """``requested_reviewers``, ``requested_teams`` and ``mergeable`` as REST names them,
+    with the review decision, the head commit's ``SUCCESS``/``FAILURE``/``PENDING``/``None``
+    rollup and its ``head_committed_at``, the commit's own time and never a push time.
 
-    A requested team carries no login and is left out, as REST leaves it out of
-    ``requested_reviewers``. ``mergeable`` is ``None`` while GitHub computes it.
+    ``reviewers_complete`` is ``True`` only when GitHub says the request list ends here
+    and every request named its user or team; otherwise someone asked may be missing.
+    ``mergeable`` is ``None`` while GitHub computes it.
     """
     commits = node["commits"]["nodes"]
     commit = commits[0]["commit"] if commits else {}
     rollup = commit.get("statusCheckRollup")
     state = rollup and _REPORTED.get(rollup["state"])
+    requests = node["reviewRequests"]
+    asked = [request["requestedReviewer"] or {} for request in requests["nodes"]]
     return {
         "head_committed_at": commit.get("committedDate"),
-        "requested_reviewers": [
-            {"login": reviewer["login"]} for request in node["reviewRequests"]["nodes"]
-            if (reviewer := request["requestedReviewer"]) and reviewer.get("login")],
+        "requested_reviewers": [{"login": who["login"]} for who in asked if who.get("login")],
+        "requested_teams": [{"slug": who["slug"]} for who in asked if who.get("slug")],
+        "reviewers_complete": ((requests.get("pageInfo") or {}).get("hasNextPage") is False
+                               and all(who.get("login") or who.get("slug") for who in asked)),
         "mergeable": _MERGEABLE.get(node["mergeable"]),
         "review_decision": node["reviewDecision"],
         "check_state": state.upper() if state else None,
@@ -1191,8 +1196,9 @@ class RepositoryBatch:
         return rows, "capped"
 
     def _rest_pull_pages(self, states, page_cap, done):
-        """:meth:`_pull_pages` over REST. Its rows name the requested reviewers but no
-        conflict, so only an open pull request that asks for review has its checks read."""
+        """:meth:`_pull_pages` over REST. Its rows name every requested reviewer and team
+        but no conflict, so only an open pull request that asks a person for review has
+        its checks read."""
         state = "open" if states == ["OPEN"] else "all"
         rows, status = [], "capped"
         for page in range(1, page_cap + 1):
@@ -1253,16 +1259,14 @@ class RepositoryBatch:
         return self._once(("open", page_cap), load)
 
     def review_states(self, page_cap: int, numbers) -> dict:
-        """``{number: open row}``; empty, leaving review state unread, when the listing fails.
+        """``{number: open row}``. Raises what :meth:`open_pulls` raised when the listing
+        cannot be read, so unread review state is never mistaken for none.
 
         A REST row lacks its head's check state, which is read only for those of
         ``numbers`` active in the last week, and its ``head_committed_at``, which
         only the mirror gives.
         """
-        try:
-            rows = {row["number"]: row for row in self.open_pulls(page_cap)[0]}
-        except (KeyError, TypeError, OSError, RuntimeError, ValueError):
-            return {}
+        rows = {row["number"]: row for row in self.open_pulls(page_cap)[0]}
         unchecked = [number for number in dict.fromkeys(numbers)
                      if (row := rows.get(number)) and "check_state" not in row
                      and row.get("requested_reviewers")]
