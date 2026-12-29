@@ -282,6 +282,19 @@ PUBLIC_SUMMARY_MODES = ("none",)
 #: fail safe on a missing or unpriced reader.
 BREAKER_MODES = ("observe", "enforce")
 
+#: The packaged ``[dispatch]`` manifest reader, declared by the dispatch pack at
+#: import.  §2 forbids a ``workspace`` module importing a ``packs`` module, so
+#: ``config`` holds the pair ``(loader, board-form validator)`` and never imports
+#: the pack itself.  ``loader`` runs outside the validator's ``try``, so its own
+#: error type is unchanged from the direct import it replaces.
+_DISPATCH_MANIFEST_READER = None
+
+
+def register_dispatch_manifest_reader(loader, validator) -> None:
+    """Declare the pack loader and board-form validator for ``[dispatch]``."""
+    global _DISPATCH_MANIFEST_READER
+    _DISPATCH_MANIFEST_READER = (loader, validator)
+
 
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
 #: message *kind*, never a tier, so this vocabulary stays exactly three wide.
@@ -2207,11 +2220,14 @@ class WorkspaceReader:
             self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
         if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
             self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
-        from .packs.delivery.dispatch_config import load_manifest
-        from .packs.delivery.dispatch_ports import validate_board_forms
-        manifest = load_manifest(path, display_path=authored)
+        registered = _DISPATCH_MANIFEST_READER
+        if registered is None:
+            self.fail(key + ("manifest",),
+                      "the packaged dispatch manifest reader is not registered")
+        loader, validator = registered
+        manifest = loader(path, display_path=authored)
         try:
-            validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))
+            validator(manifest, self.data.get("boards", {}).get("types", {}))
         except ValueError as exc:
             self.fail(key + ("manifest",), str(exc))
         return DispatchRegistration(authored)

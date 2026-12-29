@@ -753,3 +753,23 @@ def load_manifest(path, *, display_path=None):
     from ...config import read_declaration
     raw, source = read_declaration(path, display_path=display_path)
     return parse_manifest(raw, source)
+
+
+def _validate_board_forms(manifest, extra_types):
+    """The board-form validator half of the ``[dispatch]`` reader seam (§2)."""
+    from .dispatch_ports import validate_board_forms
+    validate_board_forms(manifest.forms, extra_types)
+
+
+def _register_dispatch_reader() -> None:
+    """Hand the ``[dispatch]`` reader back to :mod:`otto.config` at import.
+
+    §2 forbids ``workspace`` from importing ``packs``, so ``otto.config`` reads a
+    ``[dispatch]`` manifest through the seam instead of importing this module.
+    The import is deferred so ``otto.config`` is fully defined first.
+    """
+    from ...config import register_dispatch_manifest_reader
+    register_dispatch_manifest_reader(load_manifest, _validate_board_forms)
+
+
+_register_dispatch_reader()

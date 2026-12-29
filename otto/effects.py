@@ -43,6 +43,17 @@ from .core.board_codec import (BoardFormatError, BoardMessage, _validate_header_
                                format_message, validate_body_form, validate_task_field)
 from .core.board_reader import message_marker
 
+#: The pack's promotion-readback validator, declared at import (§2 forbids
+#: ``engine`` from importing ``packs``).  See :func:`register_promotion_outcome`.
+_PROMOTION_OUTCOME = None
+
+
+def register_promotion_outcome(reader) -> None:
+    """Declare the pack validator binding a MERGED citation to a readback."""
+    global _PROMOTION_OUTCOME
+    _PROMOTION_OUTCOME = reader
+
+
 __all__ = [
     "board_binding",
     "board_credentials",
@@ -57,6 +68,7 @@ __all__ = [
     "post_message",
     "record_from_template",
     "record_revision",
+    "register_promotion_outcome",
     "software_run_citation",
     "span_effect",
     "tick_table_row",
@@ -429,10 +441,16 @@ def software_run_citation(target, merged, receipt, original):
 
     A corrected readback must still identify the original operation and
     content. Never reissue the operation or copy a writer's proposed Progress.
-    """
-    from .packs.delivery.dispatch_capacity import _promotion_outcome
 
-    if _promotion_outcome(target, merged.event_id, receipt.writer) != "confirmed":
+    §2 forbids ``engine`` from importing ``packs`` and the readback validator
+    lives with the promotion machinery, so it arrives through
+    :func:`register_promotion_outcome` instead of an import.
+    """
+    reader = _PROMOTION_OUTCOME
+    if reader is None:
+        raise ValueError("MERGED requires a confirmed integration readback; "
+                         "no promotion readback reader is registered")
+    if reader(target, merged.event_id, receipt.writer) != "confirmed":
         raise ValueError("MERGED requires a confirmed integration readback")
     run = receipt.run
     citation = (f"{target.target_identity}@{target.head} "
