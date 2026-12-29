@@ -34,7 +34,7 @@ Included, one adoption per project:
   - its run-contract overlay goes, leaving only local laws, setting values and local workstreams in the [operating layer](../complete-workspace-foundation/evidence/operating-layer.md);
   - its generic copies of roles, workstreams, session start, setup and templates are deleted in favour of the inherited ones, keeping only what is genuinely local;
   - generated role sections replace copied tables.
-- **Later release and lane delivery:** SW-9 owns the transfer and its repeat-run proof after T1. Keep the current bindings until then.
+- **Later release and lane delivery:** Astrid's Lead [accepted SW-9 and the HB-9 handoff](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8174100866) against main before T1. See the [selection and retained local rules](https://github.com/banodoco/astrid-dev/pull/6569). Keep current command bindings until the separate family decisions.
 - **Contribution automation:** astrid-dev's planning auto-merge, review intake, issue intake and claim workflows are replaced by Otto's configured automation. Local copies are deleted only once equivalent guarantees are proved.
 - **Change-aware validation:** astrid-dev's adoption of the selector stays where it is, in validation [CI-4](../change-aware-validation/tasks.md), so it is not planned twice. This project's completion joins its result.
 - **Final state:**
@@ -97,7 +97,7 @@ The [Astrid inventory](https://github.com/banodoco/astrid-dev/pull/4805) extends
   - agent-test run sheets.
 - **Related transfers** follow the [current release order](../../releases/README.md#consumer-decisions).
   - Each [dispatch family](../../releases/dispatch-mechanism.md#adoption) moves independently after shadow comparison, disposition of differences, tested revert and owner approval ([#168](https://github.com/banodoco/otto/issues/168)).
-  - After T1, SW-9 incorporates the former AD-4 and supplies HB-9's handoff receipt. Coordinate overlapping edits without imposing a single cutover.
+  - SW-9 incorporates the former AD-4 and supplies HB-9's handoff receipt. Coordinate overlapping edits without imposing a single cutover.
   - Bring unresolved rule mappings from AD-RC and AD-G to the Templates lane for comparison with the accepted software contract. They do not reopen SW-1.
 - **Ownership.** Otto owns this plan. astrid-dev owns its own files, local rules and merges.
 - **Problems found.** A defect found during adoption becomes an Otto issue, fixed in Otto and received by the next pin bump. It is never patched in a local copy ([layer rule](../../../guidance/workstreams/building-on-otto.md)).
@@ -112,5 +112,5 @@ The [Astrid inventory](https://github.com/banodoco/astrid-dev/pull/4805) extends
 - **Nothing generic left.**
   - For every generic file AD-1 listed as replaced by an accepted project, astrid-dev has deleted it or recorded why it is genuinely local. Nothing links to a deleted file.
   - No local Python remains for a function those projects ship. Each remaining script is local, with a reason, or is named in declared transitions' DT-8.
-- **Live state.** Existing holders and records survive each change. SW-9 owns proof of the later release and lane transfer.
+- **Live state.** Existing holders and records survive each change. SW-9 records the release and lane comparison. Live dispatch and board custody remain separate decisions.
 - **Negative cases.** A deliberately reintroduced copy of an inherited rule fails astrid-dev's check, and an unreleased pin is refused. AD-1 names the check that enforces each; one that does not exist yet is labelled proposed work, with its owning project, before it becomes a closure gate.
