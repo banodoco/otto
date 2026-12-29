@@ -22,7 +22,6 @@ from otto.packs.delivery.contribution import (  # noqa: F401
     Workspace,
     annotations,
     base64,
-    boards,
     copy,
     count_unparsed_request_comments,
     dataclass,
