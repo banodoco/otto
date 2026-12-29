@@ -822,6 +822,8 @@ def _review_compact(row):
     target = str(spec.get('target') or spec.get('scope') or '')
     if target.startswith('resurfaced_loop:'):
         target = 'reopened ' + target.split(':', 1)[1]
+    elif target.startswith('hold-review:'):
+        target = 'hold ' + target.rpartition(':')[2]
     elif target.startswith('task:'):
         target = target.rsplit('/', 1)[-1]
     elif target.startswith(('ownership:', 'drift:')):
