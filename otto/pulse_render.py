@@ -54,6 +54,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
+from .config import CATALOGUE_SKEW
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
                            WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
@@ -2063,8 +2064,10 @@ def _intervention_lines(row, portfolio):
 
 def _about_interventions(gap: str) -> bool:
     """Whether a gap, bare or under a workspace's name, can hide an intervention."""
-    return any(text.startswith(('board ', 'no board declared', 'intervention'))
-               for text in (gap, gap.partition(': ')[2]))
+    # A stale pin can leave boards unread altogether, so it is always one of them.
+    return CATALOGUE_SKEW in gap or any(
+        text.startswith(('board ', 'no board declared', 'intervention'))
+        for text in (gap, gap.partition(': ')[2]))
 
 
 # --- project / task ------------------------------------------------------------------

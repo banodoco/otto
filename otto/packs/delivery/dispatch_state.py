@@ -714,10 +714,14 @@ def _capacity_projection(ports, states, events, graph, capacity, uncertain, bind
                     (e for e in events if e.kind == "reserved" and e.task == event.task and e.attempt == event.attempt), None)
                 if _receipt_matches(r, event, reservation, pool, graph):
                     matches.append(event)
-            if len(matches) == 1 and r.uncertainty == "post" and obs.verified:
+            if len(matches) == 1 and r.uncertainty in {"post", "launch"} and obs.verified:
                 event = matches[0]
                 state = states.get(event.task)
-                if state is not None and event.ref == state.allocation_event:
+                if r.uncertainty == "launch":
+                    # The verified reservation still links to this allocation.
+                    # Its unsettled execution retains one charge until verified STARTED.
+                    component = "unknown"
+                elif state is not None and event.ref == state.allocation_event:
                     component = state.charge_component
                 else:
                     # An earlier allocation remains historical only when
