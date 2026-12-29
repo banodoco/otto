@@ -48,6 +48,9 @@ lines = []
 [role.orchestrator]
 lines = []
 
+"""
+PILOT = f"""workspace = "astrid"
+
 [bindings.{DISPATCHER}]
 role = "orchestrator"
 scope = "{LANE}"
@@ -58,6 +61,7 @@ trusted = ["holder-bot"]
 board_run = "r18-steerable-motion"
 board = "{REPO}#4869"
 worker_boards = ["{REPO}#4871"]
+worker_since = "2026-12-29T13:32:18Z"
 reports_to = "{SUPERVISOR}"
 
 [bindings.{SUPERVISOR}]
@@ -76,7 +80,10 @@ class ExpectedDispatchPulseTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
-        (self.root / "otto.toml").write_text(CONFIG, encoding="utf-8")
+        # Exercise the real session-bound CLI without impersonating a cloud host.
+        bindings = "\n".join(line for line in PILOT.splitlines()
+                             if not line.startswith(("workspace =", "board_run =", "worker_")))
+        (self.root / "otto.toml").write_text(CONFIG + bindings, encoding="utf-8")
         self.at = datetime.now(timezone.utc) - timedelta(minutes=1)
         self.due = self.at - timedelta(minutes=3)
         self.expected = ExpectedDispatch(
@@ -116,6 +123,15 @@ class ExpectedDispatchPulseTests(unittest.TestCase):
     def proof(self, kind, ref, *, actor="native-run-observer", binding=ATTEMPT, scope=TASK):
         return DispatchEvidence(EXPECTATION, scope, RUN, REPO, binding, actor,
                                 self.at - timedelta(seconds=1), kind, ref)
+
+    def test_real_pilot_separates_managed_run_and_carried_mailbox(self):
+        from otto.pulse_review_cli import _routes
+        (self.root / "pulse-reviews.toml").write_text(PILOT, encoding="utf-8")
+        workspace = SimpleNamespace(root=self.root, config=SimpleNamespace(name="astrid"))
+        route = _routes(workspace)[DISPATCHER]
+        self.assertEqual((route.run, route.mailbox_run), (RUN, "r18-steerable-motion"))
+        self.assertEqual((route.issue, route.parent), (4869, SUPERVISOR))
+        self.assertTrue(route.host_bound)
 
     def test_sibling_movement_does_not_hide_blocked_retry(self):
         document = json.loads(self.invoke("--json"))

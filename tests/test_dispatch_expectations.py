@@ -92,6 +92,16 @@ class InventoryTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(read_expected_dispatches(self.workspace, self.now, False))
 
+    def test_two_enrolled_lanes_join_atomically(self):
+        self.proof.write_text(json.dumps({"complete": True, "through": self.iso(5), "events": []}))
+        second = dict(self.card, expectation_id="other", scope="task:107/R1.6")
+        rows = [dict(observed_at=self.iso(i), valid_until=self.iso(20 + i),
+                     complete=True, expectations=[item]) for i, item in enumerate((self.card, second))]
+        snapshot = record(self.root, rows)
+        self.assertTrue(expected_dispatch_visibility(snapshot, end=self.time(3)))
+        self.assertEqual(len(self.read(3)), 2)
+        self.assertFalse(expected_dispatch_visibility(snapshot, end=self.time(21)))
+
     def test_old_healthy_binding_is_not_a_new_expectation(self):
         self.update(0, [dict(self.card, binding="old", observed_binding_only=True)])
         self.assertFalse(self.read(0))
