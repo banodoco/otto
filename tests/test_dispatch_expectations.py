@@ -92,6 +92,17 @@ class InventoryTests(unittest.TestCase):
         with patch.dict(os.environ, {}, clear=True):
             self.assertIsNone(read_expected_dispatches(self.workspace, self.now, False))
 
+    def test_dropped_binding_cannot_settle_on_late_previous_attempt_events(self):
+        row = dict(self.card, binding="old")
+        start = dict(self.identity, binding="old", observed_at=self.iso(1), kind="start", ref="obs:start")
+        progress = dict(start, observed_at=self.iso(2), kind="progress", ref="obs:progress")
+        self.update(0, [row])
+        self.update(3, [], [start, progress])
+        self.assertTrue(self.read(3)[0].open)
+        self.update(4, [dict(row, binding="new")])
+        self.assertEqual(self.read(4)[0].binding, "new")
+        self.assertTrue(self.read(4)[0].open)
+
     def test_two_enrolled_lanes_join_atomically(self):
         self.proof.write_text(json.dumps({"complete": True, "through": self.iso(5), "events": []}))
         second = dict(self.card, expectation_id="other", scope="task:107/R1.6")

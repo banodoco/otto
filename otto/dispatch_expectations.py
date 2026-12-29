@@ -40,7 +40,8 @@ def _blocker(row, at):
     if not _flag(row, "grant_present", True):
         return "missing_grant"
     for field, code in (("dirty_checkout", "dirty_checkout"), ("retained_receipt", "retained_receipt"),
-                        ("handoff_missed", "missed_handoff"), ("stale_reservation", "stale_reservation")):
+                        ("handoff_missed", "missed_handoff"), ("stale_reservation", "stale_reservation"),
+                        ("admission_busy", "admission_busy")):
         if _flag(row, field):
             return code
     return None
@@ -116,9 +117,11 @@ def _merge(previous, report, at, verifier, proof):
     # Disappearing receipts and re-planning never cancel an admitted obligation.
     # Keep evidence for the current attempt only. Never transfer it to a retry.
     historical = previous.evidence if previous else ()
+    known = set(historical)
     evidence = tuple(dict.fromkeys(
         event for event in (*historical, *events)
         if _key(event) in items and event.binding == items[_key(event)].binding
+        and (event in known or _key(event) in seen)
     ))
     snapshot = ExpectedDispatchSnapshot(at, timestamp(report["valid_until"]), complete,
                                         tuple(items.values()), evidence, frozenset({verifier}))

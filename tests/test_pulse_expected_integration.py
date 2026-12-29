@@ -208,7 +208,7 @@ class ExpectedDispatchPulseTests(unittest.TestCase):
         }))
         self.enterContext(patch.dict(os.environ, {"OTTO_PULSE_EXPECTED_DIR": str(directory)}))
         self.feed.side_effect = read_expected_dispatches
-        archive = self.at - timedelta(seconds=30)
+        archive = self.at - timedelta(minutes=14)
         refusal = archive - timedelta(minutes=8, seconds=48)
         due = archive - timedelta(hours=3, minutes=13)
         old = "steerable-motion-142-R1.12-1"
@@ -253,9 +253,19 @@ class ExpectedDispatchPulseTests(unittest.TestCase):
         self.assertTrue(row["open"])
         self.assertEqual(row["due_at"], due.isoformat())
         self.assertEqual(initial["id"], checked["reviews"]["rows"][0]["id"])
+        # #4869/8199020560 reports a busy lock at 20:16 after the archive.
+        deferred = archive + timedelta(minutes=12, seconds=19)
+        log = f"https://github.com/{REPO}/issues/4869#issuecomment-8199020560"
+        write(deferred, dict(card, admission_busy=True, refs=[log]))
+        delayed = self.managed("DEFERRED")
+        row, = [r for r in delayed["expected_dispatches"] if r["scope"] == TASK]
+        self.assertIn("busy admission lock", row["reason"])
+        self.assertIn(log, row["refs"])
+        self.assertEqual(delayed["reviews"]["rows"][0]["id"], initial["id"])
+        self.assertTrue(row["open"])
         admitted = dict(card, binding=ATTEMPT)
-        start = observed(admitted, archive + timedelta(seconds=2), "start", "fixture:retry/start")
-        write(archive + timedelta(seconds=4), admitted, start,
+        start = observed(admitted, deferred + timedelta(seconds=2), "start", "fixture:retry/start")
+        write(deferred + timedelta(seconds=4), admitted, start,
               observed(dict(card, binding=old), archive, "progress", "fixture:stale-attempt"))
         running = self.managed("RETRY")
         self.assertTrue(next(r for r in running["expected_dispatches"] if r["scope"] == TASK)["open"])

@@ -124,3 +124,10 @@ independent schedule and supervisor readback have been verified on the host.
 
 Run the offline checks from Otto's root with
 `PYTHONPATH=tests python3 -m unittest test_dispatch_observer_astrid test_dispatch_expectations test_pulse_expected test_pulse_expected_integration`.
+
+If the supervisor has the exact most recent detached pass log and its
+schedule identity, supply `--latest-pass FILE --pass-schedule-id ID`.
+Only a fresh, matching lane log with a structured admission-busy result
+can explain the first named card without a holder on that schedule.
+Keep the obligation open if that diagnostic expires. Never select a log
+by lane name alone when multiple transports share the directory.

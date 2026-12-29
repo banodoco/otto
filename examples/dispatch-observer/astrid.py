@@ -210,6 +210,31 @@ def _scope(dispatch, workspace, *, lane, state_dir, permit, brief, now):
     return observations, complete
 
 
+def _busy_pass(args, now):
+    """Only a schedule-bound latest result can explain a missed pass."""
+    source = getattr(args, 'latest_pass', None)
+    if source is None:
+        return None
+    directory = (args.state_dir / 'passes').resolve()
+    match = re.fullmatch(r'lane-' + re.escape(args.lane) + r'-(\d{8}T\d{12}Z)\.log', source.name)
+    if not match or source.resolve().parent != directory or source.is_symlink():
+        raise ValueError('pass log is outside the configured lane')
+    stamp = datetime.strptime(match[1], '%Y%m%dT%H%M%S%fZ').replace(tzinfo=timezone.utc)
+    if not 0 <= (now - stamp).total_seconds() <= args.valid_for:
+        return None
+    with source.open('rb') as stream:
+        raw = stream.read(16385)
+    if len(raw) > 16384:
+        return None
+    try:
+        result = json.loads(raw)
+    except ValueError:
+        return None
+    if isinstance(result, dict) and result.get('deferred') == 'admission busy, retry next pass':
+        return str(source)
+    return None
+
+
 def observe(dispatch, args, *, now):
     snapshot = dict(observed_at=now.isoformat(),
                     valid_until=(now + timedelta(seconds=args.valid_for)).isoformat(),
@@ -251,6 +276,7 @@ def observe(dispatch, args, *, now):
         expires = _moment(current_permit.get('expires'))
     if schedule != _enabled(args.schedules, args.schedule_id) or native_schedule != _enabled(args.schedules, native_id):
         complete = False
+    deferred = _busy_pass(args, now)
     for key, repo, route, binding, holder, take, retained, stale, refs, granted in rows:
         issued = now
         due = issued + timedelta(seconds=args.start_within)
@@ -266,11 +292,15 @@ def observe(dispatch, args, *, now):
             binding = f'{binding}:recovery:{recovery}'
         native = route in ('X', 'S') and dispatch.transport(permit, route) == 'native'
         selected = native_id if native else args.schedule_id
+        busy = bool(deferred and not binding and key == permit.get('first')
+                    and selected == args.pass_schedule_id)
+        if busy:
+            refs = (*refs, deferred)
         snapshot['expectations'].append(dict(
             expectation_id=f'{args.lane}/{key}', scope=f'task:{key}', run=args.run, repo=repo,
             dispatcher=args.dispatcher,
             dispatcher_actor=dispatcher['session'], issued_at=issued.isoformat(), due_at=due.isoformat(),
-            binding=binding, grant_present=granted,
+            binding=binding, grant_present=granted, admission_busy=busy,
             observed_binding_only=bool(holder and holder['status'] == 'RUNNING'
                                        and not take.get('take_deadline') and not stale and not retained),
             schedule_enabled=native_schedule if native else schedule,
@@ -298,12 +328,16 @@ def main(argv=None):
     parser.add_argument('--schedules', type=Path, required=True)
     parser.add_argument('--schedule-id', required=True)
     parser.add_argument('--native-schedule-id', help='separate schedule for native routes')
+    parser.add_argument('--latest-pass', type=Path, help='latest matching detached controller log')
+    parser.add_argument('--pass-schedule-id', help='schedule that generated the supplied log')
     parser.add_argument('--lane', required=True)
     parser.add_argument('--dispatcher', required=True, help='managed assignment accountable for recovering dispatch')
     parser.add_argument('--run', required=True, help='stable run identifier across retries and permit renewal')
     parser.add_argument('--start-within', type=_positive, required=True, help='seconds until initial expected start')
     parser.add_argument('--valid-for', type=_positive, required=True, help='snapshot lifetime in seconds')
     args = parser.parse_args(argv)
+    if bool(args.latest_pass) != bool(args.pass_schedule_id):
+        parser.error('supply the latest pass and schedule ID together')
     os.environ['GIT_OPTIONAL_LOCKS'] = '0'
     try:
         with redirect_stdout(sys.stderr):

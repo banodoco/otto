@@ -17,11 +17,13 @@ from typing import Literal
 from .core.dispatch_vocabulary import canonical_task
 
 
-DispatchBlocker = Literal['missing_grant', 'no_worker', 'schedule_disabled', 'permit_expired', 'dirty_checkout',
+DispatchBlocker = Literal['admission_busy', 'missing_grant', 'no_worker', 'schedule_disabled', 'permit_expired', 'dirty_checkout',
                           'missed_handoff', 'stale_reservation', 'retained_receipt']
 DispatchState = Literal['pending', 'held', 'unknown', 'open', 'running', 'recovered']
 
 _BLOCKERS: dict[DispatchBlocker, tuple[str, str]] = {
+    'admission_busy': ('The expected pass deferred on a busy admission lock',
+                       'Check the owning pass and verify that the expected task starts and progresses'),
     'missing_grant': ('Eligible work lacks a dispatch grant',
                       'Confirm eligibility and request the appropriate authorization'),
     'no_worker': ('No worker is assigned', 'Arrange a worker and verify the start and progress'),
@@ -210,13 +212,13 @@ def _finding(item, *, state, reason, action='', open=False, start=None, progress
 def _assess(item, *, end, observed_at, visible, evidence, trusted):
     due = item.due_at <= end
     start, progress = (None, None)
+    visible = visible and item.observed
     if visible or item.settled:
         start, progress = _execution(item, evidence, trusted=trusted, observed_at=observed_at)
     if progress:
         late = item.due_at if start.observed_at > item.due_at else None
         return _finding(item, state='recovered', reason='Verified start and progress for the expected dispatch',
                         start=start, progress=progress, missed_at=late)
-    visible = visible and item.observed
     if visible and item.hold_reason.strip() and item.refs and item.hold_until and end < item.hold_until:
         return _finding(item, state='held', reason=item.hold_reason,
                         action=f'Recheck the intentional hold at {item.hold_until.isoformat()}', open=due)

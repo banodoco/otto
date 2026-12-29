@@ -147,6 +147,18 @@ class AstridDispatchObserverTests(unittest.TestCase):
         self.assertTrue(result['stale_reservation'])
         self.assertEqual(result['permit_expires_at'], at(19, 0).isoformat())
 
+    def test_native_parent_admission_deferred_only_on_the_matching_schedule(self):
+        self.permit['first'] = '142/R1.12'
+        passes = self.args.state_dir / 'passes'
+        passes.mkdir(parents=True)
+        self.args.latest_pass = passes / 'lane-steerable-motion-20261229T201604858284Z.log'
+        self.args.latest_pass.write_text('{"deferred": "admission busy, retry next pass", "lock_holder_pid": 2385032}')
+        self.args.pass_schedule_id = 'sm-lane-dispatch'
+        self.assertFalse(self._observe(at(20, 17))['expectations'][0]['admission_busy'])
+        self.args.pass_schedule_id = 'sm-native-parent'
+        self.assertTrue(self._observe(at(20, 17))['expectations'][0]['admission_busy'])
+        self.assertFalse(self._observe(at(20, 30))['expectations'][0]['admission_busy'])
+
     def test_ready_card_uncovered_by_permit_remains_visible(self):
         self.permit['cards'].clear()
         self.dispatch.dev._dev_task_row = lambda ctx, card: {}
