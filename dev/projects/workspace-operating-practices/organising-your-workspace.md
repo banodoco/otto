@@ -164,6 +164,8 @@ For a stricter collection, name it once in the workspace or selected template. D
 
 Ask what would break if a page, value or step disappeared. Keep suggestions in prose. Put a rule shared by every record on its kind. Put a requirement that applies only to a particular method on its template. A study can require a named owner and link to a standing task even though a sketch beside it needs neither. Leave examples and extra notes free to change. Decide when a value matters. A draft can be incomplete while a task awaiting dispatch needs proof.
 
+For a folder, require the smallest set of pages people depend on. A Philosophy introduction can require one opening essay. Separately, every participating philosophy essay underneath it might need a Question heading. Without the named essay requirement, an empty collection is fine. A scratch note beside an essay can stay plain Markdown. Inspect [the effective rules](checks.md#declare-the-requirement-once) for the folder to see where each came from, what it covers and when it runs. Edit that declaration once.
+
 Use the built-in checks for structure. When behaviour needs a test, test your pack's own examples first. Offer a consumer operation only where someone using the workspace needs that proof. Explain inputs, required permissions, when it runs and how to reproduce a failure. The workspace chooses whether to accept the requirement and separately grants execution. Try a good example, break exactly one promise and read the repair. Check the effect of an update and removal on a copy before sharing it.
 
 ## Check the result
