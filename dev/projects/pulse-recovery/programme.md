@@ -48,6 +48,12 @@ Use an adapter over existing identities. DH-1 and PRC-1 pin one versioned fixtur
 
 At the adapter verify canonical run, workspace, task, issue, actual holder and known authoritative generation. Reject mismatched or missing identity. Verify any restored checkpoint against the exact attempt. Require a strictly newer generation on transfer. Serialize same-attempt restart and replacement against one durable predecessor operation ID. Before recording success, reconcile an accepted launch whose acknowledgement was lost. Unknown ownership, charge or launch state holds. Replaying a prior grant must never produce an automatic third worker after its authorized replacement failed.
 
+### When no worker exists
+
+On an independent supervisor clock, inventory eligible tasks and their expected dispatch slots before capacity, schedule, permit or checkout filtering. Join to execution by repository, run, task, stable expectation and current binding. Retain the original due time and first miss across retries and handoffs. Name disabled scheduling, expired permission, a dirty checkout, missed handoff, stale reservation or retained receipt when a trusted read establishes that cause. Missing, stale or partial coverage remains unknown.
+
+An answer can settle the communication duty. Keep the outcome open through changed estimates, acknowledgements, removed receipts, replacement STATUS, unrelated movement and start-only evidence. Require an independent observation of the matching start and subsequent task progress. Review holds on expiry. Keep safe recovery, cleanup and retry authority in the dispatcher. Use the existing managed review and direct supervisor view. No new board or polling service in Pulse.
+
 ### When the worker never posts
 
 On the reviewed Astrid main, eight lane bindings and the Lead are declared. Only Steerable Motion declares worker boards. The Astrid manager owns the authorized adapter configuration and attempt export per lane. Declare the observation source and check its actual holder and generation without requiring a worker post. A silent exit must create a scoped `ReviewSpec` with `dispatch=True`, an independently resolved authority reference, a stable task outcome and the responsible assignment. The Otto collector joins `ReviewCustody` and `ReviewEvidence` to that same subject. A missing grant, binding, producer or readable source raises a specific gap. Never infer dispatch permission or a missed duty from absence.
@@ -70,6 +76,7 @@ Use generated provider responses, a controlled clock, disposable worktrees and a
 
 | Case | Required behavior |
 | --- | --- |
+| [No worker](https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301) | Replay the missed 142/R1.12 take, selection on the renewed permit, retained receipt, archival, revised ETA and unrelated active 107/R1.6. Read ordinary and managed Pulse with an empty worker inventory and test supervisor visibility. An independent synthetic retry must show both start and progress. Replay the original cutoff after recovery. |
 | [Silent exit](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8189588306) | A exits at second 27 with no answer. Detect the matching terminal failure on the next poll. The old 2,700-second budget produced a simulated 2,673-second lag. Distinguish an empty successful exit, a late reply, and expiry before take. |
 | Concurrent work | Make B eligible only after A releases admission. A second controller must start B while A remains stuck. Allow one authorized replacement for A, refuse duplicate effects and a late result from A's prior generation. Keep unknown charges, dirty work and intentional holds safe. |
 | [Steerable Motion](https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8192958876) and [Agent Green](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8194042760) | Stop after local archive only and after board release only. Restart twice. Finish only the missing authorized steps. The [Agent Green follow-up](https://github.com/banodoco/astrid-dev/issues/4418#issuecomment-8194351405) reported corrected state and a deferred pass. Recovery was still unproved. |

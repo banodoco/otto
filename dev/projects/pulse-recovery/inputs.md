@@ -32,6 +32,8 @@ The owner asked to cover both supervision and GitHub efficiency. Keep distinct d
 - [Steerable Motion 16:48](https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8192958876) had four findings, three required and zero attached. Two were unknown without deadlines. [17:18](https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8194129200) carried one response to an earlier revision. Four current rows required answers and all four had unknown evidence. Neither count alone establishes misconduct.
 - [Otto Lead's sender report](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8193296736) distinguishes a ready Lead sender and an unavailable subordinate sender. Route missing provisioning to operations.
 
+- [Steerable Motion release](https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8195015788) and [limiting check](https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301) document the missed handoff, the renewed permit selecting 142/R1.12 first at 19:54:57 UTC, a retained RECONCILE receipt and archival at 20:03:45. Neither the 20:12 / 20:16 retry estimate nor activity on 107/R1.6 proves recovery. Label any simulated retry evidence explicitly.
+
 ## References
 
 [Existing Hub Chat witness](../../../tests/test_pulse_recovery.py) · [Fleet qualification FQ-2](../fleet-qualification/tasks.md) · [Operating contract](../../../guidance/operating-contract.md) · [Original Pulse project](https://github.com/banodoco/otto/pull/1157)

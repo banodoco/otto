@@ -23,6 +23,8 @@
 
 Show a holder and their direct supervisor the last verified managed read, last action, outstanding answers, promised dates and verified outcomes. Keep answering in the existing `pulse respond` and checked STATUS path. Use the same machinery at every declared level. Offer a filtered systemic view with incident references. No new board per finding.
 
+Include eligible work that never starts. Compare each expected dispatch with independent evidence of that task starting and making progress. A stalled card stays visible while its siblings move, even before a worker or receipt exists. [Steerable Motion](https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301) is the regression case. Astrid [plan 154](https://github.com/banodoco/astrid-dev/pull/6612) owns safe re-admission and recovery. Pulse observes and carries the outstanding duty.
+
 Cover four boundaries. Accept attempt observations from a declared workspace adapter. Persist unanswered duties through evidence changes. Verify the sender from another machine. Recheck the intended result separately from the answer. Preserve the current gate and name the next decision when evidence is uncertain.
 
 ## Existing work and decision
