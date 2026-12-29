@@ -158,13 +158,22 @@ class AdoptionTests(unittest.TestCase):
         procedures = {
             "bugfix", "create-an-agent-test", "create-or-update-role",
             "create-or-update-workstream", "gap", "gpu-validate", "green",
-            "improve", "iterate", "land", "merge", "plan",
+            "iterate", "land", "merge", "plan",
             "prepare-a-development-environment", "release", "scope-release",
             "sense-check", "start-session", "take-a-role", "triage",
         }
         for name in roles | procedures | {"start", "stand-up"}:
             with self.subTest(skill=name):
                 self.assertIn(f"name: otto-dev-{name}\n", self.role(name))
+        inherited = "otto:workstreams/improve"
+        self.assertFalse((self.skills / "otto-dev-improve").exists())
+        self.assertFalse((self.root / "agent/shared/workstreams/improve.md").exists())
+        rendered = (self.skills / "otto-improve/SKILL.md").read_text()
+        overlay = (self.root / "overlays/improve.md").read_text().strip()
+        for text in (rendered, self.otto("guidance", "show", inherited)):
+            self.assertIn("Which layer", text)
+            self.assertEqual(text.count(overlay), 1)
+            self.assertNotIn("Whole-document replacement", text)
         self.assertFalse((self.skills / "otto-dev-dispatcher").exists())
         shared = "workspace:otto-dev:shared/workstreams/"
         for role in roles | {"dispatcher"}:
@@ -172,6 +181,8 @@ class AdoptionTests(unittest.TestCase):
                 rows = json.loads(self.otto("workstreams", "--role", role, "--json"))["workstreams"]
                 found = {row["canonical_id"] for row in rows}
                 self.assertTrue({shared + name for name in procedures} <= found)
+                self.assertIn(inherited, found)
+                self.assertNotIn(shared + "improve", found)
                 self.assertEqual({row["owner"] for row in rows}, {None, role})
                 for source in (self.root / "agent/roles" / role).glob("*.md"):
                     self.assertIn(f"workspace:otto-dev:roles/{role}/{source.stem}", found)

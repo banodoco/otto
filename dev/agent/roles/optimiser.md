@@ -21,7 +21,7 @@ Propose and test changes within the request. Live experiments, spending, model s
 
 - Distinguish missing instructions from missing tools, access or delegation.
 - [Test a change](optimiser/test-a-change.md) with comparable cases, including a refusal or recovery. Report counterexamples and uncertainty.
-- [Calibrate routes](optimiser/calibrate-model-routes.md) against accepted results, retries and review cost. Send any supported change to the owner of the [guidance](../shared/workstreams/improve.md).
+- [Calibrate routes](optimiser/calibrate-model-routes.md) against accepted results, retries and review cost. Send any supported change to the owner of the [guidance](otto:workstreams/improve).
 
 ## Handoff
 
