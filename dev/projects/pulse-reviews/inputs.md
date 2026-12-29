@@ -20,7 +20,20 @@
 
 **Run start:** The owner appointed Codex on 29 December 2026 to run the project, complete reviews and fixes, ship to main and activate on the Otto Lead. Use Luna for normal work, Terra for extra hard work, Sol for super hard work and Astra Max for design and the two independent reviews. Leave fleet defaults unchanged. After the reviewed rollout, observe the Lead passively every three hours for one day.
 
-**Phase:** implementation
+## Build and verification
+
+[Implementation #1158](https://github.com/banodoco/otto/pull/1158) prepares Otto 0.8.0 for the Lead pilot. The owner asked for both assessments and fixes before activating the Lead. R therefore examined historical board traffic and a controlled check-in before the first live write. Organic uptake remains a separate observation.
+
+- **RS1** held [2a46591e](https://github.com/banodoco/otto/commit/2a46591e) for custody, preflight, actual source proof, valid waits and repeat suppression. [f8c81f23](https://github.com/banodoco/otto/commit/f8c81f2338bc871346fcd7b007180c71a7bdea0a) added those safeguards. A controlled repeat posted once across three passes.
+- **R** held that revision because logging and self-assignment still counted as progress. [aee7f8c6](https://github.com/banodoco/otto/commit/aee7f8c6447e0a5aff316f016ecf80162f89b704) addresses the closure criteria. The pilot checks the inspected Git blob of `otto/packs/boards/boards.py` from [#1154](https://github.com/banodoco/otto/pull/1154). Both header fields use canonical decimal validation. A change to this file needs fresh inspection. Eight controls covering no-op edits and misreported content failed to establish progress. The original source verified as an implementation start. Neither a merge nor delivery follows from this result.
+- **Local checks** passed for 799 focused cases. Consumer replay passed 14 and skipped three external cases. A locally installed wheel reported 0.8.0. See the [operator guide](https://github.com/banodoco/otto/blob/aee7f8c6447e0a5aff316f016ecf80162f89b704/docs/pulse.md#managed-review-in-the-normal-check-in).
+- **Read-only comparison** covered seven [Lead STATUS posts](https://github.com/banodoco/otto/issues/174#issuecomment-8171460302) and five [lane STATUS posts](https://github.com/banodoco/otto/issues/590#issuecomment-8171618284) including idle slots and two posts for the same lane slot. No managed receipts existed. A disposable sender replayed the 13,577-byte Lead body with nine earlier messages, preserved all 14 recipients and the original evidence, and captured one response in one simulated send. A shared bot and a missing Chairman binding limit cross-host conclusions. Unavailable evidence stays unknown.
+
+Stop the managed path with `OTTO_PULSE_REVIEWS=off` if a check-in changes an existing obligation, invents delivery or duplicates an effect. Preserve the receipts. No new wakes, automatic messages or deployment to other roles are part of this trial. The two HOLD verdicts remain in the task history. Record remediation on each associated fix card.
+
+**Trial handoff.** At 02:56 UTC on 29 December 2026 [a request was posted on #174](https://github.com/banodoco/otto/issues/174#issuecomment-8172322427) for standard GitHub review of #1158 and adoption after merge. All 28 checks passed on aee7f8c6. Only the assigned holder may run the managed pass. The local checkout refused an unbound host. A request or ordinary Pulse read alone cannot establish adoption.
+
+**Phase:** trial preparation
 
 ## Owner decisions
 

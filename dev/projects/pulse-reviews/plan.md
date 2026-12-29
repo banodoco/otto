@@ -15,9 +15,9 @@
 
 **Estimate:** Seven delivery cards including a bounded Otto dev trial, one taste task and two independent Astra Max reviews.
 
-**Waiting on:** Independent assessment of the integrated build before trial writes.
+**Waiting on:** Independent GitHub approval and merge of [#1158](https://github.com/banodoco/otto/pull/1158), then the ordinary Lead check-in and verifiable follow-through on real findings.
 
-**Next action:** Finish the source implementation on `feature/pulse-reviews`, run the controlled cases and submit the exact candidate to RS1.
+**Next action:** Verify the merge and [Lead handoff](https://github.com/banodoco/otto/issues/174#issuecomment-8172322427). Compare ordinary Lead activity on #174 with the independent evidence on #590. Observe every three hours for one day without prompting or widening the pilot.
 
 ## Outcome and scope
 
@@ -27,13 +27,13 @@ When Otto Hub Chat disappeared from its assigned lane, adding it back fixed the 
 
 A managed check-in records which findings and evidence revisions reached the authenticated holder, including silent and interrupted passes. A manual Pulse read stays read-only. Each actionable finding shows its proof, prior answer, responsible assignment, next action, success test and deadline. Present new, changed, reopened and due items first. Reuse an answer while its evidence still applies.
 
-Add one response tool. The following interface is proposed.
+Use one response tool for the current managed slot. Supply a real proof reference and a handle from that pass.
 
 ```sh
-otto pulse respond A fixed --did "Restored the project to its assigned lane" --proof 'pr:acme/app#42' \
+otto pulse respond A fixed --for "$assignment" --managed "$slot" --actor-session "$session" --did "Restored the project to its assigned lane" --proof 'acme/app#42' \
   --possible-systemic "Can assignment leave the lane index unchanged?"
-otto pulse respond B explained --because "The staging grant covers only deployment" --proof D8 --recheck 6h
-otto pulse respond C follow --did "Requested the missing lease" --proof msg17 --expect "Lease assigned" --by 13:00Z
+otto pulse respond B explained --for "$assignment" --managed "$slot" --actor-session "$session" --because "The staging grant covers only deployment" --proof D8 --recheck 6h
+otto pulse respond C follow --for "$assignment" --managed "$slot" --actor-session "$session" --did "Requested the missing lease" --proof msg17 --expect "Lease assigned" --by 13:00Z
 ```
 
 Resolve short handles within the delivered pass. Reuse verified actions. Validate the author, scope, attempt and authority. The responsible agent checks its work and describes the precise change. Pulse verifies the original condition from fresh, independent evidence. Missing proof stays unverified. A contradiction remains visible. An intentional wait names the exact step, independent evidence and a recheck within 24 hours. Earlier deadlines and changed facts take precedence. Repeating the same evidence never extends a hold. Other authorized work continues.
@@ -54,7 +54,7 @@ Each parent sees last run, Pulse delivery, board post and verified action separa
 
 A missed item requires proof of delivery and adequate completed coverage. Respect the source deadline or a full missed eligible cycle. A running, folded, unread or interrupted pass cannot establish neglect. Distinguish original age, eligibility after a hold and explicit due time. Surface disputed evidence and authority gaps immediately. Change holder or mechanism after a missed expectation and escalate a repeated miss through the current reporting relationship. Use the same rule if the reviewing parent fails to act. Handle recovery blockers under the existing urgency rules.
 
-Proposed `--reviews all|fixed|pending|systemic` filters read one authorized history across scopes and time windows, including closed local repairs. An optional wider hypothesis stays linked after a fix. Fast Pulse shows new or changed exceptions. During Deep Dive collect blind facts first, then compare hypotheses, sample explanations and record a conclusion, a bounded watch or a linked repair. Two independent lanes with a common mechanism merit a grouped systemic review. Twenty-one cards in one lane count as one source. Route confirmed shared faults to the responsible system owner through the existing fault path. A speculative observation alone sends no message.
+The `--reviews all|fixed|pending|systemic` filters read one authorized history across scopes and time windows, including closed local repairs. An optional wider hypothesis stays linked after a fix. Fast Pulse shows new or changed exceptions. During Deep Dive collect blind facts first, then compare hypotheses, sample explanations and record a conclusion, a bounded watch or a linked repair. Two independent lanes with a common mechanism merit a grouped systemic review. Twenty-one cards in one lane count as one source. Route confirmed shared faults to the responsible system owner through the existing fault path. A speculative observation alone sends no message.
 
 ## Existing work and decision
 
@@ -62,7 +62,7 @@ Extend [Pulse](../../../docs/pulse.md), the [check-in workflow](../../../guidanc
 
 ## Sequence and readiness
 
-Start with the as-of fixture and contract in [tasks](tasks.md). Settle identity and proof requirements before enabling writes. Use PV-T to shape the interaction before integration. Finish with one independent Astra Max assessment of the build, a bounded trial on existing check-ins and a second independent Astra Max assessment of the results. [Agentic regression tests](../agent-test-rehearsals/plan.md) owns the general environment builder and independent trials with fresh agents. Use existing test providers here so the two projects cannot deadlock.
+Start with the as-of fixture and contract in [tasks](tasks.md). Settle identity and proof requirements before enabling writes. Use PV-T to shape the interaction before integration. The owner directed both independent Astra Max assessments and their fixes to finish before activating the Lead. The second assessment used ordinary historical check-ins and controlled effects. See [the build record](inputs.md#build-and-verification) for the distinction between that evidence and the live trial. [Agentic regression tests](../agent-test-rehearsals/plan.md) owns the general environment builder and independent trials with fresh agents. Use existing test providers here so the two projects cannot deadlock.
 
 ## Interfaces and handoff
 

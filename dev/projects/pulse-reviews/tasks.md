@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-**Task ids:** PV-1 through PV-7, PV-T, RS1 and R.
+**Task ids:** PV-1 through PV-7, PV-T, RS1 and R, with remediation cards RS1.1 through RS1.5 and R.1.
 
 **Critical path:** PV-1 → PV-2 → {PV-3, PV-4, PV-T} → PV-5 → PV-6 → RS1 → PV-7 → R. Keep the writer and evidence modules separate until PV-5.
 
@@ -18,15 +18,21 @@
 | PV-5 Integrate the role views | X | PV-3, PV-4, PV-T | Expose the common response command, scoped filters, JSON and exception routing. Keep notices disabled by default during trial. | Shared board, multiple releases, missing parent, alias and role replacement. No invented uptake or double escalation. |
 | PV-6 Verify presentation and compatibility | N | PV-5 | Implement examples and guidance from PV-T. Collect compatibility and regression evidence against the exact integrated candidate. | Old readers preserve gates and loops. Quoted controls do not trigger work. Blind pass one contains no hypotheses. |
 | RS1 Inspect the integrated candidate (one round) | review | PV-6 | A fresh independent Astra Max reviewer checks the final build before any live trial. Inspect identity, holds, retries, proof and the controlled Hub Chat recovery. | ACCEPT or HOLD on the candidate SHA with numbered findings. Reject duplicate writes, invented uptake, unsafe starts or a placement-only success. |
-| PV-7 Trial with the Otto Lead | X | RS1 | After acceptance, compare the ordinary lane and Lead check-ins in read-only mode. Then trial one authorized changed STATUS and parent readback. Record exact versions and rollback. | Prove every completion condition in the plan with no extra wake, fabricated incident or unintended recipient. |
+| RS1.1 Authenticate delivery | X | RS1 | Distinguish shared-poster summaries from a checked receipt for a specific assignment. | Reuse a sender across assignments and verify that unsupported coverage remains unknown. |
+| RS1.2 Preserve send recovery | X | RS1 | Check credentials, destination and ordinary check-in validity before freezing the proposed message. | A failed preflight permits correction. A lost acknowledgement recovers one post. |
+| RS1.3 Inspect the actual implementation | X | RS1 | Validate the pull request, scope, timing and changed source against the instruction. | Reject misleading metadata, comments, unrelated edits and missing content. |
+| RS1.4 Keep valid waits | X | RS1 | Read independent scoped hold evidence after restart and respect earlier deadlines. | A cold read preserves an evidenced wait and a release reopens it. |
+| RS1.5 Preserve quiet repeats | X | RS1 | Compare changed carry and answers by meaning. | Three otherwise unchanged passes produce one post. A changed loop with unchanged counts still posts. |
+| PV-7 Trial with the Otto Lead | X | RS1 | After satisfying any review findings, compare the ordinary lane and Lead check-ins in read-only mode. Then trial one authorized changed STATUS and parent readback. Record exact versions and rollback. | Prove every completion condition in the plan with no extra wake, fabricated incident or unintended recipient. |
 | R Assess the observed outcome (one round) | review | PV-7 | A second fresh independent Astra Max reviewer inspects the final candidate and trial evidence. Start with raw observations, then compare the records and operator experience. | ACCEPT or HOLD before rollout beyond the trial. Show attribution, verified recovery, quiet repeats and correct exception routing without extra reporting work. |
+| R.1 Require a reviewed source change | X | R | Bind this instruction to independently inspected file content. Reject logging and identity assignments as proof. | Test the real #1154 patch, no-op controls and mismatched bytes. Repeat the focused suite. |
 
 ## Build team
 
 | Work | Cards | Requested model |
 | --- | --- | --- |
 | Normal | PV-1, PV-6 | Luna |
-| Extra hard | PV-3, PV-4, PV-5, PV-7 | Terra |
+| Extra hard | PV-3, PV-4, PV-5, PV-7, RS1.1–RS1.5, R.1 | Terra |
 | Super hard | PV-2 | Sol |
 | Taste and interaction | PV-T | Astra Max |
 | Independent closing assessments | RS1, R | Separate Astra Max sessions |
