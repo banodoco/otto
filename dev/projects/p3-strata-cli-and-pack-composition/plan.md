@@ -9,9 +9,9 @@
 
 **Goal:** Make the strata a mechanically-checked DAG, thin the CLI to per-noun modules, and co-locate every opinion into inert first-party packs.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** TBD (manager, under the lane orchestrator)
+**Owner:** `transitions-dispatch-orchestrator`
 
 **Estimate:** TBD
 
