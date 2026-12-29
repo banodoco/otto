@@ -19,7 +19,6 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Interoperable packs and Semantic PRs](projects/interoperable-packs/plan.md)
 - [Live improvement loop](projects/live-improvement-loop/plan.md)
 - [Organisation templates](projects/organisation-templates/plan.md)
-- [Organisational communication](projects/organisational-communication/plan.md)
 - [Otto Hub Chat](projects/otto-hub-chat/plan.md)
 - [Decision and commit boundary](projects/p2-decision-and-commit-boundary/plan.md)
 - [Headless runtime and relay boundary](projects/p4-headless-runtime-and-relay-boundary/plan.md)
