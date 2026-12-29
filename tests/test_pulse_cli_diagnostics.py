@@ -17,7 +17,7 @@ from unittest import mock
 
 import otto.pulse as pulse_module
 from otto.cli import (DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _PULSE_SCHEMA_VERSION, _parser,
-                      main)
+                      _report_malformed_findings, main)
 from otto.pulse_events import SIZE_LIMIT, ChildRow, PulseV2
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -46,6 +46,19 @@ hint = "refresh"
 
 
 class PulseLoadDiagnostics(unittest.TestCase):
+    def test_a_warning_flood_does_not_fill_stderr_before_the_report(self):
+        findings = [dict(comment_id=i, board='org/app#10', author='bot', url=None,
+                         error='bad header ' + 'é' * 1000) for i in range(899)]
+        lines = []
+        _report_malformed_findings(findings, lines.append)
+        self.assertLess(len('\n'.join(lines).encode()), 3000)
+        self.assertIn('899 malformed', lines[-1])
+        self.assertIn('OTTO_PULSE_ALL_FINDINGS=1', lines[-1])
+        lines.clear()
+        _report_malformed_findings(findings, lines.append, all_findings=True)
+        self.assertEqual(len(lines), 899)
+        self.assertIn(findings[-1]['error'], lines[-1])
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)

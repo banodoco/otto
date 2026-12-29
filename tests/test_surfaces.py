@@ -18,7 +18,7 @@ from otto.git_mirror import GitMirror
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
 from otto.packs.delivery.dispatch_types import ScopeGraph
-from otto.pulse import _proof_changes, build_pulse
+from otto.pulse import _local_files, _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
 from otto.surfaces import (PAGE_CAP, Inspections, RestSource, classify, instant,
                            repository_changes)
@@ -75,6 +75,19 @@ def output(changes, scope=None):
 
 
 class Pagination(unittest.TestCase):
+    def test_only_complete_unambiguous_closed_rows_can_answer_later_proof_reads(self):
+        first = dict(pull(1, 'closed', closed='09:00'), state='closed')
+        missing = dict(first, number=2)
+        del missing['merged_at']
+        repeated = dict(first, number=3)
+        data = [first, missing, repeated, dict(repeated, state='open', closed_at=None),
+                dict(first, number=4, closed_at='2027-01-01T10:00:00Z')]
+        evidence = {}
+        repository_changes(Repository('org/app'), read_pages(data), dates=tips,
+                           since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={},
+                           closed_pulls=evidence)
+        self.assertEqual(evidence, {'/repos/org/app/pulls/1': first})
+
     def test_exactly_one_full_page_of_branches_is_complete(self):
         branches = [(f'b{i}', f's{i}') for i in range(100)]
         changes, errors = observe(read_pages(branches=branches, ahead={'s99'}))
@@ -739,6 +752,28 @@ class LocalCheckoutReads(unittest.TestCase):
     """A merged pull request's commit is read from the workspace's own checkout."""
 
     APP = Repository('org/app', role='control')
+
+    def test_one_diff_tree_batch_matches_individual_merges_and_renames(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            _git(root, 'init', '-q', '-b', 'main')
+            _git(root, 'remote', 'add', 'origin', 'https://github.com/org/app.git')
+            (root / 'first').write_text('one')
+            _commit(root, 'initial')
+            _git(root, 'checkout', '-qb', 'side')
+            (root / 'first').rename(root / 'second')
+            _commit(root, 'rename')
+            rename = _git(root, 'rev-parse', 'HEAD')
+            _git(root, 'checkout', '-q', 'main')
+            (root / 'other').write_text('two')
+            _commit(root, 'other')
+            _git(root, '-c', 'user.name=Fixture', '-c', 'user.email=test@example.com',
+                 'merge', '-qm', 'merge', 'side')
+            merge = _git(root, 'rev-parse', 'HEAD')
+            changed = _local_files(root, 'org/app')
+            expected = {sha: changed(sha) for sha in (rename, merge)}
+            self.assertEqual(expected[rename], ['first', 'second'])
+            self.assertEqual(changed.many([rename, 'f' * 40, merge]), expected)
 
     def merged(self, number, *, commit='m1', base='main'):
         row = pull(number, f'work/{number}', base=base, merged='10:00')

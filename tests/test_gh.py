@@ -6,6 +6,7 @@ command shape the module is not allowed to build.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime
+from functools import partial
 import io
 import json
 import os
@@ -19,6 +20,7 @@ from unittest.mock import patch
 
 from otto import gh
 from otto.cli import main
+from otto.pulse_events import _board_comments
 
 ETAG = 'W/"etag-v1"'
 ENDPOINT = "/repos/example/scratch/pulls/1"
@@ -230,6 +232,90 @@ class CachedReadTests(GhTestCase):
         self.assertEqual(json.loads(stdout), {"number": 1, "state": "open"})
 
 
+class BoardWalkTests(GhTestCase):
+    """Simulate the broker's gh with an HTTP envelope per --include response."""
+
+    def walk(self, *, count=315, last=True, broken=False, remaining=4900, throttle=False):
+        self.calls = []
+        self.rows = [{"id": i, "body": "HTTP/2 200 OK\n\n[]"} for i in range(count)]
+
+        def response(page):
+            final = (count + 99) // 100
+            links = []
+            if page < final:
+                root = "https://api.github.com/repositories/123/issues/42/comments?per_page=100"
+                links.append(f'<{root}&page={page + 1}>; rel="next"')
+                if last:
+                    links.append(f'<{root}&page={final}>; rel="last"')
+            headers = (f"HTTP/2 200 OK\r\nX-RateLimit-Remaining: {remaining}\r\n"
+                       f"Link: {', '.join(links)}\r\n\r\n")
+            return headers + json.dumps(self.rows[(page - 1) * 100:page * 100])
+
+        def run(command):
+            self.calls.append(command)
+            page = int(command[-1].split("&page=")[1])
+            if "--paginate" in command:
+                self.assertEqual(page, 2)
+                self.assertIn("--include", command)
+                if throttle:
+                    output = "HTTP/2 429 Too Many Requests\nRetry-After: 80\n\n{}"
+                else:
+                    pages = range(page, (count + 99) // 100 + 1)
+                    output = "\n".join(map(response, pages))
+                    if broken:
+                        output = output[:-1]
+            else:
+                output = response(page)
+            return subprocess.CompletedProcess(command, 0, stdout=output)
+
+        scope = self.id()
+        reader = partial(gh.read, operation="pulse", run=run, scope=scope)
+        return _board_comments(reader, "example/scratch#42", "2026-12-26T04:50:00Z")
+
+    def test_many_pages_use_two_processes_and_charge_every_page(self):
+        rows, gap = self.walk()
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertEqual(len(self.calls), 2)
+        self.assertEqual(gh._credential(self.id()).deltas()["pulse"]["requests"], 4)
+
+    def test_a_partial_cli_reply_resumes_after_the_first_page(self):
+        rows, gap = self.walk(broken=True)
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertEqual(sum(cmd[-1].endswith("&page=1") for cmd in self.calls), 1)
+
+    def test_unknown_length_does_not_start_an_unbounded_walk(self):
+        rows, gap = self.walk(last=False)
+        self.assertEqual((rows, gap), (self.rows, None))
+        self.assertFalse(any("--paginate" in cmd for cmd in self.calls))
+
+    def test_over_cap_keeps_a_partial_read_with_a_gap(self):
+        rows, gap = self.walk(count=1100)
+        self.assertIn("truncated", gap)
+        self.assertEqual(rows, self.rows[:1000])
+        self.assertFalse(any("--paginate" in cmd for cmd in self.calls))
+
+    def test_throttled_tail_never_claims_an_answered_board(self):
+        rows, gap = self.walk(throttle=True)
+        self.assertEqual(rows, self.rows[:100])
+        self.assertIn("throttled", gap)
+        self.assertEqual(len(self.calls), 2)
+
+    def test_a_shared_reserve_blocks_the_whole_tail(self):
+        rows, gap = self.walk(remaining=100)
+        self.assertIn("reserve", gap)
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(rows, self.rows[:100])
+
+    def test_stats_disclose_only_fixed_operation_labels(self):
+        error = io.StringIO()
+        with patch.object(gh, "_MEASURE", True), patch.object(gh, "_TIMINGS", {}), \
+                patch.object(subprocess, "run"), redirect_stderr(error):
+            gh._run(["gh", "api", "/repos/private/name/issues/42/comments?since=private"])
+            gh._report()
+        self.assertIn("issues=1 calls/", error.getvalue())
+        self.assertNotIn("private", error.getvalue())
+
+
 class ChecksRollupTests(GhTestCase):
     def test_one_batched_query_carries_every_check(self):
         self.seed(graphql=[rollup_response("SUCCESS", [CHECK, STATUS_OK])])
@@ -361,6 +447,24 @@ class RefusingSeam:
 
 
 class GraphQLProbeTests(GhTestCase):
+    def test_after_a_successful_probe_queries_can_run_together(self):
+        gate = threading.Barrier(2, timeout=3)
+        calls = []
+
+        def send(command, text):
+            calls.append(text)
+            if len(calls) > 1:
+                gate.wait()
+            return subprocess.CompletedProcess(command, 0, stdout='{"data":{}}')
+
+        def query(_):
+            return gh._graphql("query { __typename }", {}, "test", run=None, operation=None,
+                               control=False, scope=self.id())
+
+        with patch.object(gh, "_run", send), ThreadPoolExecutor(max_workers=2) as pool:
+            query(0)
+            self.assertEqual(len(list(pool.map(query, (1, 2)))), 2)
+
     """A ``gh`` that refuses GraphQL is probed once, never once per reader."""
 
     def test_a_probe_with_a_custom_seam_still_never_repeats(self):

@@ -5,9 +5,10 @@ import subprocess
 from pathlib import Path
 
 
-def git_result(root: Path, *args: str) -> subprocess.CompletedProcess[str]:
+def git_result(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
     """Run Git in a repository and retain its status, stdout and stderr."""
-    return subprocess.run(["git", *args], cwd=root, text=True, capture_output=True, check=False)
+    return subprocess.run(["git", *args], cwd=root, text=True, input=stdin,
+                          capture_output=True, check=False)
 
 
 def git_output(root: Path, *args: str) -> str:
