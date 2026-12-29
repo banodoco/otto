@@ -1,5 +1,0 @@
-version = 1
-id = "delivery"
-name = "Delivery"
-applies_to = "*"
-bindings = []

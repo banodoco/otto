@@ -4,7 +4,7 @@ The oracle is fixed data (``tests/fixtures/ls6/oracle.toml``), declared before
 it is executed and never derived from the readers it checks. Three witnesses
 are executed against it:
 
-* **otto-dev** -- this repository's own ``dev/`` workspace, read live.
+* **otto-dev** -- the live ``dev/`` records with the source catalogue in memory.
 * **astrid-dev** -- the second **real** software workspace
   (``banodoco/astrid-dev`` @ ``6641fd24``), made reproducible as a committed
   fixture derived from the real checkout (``tests/fixtures/ls6/astrid-dev/``,
@@ -58,6 +58,7 @@ from otto.config import load_workspace
 from otto.packs.delivery.software_lifecycle import LEAD_ACTIONS, Delegation, bounded_delegation, trusted_delegation
 from otto.views import _DECISION_BINDINGS, _open_decisions
 from otto.packs.delivery.work_supply import ApprovedReference, SupplyCandidate, SupplyRead, read_order, read_supply, route_flow
+from tests.dev_candidate import DEV, load_candidate_dev
 
 REPO = Path(__file__).resolve().parents[1]
 ORACLE_PATH = REPO / "tests/fixtures/ls6/oracle.toml"
@@ -215,7 +216,8 @@ def semantics(name: str) -> dict:
 def software_behaviour(name: str) -> dict:
     """The canonical software behaviour one witness dispatches, or its absence."""
     declared = set(ORACLE["software"]["checks"])
-    workspace = load_workspace(witness_root(name))
+    root = witness_root(name)
+    workspace = load_candidate_dev() if root == DEV else load_workspace(root)
     return {
         "delivery_selected": delivery_guards.delivery_selected(workspace),
         "selection_problem": delivery_guards._selection_problem(workspace) or NONE,

@@ -17,6 +17,7 @@ import shutil
 import subprocess
 import unittest
 from copy import deepcopy
+from tests.dev_candidate import prepare_candidate_dev
 from dataclasses import replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -421,6 +422,7 @@ class DevAdoptionTests(unittest.TestCase):
         # needs the authored ``dev/`` config, so skip the generated tree.
         shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".generated"))
+        prepare_candidate_dev(self.root)
         # The closure verifier reads receipts from the advertised planning
         # source (the committed record at ``otto.toml``'s ``[delivery]`` ref),
         # never from the working tree the card reader parsed. The real ``dev/``
@@ -678,6 +680,7 @@ class ClosureReceiptTests(unittest.TestCase):
         self.root = Path(temporary.name).resolve()
         shutil.copytree(ROOT / "dev", self.root, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns(".generated"))
+        prepare_candidate_dev(self.root)
         self.git("init", "-q", "-b", "main")
         self.git("remote", "add", "origin", "https://github.com/banodoco/otto.git")
         # The origin is only the trusted planning identity here; task events stay
