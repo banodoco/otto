@@ -1,0 +1,50 @@
+# Review-only pilot. These are active check-in identities, never wake routes.
+# Stop managed writes on a change of holder. Reconfirm the session and increment
+# its generation before re-enabling. The ordinary Pulse read remains available.
+workspace = "otto-dev"
+
+[bindings.otto-lead]
+role = "lead"
+run = "otto-organisations-2026-12"
+scope = "workspace:otto-dev"
+board = "banodoco/otto#174"
+session = "i-0b1e795f122534611"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "chairman"
+
+[bindings.runtime-and-allocation-orchestrator]
+role = "orchestrator"
+run = "otto-organisations-2026-12"
+scope = "lane:runtime-and-allocation"
+board = "banodoco/otto#590"
+session = "i-0a04cbb936d0732fe"
+generation = 1
+trusted = ["astrid-worker-c954b8f9[bot]"]
+reports_to = "otto-lead"
+
+# The existing Lead ruling is independently actionable after the placement repair.
+# This source proves only an attributable implementation start, never completion.
+[[instructions]]
+run = "otto-organisations-2026-12"
+condition = "implementation"
+scope = "project:otto-hub-chat"
+lane = "lane:runtime-and-allocation"
+target = "task:otto-hub-chat/HC-4c.1"
+outcome = "implementation-started"
+role = "runtime-and-allocation-orchestrator"
+assignment = "runtime-and-allocation-orchestrator"
+authority = "https://github.com/banodoco/otto/issues/590#issuecomment-8170658529"
+instruction = "https://github.com/banodoco/otto/issues/590#issuecomment-8170658529"
+issued_at = "2026-12-29T01:37:36Z"
+deadline = "2026-12-29T02:30:00Z"
+action = "Check the authorized Otto-side implementation attempt or name the exact blocker"
+success_test = "A substantive change to the authorized implementation after the ruling"
+future_work = true
+proof_repo = "banodoco/otto"
+proof = "banodoco/otto#1154"
+implementation_paths = ["otto/packs/boards/boards.py", "otto/runtime/quick_chat.py"]
+implementation_authors = ["astrid-worker-c954b8f9[bot]"]
+hold_board = "banodoco/otto#590"
+hold_roles = ["otto-lead"]
+hold_authors = ["astrid-worker-c954b8f9[bot]"]

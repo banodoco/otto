@@ -312,7 +312,7 @@ def _supported(func, **candidates):
     return {name: value for name, value in candidates.items() if name in parameters}
 
 
-def _board_codec(workspace, *, findings=None):
+def _board_codec(workspace, *, findings=None, review_reader=None):
     """The board parsers ``otto.pulse/2`` reads posts with, bound from the board pack.
 
     ``findings``, when given, collects one record per post that attempted a
@@ -360,7 +360,8 @@ def _board_codec(workspace, *, findings=None):
 
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
-                      lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse)
+                      lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse,
+                      review_reader=review_reader)
 
 
 def _report_malformed_finding(finding, progress) -> None:
@@ -377,7 +378,8 @@ def _report_malformed_finding(finding, progress) -> None:
 
 
 def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, dates=None,
-                windows=None, viewer=None, progress=None, end=None, branch_checks=None):
+                windows=None, viewer=None, progress=None, end=None, branch_checks=None,
+                review_reader=None):
     """Bind the same dispatch, adherence and budgeted GitHub ports as the other readers.
 
     One function serves both contract versions. Against ``otto.pulse/1`` it reads
@@ -418,7 +420,7 @@ def _read_pulse(workspace, *, scope=None, window="24h", at=None, read=None, date
         branch_checks=branch_checks,
         adherence=adherence, contracts=dispatch_types,
         control_dir=os.environ.get(CONTROL_ENV), progress=progress,
-        board_codec=_board_codec(workspace, findings=findings))
+        board_codec=_board_codec(workspace, findings=findings, review_reader=review_reader))
     if "windows" in inspect.signature(read_pulse).parameters:
         report = read_pulse(workspace, scope=scope, windows=spans,
                             viewer=viewer or DEFAULT_PULSE_VIEWER, end=end, **ports)
@@ -525,6 +527,14 @@ def _pulse_command(args) -> int:
         workspace = load_workspace(args.root, validate_registrations=False)
     except (OSError, ValueError, RuntimeError) as exc:
         return _pulse_load_failure(args, exc)
+    from ..pulse_review_cli import review_command, wants_reviews
+    if wants_reviews(args):
+        try:
+            return review_command(args, workspace, read=_read_pulse, progress=progress,
+                                  branch_checks=gh.branch_checks, emit=emitter.out)
+        except (OSError, ValueError, RuntimeError) as exc:
+            emitter.err(f"otto pulse: {exc}")
+            return exits.USAGE
     if args.scope == "portfolio":
         return _portfolio_command(args, workspace, progress)
     progress(f"reading {args.scope or 'the workspace'} for {viewer} over {','.join(windows)}")
@@ -1599,6 +1609,23 @@ def _comms_check_in(args, workspace, config) -> int:
     records = _comms_records(args)
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
+    from ..pulse_review_cli import review_binding, writer
+
+    binding = review_binding(args, workspace, config)
+    frozen = writer.freeze(workspace.root, binding, plan.body, force=plan.post) if binding else None
+    if frozen:
+        from dataclasses import replace
+        plan = replace(plan, post=True, body=frozen["body"],
+                       line=frozen["body"].splitlines()[0])
+    # Reconcile before suppression: a previously occupied slot is never silent.
+    reconciliation = reconcile_posted(records, plan.message_id, plan.body)
+    if reconciliation.found and not reconciliation.same and (plan.post or binding):
+        raise ValueError(
+            f"comms check-in: {plan.message_id} is already on {args.repo}#"
+            f"{args.issue} with a different body; refusing to discard the new "
+            "check-in — post it under a new slot or reconcile the existing record")
+    if reconciliation.found:
+        plan = replace(plan, post=True) if frozen else plan
     # The reader is built only when a gate was recorded, so a check-in with no
     # gate facts never touches the provider.
     observe = _gate_observer() if plan.gate_facts else None
@@ -1607,12 +1634,14 @@ def _comms_check_in(args, workspace, config) -> int:
         for line in gate_lines:
             emitter.out(line)
 
-    if not plan.post:
+    if not plan.post and (not reconciliation.found or not binding):
         # A deliberate silent decision: the line still prints -- with the current
         # slot -- so silence closes the slot without a board write. Suppression is
         # semantic (BC-3), so a supplied body that declares no delta is not
         # written; say so rather than let an author believe it posted. The gate
         # verdict still prints: silence never hides a cleared gate.
+        if binding:
+            writer.settle_silent(workspace.root, binding)
         emitter.out(plan.line)
         report(gate_report(plan.gate_facts, observe=observe))
         if body.strip():
@@ -1622,7 +1651,8 @@ def _comms_check_in(args, workspace, config) -> int:
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="STATUS", reply_to=None, body=plan.body,
-        from_session=args.actor_session, to_session=None)
+        from_session=args.actor_session,
+        to_session=getattr(args, "to_session", None) or (args.actor_session if args.to == args.actor else "all"))
     gate_lines = _check_authored_body(workspace, message, f"{args.repo}#{args.issue}",
                                       gate_facts=plan.gate_facts, observe=observe)
     # A record already carrying this deterministic id is reconciled by
@@ -1630,13 +1660,7 @@ def _comms_check_in(args, workspace, config) -> int:
     # a different body is a conflict refused before any write, so a changed
     # check-in is never silently discarded and its new line is never printed
     # as if it had posted.
-    reconciliation = reconcile_posted(records, plan.message_id, plan.body)
-    if reconciliation.found:
-        if not reconciliation.same:
-            raise ValueError(
-                f"comms check-in: {plan.message_id} is already on {args.repo}#"
-                f"{args.issue} with a different body; refusing to discard the new "
-                "check-in — post it under a new slot or reconcile the existing record")
+    if reconciliation.found and not frozen:
         emitter.out(f"comms check-in: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         emitter.out(plan.line)
@@ -1645,12 +1669,14 @@ def _comms_check_in(args, workspace, config) -> int:
     effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
                           actor_session=args.actor_session,
                           extra_types=workspace.config.board_type_extensions,
-                          reconcile=True)
+                          reconcile=reconciliation.found)
     effect.needed()
     created = effect.apply()
     result = effect.confirmed_result()
     if not result:
         raise ValueError("comms check-in has no verified provider result; reconcile before retry")
+    if frozen:
+        writer.settle(workspace.root, binding, result.get("url"))
     emitter.out(plan.line)
     report(gate_lines)
     if args.json:

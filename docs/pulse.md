@@ -134,6 +134,59 @@ interventions](#stalls-and-what-is-being-done-about-them).
 The optional `accountability`, `accountability_evidence` and `concerns` fields
 share the same `otto.pulse/2` read. Use `--full --json` for every receipt.
 
+## Managed review in the normal check-in
+
+A normal Pulse read never records delivery. For a managed pass, use the
+current assignment, actor session and existing check-in slot. These examples
+assume the host supplies those three variables. Run in the workspace or use
+`--root dev` from the Otto repository root.
+
+```sh
+otto pulse --for "$assignment" --managed "$slot" --actor-session "$session" --full
+otto pulse respond A fixed --for "$assignment" --managed "$slot" --actor-session "$session" \
+  --did "Restored the project to its assigned lane" --proof "banodoco/otto#1144"
+otto comms check-in --role "$assignment" --actor "$assignment" --actor-session "$session" \
+  --slot "$slot" --run "$run" --repo "$repo" --issue "$issue" --to "$recipient" \
+  --to-session "$recipient_session" --state ok --did 1 --next "$next_utc" --body-file "$body"
+```
+
+Keep the normal recipients, counts, acknowledgements, evidence, open loops
+and gates. The body file contains everything below the check-in line.
+Use minute precision for `--next`, for example `2026-12-29T04:00Z`. The usual
+checked sender needs its existing poster and send store. It publishes one
+STATUS with changed answers. An unchanged pass may finish silently. A staged
+answer or a failed post cannot prove publication.
+
+The compact pass presents at most three findings. Use `--full` before closing
+a folded pass. Handles belong to the delivered revision in that slot. For each
+actionable item, use one of these responses, always with `--proof`.
+
+| Decision | Required fields | What it establishes |
+| --- | --- | --- |
+| `fixed` | `--did` | State the exact change. Fresh source evidence verifies the result. |
+| `explained` | `--because`, `--recheck 6h` | Cite independent evidence for the specific wait. An unverified explanation stays visible. |
+| `follow` | `--did`, `--expect`, `--by 13:00Z` | Name what happened and when its result should be visible. |
+
+A deadline may be at most 24 hours away. Earlier source deadlines win. Check
+the actual authority and leases before dispatch. A repaired record or a
+reservation alone cannot prove an implementation start. Immediate requests,
+faults and interventions still use their usual routes.
+
+Read `otto pulse --for "$assignment" --reviews all` for direct reports and
+the holder's history. Use `pending` for outstanding work, `fixed` for reported
+or verified fixes and `systemic` to inspect optional `--possible-systemic`
+notes. Collect blind facts in Deep Dive Pass 1 before comparing those notes
+in Pass 2. Compare independent lanes before grouping a mechanism. One
+hypothesis sends no message. Route confirmed faults through the existing
+fault path. Use a separate issue only for a distinct deliverable.
+
+The actor comes from a complete workspace comms binding. Where none exist,
+the optional `pulse-reviews.toml` pilot uses a current host, a trusted existing
+claim and a pinned assignment. It never schedules a wake. Rotate the binding
+when the holder changes. Missing credentials or an unavailable binding mean
+use ordinary Pulse and check-in. Set `OTTO_PULSE_REVIEWS=off` to disable new
+managed writes without deleting receipts. No automatic notices are sent.
+
 ## Stalls and what is being done about them
 
 A stalled row, an open block and a stale wait each show what is recorded about

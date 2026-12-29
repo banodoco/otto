@@ -767,8 +767,21 @@ def _concern_lines(row, full):
 
 def _attention_entries(doc, viewer, full):
     """Keep obligations first. Advisories never change an ask or a delivery verdict."""
-    entries = _entries(_ask_lines(doc, viewer, full), _ASK, 'ask')
-    rows = doc.get('concerns') or ()
+    asks = _ask_lines(doc, viewer, full)
+    reviews = doc.get('reviews') or {}
+    if reviews.get('managed'):
+        # Put reviews immediately after the viewer's asks, before watched/other asks.
+        split = next((i for i, line in enumerate(asks)
+                      if line.startswith(('WATCHING', 'OWED BY OTHERS'))), len(asks))
+        entries = _entries(asks[:split], _ASK, 'ask')
+        entries.extend(_review_entries(reviews, full))
+        entries.extend(_entries(asks[split:], _ASK, 'ask', head=0))
+    else:
+        entries = _entries(asks, _ASK, 'ask')
+    targets = {str((row.get('spec') or {}).get('target') or '')
+               for row in reviews.get('rows') or ()} if reviews.get('managed') else set()
+    targets.update(reviews.get('targets') or ())
+    rows = [row for row in doc.get('concerns') or () if str(row.get('id') or '') not in targets]
     active = [row for row in rows if row['state'] != 'explained']
     explained = [row for row in rows if row['state'] == 'explained']
     omitted = (doc.get('omitted') or {}).get('concerns')
@@ -795,6 +808,115 @@ def _attention_entries(doc, viewer, full):
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
     entries.extend(_entries(_accountability_lines(doc, full), _ROW, 'accountability'))
     return entries
+
+
+def _review_compact(row):
+    """Keep the handle and the next obligation together on one protected line."""
+    spec = row.get('spec') or {}
+    state = str(row.get('state') or 'unknown')
+    actor = str(row.get('actor') or spec.get('assignment') or DASH)
+    due = row.get('due') or (row.get('hold') or {}).get('recheck')
+    proof = str(row.get('proof') or '')
+    action = str(row.get('action') or '')
+    handle = f"{row['handle']}  " if row.get('handle') else ''
+    target = str(spec.get('target') or spec.get('scope') or '')
+    if target.startswith('task:'):
+        target = target.rsplit('/', 1)[-1]
+    elif target.startswith(('ownership:', 'drift:')):
+        target = target.rsplit(':', 1)[-1]
+    if proof.startswith('https://github.com/'):
+        proof = proof.split('/')[3:]
+        proof = '/'.join(proof[2:]).replace('issues/', '#').replace('pull/', '#')
+    if proof.startswith('projects/'):
+        proof = proof.rsplit('/', 1)[-1]
+    parts = [f'  {handle}{state}', _clip(target, 26), actor]
+    if due:
+        parts.append(_stamp(due, date=False))
+    if proof:
+        parts.append(proof)
+    if action:
+        parts.append(action)
+    return _clip(' · '.join(parts))
+
+
+def _review_entries(reviews, full):
+    rows = list(reviews.get('rows') or ())
+    entries = [(_KEEP, _field('REVIEWS', f"{reviews.get('total', len(rows))} total"), '')]
+    for row in rows:
+        entries.append((_KEEP, _review_compact(row), 'review'))
+        if full:
+            entries.extend(_entries(_review_detail(row), _DETAIL, 'review', head=0))
+    folded = int(reviews.get('folded') or 0)
+    if folded:
+        entries.append((_KEEP, f'  +{folded} more · rerun --full', ''))
+    if any(row.get('handle') for row in rows):
+        entries.append((_KEEP, '  pulse respond HANDLE fixed|explained|follow · use the same --for and --managed slot', ''))
+    for gap in reviews.get('gaps') or ():
+        entries.append((_KEEP, _clip('  Coverage unknown · ' + gap), ''))
+    if full:
+        for report in reviews.get('reports') or ():
+            who = report['assignment']
+            entries.append((_KEEP, _clip(f"  {who} · Pulse {_stamp(report.get('delivered_at'))}"
+                                         f" · STATUS {_stamp(report.get('posted_at'))}"), ''))
+        for exception in reviews.get('exceptions') or ():
+            entries.append((_KEEP, _clip("  " + exception['reason'] + " · " + exception['detail']), ''))
+    return entries
+
+
+def _review_detail(row):
+    spec = row.get('spec') or {}
+    response = row.get('response') or {}
+    fields = [('scope', spec.get('scope')), ('outcome', spec.get('outcome')),
+              ('reason', row.get('reason')), ('action', row.get('action')),
+              ('proof', row.get('proof')), ('actor', row.get('actor')),
+              ('due', _stamp(row.get('due')) if row.get('due') else ''),
+              ('verified', _stamp(row.get('verified_at')) if row.get('verified_at') else ''),
+              ('success test', spec.get('success_test')), ('coverage', row.get('coverage')),
+              ('response', response.get('kind')), ('did', response.get('did')),
+              ('because', response.get('because')), ('cited proof', response.get('proof')),
+              ('expect', response.get('expect')), ('receipt', response.get('receipt')),
+              ('systemic', row.get('systemic'))]
+    lines = []
+    for label, value in fields:
+        if value:
+            lines.extend(_wrap_detail(_field('    ' + label, str(value))))
+    return lines
+
+
+def render_reviews(reviews, *, full: bool = False) -> str:
+    """Render review history and independently observed supervisory reports."""
+    reviews = reviews or {}
+    rows = list(reviews.get('rows') or ())
+    mode = str(reviews.get('mode') or 'all')
+    lines = [f'REVIEWS  {mode} · {reviews.get("total", len(rows))} total']
+    for row in rows:
+        lines.append(_review_compact(row))
+        lines.extend(_review_detail(row))
+    if not rows:
+        lines.append('  No reviews in this view')
+    if folded := int(reviews.get('folded') or 0):
+        lines.append(f'  +{folded} more · rerun --full')
+    for report in reviews.get('reports') or ():
+        lines.append(_clip(f"REPORT  {report.get('assignment') or DASH}"))
+        for label, key in [('last run', 'last_run'), ('delivered', 'delivered_at'),
+                           ('posted', 'posted_at'), ('verified', 'verified_at')]:
+            lines.append(_field('  ' + label, _stamp(report.get(key))))
+        counts = report.get('counts') or {}
+        status = ' · '.join(f'{key}: {value}' for key, value in sorted(counts.items())) or DASH
+        lines.append(_field('  STATUS', status))
+        for label, key in [('last action', 'last_action'), ('url', 'url')]:
+            if report.get(key):
+                lines.extend(_wrap_detail(_field('  ' + label, str(report[key]))))
+    for group in reviews.get('groups') or ():
+        lanes = ', '.join(group['lanes'])
+        lines.extend(_wrap_detail(_field('COMPARE', group['mechanism'] + ' · ' + lanes)))
+    for gap in reviews.get('gaps') or ():
+        lines.extend(_wrap_detail(_field('GAP', str(gap))))
+    for exception in reviews.get('exceptions') or ():
+        text = ' · '.join(str(exception.get(key)) for key in ('reason', 'detail', 'owner', 'recipient')
+                          if exception.get(key))
+        lines.extend(_wrap_detail(_field('EXCEPTION', text)))
+    return _finish(lines)
 
 
 def _dropped_lines(doc, viewer, full):

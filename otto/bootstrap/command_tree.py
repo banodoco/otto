@@ -636,6 +636,7 @@ def _parser() -> argparse.ArgumentParser:
     comms_check_in.add_argument("--role", required=True, help="the sending role")
     comms_check_in.add_argument("--body-file", type=Path, help="'-' reads stdin; optional")
     comms_check_in.add_argument("--to", default="self", help="the declared recipient role")
+    comms_check_in.add_argument("--to-session", help="recipient session when routing a STATUS")
     comms_check_in.add_argument("--repo", required=True, help="authorized owner/name")
     comms_check_in.add_argument("--issue", type=int, required=True, help="authorized board root issue")
     comms_check_in.add_argument("--run", required=True, help="authorized run in the envelope")
@@ -1141,6 +1142,8 @@ def _parser() -> argparse.ArgumentParser:
                        help="list every intervention in scope, most urgent first, with its proof "
                             "and link; --json already carries them")
     pulse.add_argument("--json", action="store_true")
+    from ..pulse_review_cli import add_options
+    add_options(pulse)
 
     from ..task_events_cli import add_command as add_task_events
     add_task_events(commands)
