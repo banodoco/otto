@@ -850,7 +850,7 @@ class UpdatePreviewTests(GitFixture):
         plan = json.loads(out)
         self.assertEqual(plan["packs"], [])
         for key in ("vendored_diffs", "pack_passes_reopened", "unselected_new_items",
-                    "changes", "blockers"):
+                    "selected_items", "silent_additions", "changes", "blockers"):
             self.assertEqual(plan[key], [], key)
         self.assertFalse(plan["trust_step"]["required"])
         status, text, _ = self.invoke(root, "update")
@@ -1055,6 +1055,241 @@ class UpdatePreviewTests(GitFixture):
         self.assertEqual([f["path"] for f in plan["vendored_diffs"][0]["files"]],
                          ["notes.md"])
         self.assertEqual(plan["pack_passes_reopened"], [])
+
+
+# --- PK-19: the selection and the upgrade preview agree -------------------- #
+
+#: A local pack declaring two roles and one binding, so a selection, a
+#: contribution and a binding can all be observed at once (contract §9/§11).
+SELECTION_PACK = (
+    'version = 1\nid = "mine"\nname = "mine"\napplies_to = "*"\n'
+    '[[bindings]]\nid = "drivers"\ninstructions = "i"\nschema = "s"\nproof = "p"\n'
+    '[contributes.roles.accountant]\ndescription = "reconciles"\n'
+    '[contributes.roles.auditor]\ndescription = "audits"\n')
+
+#: The ``vend`` pack's first commit: one role, so a later commit *grows* the pack.
+INSTALLED_PACK = ('version = 1\nid = "vend"\nname = "v"\napplies_to = "*"\n'
+                  'bindings = []\n[contributes.roles.accountant]\ndescription = "a"\n')
+
+#: A candidate revision that *adds* a role beside the ones the workspace has.
+GROWN_PACK = INSTALLED_PACK + '[contributes.roles.assessor]\ndescription = "assesses"\n'
+#: A candidate revision that *adds a duty* whose ``role`` is a declared role.
+GROWN_DUTY_PACK = INSTALLED_PACK + ('[[contributes.obligations]]\nid = "reconcile"\n'
+                                    'role = "accountant"\ndue = "daily"\nclear = "x"\n')
+
+
+class SelectionAgreementTests(SelectionCase):
+    """The preview and the installed inventory report the same frozen set (PK-19).
+
+    The reproduced failure (``inputs.md``): with no selection a new role
+    previewed as inactive appeared after apply, and an obligation sharing a
+    selected role's ID also entered the inventory. Both are the composer's
+    ``select`` rule seen from two sides, so ``plan_update`` reports the frozen set
+    ``compose_workspace`` activates — for a missing, an empty and an explicit
+    legacy selection alike.
+    """
+
+    def local(self, root: Path, *, select: str = "", pack_id: str = "mine",
+              manifest_text: str = SELECTION_PACK) -> Path:
+        directory = root / ".otto" / "packs" / pack_id
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "pack.toml").write_text(manifest_text, encoding="utf-8")
+        entry = (f'[[packs]]\nid = "{pack_id}"\norigin = "local"\n'
+                 f'path = ".otto/packs/{pack_id}"\n')
+        if select:
+            entry += f"select = {select}\n"
+        (root / "otto.toml").write_text(
+            (root / "otto.toml").read_text(encoding="utf-8") + entry, encoding="utf-8")
+        return directory
+
+    def plan(self, root: Path) -> dict:
+        selections = load_workspace(root, validate_registrations=False).config.packs
+        return plan_update(root, selections)
+
+    def composed_pairs(self, root: Path) -> set:
+        """Every ``(kind, id)`` the installed composition activates, bindings included."""
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace).require_composable()
+        pairs = {(c.kind, c.id) for pack in composed.packs
+                 for c in composed.contributions(pack.id)}
+        pairs |= {("binding", binding.id) for pack in composed.packs
+                  for binding in pack.manifest.bindings}
+        return pairs
+
+    def frozen(self, plan: dict) -> set:
+        return {(row["kind"], row["id"]) for row in plan["selected_items"]}
+
+    def test_a_missing_selection_is_an_empty_preview_and_an_empty_inventory(self):
+        root = self.workspace()
+        plan = self.plan(root)
+        self.assertEqual((plan["packs"], plan["selected_items"], plan["silent_additions"],
+                          plan["blockers"]), ([], [], [], []))
+        self.assertEqual(self.composed_pairs(root), set())
+
+    def test_an_empty_selection_freezes_every_item_and_every_binding(self):
+        root = self.workspace()
+        self.local(root)
+        plan = self.plan(root)
+        self.assertEqual(self.frozen(plan),
+                         {("binding", "drivers"), ("roles", "accountant"),
+                          ("roles", "auditor")})
+        self.assertEqual(self.frozen(plan), self.composed_pairs(root))
+        self.assertEqual((plan["silent_additions"], plan["blockers"]), ([], []))
+
+    def test_an_explicit_legacy_selection_narrows_both_readers_identically(self):
+        root = self.workspace()
+        self.local(root, select='["roles:accountant"]')
+        plan = self.plan(root)
+        self.assertEqual(self.frozen(plan),
+                         {("binding", "drivers"), ("roles", "accountant")})
+        self.assertEqual(self.frozen(plan), self.composed_pairs(root))
+
+    def test_a_bare_id_naming_two_kinds_is_refused_by_both_readers(self):
+        root = self.workspace()
+        directory = self.local(root, select='["auditor"]')
+        (directory / "pack.toml").write_text(
+            SELECTION_PACK + '[[contributes.obligations]]\nid = "auditor"\n'
+            'role = "auditor"\ndue = "daily"\nclear = "reconciled"\n', encoding="utf-8")
+        plan = self.plan(root)
+        self.assertTrue(any("ambiguous-select" in blocker for blocker in plan["blockers"]),
+                        plan["blockers"])
+        workspace = load_workspace(root, validate_registrations=False)
+        refusals = compose_workspace(root, workspace).inventory.refusals()
+        self.assertEqual([r.code for r in refusals], ["ambiguous-select"])
+        # Neither reader silently activates the ambiguous id.
+        self.assertNotIn(("obligations", "auditor"), self.frozen(plan))
+        self.assertNotIn(("roles", "auditor"), self.frozen(plan))
+
+    def test_a_duty_referencing_a_selected_role_does_not_activate(self):
+        # A duty is activated by its own id, never by the role it names, so an
+        # obligation whose ``role`` is a selected role stays inert in both
+        # readers (contract §11: a duty must not silently ride in beside a role).
+        root = self.workspace()
+        directory = self.local(root, select='["accountant"]')
+        (directory / "pack.toml").write_text(
+            SELECTION_PACK + '[[contributes.obligations]]\nid = "reconcile"\n'
+            'role = "accountant"\ndue = "daily"\nclear = "reconciled"\n', encoding="utf-8")
+        plan = self.plan(root)
+        self.assertEqual(self.frozen(plan),
+                         {("binding", "drivers"), ("roles", "accountant")})
+        self.assertEqual(self.frozen(plan), self.composed_pairs(root))
+        self.assertEqual((plan["silent_additions"], plan["blockers"]), ([], []))
+
+    def test_add_persists_the_accepted_contributions_explicitly(self):
+        root = self.workspace()
+        (root / ".otto" / "packs" / "mine").mkdir(parents=True)
+        (root / ".otto" / "packs" / "mine" / "pack.toml").write_text(
+            SELECTION_PACK, encoding="utf-8")
+        # ``add`` records what the pack declares by pack, kind and ID rather than
+        # leaving ``select`` empty (an empty list is the all-selection).
+        status = main(["--root", str(root), "packs", "add", "mine", "--origin", "local"])
+        self.assertEqual(status, 0)
+        entry = load_workspace(root, validate_registrations=False).config.packs[0]
+        self.assertEqual(entry.select, ("accountant", "auditor"))
+
+
+class SilentAdditionTests(GitFixture):
+    """A pin move cannot newly activate an item the workspace never named (PK-19)."""
+
+    def advance(self, repo: Path, pack_toml: str) -> str:
+        (repo / "pack.toml").write_text(pack_toml, encoding="utf-8")
+        for argv in (("add", "-A"), ("-c", "user.name=t", "-c", "user.email=t@t",
+                                     "commit", "-q", "-m", "grow")):
+            subprocess.run(("git", "-C", str(repo), *argv), check=True, capture_output=True)
+        return subprocess.run(("git", "-C", str(repo), "rev-parse", "HEAD"),
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def vendored(self, repo: Path, first: str) -> Path:
+        """A workspace with ``vend`` added at ``first``; the frozen select persisted."""
+        root = self.workspace()
+        status, _, err = self.invoke(root, "add", "vend", "--origin", "git",
+                                     "--repo", str(repo), "--commit", first)
+        self.assertEqual(status, 0, err)
+        return root
+
+    def test_add_freezes_the_selection_so_a_grown_role_cannot_land(self):
+        # ``add`` persists the accepted contributions by pack, kind and ID, so a
+        # later pin move that grows the pack cannot silently activate the new
+        # role: the selection no longer names it, and an empty ``select`` (the
+        # legacy all-selection) never stood for it in the first place.
+        repo, first = self.remote(files={"pack.toml": INSTALLED_PACK})
+        root = self.vendored(repo, first)
+        self.assertEqual(
+            load_workspace(root, validate_registrations=False).config.packs[0].select,
+            ("accountant",))
+        second = self.advance(repo, GROWN_PACK)
+
+        status, out, err = self.invoke(root, "update", "vend", "--commit", second,
+                                       "--apply", "--json")
+        self.assertEqual(status, 0, err)
+        self.assertEqual(json.loads(out)["status"], "committed")
+        entry = load_workspace(root, validate_registrations=False).config.packs[0]
+        self.assertEqual(entry.commit, second)
+        # The new role never entered the inventory: it was never named.
+        workspace = load_workspace(root, validate_registrations=False)
+        composed = compose_workspace(root, workspace)
+        activated = {(c.kind, c.id) for pack in composed.packs
+                     for c in composed.contributions(pack.id)}
+        self.assertEqual(activated, {("roles", "accountant")})
+
+    def test_a_legacy_empty_selection_names_the_new_role_and_apply_refuses(self):
+        # A hand-written declaration predating the freeze: an empty ``select`` is
+        # the all-selection. The preview names the role a move would newly
+        # activate, and the apply refuses before writing a byte rather than
+        # letting it appear only after the bytes land (the reproduced failure).
+        repo, first = self.remote(files={"pack.toml": INSTALLED_PACK})
+        root = self.vendored(repo, first)
+        (root / "otto.toml").write_text(
+            (root / "otto.toml").read_text(encoding="utf-8").replace(
+                'select = ["accountant"]\n', ""), encoding="utf-8")
+        self.assertEqual(
+            load_workspace(root, validate_registrations=False).config.packs[0].select, ())
+        second = self.advance(repo, GROWN_PACK)
+
+        status, out, err = self.invoke(root, "update", "vend", "--commit", second, "--json")
+        self.assertEqual(status, 0, err)
+        plan = json.loads(out)
+        self.assertEqual([(row["kind"], row["id"]) for row in plan["silent_additions"]],
+                         [("roles", "assessor")])
+
+        before = {p: p.read_bytes() for p in root.rglob("*") if p.is_file()}
+        status, _, err = self.invoke(root, "update", "vend", "--commit", second, "--apply")
+        self.assertEqual(status, 1)
+        self.assertIn("roles assessor", err)
+        self.assertIn("would newly activate", err)
+        self.assertEqual({p: p.read_bytes() for p in root.rglob("*") if p.is_file()}, before)
+
+
+class DutySilentAdditionTests(GitFixture):
+    """A newly declared duty that shares a role's name is named, never activated (PK-19)."""
+
+    def test_a_new_duty_is_a_silent_addition_and_apply_refuses(self):
+        repo, first = self.remote(files={"pack.toml": INSTALLED_PACK})
+        root = self.workspace()
+        status, _, err = self.invoke(root, "add", "vend", "--origin", "git",
+                                     "--repo", str(repo), "--commit", first)
+        self.assertEqual(status, 0, err)
+        # Legacy empty selection: the candidate's new duty names the role it
+        # serves, but a duty activates by its own id, so the preview must list it
+        # as a silent addition and the apply must refuse.
+        (root / "otto.toml").write_text(
+            (root / "otto.toml").read_text(encoding="utf-8").replace(
+                'select = ["accountant"]\n', ""), encoding="utf-8")
+        (repo / "pack.toml").write_text(GROWN_DUTY_PACK, encoding="utf-8")
+        for argv in (("add", "-A"), ("-c", "user.name=t", "-c", "user.email=t@t",
+                                     "commit", "-q", "-m", "grow")):
+            subprocess.run(("git", "-C", str(repo), *argv), check=True, capture_output=True)
+        second = subprocess.run(("git", "-C", str(repo), "rev-parse", "HEAD"),
+                                check=True, capture_output=True, text=True).stdout.strip()
+
+        status, out, err = self.invoke(root, "update", "vend", "--commit", second, "--json")
+        self.assertEqual(status, 0, err)
+        plan = json.loads(out)
+        self.assertEqual([(row["kind"], row["id"]) for row in plan["silent_additions"]],
+                         [("obligations", "reconcile")])
+        status, _, err = self.invoke(root, "update", "vend", "--commit", second, "--apply")
+        self.assertEqual(status, 1)
+        self.assertIn("obligations reconcile", err)
 
 
 class SettingsInputsTests(SelectionCase):
