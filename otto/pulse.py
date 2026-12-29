@@ -37,7 +37,7 @@ from collections import Counter, defaultdict
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, replace
 from datetime import timedelta
-from functools import lru_cache
+from functools import lru_cache, wraps
 from itertools import groupby
 from pathlib import Path, PurePosixPath
 import re
@@ -59,15 +59,16 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            change_row, collect_pulse_events, intervention_phrase,
                            intervention_state, intervention_urgency, is_comment_url, login,
                            named_pulls, not_worked, open_pull_row, prefetch_boards, project_of,
-                           read_task_logs, record_category, resolve_viewer, short)
+                           read_task_logs, record_category, resolve_viewer, short,
+                           stalled_bottleneck, status_word)
 # Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
 from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocument as PortfolioDocument,
                            PortfolioWorkspaceRow as PortfolioWorkspaceRow)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse as render_pulse
 from .surfaces import STEPS, Change, Inspections, instant, repository_changes
-from .task_events import (REF_PREFIX, TaskEventStore, is_consumed_hold, live_task_states,
-                          overlay_task_rows, project_task_states, releases)
+from .task_events import (REF_PREFIX, TaskEventStore, is_consumed_hold, is_fix_row,
+                          live_task_states, overlay_task_rows, project_task_states, releases)
 
 #: How long a base CI read may run beside the rest of the read.
 CHECK_BUDGET = 20.0
@@ -778,15 +779,6 @@ MOVING_WITHIN = timedelta(hours=3)
 _STALL_WORDS = ('silent', 'dark', 'jammed', 'blocked', 'bottleneck')
 
 
-def _bottleneck_id(stall: str) -> str | None:
-    """The bottleneck ``stall: bottleneck <kind>:<subject>`` names; ``None`` when it
-    is not about one."""
-    words = stall.split(None, 1)
-    if not words or words[0].casefold().strip('.,:;') != 'bottleneck':
-        return None
-    return words[1].strip().rstrip('.,;') if len(words) > 1 else ''
-
-
 def _holds(graph, scope, word, row_for, blockers, cards, recent_s, boards_whole, posted):
     """``(present, what)`` for one scope's stall; ``present`` is ``None`` when unread.
 
@@ -883,7 +875,7 @@ def _judge(graph, item, opened, row_for, blockers, cards, recent_s, boards_whole
     A bottleneck is settled against that exact id alone, ``stuck(id)``, whatever its
     scope's row reads: the movement is what it hides.
     """
-    if (ident := _bottleneck_id(item.stall)) is not None:
+    if (ident := stalled_bottleneck(item.stall)) is not None:
         present = stuck(ident)
         return replace(item, still='bottleneck' if present else '', state=intervention_state(
             item.proofs, item.due_in_s, present, item.edited))
@@ -952,11 +944,37 @@ def _home(graph, project, inactive) -> str:
     return change_owner(graph, project, None, inactive) or project
 
 
+def _reviewer(change, state) -> tuple[str | None, frozenset[str] | None]:
+    """``(sole, possible)`` of an open pull request: the one login it positively waits
+    on, and every login that could be the only one it waits on, ``None`` while its
+    requests are unread.
+
+    Only a reviewable pull request waits on anybody: checks green, mergeable, not
+    sent back and its whole request list read, naming no team. A red, conflicting or
+    sent-back one waits on nobody; pending or unread checks and mergeability leave
+    that open.
+    """
+    asked = frozenset(map(login, change.requested_reviewers or ()))
+    if (change.checks == 'FAILURE' or change.conflicted or change.requested_teams
+            or change.review_decision == 'CHANGES_REQUESTED' or len(asked) > 1
+            or change.reviewers_complete and not asked):
+        return None, frozenset()
+    if not asked:
+        return None, None
+    if (change.reviewers_complete and change.checks == 'SUCCESS' and change.conflicted is False
+            and state in ('waiting_on_review', 'waiting_on_owner')):
+        return next(iter(asked)), asked
+    return None, asked
+
+
 def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, bases, row_for,
-                 viewer, end, inactive, unread_repos, historical) -> list:
-    """Every bottleneck of the whole inventory, before any zoom filters rows."""
+                 viewer, end, inactive, unread_repos, historical) -> tuple[list, dict]:
+    """``(bottlenecks, possible reviewers)``: every bottleneck of the whole inventory,
+    before any zoom filters rows, and per owner what :func:`_reviewer` says each of
+    its live pull requests could be waiting on."""
     cards = {card.id: card for card in events.cards}
     waits = {ask.scope for ask in events.parked}
+    waits.update(events.written_waits)
     waits.update(b.scope for b in events.blockers if not b.resolved)
     waits.update(ask.scope for ask in events.asks if login(ask.lead) == login(viewer))
     waits.discard(None)
@@ -984,17 +1002,25 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
 
     found = []
     if inventory is not None:
-        times = defaultdict(dict)
+        times, starts = defaultdict(dict), defaultdict(list)
         day = end - pulse_flow.TAKEN_WITHIN
         taken = defaultdict(set)
         for card, state, at in events.transitions:
             stamp = instant(at)
-            held = times[card].get(state)
-            # A card has run since its first start; it cleared at its latest landing.
-            if held is None or (stamp < held if state == 'started' else stamp > held):
-                times[card][state] = stamp
-            if state != 'ticked' and stamp >= day:
+            if state == 'started':
+                starts[card].append(stamp)
+            else:  # the latest landing, tick and release
+                times[card][state] = max(stamp, times[card].get(state, stamp))
+            if state in ('started', 'landed') and stamp >= day:
                 taken[pulse_flow.project_of_card(card)].add(card)
+        # A card has run since its first start after its last release, and, once it
+        # has landed, since the first start after that: older custody is history.
+        for card, stamps in starts.items():
+            released, landed = times[card].get('released'), times[card].get('landed')
+            standing = [at for at in stamps if released is None or at > released]
+            after = [at for at in standing if landed and at > landed]
+            if standing:
+                times[card]['started'] = min(after or standing)
         for card in cards.values():
             if card.state in ('in_progress', 'in_review'):
                 taken[card.project].add(card.id)
@@ -1022,6 +1048,7 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
                     quiet=quiet):
                 found.append(item)
 
+    possible = defaultdict(list)
     if not historical:
         states = dict(events.reviews)
         live = defaultdict(list)
@@ -1031,13 +1058,9 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
                 or project_of(graph, change.scope)
             if not owner:
                 continue
-            asked = change.requested_reviewers
-            # Positively the one outstanding reviewer of a reviewable pull request.
-            sole = (asked and len(asked) == 1
-                    and states.get(key) in ('waiting_on_review', 'waiting_on_owner')
-                    and change.checks != 'FAILURE'
-                    and (change.checks is not None or change.conflicted is not None))
-            live[owner].append((key, login(asked[0]) if sole else None))
+            sole, could = _reviewer(change, states.get(key))
+            live[owner].append((key, sole))
+            possible[owner].append(could)
         for owner, rows in sorted(live.items()):
             def quiet(reviewer, owner=owner):
                 if idle(owner):
@@ -1061,28 +1084,46 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
         [(lane, key, instant(since), receipt) for lane, key, since, receipt in events.gates
          if lane not in inactive],
         graph.release_lanes, graph.workspace, end)
-    return sorted(found, key=lambda item: bottleneck_order(vars(item)))
+    return sorted(found, key=lambda item: bottleneck_order(vars(item))), possible
 
 
-def _bottleneck_present(graph, ident, *, found, inventory, checks, opened, active, whole,
-                        unread_repos, historical, boards_whole) -> bool | None:
-    """Whether ``ident`` still holds: ``None`` when what would show it was not read."""
+def _bottleneck_present(graph, ident, *, found, possible, inventory, checks, opened, active,
+                        whole, unread_repos, historical, boards_whole, starts_unread,
+                        gates_read) -> bool | None:
+    """Whether ``ident`` still holds: ``None`` when what would show it was not read.
+
+    Each kind reads cleared only when its own population and evidence were read.
+    """
     if ident in found:
         return True
     kind, _, subject = ident.partition(':')
     if kind in ('card', 'serial'):
         project = pulse_flow.project_of_card(subject)
-        computed = inventory and project in inventory.observed - inventory.unread
-        return False if computed else None
+        if not inventory or project not in inventory.observed - inventory.unread:
+            return None
+        head = inventory.cards.get(subject)
+        # A head nobody may start is not listed, but the cards behind it still wait.
+        stuck = head and (head.held or head.spent or head.readiness == 'CHECK'
+                          or subject in inventory.cyclic)
+        return None if stuck and any(subject in card.waits
+                                     for card in inventory.cards.values()) else False
     if kind in ('ready', 'review'):
-        scope = subject.rpartition('@')[0] if kind == 'review' else subject
+        scope, _, reviewer = subject.rpartition('@') if kind == 'review' else (subject, '', '')
         projects = graph.lane_projects.get(scope) or (
             [scope] if scope in graph.project_tasks else None)
         if projects is None:
             return None
         if kind == 'review':
-            return None if historical or unread_repos else False
-        return None if inventory is None or inventory.unread.intersection(projects) else False
+            if historical or unread_repos:
+                return None
+            rows = possible.get(scope, ())
+            # Every pull request that could still be waiting on this login alone.
+            held = sum(could is None or login(reviewer) in could for could in rows)
+            return None if held >= pulse_flow.REVIEW_PRS and 2 * held >= len(rows) else False
+        if inventory is None or inventory.unread.intersection(projects) \
+                or starts_unread.intersection(projects):
+            return None
+        return False
     if kind == 'base':
         if checks is None or unread_repos:
             return None
@@ -1092,7 +1133,7 @@ def _bottleneck_present(graph, ident, *, found, inventory, checks, opened, activ
             return None if check.state is None and live >= pulse_flow.BASE_PRS else False
         return False if whole else None
     if kind == 'gate':
-        return False if boards_whole else None
+        return False if boards_whole and gates_read else None
     return None
 
 
@@ -1147,7 +1188,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     joined = [(at, j) for at, j in joined if since <= at < end]
 
     cards = {card.id: card for card in events.cards}
-    buckets = pulse_flow.card_buckets(inventory, cards) if inventory else {}
+    buckets = pulse_flow.card_buckets(inventory, cards, events.reheld) if inventory else {}
     every = [(f"task:{point.project.partition(':')[2]}/{point.card}", instant(point.at), point)
              for point in events.checkpoints]
     every = [row for row in every if row[1] < end]
@@ -1336,15 +1377,16 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     bases = sorted((replace(check, live_prs=live_prs[repo, ref])
                     for (repo, ref), check in (checks or {}).items() if check.branch),
                    key=lambda c: (c.state != 'FAILURE', -c.live_prs, c.repo, c.branch))
-    stuck = _bottlenecks(graph, inventory=inventory, buckets=buckets, events=events, merged=merged,
-                         opened=opened, active=active, bases=bases, row_for=row_for, viewer=viewer,
-                         end=end, inactive=events.inactive_lanes, unread_repos=unread_repos,
-                         historical=historical)
+    stuck, possible = _bottlenecks(
+        graph, inventory=inventory, buckets=buckets, events=events, merged=merged, opened=opened,
+        active=active, bases=bases, row_for=row_for, viewer=viewer, end=end,
+        inactive=events.inactive_lanes, unread_repos=unread_repos, historical=historical)
     found = {item.id for item in stuck}
     present = lru_cache(maxsize=None)(lambda ident: _bottleneck_present(
-        graph, ident, found=found, inventory=inventory, checks=checks, opened=opened,
-        active=active, whole=selected == graph.workspace and not unread_repos,
-        unread_repos=unread_repos, historical=historical, boards_whole=boards_whole))
+        graph, ident, found=found, possible=possible, inventory=inventory, checks=checks,
+        opened=opened, active=active, whole=selected == graph.workspace and not unread_repos,
+        unread_repos=unread_repos, historical=historical, boards_whole=boards_whole,
+        starts_unread=events.starts_unread, gates_read=events.gates_read))
     judged = sorted((_judge(graph, item, opened, row_for, events.blockers, cards, recent_s,
                             boards_whole, gone, replaced, present) for item in events.interventions),
                     key=lambda item: (intervention_urgency(vars(item)), item.acted_ago_s))
@@ -1362,7 +1404,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             and (item.state == 'MISSED' or item.state != 'WORKED' and item.still)
             and any(_under(graph, s, current.scope) for s in item.on_scopes)]
         # What is done about a bottleneck is not what is done about the row's own stall.
-        action = _headline(current, [i for i in own if _bottleneck_id(i.stall) is None], known)
+        action = _headline(current, [i for i in own if stalled_bottleneck(i.stall) is None], known)
         if (action or own or below) and not current.active:
             current = row(spec, force=True)
         if not action and current.state == 'GATED' and (
@@ -1385,11 +1427,15 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             return True
         return spec.kind in ('release', 'lane', 'unplaced') and item.scope in spec.projects
 
+    # One ownership projection: the document lists what its summary holds, and a row
+    # names only those, so a shared project another lane owns names none here.
+    listed_bottlenecks = tuple(item for item in stuck if under(rows_summary, item))
+
     def marked(spec, current):
         """``current`` naming its own bottlenecks and the loud ones under it."""
         if spec.only is not None and spec.kind != 'task':
             return current
-        ids = tuple(item.id for item in stuck if under(spec, item) and (
+        ids = tuple(item.id for item in listed_bottlenecks if under(spec, item) and (
             item.loud or item.scope == spec.scope or spec.kind in ('project', 'task')))
         return replace(current, bottleneck_ids=ids) if ids else current
 
@@ -1481,7 +1527,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         open_prs=tuple(open_pull_row(c, owner=owner_of(c), note=notes.get(c.id, ''),
                                      review_state=states.get(c.id, 'draft' if c.draft else ''),
                                      facts=facts(c)) for c in reviews),
-        bottlenecks=tuple(item for item in stuck if under(rows_summary, item)),
+        bottlenecks=listed_bottlenecks,
         base_checks=tuple(bases),
         joins=tuple(j for _, j in joined
                     if rows_summary.kind == 'workspace' or covers(rows_summary, j.scope)),
@@ -1652,7 +1698,7 @@ def _inventory(workspace, graph, records, contracts, before=None, folds=None):
             consumed = is_consumed_hold(cells[task_id])
             if consumed:  # a held review round waits on its fix rows, never on a taker
                 unreleased += [fix for fix in rows if fix != task_id and fix not in unreleased
-                               and releases(cells, task_id, fix)]
+                               and is_fix_row(fix, task_id)]
             event = events.get(task_id)
             held_back = []
             if category in HELD_BACK_CATEGORIES:
@@ -1672,7 +1718,8 @@ def _inventory(workspace, graph, records, contracts, before=None, folds=None):
                 readiness = 'HELD' if event and event.claimer else 'READY'
             card = Card(task, str(path), '', '', None, None,
                         tuple(f'task:{record.ref.id}/{d}' for d in unreleased),
-                        fields={'needs': tuple(f'task:{record.ref.id}/{d}' for d in needs if d in rows)})
+                        fields={'needs': tuple(f'task:{record.ref.id}/{d}' for d in needs if d in rows),
+                                'spent': consumed})
             tasks[task] = TaskState(task, card=card, readiness=readiness)
     graph = replace(graph, project_tasks={p: project_tasks.get(p, rows)
                                           for p, rows in graph.project_tasks.items()})
@@ -1683,9 +1730,7 @@ def _inventory(workspace, graph, records, contracts, before=None, folds=None):
 _SERIAL = re.compile(r'`?(?:task:)?(?:[\w.-]+/)?([\w.-]*\w)`?\s+(?:\u2014|\u2013|--|-)\s+(\S.*)')
 #: ``Owner`` values that name nobody.
 _NOBODY_OWNS = ('unassigned', 'none', 'tbd', '-', '\u2014')
-#: Status words of a project parked, and of one finished; an adapter's record keeps
-#: its word as a header field rather than its status.
-_PARKED_WORDS = frozenset({'queued', 'draft', 'proposed', 'prepared', 'paused'})
+#: Status words of a finished project.
 _OVER_WORDS = frozenset({'done', 'closed', 'cancelled', 'published', 'released', 'historical',
                          'superseded', 'archived'})
 
@@ -1701,10 +1746,10 @@ def _flow_inventory(workspace, graph, records, waits, tasks, observed, held_wait
         if record.ref.kind != 'project' or project not in graph.project_tasks:
             continue
         category = record_category(workspace, record)
-        status = str(record.status or record.fields.get('Status') or '').strip()
+        status = status_word(record)
         word = status.casefold()
         over = category in CLOSED_CATEGORIES if category else word in _OVER_WORDS
-        idle = over or not_worked(workspace, record) or not category and word in _PARKED_WORDS
+        idle = over or not_worked(workspace, record)
         if over:
             finished.add(project)
         owner = str(record.fields.get('Owner') or '').strip().casefold()
@@ -1730,7 +1775,7 @@ def _flow_inventory(workspace, graph, records, waits, tasks, observed, held_wait
             cards[task] = pulse_flow.CardFact(
                 state.readiness, needs=state.card.fields.get('needs', ()),
                 waits=tuple(d for d in state.card.dependencies if tasks[d].lifecycle == 'open'),
-                held=task in held)
+                held=task in held, spent=state.card.fields.get('spent', False))
     edges = {task: set(fact.waits) for task, fact in cards.items()}
     cyclic = frozenset(node for component in _components(edges) for node in component
                        if len(component) > 1 or node in edges.get(node, ()))
@@ -1921,7 +1966,11 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         policies = None
 
     def recorded(repo):
-        """Note pushed tips: a branch keeps only its latest, so history hides earlier ones."""
+        """Note pushed tips: a branch keeps only its latest, so history hides earlier ones.
+
+        Wrapping ``read`` keeps its activity log, the only record of direct pushes.
+        """
+        @wraps(read)
         def reader(path):
             result = read(path)
             if '/compare/' in path:
@@ -1940,7 +1989,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
                                   since=start, end=end, graph=graph, proofs=proofs, policies=policies,
                                   zoom=scope, on_progress=progress, scope=narrowed,
                                   local_files=_local_files(workspace.root, repo.ref),
-                                  joins=joins, inspections=inspections)
+                                  joins=joins, inspections=inspections, historical=historical)
 
     # Repositories are independent reads; results keep the declared order.
     with ThreadPoolExecutor(max_workers=min(8, max(1, len(registry.entries)))) as pool:
