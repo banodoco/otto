@@ -405,7 +405,8 @@ class Bottleneck:
     landings on the head or a card behind it, a lower bound while
     ``merged_on_path_incomplete``. ``provisional`` rests on unread evidence.
     Only a ``loud`` one is advice to act on; ``quiet_reason`` says why another
-    is not.
+    is not. ``serial_reason`` is the authored ``**Serial:**`` reason of one quieted
+    ``serial``, omitted when empty.
     """
 
     id: str
@@ -425,6 +426,7 @@ class Bottleneck:
     quiet_reason: str = ''
     refs: tuple[str, ...] = ()
     workspace: str = ''
+    serial_reason: str = ''
 
     def __post_init__(self):
         if (self.kind not in BOTTLENECK_KINDS or self.id != f'{self.kind}:{self.subject}'
@@ -576,8 +578,11 @@ class PulseEventsBundle:
     card starts or ticks no source covers. ``interventions`` are judged without
     the scopes' states, which the document adds, and ``boards_unread`` counts the
     whole workspace's. ``absent`` is ``(lane, role)`` for each declared
-    orchestrator of a lane nothing read shows waking or posting. ``gaps`` names
-    what could not be read.
+    orchestrator of a lane nothing read shows waking or posting. ``gates_read`` is
+    whether a post evidence parser was bound, without which no gate was read.
+    ``written_waits`` are the scopes of every written wait, a moving project's too.
+    ``reheld`` are the cards held by task event since they last landed. ``gaps``
+    names what could not be read.
     """
 
     asks: tuple[AskItem, ...] = ()
@@ -603,9 +608,13 @@ class PulseEventsBundle:
     owner_logins: frozenset[str] = frozenset()
     dropped: tuple[DroppedRow, ...] = ()
     absent: tuple[tuple[str, str], ...] = ()
-    #: ``(card, started|landed|ticked, instant)`` of every transition seen, not
-    #: only the earliest a checkpoint keeps.
+    #: ``(card, started|landed|ticked|released, instant)`` of every transition
+    #: seen, not only the earliest a checkpoint keeps; ``released`` is a card's
+    #: latest task-event release.
     transitions: tuple[tuple[str, str, str], ...] = ()
+    gates_read: bool = False
+    written_waits: frozenset[str] = frozenset()
+    reheld: frozenset[str] = frozenset()
     #: ``(lane, key, named since, receipt)`` of each lane's latest ``gate:`` keys.
     gates: tuple[tuple[str, str, str, str], ...] = ()
     tool_faults_24h: int = 0
@@ -685,6 +694,9 @@ class PulseV2:
                 del row['id']
             if not row['sources']:
                 del row['sources']
+        for row in document['bottlenecks']:
+            if not row['serial_reason']:
+                del row['serial_reason']
         for row in (document['summary'], *document['children']):
             for key in _OPTIONAL_ROW_KEYS:
                 if not row[key]:
@@ -704,10 +716,59 @@ class PulseV2:
                 if (shrunk := step(document)) is document:
                     continue  # nothing of its kind to trim, so the size stands
                 document = shrunk
-            text = json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
+            text = _emit(document)
             if full or len(text.encode()) < SIZE_LIMIT:
-                break
-        return text
+                return text
+        return _emit(_last_resort(document))
+
+
+def _emit(document) -> str:
+    return json.dumps(document.to_dict(), ensure_ascii=False, separators=(',', ':'))
+
+
+def _fits(document) -> bool:
+    return len(_emit(document).encode()) < SIZE_LIMIT
+
+
+#: What the last resort trims, once every softer step leaves a copy over the bound,
+#: in order: ``(table, oldest first)``. Open pull requests list oldest first and
+#: lose the oldest; every other table lists what matters most first.
+_LAST_RESORT = (('open_prs', True), ('asks', False), ('blockers', False), ('stale_waits', False),
+                ('dropped', False), ('gaps', False), ('children', False))
+
+
+def _last_resort(document):
+    """``document`` inside :data:`SIZE_LIMIT` whatever its size: each table of
+    :data:`_LAST_RESORT` in turn keeps the most rows that fit, then the summary's
+    lists keep a few and the accountability map goes; every loss is counted."""
+    for table, oldest_first in _LAST_RESORT:
+        rows = getattr(document, table)
+        if not rows:
+            continue
+
+        def keeping(count, document=document, table=table, rows=rows, oldest_first=oldest_first):
+            kept = rows[len(rows) - count:] if oldest_first else rows[:count]
+            return replace(document, omitted=_omitted(document, table, len(rows) - count),
+                           **{table: kept})
+
+        low, high = 0, len(rows) - 1  # every row does not fit
+        while low < high:
+            middle = (low + high + 1) // 2
+            low, high = (middle, high) if _fits(keeping(middle)) else (low, middle - 1)
+        document = keeping(low)
+        if _fits(document):
+            return document
+    summary = document.summary
+    landed, jams = summary.landed_for_others, summary.overdue_jams
+    if dropped := _over(landed) + _over(jams):
+        document = replace(document, omitted=_omitted(document, 'summary_refs', dropped),
+                           summary=replace(summary, landed_for_others=landed[:_LIST_KEPT],
+                                           overdue_jams=jams[:_LIST_KEPT]))
+        document = _fold_changes(document, 0)
+    if rows := document.accountability:
+        document = replace(document, accountability={},
+                           omitted=_omitted(document, 'accountability', len(rows)))
+    return document
 
 
 @dataclass(frozen=True)
@@ -788,6 +849,9 @@ class PortfolioDocument:
                 if kept := [i for i in named if (row['workspace'], i) in listed]:
                     row['bottleneck_ids'] = kept
             _drop_zero_direct(row)
+        for row in document['bottlenecks']:
+            if not row.get('serial_reason'):
+                row.pop('serial_reason', None)
         if not document['bottlenecks']:
             del document['bottlenecks']
         return document
@@ -1057,9 +1121,23 @@ def _drop_merge_titles(document):
     return replace(document, changes=_trim_rows(document.changes, ('title',), 0, keep=40))
 
 
+def stalled_bottleneck(stall: str) -> str | None:
+    """The bottleneck ``stall: bottleneck <kind>:<subject>`` names; ``None`` when it
+    is not about one."""
+    words = stall.split(None, 1)
+    if not words or words[0].casefold().strip('.,:;') != 'bottleneck':
+        return None
+    return words[1].strip().rstrip('.,;') if len(words) > 1 else ''
+
+
+def _short_stall(stall: str, limit: int) -> str:
+    """``stall`` cut to ``limit``, except a bottleneck id, which a cut would break."""
+    return stall if stalled_bottleneck(stall) is not None else short(stall, limit)
+
+
 def _shorten_action_text(document):
     return replace(document,
-                   interventions=tuple(replace(i, do=short(i.do, 48), stall=short(i.stall, 24))
+                   interventions=tuple(replace(i, do=short(i.do, 48), stall=_short_stall(i.stall, 24))
                                        for i in document.interventions),
                    summary=replace(document.summary, action=short(document.summary.action, 80)),
                    children=tuple(replace(r, action=short(r.action, 80)) for r in document.children),
@@ -1447,6 +1525,11 @@ _START_TYPES = frozenset({'GO', 'RESERVE', 'RESERVED', 'STARTED'})
 _START_LINE = re.compile(r'^\W{0,4}(?:GO|RESERVED|STARTED)\b')
 #: The ``did-ref:`` stages that say work on a card began; none says it landed.
 _START_STAGES = frozenset({'started', 'implemented', 'tested'})
+#: A card spelled with its project, as a ``did-ref:`` must name it.
+_QUALIFIED_CARD = re.compile(r'(?:task:)?([\w.-]+)/([\w.-]*\w)')
+#: A receipt a ``did-ref:`` may offer: something on GitHub.
+_RECEIPT_URL = re.compile(r'https://github\.com/[\w.-]+/[\w.-]+/'
+                          r'(?:pull|commit|issues|compare|tree|blob|actions/runs)/[\w./#?=&-]+')
 #: A pull request or commit a ``did-ref:`` offers as its receipt.
 _RECEIPT = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/(?:pull|commit)/(\w+)'
                       r'|(?<![\w/.-])([\w.-]+/[\w.-]+)(?:#([1-9]\d*)|@([0-9a-f]{7,40}))\b')
@@ -1535,11 +1618,16 @@ _IDLE_CATEGORIES = frozenset({'waiting', 'done', 'cancelled'})
 _IDLE_STATUSES = frozenset({'queued', 'draft', 'proposed', 'prepared', 'paused'})
 
 
+def status_word(record) -> str:
+    """``record``'s status as written; an adapter's record keeps it as a header field."""
+    return str(record.status or record.fields.get('Status') or '').strip()
+
+
 def not_worked(workspace, record) -> bool:
     """Whether ``record``'s status says nobody is working it: queued, paused or finished."""
     if category := record_category(workspace, record):
         return category in _IDLE_CATEGORIES
-    return str(record.status or '').casefold() in _FINISHED | _IDLE_STATUSES
+    return status_word(record).casefold() in _FINISHED | _IDLE_STATUSES
 
 
 def _number(ref: str) -> str:
@@ -2012,21 +2100,25 @@ def _line_time(root: Path, path: str, line: int) -> datetime | None:
     return datetime.fromtimestamp(int(stamp[1]), timezone.utc) if stamp else None
 
 
-def _record_waits(workspace, graph, records, declared, owners, moving, end) -> list[AskItem]:
-    """What each active project that merged no product lately (not in ``moving``) says
-    it waits on, aged from when that line was written; the owner's to decide or its
-    orchestrator's, else nobody's."""
-    found = []
+def _record_waits(workspace, graph, records, declared, owners, moving,
+                  end) -> tuple[list[AskItem], frozenset[str]]:
+    """``(asks, waiting)``: what each active project that merged no product lately
+    (not in ``moving``) says it waits on, aged from when that line was written, the
+    owner's to decide or its orchestrator's, else nobody's; and every active project
+    that says it waits, moving or not, whose bottlenecks that explains."""
+    found, waiting = [], set()
     for record in records:
         project = str(record.ref)
         source = Path(record.source.path)
         if (record.ref.kind != 'project' or project not in graph.project_tasks or source.name != 'plan.md'
-                or project in moving or not_worked(workspace, record)):
+                or not_worked(workspace, record)):
             continue
         if hit := _wait_line(workspace.root, source):
-            found.append((project, record, *hit))
+            waiting.add(project)
+            if project not in moving:
+                found.append((project, record, *hit))
     if not found:
-        return []
+        return [], frozenset(waiting)
     root = workspace.root
     with ThreadPoolExecutor(max_workers=min(8, len(found))) as pool:
         times = list(pool.map(lambda row: _line_time(root, row[2], row[3]), found))
@@ -2048,7 +2140,7 @@ def _record_waits(workspace, graph, records, declared, owners, moving, end) -> l
             owners=roles, scope=project, subject=short(text, TITLE_LIMIT), action=action,
             since=at and min(at, end).isoformat(), receipt=f'{path}:{number}', ref=project,
             age_s=at and max(0, int((end - at).total_seconds())), workspace=graph.workspace))
-    return asks
+    return asks, frozenset(waiting)
 
 
 _PR_TOKEN = (r'(?:https://github\.com/(?P<urlrepo>[\w.-]+/[\w.-]+)/pull/(?P<urlnum>\d+)'
@@ -2445,8 +2537,13 @@ class _Points:
     def __init__(self):
         self.rows = {}
         self.every = []
+        #: ``card -> latest explicit start``, which reopens a landed or reviewed card.
+        self.restarts = {}
 
-    def add(self, card, state, at, evidence, *, pr=None, verdict=None, stands=True):
+    def add(self, card, state, at, evidence, *, pr=None, verdict=None, stands=True,
+            reopens=False):
+        if reopens:
+            self.restarts[card] = max(at, self.restarts.get(card, at))
         self.every.append((card, state, at, evidence, stands))
         key = (card, state, verdict, pr if state == 'landed' else None)
         held = self.rows.get(key)
@@ -2508,8 +2605,9 @@ def read_task_logs(workspace, plans, end) -> TaskLogs:
 
 
 def _task_events(logs: TaskLogs, plans, points):
-    """``(card states, projects read, card -> last release)`` from the event logs."""
-    states, read_projects, released = {}, set(), {}
+    """``(card states, projects read, card -> last release, card -> standing hold
+    since)`` from the event logs."""
+    states, read_projects, released, held = {}, set(), {}, {}
     for plan in sorted(logs.events.keys() & plans):
         read_projects.add('project:' + plan)
         folded = logs.states[plan]
@@ -2517,15 +2615,19 @@ def _task_events(logs: TaskLogs, plans, points):
         for event in logs.events[plan]:
             card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
             if event.kind == 'claim':
-                points.add(card, 'started', at, 'task event')
+                points.add(card, 'started', at, 'task event', reopens=True)
             elif event.kind == 'release':
                 released[card] = max(at, released.get(card, at))
+            elif event.kind == 'hold':
+                held[card] = at
+            elif event.kind == 'unhold':
+                held.pop(card, None)
             elif event.kind == 'tick' and folded[event.task_id].done:
                 points.add(card, 'ticked', at, 'task event')
             if verdict := (event.meta or {}).get('verdict'):
                 points.add(card, 'reviewed', at, 'task event',
                            verdict='ACCEPT' if verdict == 'ACCEPT' else 'HOLD')
-    return states, read_projects, released
+    return states, read_projects, released, held
 
 
 def _task_tables(workspace, graph, records):
@@ -2646,7 +2748,8 @@ def _board_points(graph, declared, posts, index, known, points):
         announced += [(line, False) for line in lines if _START_LINE.match(line)]
         for text, explicit in announced:
             for card in _cards_in(text, projects, index, known, explicit=explicit):
-                points.add(card, 'started', post.at, f'{post.type} on {where}')
+                # A card named in passing may be the one just finished; a task field is not.
+                points.add(card, 'started', post.at, f'{post.type} on {where}', reopens=explicit)
         for line in lines:
             if _RESTATEMENT.match(line) or _CONDITIONAL.search(line):
                 continue
@@ -2658,20 +2761,23 @@ def _board_points(graph, declared, posts, index, known, points):
                            verdict=verdict[1] or verdict[2])
 
 
-def _did_ref_points(graph, declared, said, index, known, points):
-    """Card starts that a strict ``did-ref: <task> <stage> <https URL>`` reports."""
+def _did_ref_points(said, known, points):
+    """Card starts that a check-in's strict ``did-ref: <project>/<card> <stage>
+    <GitHub URL>`` reports. A bare or unknown card names none; only ``started``
+    reopens a landed card, the later stages reporting on work already begun."""
     for post, evidence in said:
+        if not evidence.check_in:
+            continue
         for value in evidence.did_refs:
-            parts = value.split()
-            if len(parts) != 3 or parts[1] not in _START_STAGES or not parts[2].startswith('https://'):
+            parts = value.replace('`', '').split()
+            if len(parts) != 3 or parts[1] not in _START_STAGES \
+                    or not _RECEIPT_URL.fullmatch(parts[2].strip('<>')):
                 continue
-            home = declared.scope_of(graph, post.role)
-            scopes = (home,) if home else declared.boards.get(post.board, ())
-            projects = set().union(*(graph.descendants(s) for s in scopes if s in graph.scopes), set())
-            cards = _cards_in(parts[0], projects, index, known, explicit=True)
-            if len(cards) == 1:
-                points.add(cards.pop(), 'started', post.at,
-                           f'did-ref {parts[1]} on #{_number(post.board)}')
+            match = _QUALIFIED_CARD.fullmatch(parts[0])
+            if match and (card := f'task:{match[1]}/{match[2]}') in known:
+                points.add(card, 'started', post.at,
+                           f'did-ref {parts[1]} on #{_number(post.board)}',
+                           reopens=parts[1] == 'started')
 
 
 def _gate_reports(graph, declared, said, inactive, end) -> list[tuple[str, str, str, str]]:
@@ -2741,7 +2847,8 @@ def _change_points(changes, known, opened, points):
 def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, released):
     """Where every card stands now, from evidence since ``floor``, its task events and
     its live open pull requests: ``reviewing`` maps a card to ``(draft, change id)`` of
-    each. A start or push before a card's last ``released`` is history, not custody."""
+    each. A start or push before a card's last ``released`` is history, not custody;
+    an explicit start after a landing or review is work outstanding again."""
     seen = defaultdict(dict)
     for card, state, at, _, stands in points.every:
         if stands and at >= floor:
@@ -2760,6 +2867,7 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, rel
             landed, reviewed = held.get('landed'), held.get('reviewed')
             dropped = released.get(card)
             stopped = max(filter(None, (landed, reviewed, dropped)), default=None)
+            restarted = points.restarts.get(card)
             open_now = reviewing.get(card, ())
             # An open pull request is not landed, whatever the table says.
             if any(not draft for draft, _ in open_now):
@@ -2767,7 +2875,8 @@ def _card_rows(graph, rows, event_states, points, changes, reviewing, floor, rel
             elif done:
                 state = 'reviewed' if reviewed and not landed else 'landed'
             elif (open_now or events and events.claimer
-                    or any(stopped is None or at > stopped for at in pushed.get(card, ()))):
+                    or any(stopped is None or at > stopped for at in pushed.get(card, ()))
+                    or (landed or reviewed) and restarted and restarted > stopped):
                 state = 'in_progress'
             elif landed:
                 state = 'landed'
@@ -3094,7 +3203,7 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
                  if all(p.met for p in proofs) else None)
         rows.append(InterventionRow(
             id=f'{run}|{origin}', run=run, origin=origin, on_scopes=record['on'],
-            stall=short(record['stall'], SUMMARY_LIMIT), do=short(record['do'], SUMMARY_LIMIT),
+            stall=_short_stall(record['stall'], SUMMARY_LIMIT), do=short(record['do'], SUMMARY_LIMIT),
             launcher=launcher, owner=owner, posted_at=post.at.isoformat(),
             acted_ago_s=max(0, int((end - post.at).total_seconds())),
             deadline=record['deadline'].isoformat(), due_in_s=due,
@@ -3208,7 +3317,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
               and end - OVERDUE <= c.at < end}
     moving.update(wait.scope for wait in stale_waits)
     moving.update(project_of(graph, ask.scope) for ask in posted)
-    waits = _record_waits(workspace, graph, records, declared, owners, moving, end)
+    waits, written_waits = _record_waits(workspace, graph, records, declared, owners, moving, end)
     # Every written wait parks its project; only one that needs the owner asks anybody.
     owed = [wait for wait in waits if 'owner' in wait.owners]
     asks = _with_awaiting([*asks, *posted, *owed], awaiting, pulls, end, name)
@@ -3224,7 +3333,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     plans = {project.partition(':')[2] for project in carded}
     logs = task_logs or read_task_logs(workspace, plans, end)
     gaps.extend(logs.gaps)
-    event_states, event_projects, released = _task_events(logs, plans, points)
+    event_states, event_projects, released, holds = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
     if starts_unread and not event_projects:
         gaps.append('task-event refs not on remote: card starts are unread')
@@ -3247,7 +3356,11 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     said = [(post, read_evidence(post.body)) for post in history
             if 'check-in:' in post.body or 'did-ref:' in post.body
             or 'TOOL-FAULT' in post.body] if read_evidence else []
-    _did_ref_points(graph, declared, said, index, known, points)
+    _did_ref_points(said, known, points)
+    landings: dict = {}
+    for card, state, at, _, stands in points.every:
+        if state == 'landed' and stands:
+            landings[card] = max(at, landings.get(card, at))
     day = end - LEDGER_AGE
     tool_faults = {evidence.fault_key or (post.board, post.comment_id)
                    for post, evidence in said if evidence.tool_faults and post.at >= day}
@@ -3316,6 +3429,11 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         board_claims=board_claims, explanations=explanations,
         dropped=tuple(_dropped_rows(dropped, merged, superseded)),
         transitions=tuple((card, state, at.isoformat()) for card, state, at, _, _ in points.every
-                          if state != 'reviewed' and card in known and at < end),
+                          if state != 'reviewed' and card in known and at < end)
+        + tuple((card, 'released', at.isoformat()) for card, at in released.items() if card in known),
         gates=tuple(_gate_reports(graph, declared, said, inactive, end)),
+        gates_read=read_evidence is not None,
+        written_waits=written_waits - {wait.scope for wait in stale_waits},  # over, so explains nothing
+        reheld=frozenset(card for card, at in holds.items()
+                         if card in landings and at > landings[card]),
         tool_faults_24h=len(tool_faults))

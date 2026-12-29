@@ -40,13 +40,15 @@ class CardFact:
 
     ``needs`` is every prerequisite its row names, ``waits`` those not yet
     released. ``held`` is a card hold or a blocked project; a queued project's
-    status is not one, its cards being ``idle``.
+    status is not one, its cards being ``idle``. ``spent`` is a review round
+    consumed by a ``HOLD``: nobody can take it again.
     """
 
     readiness: str
     needs: tuple[str, ...] = ()
     waits: tuple[str, ...] = ()
     held: bool = False
+    spent: bool = False
 
 
 @dataclass(frozen=True)
@@ -79,8 +81,10 @@ def project_of_card(task: str) -> str:
     return 'project:' + task[5:].partition('/')[0]
 
 
-def card_buckets(inventory: Inventory, cards: Mapping[str, CardRow]) -> dict[str, dict[str, str]]:
-    """``project -> {card: bucket}``: each open card in one bucket, first match wins."""
+def card_buckets(inventory: Inventory, cards: Mapping[str, CardRow],
+                 reheld: frozenset[str] = frozenset()) -> dict[str, dict[str, str]]:
+    """``project -> {card: bucket}``: each open card in one bucket, first match wins.
+    A card ``reheld`` after its latest landing is not merely awaiting its tick."""
     found: dict[str, dict[str, str]] = defaultdict(dict)
     for task, fact in inventory.cards.items():
         project = project_of_card(task)
@@ -89,7 +93,7 @@ def card_buckets(inventory: Inventory, cards: Mapping[str, CardRow]) -> dict[str
         state = row.state if row else 'todo'
         if info and info.idle:
             bucket = 'idle'
-        elif state == 'landed' and row.ticked is False:
+        elif state == 'landed' and row.ticked is False and task not in reheld:
             bucket = 'to_tick'
         elif state == 'in_review':
             bucket = 'review'
@@ -159,12 +163,12 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
                       end: datetime) -> list[Bottleneck]:
     """``card`` and ``serial`` bottlenecks of every observed project.
 
-    ``times`` are each card's latest ``started``, ``landed`` and ``ticked``,
-    ``reviews`` its live pull requests as ``(id, opened)`` and ``landings`` the
-    widest window's product landings as ``(scope, change id)``. A project in
-    ``incomplete`` has landings no card claims. A head is only an open card
-    nothing open precedes, neither ``CHECK``, held nor on a cycle; cards on a
-    cycle are on no path.
+    ``times`` are each card's standing ``started`` and latest ``landed`` and
+    ``ticked``, ``reviews`` its live pull requests as ``(id, opened)`` and
+    ``landings`` the widest window's product landings as ``(scope, change id)``.
+    A project in ``incomplete`` has landings no card claims. A head is only an
+    open card nothing open precedes, neither ``CHECK``, held, a spent review
+    round nor on a cycle; cards on a cycle are on no path.
     """
     by_project: dict[str, list] = defaultdict(list)
     for task in inventory.cards:
@@ -187,7 +191,8 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
         lengths = None
         for head in nodes:
             fact = inventory.cards[head]
-            if waits[head] or fact.readiness == 'CHECK' or fact.held or head not in children:
+            if (waits[head] or fact.readiness == 'CHECK' or fact.held or fact.spent
+                    or head not in children):
                 continue
             if lengths is None:
                 lengths = _chain_lengths(nodes, children)
@@ -204,7 +209,7 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
                 continue
             frees = tuple(sorted(c for c in children[head] if waits[c] == {head}
                                  and inventory.cards[c].readiness == 'WAITING'
-                                 and not inventory.cards[c].held))
+                                 and not inventory.cards[c].held and not inventory.cards[c].spent))
             state = buckets[project][head]
             mine = times.get(head, {})
             open_reviews = reviews.get(head, ())
@@ -237,7 +242,7 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
                 merged_on_path=sum(len(landed.get(card, ())) for card in path),
                 merged_on_path_incomplete=project in incomplete, joint_gate=not frees,
                 provisional=project in inventory.unread, loud=not quiet, quiet_reason=quiet,
-                refs=refs))
+                refs=refs, serial_reason=info.serial[1] if quiet == 'serial' else ''))
     return found
 
 
@@ -289,20 +294,25 @@ def base_bottleneck(check: BranchCheck, refs: tuple[str, ...], *, scope: str,
 def gate_bottlenecks(reports: Iterable[tuple[str, str, datetime, str]],
                      release_lanes: Mapping[str, Iterable[str]], workspace: str,
                      end: datetime) -> list[Bottleneck]:
-    """``gate``: two or more lanes whose latest check-ins name one key. ``reports``
-    are ``(lane, key, first named at, receipt)``. A shared key correlates them; it
+    """``gate``: two or more lanes of one release whose latest check-ins name one
+    key. ``reports`` are ``(lane, key, first named at, receipt)``. A lane counts in
+    the first release that lists it, else in the ``workspace``, so another
+    release naming the key never changes an id. A shared key correlates them; it
     is no proof one fix frees all."""
-    keys: dict[str, dict] = defaultdict(dict)
+    release_of: dict[str, str] = {}
+    for release, members in release_lanes.items():
+        for lane in members:
+            release_of.setdefault(lane, release)
+    keys: dict[tuple[str, str], dict] = defaultdict(dict)
     for lane, key, since, receipt in reports:
-        held = keys[key].get(lane)
+        named = keys[release_of.get(lane, workspace), key]
+        held = named.get(lane)
         if held is None or since < held[0]:
-            keys[key][lane] = (since, receipt)
+            named[lane] = (since, receipt)
     found = []
-    for key, lanes in sorted(keys.items()):
+    for (scope, key), lanes in sorted(keys.items()):
         if len(lanes) < GATE_LANES:
             continue
-        scope = next((release for release, members in sorted(release_lanes.items())
-                      if lanes.keys() <= set(members)), workspace)
         since = min(at for at, _ in lanes.values())
         found.append(Bottleneck(id=f'gate:{scope}|{key}', kind='gate', scope=scope,
                                 subject=f'{scope}|{key}', held=len(lanes),
@@ -342,7 +352,8 @@ def check_refs(pulls: Iterable[tuple[str, str, str, str | None]], trunks: Mappin
 
 
 def _identity(context) -> tuple:
-    return context.kind, context.app_slug, context.workflow_id, context.name
+    return (context.kind, context.app_slug, context.workflow_id or context.workflow_name,
+            context.name)
 
 
 def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
@@ -350,14 +361,18 @@ def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
     ``base`` when the complete failing set also fails there, else ``''``.
 
     A context is matched by kind, App, workflow and full job name; one named twice
-    on either side, or a REST check run (no workflow) on a truncated base list,
-    proves nothing. A skipped run is no pass.
+    on either side proves nothing. A workflow is its id, or its name on two
+    complete lists. A GitHub Actions job (or a check run naming no App) is matched
+    only with its workflow, which REST cannot name; another App's check run without
+    one only on two complete lists. Only a ``SUCCESS`` conclusion passed: a neutral
+    or skipped run is no pass.
     """
     if base is None or head.state != 'FAILURE':
         return ''
     failing = [c for c in head.contexts if c.state == 'FAILURE']
     if not failing:
         return ''
+    complete = head.complete and base.complete
     named = Counter(map(_identity, head.contexts))
     there: dict[tuple, list] = defaultdict(list)
     for context in base.contexts:
@@ -366,12 +381,14 @@ def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
     for context in failing:
         key = _identity(context)
         matched = there.get(key, ())
-        if named[key] != 1 or len(matched) != 1 or (
-                context.kind == 'check_run' and not context.workflow_id and not base.complete):
+        workflow = context.workflow_id or complete and context.workflow_name
+        unnamed = (context.kind == 'check_run' and not workflow
+                   and (context.app_slug in ('', 'github-actions') or not complete))
+        if unnamed or named[key] != 1 or len(matched) != 1:
             every_failed = False
             continue
         other = matched[0]
-        if other.state == 'SUCCESS' and other.conclusion != 'SKIPPED':
+        if other.state == 'SUCCESS' and other.conclusion == 'SUCCESS':
             return 'own'
         every_failed = every_failed and other.state == 'FAILURE'
     return 'base' if every_failed and head.complete else ''

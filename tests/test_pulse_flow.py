@@ -1,6 +1,7 @@
 """What work queues behind while a scope still moves, and the card flow beside it."""
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -9,10 +10,12 @@ import unittest
 from otto import cli, pulse, pulse_flow
 from otto.packs.delivery import dispatch_types
 from otto.config import load_workspace
-from otto.core.observations import BranchCheck, CheckContext, JoinRecord
+from otto.core.observations import (ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext,
+                                    JoinRecord)
 from otto.pulse import build_pulse
 from otto.pulse_events import CardRow, PulseEventsBundle
 from otto.pulse_render import render_pulse
+from otto.surfaces import RestSource
 from otto.task_events import TaskEventStore, new_event
 from test_pulse_events import (END, Reader, ago, document, fixture, graph, merged, message, post,
                                review, rows, stamp)
@@ -96,8 +99,100 @@ class Workspace(unittest.TestCase):
         header = '**Serial:** K-0 — one writer owns the resolver\n'
         found = self.heads(self.read(deps, header=header))
         self.assertEqual((found['K-0'].loud, found['K-0'].quiet_reason), (False, 'serial'))
+        self.assertIn('Serial: one writer owns the resolver',
+                      render_pulse(self.read(deps, header=header, scope='project:a'), full=True))
         self.assertTrue(found['L-0'].loud)
         self.assertTrue(self.heads(self.read(deps, header='**Serial:** K-0\n'))['K-0'].loud)
+
+    def events(self, *entries):
+        """Task events of project ``a`` as ``(card, kind, instant)``."""
+        with (self.root / 'otto.toml').open('a') as config:
+            config.write('[task_events]\nlocal = true\n')
+        TaskEventStore(self.root, 'a').append(
+            [new_event('a', card, kind, 'm/1', ts=at.isoformat(),
+                       **({'reason': 'wait'} if kind == 'hold' else {}))
+             for card, kind, at in entries], expected=None)
+
+    #: ``H-0`` landed two hours ago, its row unticked, with eight cards behind it.
+    LANDED = dict(deps={'H-0': [], **fan('H-0', 'F', 8)},
+                  pulls=[dict(number=40, title='h', head={'ref': 'task/a/H-0', 'sha': 'f' * 40},
+                              base={'ref': 'main'}, created_at=stamp(ago(3)),
+                              updated_at=stamp(ago(2)), closed_at=stamp(ago(2)),
+                              merged_at=stamp(ago(2)))])
+
+    def test_a_start_after_a_landing_is_work_in_hand_not_a_tick(self):
+        checkin = 'check-in: ok | slot=x@2026-12-10T11:00Z | did=1 | blocked=0 | ack=none | next=none'
+        boards = {10: [post(1, 1, message('alpha-orchestrator', 'STATUS', f'{checkin}\n\n'
+                            'did-ref: a/H-0 started https://github.com/org/app/pull/44'),
+                            author='member', association='MEMBER')]}
+        result = self.read(**self.LANDED, boards=boards)
+        head = self.heads(result)['H-0']
+        self.assertEqual((head.head_state, head.loud, head.quiet_reason, head.head_age_s),
+                         ('running', False, 'in_hand', 3600))
+        self.assertEqual(result.summary.flow.to_tick, 0)
+        self.assertNotIn('tick it', render_pulse(result, full=True))
+
+    def test_a_hold_after_a_landing_is_parked_not_a_tick(self):
+        self.events(('H-0', 'hold', ago(1)))
+        result = self.read(**self.LANDED)
+        self.assertEqual((result.summary.flow.to_tick, result.summary.flow.parked), (0, 1))
+        self.assertNotIn('tick it', render_pulse(result, full=True))
+
+    def test_a_reclaim_after_a_release_starts_a_fresh_grace(self):
+        self.events(('H-0', 'claim', ago(48)), ('H-0', 'release', ago(30)),
+                    ('H-0', 'claim', ago(0.25)))
+        head = self.heads(self.read({'H-0': [], **fan('H-0', 'F', 8)}))['H-0']
+        self.assertEqual((head.head_state, head.head_age_s, head.quiet_reason),
+                         ('running', 900, 'in_hand'))
+
+    def test_a_spent_review_round_is_never_a_head_to_staff(self):
+        result = self.read({'R1': [], **fan('R1', 'D', 8)},
+                           cells={'R1': '[ ] [HOLD 1/1](report)'})
+        self.assertEqual(self.heads(result), {})
+        self.assertEqual(result.summary.flow.waiting, 9)
+
+    def test_a_past_instant_reports_the_live_reads_direct_landings(self):
+        def oid(name):
+            return (name.encode().hex() * 40)[:40]
+
+        def push(number, ref, before, after, at):
+            return ActivityRecord(str(number), 'org/app', ref, oid(before), oid(after), 'push', at)
+
+        def landings(records, heads, **at):
+            def read(path):
+                if '/compare/' in path:
+                    return {'ahead_by': 1, 'total_commits': 1, 'behind_by': 0,
+                            'files': [{'filename': 'src/a.py'}],
+                            'commits': [{'sha': oid('t'), 'parents': [{'sha': oid('m')}],
+                                         'commit': {'committer': {'date': stamp(ago(3))}}}]}
+                if '/branches?' in path:
+                    return [{'name': name, 'commit': {'sha': oid(head)}} for name, head in heads]
+                return Reader()(path)
+
+            read.batched = lambda repository, reader: RestSource(
+                repository, reader, activity=lambda since, cap: ActivitySnapshot(records, True))
+            result = cli._read_pulse(load_workspace(self.root), windows=('24h',), read=read,
+                                     dates=lambda repo, shas: {}, **at)
+            return ([row['id'] for row in result.changes], result.summary.windows[-1].merged_direct)
+
+        records = (push(1, 'task/a/A-1', 'm', 't', ago(3)), push(2, 'main', 'm', 't', ago(2)))
+        later = (push(3, 'main', 't', 'u', ago(-1)), push(4, 'task/a/A-1', 't', 'v', ago(-1)))
+        live = landings(records, [('main', 't'), ('task/a/A-1', 't')], end=END)
+        self.assertEqual(live, ([f'org/app@{oid("t")[:12]}'], 1))
+        self.assertEqual(landings(records + later, [('main', 'u'), ('task/a/A-1', 'v')],
+                                  at=END.isoformat()), live)
+
+    def test_a_moving_projects_written_wait_still_explains_its_bottleneck(self):
+        merged_lately = dict(number=41, title='m', head={'ref': 'task/a/A-9', 'sha': 'a' * 40},
+                             base={'ref': 'main'}, created_at=stamp(ago(2)),
+                             updated_at=stamp(ago(1)), closed_at=stamp(ago(1)),
+                             merged_at=stamp(ago(1)))
+        deps = {'H-0': [], **fan('H-0', 'F', 8)}
+        result = self.read(deps, header='**Waiting on:** the resolver design review\n',
+                           pulls=[merged_lately])
+        head = self.heads(result)['H-0']
+        self.assertEqual((head.loud, head.quiet_reason), (False, 'explained'))
+        self.assertFalse([ask for ask in result.asks if ask.scope == 'project:a'])
 
     def test_cycles_unknown_dependencies_and_shared_prerequisites(self):
         deps = {
@@ -157,6 +252,19 @@ class Workspace(unittest.TestCase):
                          (zoomed.summary.state, zoomed.summary.bottleneck_ids, zoomed.summary.flow))
         self.assertEqual(lane.bottleneck_ids, ('card:task:a/P4-1',))
         self.assertIn('BOTTLENECKS  1', render_pulse(zoomed))
+
+    def test_a_did_ref_names_its_card_with_its_project_from_a_check_in_alone(self):
+        checkin = 'check-in: ok | slot=x@2026-12-10T11:00Z | did=1 | blocked=0 | ack=none | next=none'
+        url = 'https://github.com/org/app/pull/9'
+        boards = {10: [
+            post(1, 3, message('alpha-orchestrator', 'STATUS', f'{checkin}\n\n'
+                 f'did-ref: A-1 started {url}\ndid-ref: zz/A-2 started {url}\n'
+                 'did-ref: a/A-3 started https://example.com/x'),
+                 author='member', association='MEMBER'),
+            post(2, 2, message('alpha-orchestrator', 'STATUS', f'did-ref: a/A-4 started {url}'),
+                 author='member', association='MEMBER')]}
+        result = self.read({'A-1': [], 'A-2': [], 'A-3': [], 'A-4': []}, boards=boards)
+        self.assertEqual(result.summary.flow.running, 0)
 
     def test_board_posts_report_starts_gates_faults_and_undeclared_receipts(self):
         checkin = 'check-in: ok | slot=x@2026-12-10T11:00Z | did=1 | blocked=1 | ack=none | next=none'
@@ -256,16 +364,29 @@ class Populations(unittest.TestCase):
         self.assertEqual((item.held, item.refs, item.provisional), (10, ('task:a/R-0',), True))
 
     def test_review_is_one_sole_reviewer_holding_half_the_live_pull_requests(self):
-        def pulls(total, named):
-            changes = [review(n, 1, requested_reviewers=('bob',) if n <= named else ('amy', 'bob'),
-                              checks='SUCCESS') for n in range(1, total + 1)]
+        def pulls(total, named, **unproven):
+            proven = dict(checks='SUCCESS', conflicted=False, reviewers_complete=True)
+            changes = [review(n, 1, **{**proven, 'requested_reviewers': ('bob',), **unproven})
+                       if n <= named else
+                       review(n, 1, **{**proven, 'requested_reviewers': ('amy', 'bob')})
+                       for n in range(1, total + 1)]
             states = tuple((c.id, 'waiting_on_review') for c in changes)
-            return document([*changes, review(99, 1, draft=True)],
-                            events=PulseEventsBundle(reviews=states))
+            found = document([*changes, review(99, 1, draft=True)],
+                             events=PulseEventsBundle(reviews=states))
+            return [b for b in found.bottlenecks if b.kind == 'review']
 
-        item, = (b for b in pulls(10, 5).bottlenecks if b.kind == 'review')
+        item, = pulls(10, 5)
         self.assertEqual((item.subject, item.held, item.scope), ('lane:alpha@bob', 5, 'lane:alpha'))
-        self.assertFalse([b for b in pulls(11, 5).bottlenecks if b.kind == 'review'])
+        self.assertFalse(pulls(11, 5))
+        unproven = {'a team too': dict(requested_teams=('core',)),
+                    'cut request list': dict(reviewers_complete=False),
+                    'pending CI': dict(checks='PENDING'), 'no checks': dict(checks=None),
+                    'mergeability unread': dict(conflicted=None),
+                    'sent back': dict(review_decision='CHANGES_REQUESTED'),
+                    'REST row': dict(checks=None, conflicted=None)}
+        for name, facts in unproven.items():
+            with self.subTest(name):
+                self.assertFalse(pulls(5, 5, **facts))
 
     def test_a_red_base_counts_its_live_pulls_and_attributes_only_proven_failures(self):
         def context(name, state='FAILURE', conclusion='FAILURE', kind='check_run', workflow='7'):
@@ -315,11 +436,53 @@ class Populations(unittest.TestCase):
             'rest run on a truncated base': basis(
                 check(context('unit', 'FAILURE', workflow='')),
                 check(context('unit', 'SUCCESS', workflow=''), complete=False)),
+            'neutral': basis(check(red), check(context('unit', 'SUCCESS', 'NEUTRAL'))),
         }
         self.assertEqual(cases, {'base': 'base', 'own': 'own', 'never ran': '', 'skipped': '',
                                  'cancelled': '', 'other workflow': '', 'named twice': '',
                                  'status of the same name': '', 'truncated head': '',
-                                 'rest run on a truncated base': ''})
+                                 'rest run on a truncated base': '', 'neutral': ''})
+
+        # REST names no workflow, so two workflows' ``unit`` jobs look alike.
+        def rest(state):
+            return CheckContext('check_run', 'unit', 'github-actions', '', '', state, state)
+
+        self.assertEqual((basis(check(rest('FAILURE')), check(rest('FAILURE'))),
+                          basis(check(rest('FAILURE')), check(rest('SUCCESS')))), ('', ''))
+
+    def test_a_gate_counts_within_one_release_and_another_never_changes_it(self):
+        releases = {'release:19': ['lane:a', 'lane:b'], 'release:20': ['lane:c', 'lane:d']}
+
+        def gates(*lanes):
+            reports = [(lane, 'native-consumer', ago(2), f'https://x/{lane}') for lane in lanes]
+            return [(item.id, item.held) for item in pulse_flow.gate_bottlenecks(
+                reports, releases, 'workspace:w', END)]
+
+        r19 = [('gate:release:19|native-consumer', 2)]
+        self.assertEqual(gates('lane:a', 'lane:b'), r19)
+        self.assertEqual(gates('lane:a', 'lane:b', 'lane:c'), r19)
+        self.assertEqual(gates('lane:a', 'lane:b', 'lane:c', 'lane:d', 'lane:x'),
+                         r19 + [('gate:release:20|native-consumer', 2)])
+        self.assertEqual(gates('lane:a', 'lane:c'), [])
+        self.assertEqual(gates('lane:x', 'lane:y'),
+                         [('gate:workspace:w|native-consumer', 2)])
+
+    def test_a_shared_project_zoom_names_only_bottlenecks_the_document_lists(self):
+        shared = dispatch_types.ScopeGraph(
+            'workspace:w', {'release:19': ['lane:alpha'], 'release:20': ['lane:beta']},
+            {'lane:alpha': ['project:a'], 'lane:beta': ['project:a']},
+            {'project:a': ['task:a/H-0', 'task:a/F-1']})
+        cards = {'task:a/H-0': pulse_flow.CardFact('READY'),
+                 **{f'task:a/F-{n}': pulse_flow.CardFact('WAITING', waits=('task:a/H-0',))
+                    for n in range(1, 9)}}
+        result = build_pulse(shared, end=END, scope='lane:alpha', inventory=inventory(cards),
+                             changes=[merged(1, 1, scope='task:a/H-0', release='release:19')])
+        self.assertIn('project:a', [row.scope for row in result.children])
+        for emitted in (result.to_json(full=True), result.to_json()):
+            found = json.loads(emitted)
+            listed = {item['id'] for item in found.get('bottlenecks', ())}
+            for row in (found['summary'], *found['children']):
+                self.assertLessEqual(set(row.get('bottleneck_ids', ())), listed)
 
     def test_a_join_alone_moves_its_lane_and_release_and_counts_nothing(self):
         join = JoinRecord('org/app#219', 'org/app', stamp(ago(1)), 'release/r/plan-1',

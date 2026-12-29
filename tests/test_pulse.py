@@ -27,7 +27,8 @@ from otto.policies import BranchPolicy, BranchPolicySet
 from otto.pulse import build_pulse, duration, pulse_slots, read_pulse, render_pulse
 from otto.runtime.lanes import CONTROL_ENV
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
-from otto.surfaces import Change
+from otto.core.observations import ActivitySnapshot
+from otto.surfaces import Change, RestSource
 from test_config import MINIMAL
 from test_dispatch_events import BOARD, World
 from test_dispatch_views import WINDOW, WORKER, HEALTHY, snapshot, v01_snapshot, at, event
@@ -270,6 +271,13 @@ def pull(number, created, *, merged=None, closed=None):
                 updated_at=stamp(closed or merged or created))
 
 
+def logged(read):
+    """``read`` with the complete, empty activity log a live repository reader has."""
+    read.batched = lambda repository, reader: RestSource(
+        repository, reader, activity=lambda since, cap: ActivitySnapshot(complete=True))
+    return read
+
+
 def reader(pulls=(), branches=()):
     def read(path):
         if '/branches?' in path:
@@ -279,7 +287,7 @@ def reader(pulls=(), branches=()):
         if 'state=open' in path:
             return [row for row in pulls if not row['closed_at']]
         return list(pulls)
-    return read
+    return logged(read)
 
 
 def record_tick(root, lane, hour, *, cost=1.5, day=10):
