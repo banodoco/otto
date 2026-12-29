@@ -90,7 +90,14 @@
               "head_prefixes": [
                 "task/"
               ],
-              "merge_method": "squash"
+              "merge_method": "squash",
+              "required_checks": [
+                {
+                  "kind": "check_run",
+                  "name": "unit tests",
+                  "source_id": 510
+                }
+              ]
             }
           }
         },
@@ -110,7 +117,14 @@
                 "chore/"
               ],
               "merge_method": "squash",
-              "author_bot_id": 310
+              "author_bot_id": 310,
+              "required_checks": [
+                {
+                  "kind": "check_run",
+                  "name": "unit tests",
+                  "source_id": 510
+                }
+              ]
             }
           }
         }

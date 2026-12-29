@@ -230,12 +230,14 @@ class NodeBrokerSuiteTests(unittest.TestCase):
         self.assertEqual(counts["tests"], counts["pass"])
 
     def test_identity_brokers(self) -> None:
-        result = run(["node", TAP_REPORTER, str(PACKAGE / "test_broker_v1.mjs")], cwd=str(ROOT))
-        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
-        counts = dict(TAP_FOOTER.findall(result.stdout))
-        self.assertGreater(int(counts["pass"]), 0)
-        self.assertEqual(counts["tests"], counts["pass"])
-        self.assertEqual(counts["skipped"], "0")
+        for suite in ("test_broker_v1.mjs", "test_preflight_v1.mjs"):
+            with self.subTest(suite=suite):
+                result = run(["node", TAP_REPORTER, str(PACKAGE / suite)], cwd=str(ROOT))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                counts = dict(TAP_FOOTER.findall(result.stdout))
+                self.assertGreater(int(counts["pass"]), 0)
+                self.assertEqual(counts["tests"], counts["pass"])
+                self.assertEqual(counts["skipped"], "0")
 
     def test_suite_skips_nothing(self) -> None:
         self.assertEqual(self.counts().get("skipped"), 0, self.result.stdout)
@@ -802,7 +804,7 @@ class PrivacyTests(unittest.TestCase):
         self.assertEqual(
             sorted(entry.name for entry in PACKAGE.iterdir()
                    if not (entry.is_dir() and entry.name == "__pycache__")),
-            sorted([path.name for path in DEPLOYABLE] + ["test_lead_broker.mjs", "test_broker_v1.mjs"]),
+            sorted([path.name for path in DEPLOYABLE] + ["test_lead_broker.mjs", "test_broker_v1.mjs", "test_preflight_v1.mjs"]),
         )
 
     def test_every_repository_literal_is_a_placeholder(self) -> None:

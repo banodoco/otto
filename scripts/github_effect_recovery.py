@@ -56,7 +56,7 @@ def build_preview(data):
     comment = isinstance(data, dict) and data.get("action") == "post_board_comment"
     extra = ("issue_number", "board_body_sha256") if comment else ()
     fields(data, ("table", "capability", "repository_id", "action", "head", "base", "commit",
-                  "pull_number", "input_digest", "expected_state", "writer_revision", "writer_record",
+                  "pull_number", "input_digest", "expected_state", "attempt", "writer_revision", "writer_record",
                   "outcome", "operator", "evidence", *extra), "input")
     table = string(data["table"], "table")
     if not re.fullmatch(r"[A-Za-z0-9_.-]{3,255}", table):
@@ -88,6 +88,9 @@ def build_preview(data):
         raise ValueError("expected_state must be unresolved")
     if data["outcome"] not in ("applied", "not-applied"):
         raise ValueError("outcome must be conclusively reconciled")
+    attempt = data["attempt"]
+    if type(attempt) is not int or not 1 <= attempt <= 9007199254740991:
+        raise ValueError("attempt must identify one exact reservation")
     input_digest = sha(data["input_digest"], "input_digest")
     revision = string(data["writer_revision"], "writer_revision")
     raw_record = string(data["writer_record"], "writer_record")
@@ -123,8 +126,10 @@ def build_preview(data):
     effect = f"v1/{cap}/effects/{digest(identity)}"
     lock = f"v1/{cap}/effects/ref/{digest([repo, head])}"
     writer = f"v1/{cap}/control/writer/{digest([repo])}"
-    recovery = f"{effect}/recovery"
-    details = compact({"schema": 1, "effect": effect, "input_digest": input_digest,
+    # Only the operator can record a release outside the broker's write grants.
+    recovery = f"v1/{cap}/recovery/{digest(identity)}/{attempt}"
+    terminal = "released" if data["outcome"] == "not-applied" else "reconciled"
+    details = compact({"schema": 1, "effect": effect, "attempt": attempt, "input_digest": input_digest,
                        "previous_state": state, "outcome": data["outcome"], "operator": operator,
                        "writer_revision": revision, "evidence": evidence})
     key = lambda pk: {"pk": S(pk)}
@@ -134,15 +139,18 @@ def build_preview(data):
                             "ExpressionAttributeNames": {"#record": "record"},
                             "ExpressionAttributeValues": {":revision": S(revision), ":record": S(raw_record)}}},
         {"Update": {"TableName": table, "Key": key(effect),
-                    "UpdateExpression": "SET #state = :terminal, recovery = :recovery",
-                    "ConditionExpression": "digest = :digest AND #state = :expected AND attribute_not_exists(recovery) AND attribute_not_exists(#result)",
-                    "ExpressionAttributeNames": {"#state": "state", "#result": "result"},
-                    "ExpressionAttributeValues": {":terminal": S("reconciled"), ":recovery": S(recovery),
+                    "UpdateExpression": "SET #state = :terminal, #recovery = :recovery",
+                    "ConditionExpression": "digest = :digest AND #attempt = :attempt AND #state = :expected AND attribute_not_exists(#recovery) AND attribute_not_exists(#result)",
+                    "ExpressionAttributeNames": {"#state": "state", "#result": "result",
+                                                 "#attempt": "attempt", "#recovery": "recovery"},
+                    "ExpressionAttributeValues": {":terminal": S(terminal), ":recovery": S(recovery),
+                                                  ":attempt": {"N": str(attempt)},
                                                   ":digest": S(input_digest), ":expected": S(state)}}},
-        {"Update": {"TableName": table, "Key": key(lock), "UpdateExpression": "REMOVE held_by",
-                    "ConditionExpression": "held_by = :effect",
-                    "ExpressionAttributeValues": {":effect": S(effect)}}},
-        {"Put": {"TableName": table, "Item": {"pk": S(recovery), "record": S(details)},
+        {"Update": {"TableName": table, "Key": key(lock), "UpdateExpression": "REMOVE held_by, held_attempt",
+                    "ConditionExpression": "held_by = :effect AND held_attempt = :attempt",
+                    "ExpressionAttributeValues": {":effect": S(effect), ":attempt": {"N": str(attempt)}}}},
+        {"Put": {"TableName": table, "Item": {"pk": S(recovery), "record": S(details),
+                                            "digest": S(input_digest), "outcome": S(data["outcome"])},
                  "ConditionExpression": "attribute_not_exists(pk)"}},
     ]}
 

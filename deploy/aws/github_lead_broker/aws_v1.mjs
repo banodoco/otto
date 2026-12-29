@@ -17,10 +17,44 @@ export function awsControls({ db, command, table }) {
     async effect(pk) {
       const item = await get(pk);
       if (!item) return null;
-      return { input_digest: item.digest.S, state: item.state.S,
+      return { input_digest: item.digest.S, state: item.state.S, attempt: Number(item.attempt?.N),
+        recovery: item.recovery?.S,
         result: item.result ? JSON.parse(item.result.S) : undefined };
     },
     async reserve(effect, quota) {
+      // One transaction fences stale or racing retries and records enough
+      // information to reconcile even if the process dies before the S3 write.
+      const { attempt, previous, reservation } = effect;
+      if (!Number.isSafeInteger(attempt) || attempt < 1 || !reservation) throw Error("Missing attempt");
+      const record = S(JSON.stringify(reservation));
+      const next = {
+        TableName: table, Item: { pk: S(effect.key), digest: S(effect.input_digest),
+          attempt: N(attempt), state: S("reserved"), reservation: record },
+        ConditionExpression: "attribute_not_exists(pk)",
+      };
+      const recoveryChecks = [];
+      if (previous) {
+        if (previous.attempt !== attempt - 1 || !["held", "released"].includes(previous.state)) {
+          throw Error("Invalid retry");
+        }
+        next.ConditionExpression = "#state = :prior AND #attempt = :old AND digest = :digest AND attribute_not_exists(#result)";
+        next.ExpressionAttributeNames = { "#state": "state", "#attempt": "attempt", "#result": "result" };
+        next.ExpressionAttributeValues = { ":prior": S(previous.state), ":old": N(previous.attempt),
+          ":digest": S(previous.input_digest) };
+        if (previous.state === "released") {
+          // Only the operator can create the matching immutable release.
+          if (!previous.recovery || previous.recovery !== effect.recovery_key) throw Error("Missing recovery");
+          next.ConditionExpression += " AND #recovery = :key";
+          next.ExpressionAttributeNames["#recovery"] = "recovery";
+          next.ExpressionAttributeValues[":key"] = S(previous.recovery);
+          recoveryChecks.push({ ConditionCheck: {
+            TableName: table, Key: { pk: S(previous.recovery) },
+            ConditionExpression: "#outcome = :absent AND digest = :digest",
+            ExpressionAttributeNames: { "#outcome": "outcome" },
+            ExpressionAttributeValues: { ":absent": S("not-applied"), ":digest": S(previous.input_digest) },
+          } });
+        }
+      }
       try {
         await db.send(command("TransactWriteItems", { TransactItems: [
           ...effect.controls.map(({ key, revision }) => ({ ConditionCheck: {
@@ -28,12 +62,7 @@ export function awsControls({ db, command, table }) {
             ConditionExpression: "revision = :revision",
             ExpressionAttributeValues: { ":revision": S(revision) },
           } })),
-          { Put: {
-            TableName: table, Item: {
-              pk: S(effect.key), digest: S(effect.input_digest), state: S("reserved"),
-            },
-            ConditionExpression: "attribute_not_exists(pk)",
-          } },
+          { Put: next },
           { Update: {
             TableName: table, Key: { pk: S(quota.key) },
             UpdateExpression: "SET #ttl = if_not_exists(#ttl, :ttl) ADD #count :one",
@@ -44,10 +73,13 @@ export function awsControls({ db, command, table }) {
           } },
           { Update: {
             TableName: table, Key: { pk: S(effect.lock_key) },
-            UpdateExpression: "SET held_by = :effect",
+            UpdateExpression: "SET held_by = :effect, held_attempt = :attempt",
             ConditionExpression: "attribute_not_exists(held_by)",
-            ExpressionAttributeValues: { ":effect": S(effect.key) },
+            ExpressionAttributeValues: { ":effect": S(effect.key), ":attempt": N(attempt) },
           } },
+          { Put: { TableName: table, Item: { pk: S(effect.attempt_key), record },
+            ConditionExpression: "attribute_not_exists(pk)" } },
+          ...recoveryChecks,
         ] }));
         return true;
       } catch (error) {
@@ -62,23 +94,24 @@ export function awsControls({ db, command, table }) {
       }
     },
     async mark(effect, state, result) {
-      const values = { ":state": S(state), ":digest": S(effect.input_digest),
+      const values = { ":state": S(state), ":digest": S(effect.input_digest), ":attempt": N(effect.attempt),
         ":reserved": S("reserved"), ":applying": S("applying") };
       if (result !== undefined) values[":result"] = S(JSON.stringify(result));
       const update = {
         TableName: table, Key: { pk: S(effect.key) },
         UpdateExpression: result === undefined ? "SET #state = :state" : "SET #state = :state, #result = :result",
-        ConditionExpression: "digest = :digest AND (#state = :reserved OR #state = :applying)",
+        ConditionExpression: "digest = :digest AND #attempt = :attempt AND (#state = :reserved OR #state = :applying)",
         ExpressionAttributeValues: values,
-        ExpressionAttributeNames: result === undefined ? { "#state": "state" }
-          : { "#state": "state", "#result": "result" },
+        ExpressionAttributeNames: { "#state": "state", "#attempt": "attempt",
+          ...(result === undefined ? {} : { "#result": "result" }) },
       };
       if (state === "complete" || state === "held") {
         await db.send(command("TransactWriteItems", { TransactItems: [
           { Update: update },
           { Update: {
-            TableName: table, Key: { pk: S(effect.lock_key) }, UpdateExpression: "REMOVE held_by",
-            ConditionExpression: "held_by = :effect", ExpressionAttributeValues: { ":effect": S(effect.key) },
+            TableName: table, Key: { pk: S(effect.lock_key) }, UpdateExpression: "REMOVE held_by, held_attempt",
+            ConditionExpression: "held_by = :effect AND held_attempt = :attempt",
+            ExpressionAttributeValues: { ":effect": S(effect.key), ":attempt": N(effect.attempt) },
           } },
         ] }));
       } else {

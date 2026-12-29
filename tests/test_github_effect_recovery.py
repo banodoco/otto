@@ -15,7 +15,7 @@ def fixture():
     return {
         "table": "broker-table", "capability": "author", "repository_id": 11,
         "action": "push", "head": "work/topic", "base": "main", "commit": "a" * 40,
-        "pull_number": None, "input_digest": "b" * 64, "expected_state": "unknown",
+        "pull_number": None, "input_digest": "b" * 64, "expected_state": "unknown", "attempt": 2,
         "writer_revision": "rev-42", "writer_record": '{"enabled":false,"repository_id":11,"writer":"candidate","writer_epoch":2}',
         "outcome": "applied", "operator": "operator@example.test",
         "evidence": {
@@ -42,15 +42,32 @@ class RecoveryPreviewTests(unittest.TestCase):
         self.assertIn("attribute_not_exists(#result)", effect["ConditionExpression"])
         self.assertEqual(lock["Key"]["pk"]["S"], "v1/author/effects/ref/" + digest([11, "work/topic"]))
         self.assertEqual(lock["ExpressionAttributeValues"][":effect"]["S"], effect_key)
-        self.assertEqual(lock["ConditionExpression"], "held_by = :effect")
+        self.assertEqual(lock["ConditionExpression"], "held_by = :effect AND held_attempt = :attempt")
+        self.assertEqual(lock["ExpressionAttributeValues"][":attempt"], {"N": "2"})
+        self.assertEqual(effect["ExpressionAttributeValues"][":attempt"], {"N": "2"})
+        self.assertEqual(recovery["Item"]["pk"]["S"], effect_key.replace("/effects/", "/recovery/") + "/2")
         self.assertEqual(recovery["ConditionExpression"], "attribute_not_exists(pk)")
         record = json.loads(recovery["Item"]["record"]["S"])
         self.assertEqual(record["evidence"], data["evidence"])
         self.assertEqual(record["outcome"], "applied")
         self.assertNotIn("quota", json.dumps(items))
 
+    def test_only_confirmed_non_submission_releases_a_specific_attempt(self):
+        for state in ("unknown", "reserved", "applying"):
+            data = dict(fixture(), expected_state=state, outcome="not-applied", attempt=3)
+            items = build_preview(data)["TransactItems"]
+            values = items[1]["Update"]["ExpressionAttributeValues"]
+            record = items[3]["Put"]["Item"]
+            self.assertEqual(values[":terminal"]["S"], "released")
+            self.assertEqual(record["outcome"]["S"], "not-applied")
+            self.assertEqual(record["digest"]["S"], data["input_digest"])
+            self.assertEqual(record["pk"], values[":recovery"])
+            self.assertTrue(record["pk"]["S"].endswith("/3"))
+            self.assertNotIn("/effects/", record["pk"]["S"])
+
     def test_refuses_unreconciled_or_mismatched_inputs(self):
         mutations = [
+            ("attempt", 0), ("attempt", True), ("attempt", "1"),
             ("writer_record", '{"enabled":true,"repository_id":11}'),
             ("writer_record", '{"enabled":false,"repository_id":12}'),
             ("writer_revision", ""), ("expected_state", "complete"),

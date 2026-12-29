@@ -28,6 +28,7 @@ delete boardComment.pull_number;
 const policy = { app: { id: 8, slug: "example-merge", owner_id: 9, bot_id: 10, installation_ids: [12], repository_ids: [11] },
   callers: { [role]: { principal: "lead", hourly_limit: 5, quota_key: "team", repositories: {
     [repository]: { repository_id: 11, account_id: 9, installation_id: 12, author_bot_id: 15,
+      required_checks: [{ kind: "check_run", name: "test", source_id: 1 }],
       bases: ["main"], head_prefixes: ["task/", "chore/"], merge_method: "squash" },
   } } } };
 const controlState = {
@@ -36,6 +37,7 @@ const controlState = {
   head: "task/change", base: "main", current_epoch: 2, publication_ref_proven: true,
   writer_restriction_proven: true, independent_review_checks_proven: true, retarget_guard_proven: true,
   merge_queue_required: false, review_pull_number: 4,
+  review_base_sha: base, stacked_pr: false,
   review: { gate: "met", reviewer: "reviewer", commit: head },
   lease: { repository, base: "main", owner: "lane/job", epoch: 2 },
   lease_expires_at: now + 30_000,
@@ -68,14 +70,14 @@ function fixture(capability = "merge", principal = "lead") {
       },
       async reserve(effect) {
         trace.push("reserve");
-        if (records.has(effect.key)) return false;
-        records.set(effect.key, { state: "reserved", input_digest: effect.input_digest });
+        if ((records.get(effect.key) ?? null) !== (effect.previous ?? null)) return false;
+        records.set(effect.key, { state: "reserved", attempt: effect.attempt, input_digest: effect.input_digest });
         return true;
       },
       async effect(key) { return records.get(key); },
       async mark(effect, state, result) {
         trace.push(state);
-        records.set(effect.key, { state, result, input_digest: effect.input_digest });
+        records.set(effect.key, { state, attempt: effect.attempt, result, input_digest: effect.input_digest });
       },
     },
     audit: {
@@ -242,7 +244,7 @@ test("concurrent requests reserve one exact effect and issue one mutation", asyn
 
 test("stale review, lease, pending checks, moved head and missing audit refuse the effect", async () => {
   const cases = [
-    ["review-gate-stale", (context) => { context.state.review.commit = base; }],
+    ["merge-evidence-stale", (context) => { context.state.review.commit = base; }],
     ["stale-lease-epoch", (context) => { context.state.lease.epoch -= 1; }],
     ["checks-not-green", (context) => { context.api.checks = async () => ({ state: "pending", total: 3 }); }],
     ["pull-request-held", (context) => { context.api.pull = async () => ({ ...pull, head: { ...pull.head, sha: base } }); }],
@@ -297,6 +299,7 @@ test("pin merge requires its exact job session, branch, signed-off diff and regi
   assert.equal((await context.call(input, arn)).error, "pin-changes-unproved");
   context.state.pin_changes_proven = true;
   context.state.pin_changes_commit = head;
+  context.state.pin_changes_base_sha = base;
   context.api.pull = async () => ({ ...pull, head: { ...pull.head, ref: input.head }, user: { id: 99 } });
   assert.equal((await context.call(input, arn)).error, "pull-request-held");
   assert(!context.trace.includes("approve"));
@@ -307,14 +310,28 @@ test("Dynamo reservation atomically checks control, reserves identity, quota and
   const adapter = awsControls({ db: { send: async (value) => { calls.push(value); return {}; } },
     command: (name, value) => ({ name, value }), table: "table" });
   const controls = ["job", "writer", "branch", "generation"].map((key) => ({ key, revision: "revision" }));
-  const effect = { key: "effect", controls, lock_key: "ref", input_digest: "digest" };
+  const effect = { key: "effect", controls, lock_key: "ref", input_digest: "digest",
+    attempt: 1, attempt_key: "attempts/1", reservation: { attempt: 1, input_digest: "digest" } };
   assert.equal(await adapter.reserve(effect, { key: "quota", limit: 1 }), true);
   const commands = calls[0].value.TransactItems;
   assert.deepEqual(commands.map((entry) => Object.keys(entry)[0]),
-    [...Array(4).fill("ConditionCheck"), "Put", "Update", "Update"]);
+    [...Array(4).fill("ConditionCheck"), "Put", "Update", "Update", "Put"]);
   assert.equal(commands[6].Update.ConditionExpression, "attribute_not_exists(held_by)");
+  assert.deepEqual(commands[4].Put.Item.reservation, commands[7].Put.Item.record);
+  assert.equal(commands[7].Put.ConditionExpression, "attribute_not_exists(pk)");
+  assert.equal(commands[7].Put.Item.pk.S, "attempts/1");
   await adapter.mark(effect, "complete", { state: "pending" });
-  assert.equal(calls[1].value.TransactItems[1].Update.UpdateExpression, "REMOVE held_by");
+  assert.equal(calls[1].value.TransactItems[1].Update.UpdateExpression, "REMOVE held_by, held_attempt");
+  assert.match(calls[1].value.TransactItems[0].Update.ConditionExpression, /#attempt = :attempt/);
+  assert.match(calls[1].value.TransactItems[1].Update.ConditionExpression, /held_attempt = :attempt/);
+  const previous = { state: "released", attempt: 1, input_digest: "digest", recovery: "operator/1" };
+  await adapter.reserve({ ...effect, attempt: 2, previous, recovery_key: previous.recovery,
+    attempt_key: "attempts/2", reservation: { attempt: 2 } }, { key: "quota", limit: 3 });
+  const retry = calls[2].value.TransactItems;
+  assert.equal(retry[4].Put.ExpressionAttributeValues[":old"].N, "1");
+  assert.equal(retry[4].Put.ExpressionAttributeValues[":prior"].S, "released");
+  assert.equal(retry[8].ConditionCheck.Key.pk.S, "operator/1");
+  assert.equal(retry[8].ConditionCheck.ExpressionAttributeValues[":absent"].S, "not-applied");
   const exhausted = awsControls({ db: { send: async () => {
     throw Object.assign(new Error(), { name: "TransactionCanceledException",
       CancellationReasons: Array.from({ length: 7 }, (_, index) => ({
@@ -504,4 +521,113 @@ exec '${actualGit}' "\${args[@]}"
       intent: { repository, base: "main", head: "task/change", commit: unsafe, bundle: bundled() } }),
     { code: "human-workflow-review-required" });
   } finally { await rm(root, { force: true, recursive: true }); }
+});
+
+test("pre-write failures retry once authorized and concurrent attempts cannot duplicate a merge", async () => {
+  for (const kind of ["checks", "review", "audit", "installation"]) {
+    const context = fixture();
+    const { api, audit, github, state } = context;
+    const saved = [api.checks, audit.append, github.connect, state.review.commit];
+    if (kind === "checks") api.checks = async () => ({ state: "pending", total: 3 });
+    if (kind === "review") state.review.commit = base;
+    if (kind === "audit") audit.append = async () => { throw Error("offline"); };
+    if (kind === "installation") github.connect = async () => { throw Error("offline"); };
+    assert.equal((await context.call()).ok, false);
+    assert.equal([...context.records.values()][0].state, "held");
+    assert(!context.trace.includes("approve"));
+    [api.checks, audit.append, github.connect, state.review.commit] = saved;
+    const results = await Promise.all([context.call(), context.call()]);
+    assert.equal(results.filter((item) => item.state === "merged").length, 1);
+    assert.equal(context.trace.filter((item) => item === "merge").length, 1);
+    assert.equal(context.trace.filter((item) => item === "approve").length, 1);
+    assert.equal([...context.records.values()][0].attempt, 2);
+    const success = results.find((result) => result.ok);
+    assert.equal(context.audits.get(success.receipt).attempt, 2);
+    assert([...context.audits.keys()].some((key) => key.endsWith("/attempts/2/intent.json")));
+    if (kind !== "audit") assert([...context.audits.keys()].some((key) => key.endsWith("/attempts/1/held.json")));
+    assert.deepEqual(await context.call(), success);
+  }
+});
+
+test("interrupted reservation is reconstructible without the S3 intent or comment text", async () => {
+  const c = fixture("merge", "chairman");
+  c.policy.callers[role].repositories[repository].board_issues = [6];
+  Object.assign(c.state, { board_issue: 6, board_commit: head, board_body_sha256: sha256(boardComment.body) });
+  const reserve = c.control.reserve;
+  let durable;
+  c.control.reserve = async (effect) => {
+    await reserve(effect);
+    durable = structuredClone(effect);
+    throw Error("lost reservation acknowledgement");
+  };
+  assert.equal((await c.call(boardComment)).ok, false);
+  assert.equal(c.audits.size, 0);
+  assert.equal(durable.reservation.board_body_sha256, sha256(boardComment.body));
+  assert.equal(durable.reservation.input_digest, durable.input_digest);
+  assert.equal(durable.reservation.attempt, 1);
+  assert.equal(durable.reservation.capability, "merge");
+  assert.equal(durable.reservation.issue_number, 6);
+  assert(!JSON.stringify(durable).includes("Verified role"));
+  assert.equal((await c.call(boardComment)).error, "effect-already-reserved");
+  assert(!c.trace.includes("post-comment"));
+});
+
+test("unknown results cannot repeat, only a named operator release can permit a new attempt", async () => {
+  for (const stage of ["approve", "merge", "receipt", "complete"]) {
+    const c = fixture();
+    const append = c.audit.append;
+    const mark = c.control.mark;
+    if (stage === "approve" || stage === "merge") {
+      c.api[stage] = async () => { c.trace.push(stage); throw Error("lost acknowledgement"); };
+    }
+    if (stage === "receipt") c.audit.append = (key, data) => {
+      if (key.endsWith("result.json")) throw Error("receipt unavailable");
+      return append(key, data);
+    };
+    if (stage === "complete") c.control.mark = (effect, state, result) => {
+      if (state === "complete") throw Error("commit unavailable");
+      return mark(effect, state, result);
+    };
+    const failure = await c.call();
+    assert.equal(failure.error, "effect-outcome-unconfirmed");
+    c.api.observe = async () => false;
+    assert.equal((await c.call()).error, "effect-already-reserved");
+    const [key, record] = [...c.records][0];
+    assert.equal(record.state, "unknown");
+    c.records.set(key, { ...record, state: "reconciled" });
+    assert.equal((await c.call()).error, "effect-already-reserved");
+    assert.equal(c.trace.filter((item) => item === "approve").length, 1);
+    if (stage === "approve") {
+      c.records.set(key, { ...record, state: "released", recovery: "unrelated" });
+      assert.equal((await c.call()).error, "effect-already-reserved");
+      c.records.set(key, { ...record, state: "released", recovery: "v1/merge/recovery/" + failure.effect_id + "/1" });
+      c.api.approve = async () => 99;
+      assert.equal((await c.call()).state, "merged");
+      assert.equal(c.records.get(key).attempt, 2);
+    }
+  }
+});
+
+test("revocation problems produce sanitized expiry evidence without replaying successful work", async () => {
+  for (const stage of ["connect", "revoke"]) {
+    const c = fixture();
+    const expiry = "2026-01-02T03:59:05.000Z";
+    const failed = async () => {
+      throw Object.assign(Error("sensitive provider message"), {
+        code: "grant-revocation-unconfirmed", grant_expires_at: expiry,
+      });
+    };
+    if (stage === "connect") c.github.connect = failed;
+    else c.api.revoke = failed;
+    const result = await c.call();
+    assert.equal(result.ok, stage === "revoke");
+    const warnings = [...c.audits.values()].filter((item) => item.error === "grant-revocation-unconfirmed");
+    assert.equal(warnings.length, 1);
+    assert.equal(warnings[0].grant_expires_at, expiry);
+    assert(!JSON.stringify([...c.audits, result]).includes("sensitive provider"));
+    if (result.ok) {
+      assert.deepEqual(await c.call(), result);
+      assert.equal(c.trace.filter((action) => action === "merge").length, 1);
+    }
+  }
 });

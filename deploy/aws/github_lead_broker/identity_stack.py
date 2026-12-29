@@ -55,9 +55,14 @@ def runtime_policy(cap, secret, table, bucket):
     return policy(
         statement("secretsmanager:GetSecretValue", secret),
         {"Effect": "Deny", "Action": "secretsmanager:GetSecretValue", "NotResource": secret},
-        statement(["dynamodb:GetItem", "dynamodb:ConditionCheckItem"], table, rows("control", "effects")),
-        statement("dynamodb:PutItem", table, rows("effects")),
+        statement(["dynamodb:GetItem", "dynamodb:ConditionCheckItem"], table, rows("control", "effects", "recovery")),
+        statement("dynamodb:PutItem", table, rows("effects", "attempts")),
         statement("dynamodb:UpdateItem", table, rows("effects", "quota")),
+        # A release for a reconciled non-write must come from the operator.
+        statement(["dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem",
+                   "dynamodb:BatchWriteItem", "dynamodb:PartiQLInsert", "dynamodb:PartiQLUpdate",
+                   "dynamodb:PartiQLDelete"], table, {"ForAnyValue:StringLike":
+                   {"dynamodb:LeadingKeys": ["v1/*/recovery/*", "v1/*/control/*"]}}, "Deny"),
         statement("s3:PutObject", f"arn:aws:s3:::{bucket}/{prefix}*",
                   {"StringEquals": {"s3:if-none-match": "*"}}),
         statement(["iam:*", "sts:AssumeRole*", "lambda:*", "kms:Sign",
@@ -104,6 +109,7 @@ def render(config):
     layer = exact(config["git_layer"], rf"arn:aws:lambda:{region}:{account}:layer:[\w-]+:[1-9]\d*", "Git layer")
     resources, outputs = {}, {}
     secrets, app_ids, bots, installs = set(), set(), set(), set()
+    role_principals = {}
     for cap in ("author", "merge"):
         binding = config[cap]
         secret = exact(binding["secret_arn"],
@@ -160,6 +166,8 @@ def render(config):
             exact(arn, rf"arn:aws:iam::{account}:role/[\w+=,.@-]+", "same-account role ARN")
             name = arn.rsplit("/", 1)[1]
             principal = caller["principal"]
+            if role_principals.setdefault(arn.casefold(), principal) != principal:
+                raise ValueError("One IAM role cannot represent different principals")
             if not caller["repositories"]:
                 raise ValueError("Caller needs a nonempty repository grant")
             for grant in caller["repositories"].values():
@@ -168,7 +176,19 @@ def render(config):
                     raise ValueError("Caller grant differs from the private installation")
                 if principal == "pin-merge" and grant.get("author_bot_id") != config["author"]["policy"]["app"]["bot_id"]:
                     raise ValueError("Pin merge must require the pinned publication bot")
-            if principal not in ({"lead", "chairman", "worker", "pin-author"} if cap == "author"
+                if cap == "merge":
+                    checks = grant.get("required_checks")
+                    if (not isinstance(checks, list) or not checks or any(
+                            not isinstance(check, dict) or set(check) != {"kind", "name", "source_id"}
+                            or check["kind"] not in ("check_run", "status")
+                            or not isinstance(check["name"], str) or not check["name"].strip()
+                            or check["name"].strip() != check["name"]
+                            or type(check["source_id"]) is not int or not 1 <= check["source_id"] <= 9007199254740991
+                            for check in checks)
+                            or len({(c["kind"], c["name"], c["source_id"]) for c in checks}) != len(checks)):
+                        raise ValueError("Merge requires distinct, source-bound required checks")
+            # Only the independent merge job has a federated broker identity.
+            if principal not in ({"lead", "chairman", "worker"} if cap == "author"
                                  else {"lead", "chairman", "pin-merge"}):
                 raise ValueError("Caller does not hold this capability")
             function_arn = {"Fn::GetAtt": [function, "Arn"]}
@@ -183,8 +203,10 @@ def render(config):
                            "lambda:DeleteFunctionUrlConfig", "sts:AssumeRole*",
                            "secretsmanager:GetSecretValue", "kms:Sign"], "*", effect="Deny"))
             item = {"PolicyName": "Invoke" + label, "PolicyDocument": invoke}
-            if principal.startswith("pin-"):
-                workflow = config["workflows"][arn]
+            if principal == "pin-merge":
+                workflow = config.get("workflows", {}).get(arn)
+                if not isinstance(workflow, dict):
+                    raise ValueError("No matching pin merge workflow binding")
                 if (set(caller["repositories"]) != {workflow["repository"]}
                         or caller["repositories"][workflow["repository"]]["repository_id"] != workflow["repository_id"]
                         or caller["repositories"][workflow["repository"]]["account_id"] != workflow["repository_owner_id"]):
@@ -199,6 +221,9 @@ def render(config):
                                                     "Properties": {"PolicyDocument": invoke}}
                 outputs[f"{label}Caller{i}Policy"] = {"Value": {"Ref": f"{label}Caller{i}"},
                                                       "Description": f"Review before binding to {arn}"}
+    if set(config.get("workflows", {})) != {arn for arn, caller in config["merge"]["policy"]["callers"].items()
+                                           if caller["principal"] == "pin-merge"}:
+        raise ValueError("Only pin merge roles can have a workflow binding")
     return {"AWSTemplateFormatVersion": "2010-09-09", "Resources": resources, "Outputs": outputs}
 
 

@@ -49,11 +49,12 @@ async function jsonCall(fetch, token, path, method = "GET", body, allowMissing =
   return result.status === 204 ? null : result.json();
 }
 
-async function pages(call, path, key, expectedCount) {
+async function pages(call, path, key, expectedCount, validate = () => true) {
   const items = [];
   const join = path.includes("?") ? "&" : "?";
   for (let page = 1; page <= MAX_PAGES; page += 1) {
     const result = await call(`${path}${join}per_page=${PAGE}&page=${page}`);
+    if (!validate(result)) break;
     const batch = key ? result?.[key] : result;
     if (key) {
       expectedCount ??= result?.total_count;
@@ -112,6 +113,19 @@ function holdInstall(repo, slug) {
 
 const tokenPresent = (grant) => typeof grant?.token === "string" && SECRET_TOKEN.test(grant.token);
 
+// Keep credentials and provider error text out of audit records and responses.
+async function revokeGrant(fetch, grant) {
+  try {
+    await jsonCall(fetch, grant.token, "/installation/token", "DELETE");
+  } catch {
+    const error = new Error("Installation token revocation was not confirmed");
+    error.code = "grant-revocation-unconfirmed";
+    error.grant_expires_at = typeof grant.expires_at === "string" && Number.isFinite(Date.parse(grant.expires_at))
+      ? new Date(Date.parse(grant.expires_at)).toISOString() : null;
+    throw error;
+  }
+}
+
 function exactGrant(grant, requested, now) {
   const expiry = Date.parse(grant?.expires_at);
   return tokenPresent(grant) && Number.isFinite(expiry) && expiry - now >= 60_000
@@ -156,14 +170,14 @@ async function verifiedGrant({ readSigningKey, fetch, now, app, pin, request }) 
       || !membership.every((item) => app.repository_ids.includes(item?.id) && item.owner?.id === pin.account_id)
       || !membership.some((item) => validRepo(item, pin, request.repository))) mismatch();
   } finally {
-    if (tokenPresent(membershipGrant)) await jsonCall(fetch, membershipGrant.token, "/installation/token", "DELETE");
+    if (tokenPresent(membershipGrant)) await revokeGrant(fetch, membershipGrant);
   }
   const requested = permissionsFor(request.action);
   const granted = await appCall(mintAt, "POST", {
     repository_ids: [pin.repository_id], permissions: requested,
   });
   const call = (path, method, body, allowMissing) => jsonCall(fetch, granted.token, path, method, body, allowMissing);
-  const revoke = () => call("/installation/token", "DELETE");
+  const revoke = () => revokeGrant(fetch, granted);
   try {
     if (!exactGrant(granted, requested, now())
       || !Array.isArray(granted.repositories) || granted.repositories.length !== 1
@@ -172,9 +186,9 @@ async function verifiedGrant({ readSigningKey, fetch, now, app, pin, request }) 
     const bot = await installationCall(granted.token, `/users/${encodeURIComponent(`${app.slug}[bot]`)}`);
     if (!validRepo(repository, pin, request.repository) || bot?.id !== app.bot_id
       || bot.type !== "Bot" || bot.login !== `${app.slug}[bot]`) mismatch();
-    return { token: granted.token, call, revoke };
+    return { token: granted.token, call, revoke, grant_expires_at: new Date(Date.parse(granted.expires_at)).toISOString() };
   } catch (error) {
-    if (tokenPresent(granted)) await revoke().catch(() => {});
+    if (tokenPresent(granted)) await revoke();
     throw error;
   }
 }
@@ -209,11 +223,17 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
             && item.base?.repo?.id === pin.repository_id);
         }
         const pr = await pull(intent.pull_number);
-        return pr?.merged === true && pr.head?.sha === intent.commit && pr.base?.repo?.id === pin.repository_id;
+        if (pr?.base?.repo?.id !== pin.repository_id || pr.number !== intent.pull_number) return false;
+        if (pr.merged === true && pr.head?.sha === intent.commit) return true;
+        // Approval can have reached GitHub even when merge did not. A later
+        // dismissal does not undo the fact that the write was submitted.
+        const reviews = await pages(api, `/pulls/${intent.pull_number}/reviews`);
+        return reviews.some((review) => review.user?.id === app.bot_id && review.commit_id === intent.commit
+          && review.state === "APPROVED" && positive(review.id));
       };
       if (capability === "author") {
         return {
-          revoke: grant.revoke, observe,
+          revoke: grant.revoke, grant_expires_at: grant.grant_expires_at, observe,
           async preparePublication(intent) {
             const base = await readRef(intent.base);
             const prior = await readRef(intent.head, true);
@@ -255,7 +275,7 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
       if (request.action === "post_board_comment") {
         const issue = `/issues/${request.issue_number}`;
         return {
-          revoke: grant.revoke, observe,
+          revoke: grant.revoke, grant_expires_at: grant.grant_expires_at, observe,
           async verifyBoard(number) {
             const board = await api(issue);
             if (!positive(board?.id) || board.number !== number || board.state !== "open"
@@ -273,7 +293,7 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
         };
       }
       return {
-        revoke: grant.revoke, pull, observe,
+        revoke: grant.revoke, grant_expires_at: grant.grant_expires_at, pull, observe,
         async verifyPullFiles(pr) {
           if (!Number.isSafeInteger(pr.changed_files) || pr.changed_files < 1 || pr.changed_files >= PAGE * MAX_PAGES) {
             refuse(409, "incomplete-github-evidence", "The pull request is outside the complete file listing limit.");
@@ -282,11 +302,16 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
           if (new Set(files.map((file) => file?.filename)).size !== files.length) verifyPaths(null);
           verifyFileList(files);
         },
-        async checks(commit) {
+        async checks(commit, required) {
+          if (!Array.isArray(required) || required.length === 0 || !required.every((item) =>
+            object(item) && ["check_run", "status"].includes(item.kind) && typeof item.name === "string"
+            && item.name.length > 0 && item.name.trim() === item.name && positive(item.source_id))) {
+            refuse(503, "checks-policy-unavailable", "Configure the required check names and trusted sources.");
+          }
           const [runs, suites, statuses] = await Promise.all([
             pages(api, `/commits/${commit}/check-runs?filter=latest`, "check_runs"),
             pages(api, `/commits/${commit}/check-suites`, "check_suites"),
-            pages(api, `/commits/${commit}/status`, "statuses"),
+            pages(api, `/commits/${commit}/status`, "statuses", undefined, (result) => result?.sha === commit),
           ]);
           const unique = (values) => values.every((entry) => positive(entry?.id))
             && new Set(values.map((entry) => entry.id)).size === values.length;
@@ -296,7 +321,11 @@ export function gitHubConnector({ readSigningKey, fetch = globalThis.fetch, now 
           if (total === 0 || ![runs, suites, statuses].every(unique)) {
             refuse(409, "checks-unconfirmed", "Require a complete nonempty check rollup for the exact commit.");
           }
-          return { state: runs.every(green) && suites.every(green)
+          const requiredGreen = required.every((item) => item.kind === "check_run"
+            ? runs.some((run) => run.name === item.name && run.app?.id === item.source_id && green(run))
+            : statuses.some((status) => status.context === item.name && status.creator?.id === item.source_id
+              && status.state === "success"));
+          return { state: requiredGreen && runs.every(green) && suites.every(green)
             && statuses.every((item) => item.state === "success") ? "success" : "pending", total };
         },
         async approve(pr, commit) {

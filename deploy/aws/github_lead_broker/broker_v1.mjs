@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   ACTIONS, commitSha, hasShape, object, positive, repositoryName, roleOf, segment,
   shortBranch, verifyCustody,
@@ -158,7 +158,8 @@ function checkControls({ job, writer, branch, generation }, env, caller, request
     refuse(503, "protections-unproved", "Current evidence for this repository, publication ref and base is required.");
   }
   if (request.action === "merge" && (job.retarget_guard_proven !== true || job.merge_queue_required !== false
-    || job.review_pull_number !== request.pull_number)) {
+    || job.review_pull_number !== request.pull_number || !commitSha(job.review_base_sha)
+    || job.stacked_pr !== false)) {
     refuse(409, "merge-held", "Confirm the exact pull request review and protection against retargeting. Required merge queues are held.");
   }
   if (request.action === "merge" && (!positive(branch.lease_expires_at) || branch.lease_expires_at <= now)) {
@@ -171,7 +172,8 @@ function checkControls({ job, writer, branch, generation }, env, caller, request
     || job.board_commit !== request.commit || job.board_body_sha256 !== sha256(request.body))) {
     refuse(403, "board-content-not-authorized", "Issue, commit and comment content must exactly match the trusted job authorization.");
   }
-  return { current_epoch: branch.current_epoch, lease: branch.lease, review: job.review, writer_epoch: writer.writer_epoch };
+  return { current_epoch: branch.current_epoch, lease: branch.lease, review: job.review, writer_epoch: writer.writer_epoch,
+    review_base_sha: job.review_base_sha, pin_changes_base_sha: job.pin_changes_base_sha };
 }
 
 function contractDecision(request, entry, repo, capability, state, checks) {
@@ -195,7 +197,8 @@ function checkPull(pull, request, repo, mergeBot, principal) {
     || pull.auto_merge !== null || !positive(pull.user?.id) || pull.user.id === mergeBot
     || (principal === "pin-merge" && (!positive(repo.author_bot_id) || pull.user.id !== repo.author_bot_id))
     || pull.base?.repo?.id !== repo.repository_id || pull.head?.repo?.id !== repo.repository_id
-    || pull.base.ref !== request.base || pull.head.ref !== request.head || pull.head.sha !== request.commit) {
+    || pull.base.ref !== request.base || !commitSha(pull.base.sha)
+    || pull.head.ref !== request.head || pull.head.sha !== request.commit) {
     refuse(409, "pull-request-held", "Use an open, ready, same-repository pull request at the exact head and base, with a different author and no GitHub auto-merge request.");
   }
 }
@@ -250,6 +253,19 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
     let auditContext;
     let reserved = false;
     let started = false;
+    const recordExposure = async (expiry) => {
+      // Never log provider errors or token material, including malformed expiry strings.
+      const time = typeof expiry === "string" ? Date.parse(expiry) : NaN;
+      const warning = { schema: 1, error: "grant-revocation-unconfirmed",
+        effect_id: effect.key.split("/").at(-1), observed_at: new Date(now()).toISOString(),
+        grant_expires_at: Number.isFinite(time) ? new Date(time).toISOString() : null };
+      try {
+        await audit.append(`${auditPrefix}/revocation-${randomUUID()}.json`, warning);
+      } catch {
+        // A cleanup problem must never turn a completed mutation into a retry.
+        console.error(JSON.stringify(warning));
+      }
+    };
     try {
       if (env?.enabled !== true || typeof env.writer !== "string" || env.writer.length === 0) {
         refuse(503, "writer-disabled", "The version 1 broker writer is disabled.");
@@ -287,7 +303,8 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
         action: request.action, lane: request.lane, job: request.job, generation: request.generation,
         writer_epoch: first.writer_epoch, base: request.base, head: request.head, commit: request.commit,
         pull_number: request.pull_number ?? null,
-        ...(request.action === "post_board_comment" ? { issue_number: request.issue_number } : {}),
+        ...(request.action === "post_board_comment" ? { issue_number: request.issue_number,
+          board_body_sha256: sha256(request.body) } : {}),
       };
       auditContext = context;
       const inputDigest = digest([context, request.draft ?? null, request.title ?? null, request.body ?? null]);
@@ -295,8 +312,11 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
         controls: keys.map(([name, key]) => ({ key, revision: initialRows[name].revision })),
         lock_key: `v1/${capability}/effects/ref/${digest([repo.repository_id, request.head])}` };
       const prior = await control.effect(effectKey);
-      if (prior) {
-        if (prior.input_digest === inputDigest && prior.result) {
+      const retry = prior && positive(prior.attempt) && !prior.result &&
+        (prior.state === "held" || (prior.state === "released" &&
+          prior.recovery === `v1/${capability}/recovery/${identity}/${prior.attempt}`));
+      if (prior && !retry) {
+        if (prior.state === "complete" && prior.input_digest === inputDigest && prior.result) {
           return response(200, successPayload(request, identity, prior.result,
             prior.result.state === "pending" ? null : receipt));
         }
@@ -311,12 +331,24 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
         }
         refuse(409, "effect-already-reserved", "This exact GitHub effect already has a durable intent. Reconcile its outcome before proceeding.");
       }
+      // Only a known non-submission can retry. Each attempt spends quota and
+      // gets new audit keys. The successful receipt's public key remains stable.
+      const attempt = prior ? prior.attempt + 1 : 1;
+      if (!positive(attempt)) refuse(409, "attempt-limit", "Reconcile the exhausted attempt counter.");
+      auditPrefix += `/attempts/${attempt}`;
+      auditContext = { ...context, attempt };
+      effect.previous = prior;
+      effect.attempt = attempt;
+      effect.attempt_key = `v1/${capability}/attempts/${identity}/${attempt}`;
+      effect.recovery_key = prior ? `v1/${capability}/recovery/${identity}/${prior.attempt}` : null;
+      effect.reservation = { schema: 1, ...auditContext, capability, repository: request.repository,
+        input_digest: inputDigest, audit_prefix: auditPrefix, created_at: new Date(now()).toISOString() };
       const bucket = new Date(now()).toISOString().slice(0, 13).replace(/[-T]/gu, "");
       reserved = await control.reserve(effect, {
         key: `v1/${capability}/quota/${entry.quota_key}/${bucket}`, limit: entry.hourly_limit,
       });
       if (!reserved) refuse(409, "reservation-refused", "The writer or custody changed, another request won the reservation, or the quota is exhausted.");
-      await audit.append(`${auditPrefix}/intent.json`, { schema: 1, ...context, input_digest: inputDigest });
+      await audit.append(`${auditPrefix}/intent.json`, effect.reservation);
       api = await github.connect(policy.app, repo, request, capability);
       let result;
       if (request.action === "request-merge") {
@@ -342,8 +374,20 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
           const preflight = async () => {
             const pull = await api.pull(request.pull_number);
             checkPull(pull, request, repo, policy.app.bot_id, entry.principal);
+            const state = await current();
+            if (state.review_base_sha !== pull.base.sha || state.review?.commit !== request.commit
+              || (entry.principal === "pin-merge" && state.pin_changes_base_sha !== pull.base.sha)) {
+              refuse(409, "merge-evidence-stale", "Require review and pin-change evidence for the exact base and head.");
+            }
+            const required = repo.required_checks;
+            if (!Array.isArray(required) || required.length === 0 || !required.every((item) =>
+              object(item) && ["check_run", "status"].includes(item.kind) && typeof item.name === "string"
+              && item.name.trim() === item.name && item.name.length > 0 && positive(item.source_id))
+              || new Set(required.map((item) => JSON.stringify([item.kind, item.name, item.source_id]))).size !== required.length) {
+              refuse(503, "checks-policy-unavailable", "Configure the required check names and trusted sources.");
+            }
             await api.verifyPullFiles(pull, request);
-            const checks = await api.checks(request.commit);
+            const checks = await api.checks(request.commit, required);
             const live = await api.pull(request.pull_number);
             checkPull(live, request, repo, policy.app.bot_id, entry.principal);
             if (live.id !== pull.id || live.base.sha !== pull.base.sha || live.changed_files !== pull.changed_files) {
@@ -355,7 +399,7 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
           const pull = await preflight();
           apply = async () => {
             const review = await api.approve(pull, request.commit);
-            await audit.append(`${auditPrefix}/approval.json`, { schema: 1, ...context, review_id: review });
+            await audit.append(`${auditPrefix}/approval.json`, { schema: 1, ...auditContext, review_id: review });
             const live = await preflight();
             if (live.id !== pull.id || live.base.sha !== pull.base.sha) {
               refuse(409, "pull-request-moved", "The pull request or base moved after approval. Reconcile the recorded review.");
@@ -372,7 +416,7 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
         if (!validResult(result, expected) || result.state !== expected) throw new Error("Unacknowledged effect");
       }
       await audit.append(receipt, {
-        schema: 1, ...context, state: result.state,
+        schema: 1, ...auditContext, state: result.state,
         ...(result.state === "pending" ? {} : { receipt: receiptRecord(context, request, result, now()) }),
       });
       // Keep user text and installation credentials out of the replay ledger.
@@ -381,6 +425,9 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
       return response(200, successPayload(request, identity, result, state === "pending" ? null : receipt));
     } catch (error) {
       const known = error instanceof BrokerRefusal;
+      if (effect && error?.code === "grant-revocation-unconfirmed") {
+        await recordExposure(error.grant_expires_at);
+      }
       if (reserved) {
         const outcome = started ? "unknown" : "held";
         try { await control.mark(effect, outcome); } catch { /* The reservation still fences retries. */ }
@@ -400,7 +447,10 @@ export function createBrokerV1(capability, { env, policy, control, audit, github
       });
     } finally {
       if (publication) await publication.dispose().catch(() => {});
-      if (api) await api.revoke().catch(() => {});
+      if (api) {
+        try { await api.revoke(); }
+        catch (error) { await recordExposure(error?.grant_expires_at ?? api.grant_expires_at); }
+      }
     }
   };
 }
