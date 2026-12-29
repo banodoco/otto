@@ -1,0 +1,57 @@
+# Role appointments across local and AWS hosts
+
+<!-- block:delivery-links:start -->
+<!-- block:delivery-links:end -->
+
+**Project:** Role appointments across local and AWS hosts
+
+**Goal:** Give one person or agent responsibility for a role, show where its work is running and safely return disposable machines when the work ends.
+
+**Status:** queued
+
+**Owner:** Unassigned
+
+**Estimate:** Eight delivery cards and two independent review stops. Re-estimate after AP-1 identifies the remaining provider work.
+
+**Waiting on:** Placement and run authority. Fleet changes and live AWS qualification have separate gates in [inputs](inputs.md#owner-decisions).
+
+## Outcome and scope
+
+A manager starts on a laptop. A second operator tries to launch that same manager on EC2. They see the current holder and the next valid action before any machine is bought. The manager can move to a new host, hand over to a successor or finish the assignment. Someone arriving later can reconstruct each decision without access to the first laptop.
+
+Use one workflow for a project manager, lane orchestrator, release lead or initiative lead. Resolve the role, scope, assignment, instructions, pinned sources, holds, board, allowed model, budget and end condition from workspace records. A missing role binding or ambiguous assignment stops the launch. Keep manual and local execution first class. Nothing about holding a role requires a cloud account.
+
+| Proposed operator action | Observable result |
+| --- | --- |
+| `otto launch --role manager --target 42 --backend local` | Preview with `--dry-run`, then use the approved local executor. Neither operation needs AWS. |
+| `otto launch --role manager --target 42 --fresh` | After authority and budget checks, reserve once, stage the approved brief, claim and verify the first STATUS. An existing eligible host can instead be selected by `--host`. |
+| `otto appointments --project 42` and `otto appointments inspect <id> --live` | Show who holds the role, last verified activity, current work, machine allocation, expiry, next wake, cleanup state and owner of any uncertainty. |
+| `otto appointments transfer <id>` or `otto appointments retire <id>` | Preview the exact effects. Require the current appointment, expected ownership version and authorized reason or successor. Report what remains. |
+
+A role can span many jobs. A single-use launch grant expires independently of the holder's tenure. A machine lease covers one allocation. Completion of a worker job proves only the outcome of that attempt. Continuing coverage requires a verified wake. The first check-in may legitimately show **appointed, idle, no recurring wake**.
+
+## Existing work and decision
+
+Build on [shared coordination](../workspace-runtime-and-coordination/tasks.md), [Controller](../otto-controller/plan.md), [Stateless role jobs](../stateless-role-jobs/plan.md) and [Fleet Operations](../../releases/managed-workers/briefs/fleet-operations.md). This project connects the holder to those contracts and exposes that relationship to operators. It adds no scheduler, credential service, fleet inventory or task ledger. After migration, a managed workspace uses one shared decision about its holder. Local receipts are evidence and caches.
+
+The [planning record](inputs.md) separates merged code, unqualified paths and the earlier trial. Preserve every existing hold, review decision and project owner. Exclude release placement, deployment, paid trials and consumer rollout from project registration.
+
+## Sequence and readiness
+
+Start with two independent controllers and a disposable remote. Reproduce duplicate claims, inventory current records and show the result read-only. Review the identity and migration contract before writes. Then prove shared claims and fleet exclusion, join them to launch, retire manually and replay the same operation from verified lifecycle events. See [task dependencies](tasks.md). Keep enforcement off until the owning workspace accepts its migration and rollback evidence.
+
+## Interfaces and handoff
+
+| Trigger | Required behavior |
+| --- | --- |
+| Approved assignment | Launch once only when the workspace explicitly permits it. Creating a project, claiming a task or recording a role alone spends nothing. |
+| Task accepted or session ends | Reconcile that attempt. Return eligible capacity after evidence is safe. Keep a continuing appointment available. A one-off ends only on its declared completion evidence. |
+| Transfer or machine replacement | Fence old execution before enabling the replacement. A change of holder advances the ownership version. A machine move alone keeps the holder and rotates the allocation. |
+| Project completion or authorized cancellation | End only that run's manager and dedicated work. Keep any shared host, other project, lane, release and initiative intact. Apply the same rule to their own closures and surface unfinished children. |
+| Silence, expired lease, issue closure or interrupted controller | Inspect and reconcile. Preserve separate, preauthorized hard cancellation rules. None of these signals alone permits deletion. |
+
+Use the authoritative transition for the workspace. Otto task events and Astrid plan-board messages have different meanings. Publish a small, deduplicated milestone on the existing board where authorized and archive a sanitized summary with project evidence. After closure, surface pending cleanup to the active parent or operator. No per-machine issue or heartbeat feed.
+
+## Completion
+
+On the reviewed revision, race two clean controllers for the same role. Show one winner, at most one allocation and zero spend by the loser. Transfer the role, replay the predecessor's requests, then close project 42 twice while project 43 shares its lane. Prove the successor and shared host stay safe, the local computer receives no power operation, and each eligible disposable machine is accounted for once. Recover after a lost cloud reply and show outstanding cost or retained storage separately. Supply redacted evidence, including rollback, and distinguish offline acceptance from any separately authorized AWS proof.
