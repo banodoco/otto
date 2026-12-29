@@ -16,6 +16,7 @@ sys.path.insert(0, str(ROOT))
 
 from otto import exits
 from otto.executor_manifest import ApprovedExecutors, ExecutorManifestError, manifest_digest
+from otto.executor_process import run_process
 from otto.executor_runner import Request, run_executor
 from wake_queue import Evidence, RoleBinding, Wake, WakeQueue
 
@@ -28,10 +29,12 @@ if sys.argv[1:] == ["--version"]:
     print("offline fixture 1")
     sys.exit(0)
 assert sys.argv[1] == "exec" and sys.argv[-1] == "-"
+assert 'forced_login_method="chatgpt"' in sys.argv
+assert "agents.enabled=false" in sys.argv and "features.multi_agent_v2=false" in sys.argv
 assert sys.argv[sys.argv.index("--sandbox") + 1] == "read-only"
 prompt = sys.stdin.read()
 assert "schedule:" in prompt and "github:" in prompt
-print(json.dumps({"type":"item.completed","item":{"type":"agent_message","text":"OTTO_RECEIVED_BOTH"}}))
+print(json.dumps({"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"OTTO_RECEIVED_BOTH"}}))
 print(json.dumps({"type":"turn.completed","usage":{"input_tokens":11,"output_tokens":5}}))
 '''
 
@@ -46,10 +49,23 @@ def prepare(binary, version):
     return data, {"artifact_sha256": digest, "manifest_sha256": manifest_digest(data)}
 
 
-def smoke(state, scratch, *, binary, version, approval, model, effort, live):
+def smoke(state, scratch, *, binary, version, approval, model, effort, live, profile_home=None):
     data, pins = prepare(binary, version)
     if live and approval != pins:
         raise ValueError("review and pin this exact installation before a real run")
+    if live:
+        if not profile_home or not profile_home.is_absolute() or profile_home.resolve() == Path.home().resolve():
+            raise ValueError("use a dedicated absolute --profile-home")
+        for directory in (profile_home, profile_home / ".codex"):
+            st = directory.lstat()
+            if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid() or st.st_mode & 0o077:
+                raise ValueError("use private operator-owned profile directories")
+        status = run_process([str(binary), "login", "status"], cwd=scratch,
+                             env={"HOME": str(profile_home), "PATH": os.defpath, "LANG": "C.UTF-8"},
+                             stdin=b"", timeout=10, grace_seconds=2, max_output=16384)
+        if (status.returncode != 0 or not status.cleanup_complete or status.timed_out or status.overflow
+                or b"Logged in using ChatGPT" not in (status.stdout + status.stderr).splitlines()):
+            raise ValueError("unable to verify subscription login")
     manifest = scratch / "executor.toml"
     manifest.write_bytes(data.encode())
     approvals = ApprovedExecutors.from_mapping({"codex": pins})
@@ -79,7 +95,7 @@ def smoke(state, scratch, *, binary, version, approval, model, effort, live):
         try:
             result = run_executor(request, manifest=manifest, approved=approvals, executable=binary,
                                   cwd=work, authorize=lambda: queue.current(turn),
-                                  host_env={"HOME": str(Path.home())} if live else {})
+                                  host_env={"HOME": str(profile_home)} if live else {})
         except (OSError, ValueError, RuntimeError):
             queue.finish(turn, stopped=False, receipt="unverified-attempt")
             raise
@@ -108,6 +124,7 @@ def main():
     mode.add_argument("--prepare", action="store_true", help="print the rendered manifest and digests only")
     mode.add_argument("--live", action="store_true", help="use one real read-only local CLI invocation")
     parser.add_argument("--state-dir", type=Path)
+    parser.add_argument("--profile-home", type=Path)
     parser.add_argument("--binary", type=Path)
     parser.add_argument("--version-line")
     parser.add_argument("--artifact-sha256")
@@ -139,7 +156,7 @@ def main():
             args.binary.chmod(0o700)
             args.version_line = "offline fixture 1"
         try:
-            result = smoke(state, scratch, binary=args.binary, version=args.version_line, live=args.live,
+            result = smoke(state, scratch, binary=args.binary, version=args.version_line, live=args.live, profile_home=args.profile_home,
                            model=args.model or "fixture-model", effort=args.effort or "high",
                            approval={"artifact_sha256": args.artifact_sha256,
                                      "manifest_sha256": args.manifest_sha256})

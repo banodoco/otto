@@ -76,6 +76,12 @@ class ExecutorProcessTests(unittest.TestCase):
         self.assertEqual(result.stderr, b"\x00stdin\xff")
         self.assertTrue(result.cleanup_complete)
 
+    def test_early_close_of_a_large_prompt_is_reported(self):
+        result = self.run_python("import os; os.close(0); print('ok')", stdin=b"a" * (1024 * 1024))
+        self.assertEqual(result.returncode, 0)
+        self.assertTrue(result.cleanup_complete)
+        self.assertFalse(result.stdin_complete)
+
     def test_returns_native_signal_status(self):
         result = self.run_python("import os, signal; os.kill(os.getpid(), signal.SIGTERM)")
         self.assertEqual(result.returncode, -signal.SIGTERM)

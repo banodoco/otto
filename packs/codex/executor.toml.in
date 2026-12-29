@@ -8,7 +8,8 @@ argv = [
     "--model", "{model}", "--sandbox", "read-only",
     "-c", 'model_reasoning_effort="{effort}"',
     "-c", 'model_provider="{provider}"',
-    "-c", 'force_login_method="chatgpt"',
+    "-c", 'forced_login_method="chatgpt"',
+    "-c", "agents.enabled=false", "-c", "features.multi_agent_v2=false",
     "-c", 'shell_environment_policy.inherit="none"',
     "-"
 ]
@@ -41,6 +42,7 @@ format = "jsonl"
 [output.final_when]
 "/type" = "item.completed"
 "/item/type" = "agent_message"
+"/item/phase" = "final_answer"
 [output.complete_when]
 "/type" = "turn.completed"
 [output.pointers]
@@ -52,6 +54,8 @@ usage = "/usage"
 input = "input_tokens"
 output = "output_tokens"
 cache_read = "cached_input_tokens"
+cache_write = "cache_write_input_tokens"
+reasoning = "reasoning_output_tokens"
 [output.reducers]
 final = "last"
 usage = "last"

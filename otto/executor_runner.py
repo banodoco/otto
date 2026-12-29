@@ -85,7 +85,10 @@ def _read_output(pack, raw):
         if not pointer:
             return []
         rows = (e for e in events if name != "final" or _matches(e, pack.final_when))
-        return [v for e in rows if (v := _pointer(e, pointer)) is not None]
+        extracted = [_pointer(e, pointer) for e in rows]
+        if name == "final" and pack.final_when and any(v is None for v in extracted):
+            raise ValueError("final event did not contain its declared output")
+        return [v for v in extracted if v is not None]
 
     def reduce(name, items):
         return REDUCER_REGISTRY[pack.reducers.get(name, "last")](items) if items else None
@@ -124,7 +127,7 @@ def classify_executor_output(pack: ExecutorManifest, process, requested_model: s
         status = pack.exit_codes.get(code, "uncertain")
     if status != "success":
         return status, None, None, {}
-    if code != 0:
+    if code != 0 or not process.stdin_complete:
         return "uncertain", None, None, {}
     try:
         final, model, usage = _read_output(pack, process.stdout)

@@ -1,0 +1,102 @@
+"""Offline coverage for the opt-in local executor host profile."""
+import hashlib
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+from otto.executor_host import deliver, load_profile
+from otto.executor_manifest import ExecutorManifestError
+from otto.runtime.launch import Appointment, LaunchRequest, LocalBackend
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+@pytest.fixture
+def configured(tmp_path):
+    home = tmp_path / "home"
+    home.mkdir(mode=0o700)
+    binary = tmp_path / "toy"
+    binary.write_text("#!/bin/sh\nprintf 'done\\n'\n")
+    binary.chmod(0o700)
+    artifact = digest(binary.read_bytes())
+    manifest = tmp_path / "executor.toml"
+    manifest.write_text(f'''schema = "otto-cli-executor/1"
+id = "toy"
+binary = "toy"
+argv = ["--provider", "{{provider}}", "--model", "{{model}}", "--effort", "{{effort}}", "--read-only"]
+prompt = "stdin"
+[models]
+acme = "acme"
+[effort]
+high = "high"
+[process.exit]
+"0" = "success"
+[install]
+source = "offline"
+version = "1"
+artifact_sha256 = "{artifact}"
+''')
+    spec = {"manifest": str(manifest), "binary": str(binary),
+            "manifest_sha256": digest(manifest.read_bytes()), "artifact_sha256": artifact,
+            "home": str(home), "scope": "read-only"}
+    binding = {"model": "acme/toy-model", "transport": "cli",
+               "effort": "high", "read_only": True}
+    selection = {"executor": "toy"}
+    appointment = Appointment(appointment_id="appt-123", workspace="w", role="worker",
+                              target="t", expected_epoch=0, expires_at="2099-01-01T00:00:00Z",
+                              created_at="2025-01-01T00:00:00Z",
+                              allocation=selection,
+                              allocation_permit={"binding": binding, "selection": selection})
+    request = LaunchRequest(appointment=appointment, text="hello", brief="hello",
+                            workspace_root=str(tmp_path), model=binding["model"], executor="toy",
+                            transport="cli", effort="high", read_only=True, allocation=selection,
+                            authorize=lambda: True)
+    return spec, request
+
+
+def test_pinned_offline_executor_dispatches(configured):
+    spec, request = configured
+    outcome = LocalBackend({"executors": {"toy": spec}}).deliver(request)
+    assert outcome.status == "delivered"
+
+
+def test_dry_run_does_not_invoke(configured, monkeypatch):
+    spec, request = configured
+    monkeypatch.setattr("otto.executor_host.run_executor",
+                        lambda *a, **k: pytest.fail("dry run dispatched"))
+    assert LocalBackend({"executors": {"toy": spec}}).deliver(
+        replace(request, dry_run=True)).status == "dry-run"
+
+
+def test_wrong_pins_and_nonprivate_home_are_refused(configured):
+    spec, request = configured
+    with pytest.raises(ExecutorManifestError):
+        load_profile("toy", {**spec, "manifest_sha256": "0" * 64})
+    Path(spec["binary"]).write_text("#!/bin/sh\nexit 0\n")
+    with pytest.raises(ExecutorManifestError):
+        load_profile("toy", spec)
+    Path(spec["home"]).chmod(0o755)
+    with pytest.raises(ExecutorManifestError):
+        load_profile("toy", spec)
+
+
+def test_scope_and_route_are_frozen(configured):
+    spec, request = configured
+    with pytest.raises(ExecutorManifestError):
+        deliver(replace(request, read_only=False), spec)
+    with pytest.raises(ExecutorManifestError):
+        deliver(replace(request, model="acme/other"), spec)
+    with pytest.raises(ExecutorManifestError):
+        deliver(replace(request, effort="low"), spec)
+
+
+def test_missing_or_lost_authority_never_dispatches(configured):
+    spec, request = configured
+    with pytest.raises(ExecutorManifestError):
+        deliver(replace(request, authorize=None), spec)
+    outcome = LocalBackend({"executors": {"toy": spec}}).deliver(
+        replace(request, authorize=lambda: False))
+    assert outcome.status != "delivered"

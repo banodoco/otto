@@ -152,6 +152,18 @@ class WakeQueueTest(unittest.TestCase):
         self.queue.finish(next_turn, stopped=True, receipt="executor exited")
         self.assertFalse(self.queue.current(next_turn))
 
+    def test_unclaimed_wake_cannot_transfer_without_current_authorization(self):
+        self.queue.enqueue(Wake.github(self.binding, "owner/repo", 41), trusted=True, now=NOW)
+        next_role = RoleBinding(self.binding.role, 2)
+        self.queue.bind(next_role)
+        fresh = Wake.github(next_role, "owner/repo", 41)
+        self.assertIsNone(self.queue.claim(next_role, now=NOW))
+        self.queue.enqueue(fresh, trusted=False, now=NOW)
+        self.assertIsNone(self.queue.claim(next_role, now=NOW))
+        self.queue.enqueue(fresh, trusted=True, now=NOW)
+        self.assertEqual(self.queue.claim(next_role, now=NOW).wakes, (fresh,))
+        self.assertEqual(len(self.queue.receipts(next_role.role)), 1)
+
     def test_due_and_missed_occurrences_keep_separate_receipts(self):
         missed_clock = Wake.schedule(self.binding, "lead-check-in", NOW, expires_at=LATER)
         missed_reminder = Wake.github(self.binding, "owner/repo", 41, reminder=True,

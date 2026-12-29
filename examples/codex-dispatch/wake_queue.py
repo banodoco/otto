@@ -180,6 +180,16 @@ class WakeQueue:
                  wake.expires_at, wake.expires_at is not None and wake.expires_at <= instant,
                  instant),
             )
+            # Only a fresh verified read of this exact occurrence can transfer a
+            # pending delivery. Never move a reserved, expired or settled ask.
+            db.execute(
+                """UPDATE wakes SET generation = ?
+                   WHERE role = ? AND wake_key = ? AND generation < ?
+                     AND source = ? AND deliver_at IS ? AND expires_at IS ?
+                     AND turn_id IS NULL AND missed = 0""",
+                (wake.generation, wake.role, wake.key, wake.generation,
+                 wake.source, wake.deliver_at, wake.expires_at),
+            )
             row = db.execute(_RECEIPTS + " WHERE w.role = ? AND w.wake_key = ?",
                              (wake.role, wake.key)).fetchone()
             return self._receipt(row)
@@ -200,10 +210,10 @@ class WakeQueue:
                 return None
             rows = db.execute(
                 f"""SELECT {_WAKE_COLUMNS} FROM wakes w
-                    WHERE w.role = ? AND w.turn_id IS NULL AND w.missed = 0
+                    WHERE w.role = ? AND w.generation = ? AND w.turn_id IS NULL AND w.missed = 0
                       AND (w.deliver_at IS NULL OR w.deliver_at <= ?)
                     ORDER BY w.deliver_at, w.rowid""",
-                (binding.role, instant),
+                (binding.role, binding.generation, instant),
             ).fetchall()
             if not rows:
                 return None

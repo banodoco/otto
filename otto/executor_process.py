@@ -35,6 +35,7 @@ class ProcessResult:
     overflow: bool = False
     cleanup_complete: bool = False
     adopted: int = 0
+    stdin_complete: bool = False
 
 
 def run_process(
@@ -197,6 +198,7 @@ def _collect(
     assert process.stdin is not None and process.stdout is not None and process.stderr is not None
     captured = {"stdout": bytearray(), "stderr": bytearray()}
     pending = memoryview(stdin)
+    write_failed = False
     remaining_output = max_output
     overflow = False
     timed_out = False
@@ -209,7 +211,7 @@ def _collect(
             stream.close()
 
         def pump(wait: float) -> bool:
-            nonlocal pending, remaining_output, overflow
+            nonlocal pending, remaining_output, overflow, write_failed
             events = selector.select(wait)
             for key, _ in events:
                 try:
@@ -217,6 +219,7 @@ def _collect(
                         try:
                             sent = os.write(key.fd, pending[:_CHUNK])
                         except BrokenPipeError:
+                            write_failed = True
                             sent = len(pending)
                         pending = pending[sent:]
                         if not pending:
@@ -269,6 +272,7 @@ def _collect(
         returncode=process.returncode, stdout=bytes(captured["stdout"]),
         stderr=bytes(captured["stderr"]), timed_out=timed_out,
         overflow=overflow, cleanup_complete=cleanup_complete, adopted=adopted,
+        stdin_complete=not write_failed and not pending,
     )
 
 
@@ -331,7 +335,7 @@ def _worker() -> None:
     metadata = {
         "returncode": result.returncode, "stdout_size": len(result.stdout),
         "timed_out": result.timed_out, "overflow": result.overflow,
-        "cleanup_complete": result.cleanup_complete, "adopted": result.adopted,
+        "cleanup_complete": result.cleanup_complete, "adopted": result.adopted, "stdin_complete": result.stdin_complete,
     }
     with suppress(BrokenPipeError):
         sys.stdout.buffer.write(json.dumps(metadata).encode("ascii") + b"\n")

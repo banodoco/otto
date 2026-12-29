@@ -28,12 +28,14 @@ assert not os.getenv("FAKE_PRIVATE_HOST_KEY")
 assert os.environ["OTTO_INVOCATION_ID"] and os.environ["OTTO_EXECUTOR_DIGEST"]
 assert "hello" not in repr(sys.argv)
 if sys.argv[1] == "exec":
+    assert 'forced_login_method="chatgpt"' in sys.argv
+    assert "agents.enabled=false" in sys.argv and "features.multi_agent_v2=false" in sys.argv
     assert sys.argv[sys.argv.index("--sandbox") + 1] == "read-only"
     assert sys.argv[sys.argv.index("--model") + 1] == "demo-1"
     assert sys.argv[-1] == "-"
     assert sys.stdin.read() == "hello"
     print(json.dumps({"type":"thread.started", "thread_id":"private-thread"}))
-    print(json.dumps({"type":"item.completed", "item":{"type":"agent_message", "text":"reply"}}))
+    print(json.dumps({"type":"item.completed", "item":{"type":"agent_message","phase":"final_answer", "text":"reply"}}))
     print(json.dumps({"type":"item.completed", "item":{"type":"command_execution", "text":"not a reply"}}))
     print(json.dumps({"type":"turn.completed", "usage":{"input_tokens":11,"output_tokens":5,"other":"private"}}))
 else:
@@ -144,19 +146,21 @@ install.artifact_sha256 = "@ARTIFACT_SHA256@"
 
     def test_bad_output_and_incomplete_cleanup_never_settle(self):
         pack = load_executor_manifest(self.manifest, approved=self.approved)
-        final = b'{"type":"item.completed","item":{"type":"agent_message","text":"ok"}}\n'
+        final = b'{"type":"item.completed","item":{"type":"agent_message","phase":"final_answer","text":"ok"}}\n'
         end = b'{"type":"turn.completed"}\n'
         good = final + end
 
         def classify(data=good, **changes):
-            fields = dict(returncode=0, timed_out=False, overflow=False, cleanup_complete=True, stdout=data)
+            fields = dict(returncode=0, stdin_complete=True, timed_out=False, overflow=False, cleanup_complete=True, stdout=data)
             return classify_executor_output(pack, SimpleNamespace(**{**fields, **changes}), "demo-1")[:2]
 
-        for data in (b"", end, final, b"quota exceeded", good + end, end + final,
+        for data in (final + final.replace(b'"text":"ok"', b'"text":null') + end,
+                     final + final.replace(b',"text":"ok"', b'') + end,
+                     good.replace(b"final_answer", b"commentary"), b"", end, final, b"quota exceeded", good + end, end + final,
                      b'{"model":"other"}\n' + good, good + b"bad", b'{"a":1,"a":2}\n' + good,
                      final.replace(b"agent_message", b"command_execution") + end):
             self.assertEqual(classify(data), ("uncertain", None))
-        for kw in (dict(overflow=True), dict(cleanup_complete=False), dict(returncode=75),
+        for kw in (dict(stdin_complete=False), dict(overflow=True), dict(cleanup_complete=False), dict(returncode=75),
                    dict(returncode=1), dict(returncode=None)):
             self.assertEqual(classify(**kw), ("uncertain", None))
         self.assertEqual(classify(timed_out=True), ("interrupted", None))
