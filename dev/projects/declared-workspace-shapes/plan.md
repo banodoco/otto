@@ -112,6 +112,14 @@ The second supported header bindings, after five bindings reproduced all 22 Mark
 
 Run DS-1 natively on route S via AWS Bedrock `aws/us.openai.gpt-6.3-astra`, started by the lane's dispatcher, not through a Claude cloud session (owner, 10 December 2026, replacing the [organisations bootstrap's](../../releases/organisations/references/astrid-execution.md#ds-1-runs-in-a-claude-cloud-session) cloud worker for this lane). Details are in [tasks.md](tasks.md). Recording this plan does not authorize implementation.
 
+## Requirements inside a template
+
+A kind can already require Owner on a project plan. Let an author reuse that same field rule on the selected study's `findings.md` without turning every note into a record. The template owns the relative document path, headings, task reference and applicability. Shapes supplies the existing typed field, table, row key and relation semantics, including empty versus missing, exact source locations and existing legacy boundaries. A file in a different project with the same basename is outside that scope.
+
+Use the current record identity and the companion's path within it. Project the selected declaration onto that source, reuse its validated rows and report a failure at the field or table cell. Avoid another parser, field-type list or record kind per companion. Preserve the existing task reader for task IDs, dependencies and history. Column presence and nonempty values are different obligations. Keep draft validity separate from dispatch readiness. Reject incompatible overrides before writes. An optional example makes no field mandatory. Apply the same rules to a non-project kind through its existing reader.
+
+The existing [template owner](../workspace-operating-practices/tasks.md#file-custody) implements the thin binding in WOP-PT1 and exercises it in WOP-2b. Use the released Shapes interface first. If a necessary operation is missing, bring the two failing host cases to [Boards and hosts](https://github.com/banodoco/otto/issues/176) for an explicit handoff before editing shared internals. Keep unaffected work moving. [Consumer tests](tasks.md#consumer-handoff) belong in the receiving adoption. This leaves the reviewed DS release and its reserved work intact.
+
 ## Interfaces and handoff
 
 **Consumes:**

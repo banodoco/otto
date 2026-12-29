@@ -23,6 +23,25 @@ Every row is a real migration in this project. Apply [one rubric](organising-you
 
 **Receipt per receiver.** Record the accountable owner, accepted source change, old and new pins, loaded revision, inventory difference, skill names and installation ownership, section order and sources of descriptions, link and role checks, double generation, first-use result, rollback rehearsal and unresolved exceptions. Use a non-sensitive owner attestation for a private workspace. A rehearsal, open PR or unchanged compatibility result leaves the receiving card open.
 
+## Consolidate existing checks
+
+Make this part of each [receiver's adoption](#workspace-adoption-roster). WOP-1 takes a baseline and each receiving holder refreshes it at the exact candidate. Inventory actual workflow calls and branch requirements, scheduled and local scripts, template inference, adapter registrations, generated outputs, test selectors, evidence producers, permissions and manual gates. Compare what is registered with what actually runs on a snapshot, PR, upgrade and release. Record absent access as unknown. Do not publish private bodies or credentials.
+
+For each existing obligation record its owner, source and caller, trigger, inputs, current result and a defect it catches. Map it to **one** maintained home in the existing migration manifest. Carry its old and new identity, retained caller or deletion, proof and rollback. Reconcile both directions, including duplicate implementations, exemptions and any newly enabled rule. Count obligations and their coverage, since merging two implementations can reduce the file count without changing protection.
+
+| Starting point to verify | Target and proof |
+| --- | --- |
+| Otto project reader, common starter headings, template procedures, declared fields and tables, generated views and skills | Keep reusable readers in core. Move accidental starter requirements into explicit declarations. From a shared source edit catch a broken unchanged project, stale view and stale enabled skill. |
+| Otto Dev workspace workflow, dispatch adapter, delivery registry, review stops, test classifier and release guards | Move portable development defaults to software. Preserve trusted review limits, permissions, full-suite controls, routing and separate pin and upgrade runs. Compare every applicable check ID and PR trigger. |
+| Astrid Dev `scripts/pack_shape.py`, `scripts/checks.py`, `scripts/otto_dev.py`, native CLI and docs workflow | Split overlapping project checks from local labels, task history, release and approval policy. Route common obligations through the shared reader and exercise the real PR jobs. Coordinate [DS-10 and DS-11](../declared-workspace-shapes/tasks.md#consumer-handoff) with the receiver. |
+| Second Renaissance Man and Astrid Marketing | Keep current versus standing tasks distinct, creative inspectors and local tests. Replay the studio's piece versus project boundary, template variants, publication approvals and media validation. Neither inherits the software workflow. |
+| Otto Hub and Mycelial Hub | Verify empty project inventories, local handoffs and native HTML and CLI tests on copies. No fabricated project structure or automatic tool access. |
+| Every selected pack, including local copies, and any newly discovered root | Follow feature selection through each check, result, tool, version and reverse user. Identify orphan checks, absent results, unreachable scripts, local replacements and genuinely independent product tests. |
+
+**Switch one family at a time.** On the same base and candidate run old and proposed checks in parallel on a known good case and one deliberate defect per obligation. Include untouched dependants and history-only failures. Explain every difference and obtain the receiving owner's decision for intentional changes. Keep the old guard required until parity is demonstrated. Switch callers, remove superseded wrappers, duplicate scripts and dead workflow steps in the receiving change, then rerun the actual jobs and confirm required status names. Keep independent product suites and legitimate local policy. Test restoring the prior pin, local files, workflow and statuses. No indefinite double execution.
+
+**Exit.** Each receiver supplies the before and after counts and exact results, the disposition of every old check, approved differences, remaining local owners and a tested reversal. Missing coverage, an unexplained difference or a pending removal stays open. WOP-6 reconciles this evidence across all roots. A shared implementation alone cannot close adoption.
+
 ## Project and template migration
 
 Apply this alongside the guide work on **every** receiver card. Include each additional confirmed root in WOP-6, give it an owner and its own adoption card before cutover. Use the same evidence and privacy boundary. The goal is complete accounting and a usable result in each workspace. Counting files or demonstrating a new starter alone cannot establish that.

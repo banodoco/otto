@@ -146,6 +146,12 @@ Give the pack a tool when a repeatable operation benefits from code. Declare its
 
 **Keep one source.** Put a pack's workstream where readers would expect it in the guide, by reference. Change the placement or add a local rule in your workspace. Edit the pack to change the method for every adopter. When a blank form becomes this project's draft, edit that draft. Supporting notes and sketches need no registration. Keep links to useful evidence near the decision that relies on it.
 
+## Choose what to enforce
+
+Ask what would break if a page, value or step disappeared. Keep suggestions in prose. Put a rule shared by every record on its kind. Put a requirement that applies only to a particular method on its template. A study can require a named owner and link to a standing task even though a sketch beside it needs neither. Leave examples and extra notes free to change. Decide when a value matters. A draft can be incomplete while a task awaiting dispatch needs proof.
+
+Use the built-in checks for structure. When behaviour needs a test, test your pack's own examples first. Offer a consumer operation only where someone using the workspace needs that proof. Explain inputs, required permissions, when it runs and how to reproduce a failure. The workspace chooses whether to accept the requirement and separately grants execution. Try a good example, break exactly one promise and read the repair. Check the effect of an update and removal on a copy before sharing it.
+
 ## Check the result
 
 1. Ask a new reader to find the right action from Start and say where to stop.

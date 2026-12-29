@@ -4,6 +4,37 @@
 
 **What happens when someone renames a heading?** A change to the heading in Extract should tell the author which study template, unchanged role page and active skill still depend on it. Show the cause once with the source location, affected callers, expected target and a repair. An author should be able to reproduce the finding locally using the same installed workspace selection.
 
+## Declare the requirement once
+
+A pack author adds a study template. Creating a study supplies the blank findings page. Opening the template explains the required fields. Delete the findings page and the same rule stops a local check, a pull request and a proposed upgrade. Adding a sketch alongside it changes none of those results. Installing the pack for its guidance alone leaves unrelated records alone.
+
+Use the existing composer, declared fields and tables, project reader and check registry. Resolve the active requirements once per workspace snapshot. Use that result for inspection, creation, validation, previews and reverse lookups. Preserve the source location, provider and revision, the affected record or operation, the existing trigger and any local strengthening. A diagnostic names the failing path and line, the expected value, its source and a repair. Two consumers of a rule should report one cause.
+
+| Author decision | Where it lives | What happens |
+| --- | --- | --- |
+| A record needs a particular file, value, heading, column or reference | Its kind or the selected template, using [declared shapes](../declared-workspace-shapes/plan.md#requirements-inside-a-template) | Otto validates data directly. The blank form illustrates the rule. Changing an example, folder name or prompt cannot impose a requirement. |
+| A feature needs a behavioural test | The contributing pack names the operation and evidence. The workspace approves execution and required gates through [the existing pack controls](../interoperable-packs/plan.md#checks-supplied-by-a-pack). | Run provider tests when building the pack. In consumers run only approved checks on their declared inputs. A template can require an existing check by identity. |
+| A reader might prefer a shorter menu or clearer prose | An advisory rule in the same selection | Show the reason and a suggestion through the existing planned report. Ordinary authoring and CI still succeed. |
+| A team needs an approval, exact release, protected status or tool grant | The receiving workspace and its trusted policy | Keep the local decision, even when the shared procedure reminds people to obtain it. A candidate cannot relax the protection that judges it. |
+
+**Composition.** Start with the workspace template's selected defaults, add explicit pack selections and apply approved local changes. Keep the existing identity for a registered check. Qualify pack references by provider and contribution ID. Resolve a template's named check to an actual applicable validator or required result. A name match alone cannot satisfy it. Deduplicate identical requirements, allow compatible additions and stop incompatible definitions with both locations. A replacement or weaker requirement needs an explicit, reviewed change. Do not silently drop a gate when switching provider or removing a selection. No new expression language, parallel registry, generated test scripts or workflow per pack.
+
+## A strong first template
+
+**Software.** Ship the standard project trio, task and dependency rules, review and release procedures, their applicable checks and a minimal CI example with the versioned software selection. Keep the five activities in software. A draft can have an incomplete task. At the existing readiness check, a task missing its required focused proof must identify the row and prevent dispatch. Reuse the software lifecycle's placeholder handling. Test a blank cell and the starter's actual `Pending definition` value in both the legacy reader and dispatch snapshot. A neighbouring task's real proof cannot satisfy this task. Fill the cell and rerun, leaving all other holds intact. At completion verify evidence through the host's actual task history. Preserve historical Progress tables and the current event-based model. A local release signature or additional qualification stays local. Demonstrate two independent consumer pins and a fresh install.
+
+**Build another one.** Give an author the [study example](project-templates.md#one-pack-in-two-workspaces) and the [rubric](organising-your-workspace.md#choose-what-to-enforce). Without editing Otto or CI, extend its Sources and Findings sections with an Observations heading, an Owner in `findings.md` and a Standing task pointing to one row. Allow a second host to require an extra field locally. Make Confidence mandatory in the next template revision. Show impacted studies before adoption, leave the other pin unchanged, then migrate and roll back one host. Use the existing tool example as an optional behavioural check. Also build an idea-to-post workspace with one record type, no projects, no task table and no software checks. A bare workspace with no participating records remains valid.
+
+## Run the same checks everywhere
+
+Use the existing `otto check` entry point. Keep host workflows responsible for checkout, trusted inputs, environment, grant handling, conventional product tests and required status names. Provide one maintained invocation example with local reproduction. Check the original candidate before any repair or refresh. Compare a clean regeneration separately. A workflow must never make broken committed output look current by rewriting it first.
+
+For a required operation, follow [the producer and verifier procedure](../interoperable-packs/plan.md#checks-supplied-by-a-pack). The trusted host supplies the exact inputs and current run's evidence to the checker. A clean local reproduction can explain the same error. It cannot certify a hosted job. In the workflow rehearsal first run the approved operation successfully. Then skip it and supply plausible JSON in the candidate. Repeat after a failed producer. Both attempts must block the required result. Keep the existing status visible and use the existing trusted workflow boundary.
+
+On PRs verify the checkout and relevant base against the event, fetch the necessary history, then pass `--base` and `--event` or a controlled `--body-file`. Cover opening, updating, reopening and relevant body edits. Compare both snapshots using each revision's own roots, providers, requirements and callers. Retain the full snapshot on main and the separate installed-pin and candidate-upgrade proofs. Keep existing focused test routing. [Change-aware validation](../change-aware-validation/plan.md#portable-check-inputs) can assess further optimisation independently.
+
+Before switching on additional PR checks, list everything the base activates. Replay a comment-only deletion inside a surviving test file and a completed checkbox with unchanged wording. Both must pass the loss detector. Actually losing a test, adding a skip or removing an acceptance criterion must still trigger the required review. Exercise a removed Loop selector, a moved project root and an explicit switch to Standard. The implicit loss fails, the deliberate compatible switch keeps all authored companions. Prove an old guard cannot disappear just by changing candidate configuration.
+
 ## Two kinds of finding
 
 | Result | Examples | What to do |

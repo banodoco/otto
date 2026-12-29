@@ -4,6 +4,8 @@
 
 ## Planning evidence
 
+**Template integration after [#1227](https://github.com/banodoco/otto/pull/1227).** The [study probe](../workspace-operating-practices/inputs.md#validation-baseline) isolated a gap in where declarations apply. Reuse the same validators through [scoped requirements](plan.md#requirements-inside-a-template). Keep the [archived board's custody](https://github.com/banodoco/otto/issues/130#issuecomment-8009441305), [paused lane](../../releases/dispatch-mechanism/briefs/boards-and-hosts.md) and receiver approvals. Recheck the pin and lane decisions at handoff. This amendment gives no permission to start DS-12.3 or change a receiver.
+
 **Scope decision:** Requested on 5 December 2026 in a planning session. The request was to create this project, supersede the queued projects it replaces, link the issues it tackles, and include issues as general records that Marketing can use for ideas and critiques. Adoption in Astrid Marketing and astrid-dev is required, carried over from both superseded projects.
 
 **Prior art:**

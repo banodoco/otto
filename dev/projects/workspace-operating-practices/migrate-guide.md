@@ -31,6 +31,10 @@ During capture, list the configured project roots, templates, copied starters, m
 
 Use the ordinary check for broken contracts and the advisory report to identify confusing choices. Ask a reader to follow a real route. Leave an intentional hand-written introduction alone. Never infer permission to run a pack tool from an installed example.
 
+### Bring the checks across
+
+List all checks, including scripts outside CI and rules hidden in starter headings, with their callers and owners. Trace each to a shared rule, an approved local exception or a named retirement. Use the same candidate and a known defect for both versions. Check an untouched dependant, a manual edit and a real upgrade. Keep existing gates until equivalent protection is demonstrated. Remove the superseded caller, rerun the receiving workflow and rehearse restoring the original rule and settings. Include missing evidence and unresolved differences in the adoption receipt. Keep the adoption open while any obligation lacks a disposition.
+
 ## Completion
 
 For a proposal return the map, preview, unresolved decisions and who owns them. For an adoption record the accepted revision, loaded version, changes and exceptions, proof of real use and tested recovery. Reconcile all additions since the inventory. Missing evidence or a blocked owner leaves the adoption open. Use the same rubric for the next local addition.
