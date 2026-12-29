@@ -35,6 +35,19 @@ class ProjectPathsTests(unittest.TestCase):
                 {"project": "42", "task": "T-1"},
                 tuple([self.record] if records is None else records), self.workspace))
 
+    def test_direct_reader_uses_discovered_generic_identity_without_a_record_batch(self):
+        self.workspace.record_kinds = (RecordKind("project", "projects", ("*/plan.md",),
+                                                  pack=True),)
+        self.workspace.ids = {"project": IdPolicy("NN-slug", "parent")}
+        self.workspace.sources = {"project": ("plans/42-example/plan.md",)}
+        state = self.read(records=[])
+        self.assertFalse(state.findings)
+        self.assertEqual(state.values["evidence"].record.source.path, "plans/42-example/inputs.md")
+        self.workspace.sources = {"project": ("plans/42-example/plan.md", "plans/42-second/plan.md")}
+        self.assertEqual(self.read(records=[]).findings[0].code, "project-path")
+        self.workspace.sources = {"project": ()}
+        self.assertEqual(self.read(records=[]).findings[0].code, "project-path")
+
     def test_existing_adapter_record_supplies_path_and_keeps_identity(self):
         state = self.read()
         evidence = state.values["evidence"]

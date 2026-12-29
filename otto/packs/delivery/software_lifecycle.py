@@ -717,18 +717,25 @@ def _project_path(invocation, name: str):
         return None, "no unique configured project pack kind"
     kind = kinds[0]
     from ...core.documents import matches
+    from ...ids import LocatedError, identity_from_path
     try:
         base = Path(invocation.workspace.paths[kind.root])
         base.relative_to(root)
         if base.resolve() != base:
             raise ValueError("project root contains a symlink")
-        records = [record for record in invocation.records
+        sources = [record.source.path for record in invocation.records
                    if str(record.ref) == f"project:{name}"]
-        if len(records) > 1:
+        # Direct readers may omit the record batch. Resolve generic identities
+        # only from sources the workspace already discovered, using the same
+        # locator as read_record. An adapter still has to supply its record.
+        if not invocation.records and kind.reader != "adapter" and invocation.command != "project-new":
+            sources = [path for path in invocation.workspace.sources["project"]
+                       if identity_from_path("project", invocation.workspace.ids["project"], path) == name]
+        if len(sources) > 1:
             raise ValueError("project identity has multiple records")
-        if records:
-            source = PurePosixPath(records[0].source.path)
-            if source.is_absolute() or ".." in source.parts or source.name not in _DOCUMENTS:
+        if sources:
+            source = PurePosixPath(sources[0])
+            if source.is_absolute() or ".." in source.parts or source.name != "plan.md":
                 raise ValueError("project record has an unsafe source path")
             target = root.joinpath(*source.parts).parent
             relative = target.relative_to(base)
@@ -745,7 +752,6 @@ def _project_path(invocation, name: str):
                 raise ValueError("project identity is not a safe folder")
             target = base / name
             if invocation.command == "project-new":
-                from ...ids import identity_from_path, LocatedError
                 try:
                     identity = identity_from_path("project", invocation.workspace.ids["project"],
                                                   f"{name}/plan.md")
@@ -764,12 +770,12 @@ def _project_path(invocation, name: str):
         if invocation.command == "project-new" and kind.reader == "adapter":
             raise ValueError("adapter project creation requires a local allocator")
         if invocation.command != "project-new":
-            if not records:
+            if not sources:
                 return target, "project identity has no authoritative record"
             if not (target / "plan.md").is_file():
                 return target, "project record's pack is absent"
         return target, None
-    except (ValueError, KeyError, OSError) as exc:
+    except (ValueError, KeyError, OSError, LocatedError, RuntimeError) as exc:
         return None, str(exc)
 
 
