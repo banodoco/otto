@@ -270,7 +270,7 @@ class PulseV2Contract(unittest.TestCase):
         for zoom, document in SAMPLE.items():
             with self.subTest(zoom=zoom):
                 unknown = [counts for counts in document['summary']['windows']
-                           if counts['cards_started'] is None]
+                           if counts['cards_started'] is None or counts.get('cards_started_floor')]
                 self.assertEqual(document['started_known'], not unknown)
 
     def test_an_ask_names_its_lead_and_the_watchers_beyond_it(self):
