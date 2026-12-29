@@ -16,7 +16,7 @@ import unittest
 from otto.config import load_workspace
 from otto.templates import organisation_selection, previous_organisation_bundle, workspace_packs
 from scripts.ci_dev_workspace import rehearse
-from tests.dev_candidate import prepare_candidate_dev
+from tests.dev_candidate import candidate_dev, prepare_candidate_dev
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -149,10 +149,7 @@ class ColdStartReadingTests(unittest.TestCase):
     """
 
     def test_a_fresh_interpreter_reads_the_dispatch_declaration(self):
-        outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        root = outer / "candidate/dev"
-        shutil.copytree(REPO / "dev", root,
-                        ignore=shutil.ignore_patterns(".generated", "__pycache__"))
+        root = candidate_dev(self)
         authored = tomllib.loads((root / "otto.toml").read_text())["dispatch"]["manifest"]
         script = textwrap.dedent("""
             import json, sys
