@@ -3,12 +3,14 @@
 ``RM#22`` comment ``8170412407`` (Chairman pass 2, priority 2b) records two
 defects in one read: ``read_dispatch`` paginated every board in the workspace
 even when the caller named one scope (``otto task ready project:<id>`` spent
-minutes in brokered REST), and the dev workspace's board and dispatcher bindings
-listed the scopes they speak for by hand, so a project the records place under a
-declared lane was never covered and its cards read ``CHECK``.
+minutes in brokered REST), and the dev workspace's board bindings listed the
+scopes they speak for by hand, so a project the records place under a declared
+lane was never covered and its cards read ``CHECK``.
 
 Both are pinned here on the code that carries them: the snapshot read and the
-dev workspace adapter's bindings.
+dev workspace adapter's board bindings. Dispatcher *authority* is a separate,
+narrower boundary -- it stays the declared roots and is pinned by
+``tests/test_pulse.py``.
 """
 import importlib.util
 import json
@@ -115,7 +117,7 @@ def dev_adapter_module():
 
 
 class DerivedBindingTests(unittest.TestCase):
-    """The adapter's bindings speak for what the workspace's records declare."""
+    """The adapter's board bindings speak for what the workspace's records declare."""
 
     def setUp(self):
         temporary = TemporaryDirectory()
@@ -150,8 +152,13 @@ class DerivedBindingTests(unittest.TestCase):
 
         lane = boards_by_root[175]
         self.assertEqual(lane.scope, "lane:transitions-and-dispatch")
+        # The board speaks for the placed project, so its cards resolve against
+        # it (no ``board-incomplete``) with no edit to DISPATCH_BOARDS.
         self.assertIn("project:zeta", lane.allowed_descendants)
-        self.assertIn("project:zeta", actors["manager"].scopes)
-        self.assertIn("project:zeta", actors["orchestrator"].scopes)
+        # A dispatcher's *authority* is the declared roots alone: reading a
+        # placed project into the graph must not silently widen it
+        # (owner-authored invariant, ``tests/test_pulse.py``).
+        self.assertNotIn("project:zeta", actors["manager"].scopes)
+        self.assertNotIn("project:zeta", actors["orchestrator"].scopes)
         # The declared roots are still the boards the workspace binds.
         self.assertEqual(set(boards_by_root), {174, 175, 131, 177})
