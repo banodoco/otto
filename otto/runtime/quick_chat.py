@@ -979,7 +979,7 @@ other mailbox, and your comments are the only durable record.
 
 Post, in this thread only:
 
-* progress -- routine updates: use a STATUS or ACK message. These never wake the
+* progress -- routine updates: use a STATUS message. These never wake the
   coordinator or the owner, so post freely and keep them short.
 * routine coordinator questions -- anything the coordinator can decide: address
   the thread's coordinator seat with a REQUEST. Only the coordinator answers.

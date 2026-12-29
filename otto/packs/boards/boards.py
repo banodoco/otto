@@ -22,6 +22,13 @@ import subprocess
 import tempfile
 from types import MappingProxyType
 
+from ...core.board_vocabulary import (
+    ACTIONABLE, INFORMATIONAL, FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
+    FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION, FILTERED_UNTRUSTED_AUTHOR,
+    FILTERED_BROADCAST, FILTERED_UNKNOWN_TYPE, EDIT_CONFLICT, UNVERIFIED_ORIGINAL,
+    LOGICAL_CONFLICT, DUPLICATE_LOGICAL, FILTERED_EDIT, _NON_AUTHORITATIVE,
+)
+
 
 DEFAULT_ISSUE_TYPES = MappingProxyType({
     "bug": "Something observed to be wrong.",
@@ -294,9 +301,11 @@ _OPTIONAL = frozenset({"from_session", "to_session", "activity",
                        "generation", "seen_through"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
 _HEADER_FIELD_NAMES = frozenset(key for key, _ in _HEADER)
-#: ``generation`` is the coordination generation the Hub composed an envelope
-#: at: a nonnegative integer, on the same rule as ``otto/coordination.py``.
-_GENERATION_DIGITS = re.compile(r"[0-9]+")
+#: ``generation`` and ``seen_through`` are the Hub envelope's coordination
+#: coordinate and read watermark: both are canonical decimals -- ``0`` or
+#: ``[1-9][0-9]*``, never a leading zero -- on the same rule as
+#: ``otto/coordination.py``. Absent means unknown; ``0`` means never claimed.
+_CANONICAL_DECIMAL = re.compile(r"0|[1-9][0-9]*")
 
 
 class BoardFormatError(ValueError):
@@ -360,9 +369,13 @@ def _validate_header(header, extra_types):
         raise BoardFormatError(
             f"{EXPECT_FIELD} is only valid on a {' or '.join(EXPECT_MESSAGE_TYPES)} message")
     generation = header.get("generation")
-    if generation is not None and not _GENERATION_DIGITS.fullmatch(generation):
+    if generation is not None and not _CANONICAL_DECIMAL.fullmatch(generation):
         raise BoardFormatError(
-            "invalid board header field 'generation': expected a nonnegative integer")
+            "invalid board header field 'generation': expected a canonical nonnegative integer")
+    seen_through = header.get("seen_through")
+    if seen_through is not None and not _CANONICAL_DECIMAL.fullmatch(seen_through):
+        raise BoardFormatError(
+            "invalid board header field 'seen_through': expected a canonical nonnegative integer")
 
 
 def parse_message(text: str, *, extra_types: Mapping[str, str] | None = None) -> BoardMessage:
@@ -557,28 +570,6 @@ _INFORMATIONAL_TYPES = frozenset({"STATUS", "ACK", "INTERVENTION"})
 _DEFAULT_ACTIONABLE_TYPES = frozenset({"REQUEST", "DECISION", "DONE", "BLOCKED", "NACK"})
 _PAGE_SIZE = 100
 MAX_SEGMENTS = 100
-
-ACTIONABLE = "actionable"
-INFORMATIONAL = "informational"
-FILTERED_WRONG_RECIPIENT = "filtered_wrong_recipient"
-FILTERED_WRONG_RUN = "filtered_wrong_run"
-FILTERED_MALFORMED = "filtered_malformed"
-FILTERED_UNBOUND_SESSION = "filtered_unbound_session"
-FILTERED_UNTRUSTED_AUTHOR = "filtered_untrusted_author"
-FILTERED_BROADCAST = "filtered_broadcast"
-FILTERED_UNKNOWN_TYPE = "filtered_unknown_type"
-EDIT_CONFLICT = "edit_conflict"
-UNVERIFIED_ORIGINAL = "unverified_original"
-LOGICAL_CONFLICT = "logical_conflict"
-DUPLICATE_LOGICAL = "duplicate_logical"
-FILTERED_EDIT = "filtered_edit"
-# Explicit non-authoritative classifications, not delivery conflicts. A
-# native edit which stays in one of these classes is only a diagnostic if
-# its original observation was also filtered.
-_NON_AUTHORITATIVE = frozenset({FILTERED_WRONG_RECIPIENT, FILTERED_WRONG_RUN,
-                                FILTERED_MALFORMED, FILTERED_UNBOUND_SESSION,
-                                FILTERED_UNTRUSTED_AUTHOR, FILTERED_BROADCAST,
-                                FILTERED_UNKNOWN_TYPE})
 
 
 # --- Opus 5.5 invariant 2: recipient liveness, post-time drift, interrupt gate ---
