@@ -295,3 +295,8 @@
 #
 # Queued, unallocated; proposed rounds await owner allocation.
 "github-identity-consolidation" = { stops = [] }
+
+# Proposed review limits for two queued projects. The records land separately.
+# Each project records one independent final verdict on its task event ref.
+"pulse-reviews" = { stops = ["R"], routes = ["S"], counters = false }
+"agent-test-rehearsals" = { stops = ["R"], routes = ["S"], counters = false }
