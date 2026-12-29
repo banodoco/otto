@@ -1,0 +1,37 @@
+# Inputs — Pulse recovery and verified outcomes
+
+[Plan](plan.md) · [Task cards](tasks.md) · [Shared test design](programme.md)
+
+## Planning evidence
+
+**Scope decision:** Pending — the owner requested complete project records and one holistic Astra Max planning check on 29 December 2026. Next: review the registered scope and name the implementation manager. The planning request includes the cross-project test and leaves the general agentic regression runner deferred.
+
+**Prior art:** At [Otto a158415d](https://github.com/banodoco/otto/commit/a158415d8c011aa0d09846fdb6545f272f4a03a9), [worker recovery](../../../otto/hosts/worker_recovery.py) separates a same-attempt restart and fresh admitted replacement. The [review collector](../../../otto/pulse_review_sources.py) rebuilds delivered specs but returns no custody rows. [Review reconciliation](../../../otto/pulse_reviews.py) evaluates misses against current evidence. [The checked writer](../../../otto/packs/boards/reviews.py) can confirm locally. The [GI-4 project](../github-identity-consolidation/tasks.md) owns portable identity. [#1175](https://github.com/banodoco/otto/pull/1175) proposes a default-off broker. Its deployment and use by this reader need independent proof.
+
+**Approach:** Join an attempt-specific observation to the existing review source path. Keep a compact, verifiable history of unanswered obligations and prior decisions on the existing board. Distinguish actor attribution, read coverage, accepted response and task result. Reconstruct open work on an empty machine. Use one exception per obligation and a separate technical gap for unavailable proof.
+
+**Challenge:** Reviewed — the [design review notes](programme.md#design-decisions) narrow fencing to the attempt and require a second task to become eligible after the first admission. A new lane lock could starve that task. A bot login or a human-readable response count cannot prove an individual answered the matching revision.
+
+**Proof and limits:** The earlier mocked CLI reproduced exception loss after changing just a source reference on both `05ebd45e` and `091db5db`. The 41 existing review tests passed on the latter. Repeat on the chosen base. These observations establish a regression case only. They do not prove any individual neglected a task.
+
+**Review rounds:** One independent RS1 on the contract and one independent R on the integrated candidate. Record findings with bounded remediation and evidence per the [review policy](../../../scripts/review-stops.toml). The design critique is separate.
+
+**Run start:** Pending — no implementation or live trial started by these records. Next: Otto Lead names one accountable manager, baseline, proof environment and review authority.
+
+**Check-ins:** Use the assigned board, session and slot. Record the loaded candidate, adapter version, observation coverage, remaining gate and next decision. Never invent a sender, owner or operational authority.
+
+## Owner decisions
+
+[Approved project references](../../strategy.md#approved-project-references) currently cover other projects. The owner or a specifically authorized delegate must confirm this scope, review limits, manager and run start before execution. [#1215](https://github.com/banodoco/otto/pull/1215) proposes the trusted review registration and requires human approval. A merged policy only establishes limits.
+
+The owner asked to cover both supervision and GitHub efficiency. Keep distinct delivery tracks, shared acceptance evidence and one operational outcome. Reuse existing comments and tools. Only independent evidence of the intended result settles recovery. Changes to live host identity, permissions and fleet state remain with the designated operator.
+
+## Source identities
+
+- Astrid Dev [12b8939c](https://github.com/banodoco/astrid-dev/commit/12b8939c1bf90478115c1e25baa3a6696cb637c0) pinned [05ebd45e](https://github.com/banodoco/otto/commit/05ebd45eb2e822d5b8368d4fb05974a5aa821e56). Compare [091db5db](https://github.com/banodoco/otto/commit/091db5db6153f002b93d3524a5d673faaf6d62f4) and the candidate. Verify workspace pin, installed package, interpreter and template digest separately.
+- [Steerable Motion 16:48](https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8192958876) had four findings, three required and zero attached. Two were unknown without deadlines. [17:18](https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8194129200) carried one response to an earlier revision. Four current rows required answers and all four had unknown evidence. Neither count alone establishes misconduct.
+- [Otto Lead's sender report](https://github.com/peteromallet/2nd-Renaissance-Man/issues/22#issuecomment-8193296736) distinguishes a ready Lead sender and an unavailable subordinate sender. Route missing provisioning to operations.
+
+## References
+
+[Existing Hub Chat witness](../../../tests/test_pulse_recovery.py) · [Fleet qualification FQ-2](../fleet-qualification/tasks.md) · [Operating contract](../../../guidance/operating-contract.md) · [Original Pulse project](https://github.com/banodoco/otto/pull/1157)
