@@ -256,7 +256,8 @@ def _respond(args, workspace, binding, now):
             raise ValueError(f"{option} needs one short line")
         if key in ("by", "recheck"):
             value = _until(value, now)
-            if item.get("due") and instant(value) > instant(item["due"]):
+            due = instant(item["due"]) if item.get("due") else None
+            if due and due > now and instant(value) > due:
                 raise ValueError("This would extend the source deadline")
         response[key] = value
     for row in writer.history(workspace.root, binding):

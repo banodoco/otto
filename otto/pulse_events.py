@@ -1498,8 +1498,10 @@ _PR_REF = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/(\d+)'
 _WAKE = re.compile(r'\s*CLAIM\s+[A-Za-z][\w-]*@\S+\s+lane=([\w.-]+)')
 _LOOP = re.compile(r'^\W{0,4}LOOP:\s*(.+)$')
 #: Mirrors ``_LOOP`` — the ref is the whole line — so a ref carrying spaces can still
-#: close the loop that opened it; :func:`_loop_ref` cuts it at the first ``|``.
+#: close the loop that opened it; :func:`_resolved_ref` cuts it at ``|`` and drops a
+#: trailing receipt URL (``resolved: <ref> https://...``).
 _RESOLVED = re.compile(r'^\W{0,4}resolved:\s*(.+)$', re.IGNORECASE)
+_TRAILING_URL = re.compile(r'\s+https?://\S+$')
 _OPEN_LOOPS = frozenset({'PENDING', 'RE_STALLED'})
 #: ``expect`` words a merge of the loop's pull request already satisfies, and the
 #: words naming an outcome past the merge, which the merge alone does not prove.
@@ -2017,7 +2019,7 @@ def _answered(request: _Post, lead: str, addressees, later, resolutions) -> bool
             return True
         if replied and post.role in addressees and post.type not in _NOT_AN_ANSWER:
             return True
-        if any((match := _RESOLVED.match(line)) and _loop_ref(match[1]) in refs
+        if any((match := _RESOLVED.match(line)) and _resolved_ref(match[1]) in refs
                for line in post.body.splitlines()):
             return True
     return False
@@ -2224,10 +2226,17 @@ def _pull_comments(read, pulls, trusted, end, gaps) -> list[tuple[datetime, str,
 
 
 def _loop_ref(value: str) -> str:
-    """The ref a ``LOOP:`` or ``resolved:`` line names: the field before the first
-    ``|``, backticks and surrounding whitespace stripped, so a ref carrying spaces
-    (``org/app#31:p3 join rs3``) closes the loop that opened it."""
+    """The ref a ``LOOP:`` line names: the field before the first ``|``,
+    backticks and surrounding whitespace stripped, so a ref carrying spaces
+    (``org/app#31:p3 join rs3``) stays intact."""
     return value.split('|', 1)[0].replace('`', '').strip()
+
+
+def _resolved_ref(value: str) -> str:
+    """The ref a ``resolved:`` line closes: :func:`_loop_ref` with any trailing
+    whitespace-delimited receipt URL stripped, preserving space-bearing refs and
+    bare URL refs."""
+    return _TRAILING_URL.sub('', _loop_ref(value))
 
 
 def _canonical_ref(ref: str, repository: str, repositories) -> str:
@@ -2270,7 +2279,7 @@ def _loops(posts, repositories):
                 mentioned[_canonical_ref(ref, repository, repositories)].append(
                     (state, dict(part.partition('=')[::2] for part in parts[1:])))
             elif match := _RESOLVED.match(line):
-                resolved.add(_canonical_ref(_loop_ref(match[1]), repository, repositories))
+                resolved.add(_canonical_ref(_resolved_ref(match[1]), repository, repositories))
         if resolved:
             for table in (carried, dropped):
                 for key in [key for key in table if key[2] in resolved]:
