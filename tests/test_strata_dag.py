@@ -691,7 +691,6 @@ packs.delivery.dispatch_state -> packs.boards.boards
 packs.delivery.work_supply -> packs.boards.checkin
 ready -> packs.boards.boards
 records -> checks
-runs -> packs.delivery.delivery_guards
 runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
@@ -712,8 +711,7 @@ calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> packs.delivery.delivery_guards packs.delivery.dispatch_review runtime.allocation
-    runtime.routing skills.builder
+checks -> runtime.allocation runtime.routing skills.builder
 cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     hosts.session_index impact
     packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
@@ -723,8 +721,8 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
     usage wake
-config -> declarations packs.boards.correspondence packs.delivery.delivery_guards
-    packs.delivery.dispatch_config packs.delivery.dispatch_ports runtime.schedules templates
+config -> declarations packs.boards.correspondence packs.delivery.dispatch_config
+    packs.delivery.dispatch_ports runtime.schedules templates
 declarations -> packs.delivery.dispatch_commands packs.delivery.dispatch_ports
     packs.delivery.software_lifecycle
 effects -> packs.boards.boards packs.delivery.dispatch_capacity
@@ -739,7 +737,6 @@ packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
 templates -> packs.delivery.delivery_navigation skills.documents
-transitions -> packs.delivery.delivery_guards
 views -> packs.delivery.delivery_navigation packs.guidance.workstreams skills.documents
 wake -> packs.boards.comms
 """)
@@ -752,11 +749,11 @@ packs.boards.health packs.delivery.delivery packs.delivery.delivery_guards
 packs.delivery.delivery_navigation packs.delivery.dispatch_admission
 packs.delivery.dispatch_capacity packs.delivery.dispatch_commands packs.delivery.dispatch_config
 packs.delivery.dispatch_decisions packs.delivery.dispatch_events packs.delivery.dispatch_holders
-packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_review
-packs.delivery.dispatch_state packs.delivery.dispatch_types packs.delivery.software_lifecycle
-packs.guidance.agent_tests packs.guidance.workstreams pipelines records relationships runtime
-runtime.allocation runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder
-skills.documents templates transitions views
+packs.delivery.dispatch_known_red packs.delivery.dispatch_ports packs.delivery.dispatch_state
+packs.delivery.dispatch_types packs.delivery.software_lifecycle packs.guidance.agent_tests
+packs.guidance.workstreams pipelines records relationships runtime runtime.allocation
+runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder skills.documents
+templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.

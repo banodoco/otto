@@ -1,78 +1,48 @@
-"""Backward-compatible alias for :mod:`otto.packs.delivery.delivery_guards` (P3-4b).
+"""Backward-compatible alias for the delivery guards (P3-4b, P3-F1b).
 
-P3-4 co-located the first-party packs under ``otto/packs/**``; this module
-keeps the pre-move flat path ``otto.delivery_guards`` importable for the ``dev/`` workspace,
-which must also run under the pinned released Otto (where the flat module is
-native). It re-exports and defines nothing of its own.
+P3-4 co-located the first-party packs under ``otto/packs/**``; P3-F1b then split
+the guards along philosophy §2 — the shared vocabulary now lives in
+:mod:`otto.core.delivery`, the run/completion/qualification reads in
+:mod:`otto.transitions`, and the software-release and card-evidence
+machinery stays in :mod:`otto.packs.delivery.delivery_guards`.  This module
+keeps the pre-move flat path ``otto.delivery_guards`` importable for the ``dev/``
+workspace, which must also run under the pinned released Otto (where the flat
+module is native). It re-exports and defines nothing of its own.
 """
-from otto.packs.delivery.delivery_guards import (  # noqa: F401
-    BoardFormatError,
-    CARRY,
+from otto.core.delivery import (  # noqa: F401
     CURRENT,
-    CardEvidence,
-    Check,
-    Decision,
-    Gate,
-    Guard,
     HISTORY,
-    IDENTITY,
-    LINK,
-    MILESTONES,
-    MergedProof,
-    PACKAGE_ROOT,
     PLACEHOLDERS,
+    READY,
+    RECEIPT_CONTEXT,
+    RUN_CONTEXT,
+    SELECTION,
+    STATES,
+    validate_planning_trust,
+)
+from otto.transitions import (  # noqa: F401
+    IDENTITY,
+    MILESTONES,
     PUBLICATION_IDENTITY,
-    Path,
-    PurePosixPath,
     QUALIFICATION_ARGS,
     QUALIFICATION_HEADER,
     QUALIFICATION_HEADERS,
-    READY,
-    RECEIPT_CONTEXT,
-    REF_PREFIX,
-    RUN_CONTEXT,
-    RecordRef,
-    RelationshipIndex,
-    RelationshipSchema,
-    SELECTION,
-    STATES,
-    SoftwareBinding,
-    TYPE_CHECKING,
-    TemporaryDirectory,
-    Transition,
-    check_pack_shape,
-    dataclass,
     delivery_selected,
     inactive_checks,
     inspect_current_delivery,
     inspect_qualification,
-    json,
-    live_lines,
-    live_task_states,
-    load_records,
-    load_workspace,
-    named_field_matches,
-    os,
-    overlay_task_rows,
     publication_identity_errors,
-    re,
-    read_board,
-    read_declaration,
-    read_task_rows,
     register_checks,
     register_transitions,
-    releases,
-    replace,
+)
+from otto.packs.delivery.delivery_guards import (  # noqa: F401
+    CARRY,
+    CardEvidence,
+    MergedProof,
+    SoftwareBinding,
     resolve_card_evidence,
-    review_spent,
-    sha256,
     software_close_state,
     software_draft,
     software_release_checks,
     software_run,
-    subprocess,
-    tomllib,
-    urlsplit,
-    validate_body_form,
-    validate_planning_trust,
 )

@@ -12,7 +12,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from otto import cli
+from otto import cli, transitions as otto_transitions
 from otto.packs.delivery import delivery_guards
 from otto.packs.boards.boards import BoardMessage, ConditionalBoardReader, FetchResult, format_message
 from otto.checks import Context, workspace_registry
@@ -345,7 +345,9 @@ class DeliveryGuardsTests(unittest.TestCase):
 
     def test_origin_mismatch_refuses_before_query_and_unverifiable_source_refuses(self):
         workspace = load_workspace(self.root)
-        module = delivery_guards
+        # P3-F1b moved the run/completion/qualification reads into the engine
+        # (``otto.transitions``); the guard's own git calls now happen there.
+        module = otto_transitions
         real = module._git
         args = Namespace(**self.context)
         self.git(self.repo, "remote", "set-url", "origin", self.origin.as_uri() + "-untrusted")
@@ -481,7 +483,7 @@ class DeliveryGuardsTests(unittest.TestCase):
         self.assertIsNone(self.workspace.config.adapters)
         self.assertIn("delivery-ready", {entry.name for entry in transitions(self.workspace)})
         before = self.snapshot()
-        with patch.object(delivery_guards, "_git", wraps=delivery_guards._git) as git:
+        with patch.object(otto_transitions, "_git", wraps=otto_transitions._git) as git:
             refused = self.invoke()
             self.assertRefused(refused, "missing delivery trust declaration")
             print("RD-5 FIX missing trust:", "; ".join(refused.missing))
@@ -731,23 +733,23 @@ class DispatchTaskReadinessHookTests(unittest.TestCase):
     def test_not_opted_provider_returns_none_and_legacy_path_runs(self):
         workspace, project = self._workspace(False), self._project()
         self.assertIsNone(delivery_guards._dispatch_task_readiness(workspace, project, "A-1"))
-        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
-                patch.object(delivery_guards, "_tasks", return_value=[self._row()]):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=[]), \
+                patch.object(otto_transitions, "_tasks", return_value=[self._row()]):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), [])
 
     def test_opted_ready_delegates_without_row_parsing(self):
         workspace, project = self._workspace(True), self._project()
-        with patch.object(delivery_guards, "check_pack_shape", return_value=["pack"]), \
-                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=[]), \
-                patch.object(delivery_guards, "_tasks", side_effect=AssertionError("row parser")):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=["pack"]), \
+                patch.object(otto_transitions, "_dispatch_task_readiness", return_value=[]), \
+                patch.object(otto_transitions, "_tasks", side_effect=AssertionError("row parser")):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), ["pack"])
 
     def test_opted_check_includes_snapshot_fix(self):
         workspace, project = self._workspace(True), self._project()
         fix = ["project:alpha: task A-1 is CHECK",
                "project:alpha: task A-1 condition-unconfirmed: confirm-condition"]
-        with patch.object(delivery_guards, "check_pack_shape", return_value=[]), \
-                patch.object(delivery_guards, "_dispatch_task_readiness", return_value=fix):
+        with patch.object(otto_transitions, "check_pack_shape", return_value=[]), \
+                patch.object(otto_transitions, "_dispatch_task_readiness", return_value=fix):
             self.assertEqual(delivery_guards._task_ready(workspace, project, "A-1"), fix)
 
     def test_opted_snapshot_unavailable_fails_closed(self):

@@ -25,7 +25,6 @@ import tomllib
 import unittest
 from unittest.mock import patch
 from otto import cli, templates
-from otto.packs.delivery import delivery_guards
 from otto.config import load_workspace
 from otto.skills import SkillConfig
 from otto.skills.documents import discover_documents
@@ -149,7 +148,7 @@ class SoftwareOrganisationTests(unittest.TestCase):
     def test_upgrade_preview_reports_changed_inherited_procedure_digests(self):
         with patch.object(templates, "PACKAGE_ROOT", self.assets), \
                 patch.object(cli, "PACKAGE_ROOT", self.assets), \
-                patch.object(delivery_guards, "PACKAGE_ROOT", self.assets):
+                patch("otto.transitions.PACKAGE_ROOT", self.assets):
             root = self.workspace("upgrade")
             self.command("--root", root, "check")
             project = templates.create_project(load_workspace(root), "held")

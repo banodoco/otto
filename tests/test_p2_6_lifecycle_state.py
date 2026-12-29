@@ -350,6 +350,9 @@ class PackagedLifecycleDryPlanTests(unittest.TestCase):
         env.start()
         self.addCleanup(env.stop)
         for target, kwargs in (("otto.packs.delivery.delivery_guards._git", {"side_effect": _read_git}),
+                               # P3-F1b moved the completion/qualification reads
+                               # (and their git calls) into the engine.
+                               ("otto.transitions._git", {"side_effect": _read_git}),
                                ("otto.effects.github_api",
                                 {"side_effect": _offline_board_api})):
             patcher = patch(target, **kwargs)

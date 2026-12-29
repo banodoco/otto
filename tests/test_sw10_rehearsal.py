@@ -33,7 +33,6 @@ import unittest
 from unittest.mock import patch
 
 from otto import cli, templates
-from otto.packs.delivery import delivery_guards
 from otto.config import load_workspace
 from otto.hosts import issue_handoff, worker_checkpoint, worker_start
 
@@ -75,7 +74,8 @@ class CleanRoomTemplateTests(unittest.TestCase):
         self.previous = Path(templates.__file__).resolve().parent
         self.enterContext(patch.object(templates, "PACKAGE_ROOT", self.assets))
         self.enterContext(patch.object(cli, "PACKAGE_ROOT", self.assets))
-        self.enterContext(patch.object(delivery_guards, "PACKAGE_ROOT", self.assets))
+        # P3-F1b: the delivery selection read now lives in the engine.
+        self.enterContext(patch("otto.transitions.PACKAGE_ROOT", self.assets))
 
     def workspace(self, name="primary"):
         repo = self.outer / name
