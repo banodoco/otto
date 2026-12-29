@@ -53,6 +53,11 @@ __all__ = [
     "resolve_requires",
     "verify_selection",
     "plan_remove",
+    "admit",
+    "HOST_CAPABILITIES",
+    "APPLIES_TO",
+    "UNMET_CAPABILITY",
+    "MISSING_ROLE",
     "CheckDecl",
     "declared_checks",
     "CHECK_KEYS",
@@ -617,6 +622,127 @@ def resolve_requires(manifest: PackManifest,
                 f"incompatible requires.packs: {name} {op} {spec} "
                 f"(selected {versions[name]})"))
     return tuple(refusals)
+
+
+#: The capabilities every Otto workspace provides its hosted packs (contract §2).
+#: Otto's declaration surface always supports release records and their gates,
+#: the declared check registry and declared boards, so a universal pack hosted
+#: here fails closed only on a capability outside this set. A host that adds a
+#: capability passes its own names beside these.
+HOST_CAPABILITIES = ("boards", "checks", "releases")
+
+
+#: The refusal codes the one admission predicate returns (contract §2, §14).
+APPLIES_TO = "applies-to"
+UNMET_CAPABILITY = "unmet-capability"
+MISSING_ROLE = "missing-role"
+
+
+def admit(manifest: PackManifest, *, host: str | None = None,
+          capabilities: Iterable[str] = (), roles: Iterable[str] = (),
+          versions: Mapping[str, str] | None = None,
+          select: Iterable[str] = ()) -> tuple[PackRefusal, ...]:
+    """The one admission predicate: may this pack be hosted and activated here?
+
+    Every closed compatibility surface of ``pack.toml`` (contract §2) is decided
+    *here*, before a caller writes anything, and this is the single predicate a
+    selection reader and the tool runner both consult, so a reader and a runner
+    can never disagree about which pack is admissible:
+
+    * ``applies-to`` — ``applies_to`` does not name ``host``. A universal pack
+      (``applies_to = "*"``) names no template and is admitted; a workspace that
+      names no host template (``host is None``) has no host to be *wrong*, so
+      eligibility is enforced only against a declared host.
+    * ``unmet-capability`` — ``requires.capabilities`` names a capability the
+      host does not provide.
+    * ``unmet-requires`` / ``incompatible-requires`` — ``requires.packs``
+      (:func:`resolve_requires`), resolved against ``versions`` and never
+      auto-activated.
+    * ``missing-role`` — a **selected** contribution binds a ``role`` that
+      neither the host nor the pack's own selected roles provide. Selecting the
+      pack's workstreams alone (a triage with no coordinator) therefore stays
+      admissible: only the ids ``select`` actually names are checked, and an
+      empty ``select`` is the legacy all-selection.
+
+    Pure: it reads no bytes and activates nothing, and it never raises — the
+    caller decides what a non-empty result means. Empty is the only pass.
+    """
+    refusals: list[PackRefusal] = []
+    if not manifest.universal and host is not None and host not in manifest.applies_to:
+        declared = ", ".join(manifest.applies_to)
+        refusals.append(PackRefusal(
+            SITE, APPLIES_TO,
+            f"applies-to: pack {manifest.id} declares applies_to [{declared}], but this "
+            f"workspace is hosted by {host!r}"))
+    provided = set(capabilities)
+    for capability in manifest.requires_capabilities:
+        if capability not in provided:
+            refusals.append(PackRefusal(
+                SITE, UNMET_CAPABILITY,
+                f"unmet-capability: pack {manifest.id} requires capability {capability!r}, "
+                f"which its host does not provide"))
+    refusals.extend(resolve_requires(manifest, versions or {}))
+    refusals.extend(_missing_roles(manifest, set(roles), select))
+    return tuple(refusals)
+
+
+def _missing_roles(manifest: PackManifest, host_roles: set[str],
+                   select: Iterable[str]) -> list[PackRefusal]:
+    """The ``missing-role`` refusals for the ``role`` bindings ``select`` activates.
+
+    A pack's ``[[contributes.obligations]]`` names the role that owns it. The
+    obligation activates only when its id is selected (or ``select`` is empty,
+    the all-selection); its ``role`` is then satisfied by a role the pack itself
+    contributes and selected, or by a host role. An obligation that is not
+    selected is never checked, so a participating workspace may take a pack's
+    triage workstream alone without scheduling the pack's coordinator role.
+    """
+    selected = _selected_pairs(manifest, select)
+    selected_roles = {name for kind, name in selected if kind == "roles"}
+    available = selected_roles | host_roles
+    refusals: list[PackRefusal] = []
+    entry = manifest.contributes.get("obligations")
+    for name, body, _where in contribution_entries("obligations", entry):
+        if ("obligations", name) not in selected or not isinstance(body, dict):
+            continue
+        role = body.get("role")
+        if isinstance(role, str) and role and role not in available:
+            refusals.append(PackRefusal(
+                SITE, MISSING_ROLE,
+                f"missing-role: obligation {name!r} binds role {role!r}, which neither "
+                f"this pack nor its host provides"))
+    return refusals
+
+
+def _selected_pairs(manifest: PackManifest,
+                    select: Iterable[str]) -> set[tuple[str, str]]:
+    """The ``(kind, id)`` contributions a ``select`` list activates (pure).
+
+    The same naming the composer uses (``contribution_entries`` /
+    ``contribution_name_key``), so this module can apply the role rule without
+    importing ``otto.inventory`` back into the layer beneath it. An empty
+    ``select`` is the all-selection; a wildcard, an unknown name or a bare id
+    shared by two kinds is left out rather than guessed (the composer refuses
+    them by name).
+    """
+    pairs = {(kind, name)
+             for kind, entry in manifest.contributes.items()
+             for name, _body, _where in contribution_entries(kind, entry)
+             if isinstance(name, str) and name}
+    chosen = tuple(select)
+    if not chosen:
+        return pairs
+    wanted: set[tuple[str, str]] = set()
+    for name in chosen:
+        kind, separator, ident = name.partition(":")
+        if separator:
+            if (kind, ident) in pairs:
+                wanted.add((kind, ident))
+            continue
+        matches = [pair for pair in pairs if pair[1] == name]
+        if len(matches) == 1:
+            wanted.add(matches[0])
+    return wanted
 
 
 def _build(data: Any, manifest_path: Path, root: Path) -> PackManifest:
