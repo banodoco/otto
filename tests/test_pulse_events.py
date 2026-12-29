@@ -738,6 +738,89 @@ class WorkspaceBoard(unittest.TestCase):
         self.assertFalse([gap for gap in events.gaps if 'board' in gap])
 
 
+def intervention_body(*, do='restart it', origin=None, expect='pr:org/app#5',
+                      deadline='2026-12-10T15:00Z'):
+    lines = ['on: project:a', 'stall: silent', f'do: {do}', f'expect: {expect}',
+             f'deadline: {deadline}']
+    if origin is not None:
+        lines.append(f'origin: {origin}')
+    return '\n'.join(lines)
+
+
+class InterventionLineage(unittest.TestCase):
+    """A repeated INTERVENTION is judged from the attempt it replaces."""
+
+    BOARD = 'https://github.com/org/app/issues/10#issuecomment-{}'
+
+    def collect(self, posts, *, changes=()):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / 'otto.toml').write_text(HUB)
+            (root / 'projects/a').mkdir(parents=True)
+            (root / 'projects/a/plan.md').write_text('# A\n\n**Status:** active\n')
+            git(root, 'init', '-q', '-b', 'main')
+            git(root, 'add', '-A')
+            git(root, 'commit', '-qm', 'base', at=ago(48))
+            workspace = load_workspace(root)
+            scope_graph, records, _ = workspace_scope_graph(workspace)
+            return collect_pulse_events(
+                workspace, graph=scope_graph, changes=list(changes), since=SINCE, end=END,
+                read=Reader({10: posts}), records=records, board_codec=_board_codec(workspace))
+
+    def test_a_replaced_attempt_is_proved_from_the_origin_attempts_time(self):
+        # Attempt 1 posts at T-6h; its replacement at T-2h names it as origin and
+        # the proof PR merges at T-4h — after the origin attempt, before the
+        # replacement. Judged from the origin, the proof is met.
+        first = intervention_body(deadline='2026-12-10T15:00Z')
+        posts = [dict(post(1, 6, message('lead', 'INTERVENTION', first, message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1)),
+                 dict(post(2, 2, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(1)),
+                                         message_id='i2'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(2))]
+        events = self.collect(posts, changes=[merged(5, 4)])
+        rows = events.interventions
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.origin, self.BOARD.format(1))
+        self.assertEqual(row.attempt, 2)
+        self.assertFalse(row.lineage_unknown)
+        self.assertEqual(row.proofs[0].met, True)
+        self.assertEqual(row.fixed_ago_s, 4 * 3600)
+
+    def test_a_replacement_with_unknown_lineage_keeps_the_replacement_time(self):
+        # The named origin cannot be read, so lineage is unknown and the proof is
+        # still judged from the replacement's own post: the merge at T-4h is
+        # earlier than the T-3h post, so it does not count.
+        posts = [dict(post(1, 3, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(99)),
+                                         message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1))]
+        events = self.collect(posts, changes=[merged(5, 4)])
+        rows = events.interventions
+        self.assertEqual(len(rows), 1)
+        row = rows[0]
+        self.assertEqual(row.origin, self.BOARD.format(99))
+        self.assertTrue(row.lineage_unknown)
+        self.assertEqual(row.proofs[0].met, False)
+
+    def test_a_malformed_attempt_superseded_by_a_read_replacement_is_not_a_gap(self):
+        # Attempt 1 is malformed (`expect:` names nothing verifiable); attempt 2
+        # is a valid replacement that names it. Once the replacement is read, the
+        # superseded malformed record is no longer reported as a gap.
+        bad = intervention_body(expect='it recovers')
+        posts = [dict(post(1, 5, message('lead', 'INTERVENTION', bad, message_id='i1'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(1)),
+                 dict(post(2, 2, message('lead', 'INTERVENTION',
+                                         intervention_body(origin=self.BOARD.format(1)),
+                                         message_id='i2'),
+                           author='boss', association='MEMBER'), html_url=self.BOARD.format(2))]
+        events = self.collect(posts)
+        self.assertEqual([gap for gap in events.gaps
+                          if gap.startswith(f'intervention {self.BOARD.format(1)}:')], [])
+        self.assertEqual([item.origin for item in events.interventions], [self.BOARD.format(1)])
+
+
 class EveryZoom(unittest.TestCase):
     """Documents read end to end obey the contract the renderer builds against."""
 

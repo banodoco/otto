@@ -3098,6 +3098,27 @@ def _lineage(post: _Post, origin: str, by_url, codec) -> tuple[str, bool]:
     return root, False
 
 
+def _superseded_attempts(read_urls, by_url, codec) -> set[str]:
+    """Every post url a read ``INTERVENTION`` reaches through its ``origin:`` links.
+
+    A replacement names the attempt it stands in for, so a malformed record a
+    read replacement still points at is a superseded lower bound, not a gap a
+    reader needs to see.
+    """
+    named: set[str] = set()
+    for url in read_urls:
+        post = by_url.get(url)
+        seen, origin = {url}, _origin(post, codec)
+        while origin and origin not in seen and len(seen) <= ORIGIN_HOPS:
+            seen.add(origin)
+            named.add(origin)
+            held = by_url.get(origin)
+            if held is None or held.type != INTERVENTION_TYPE or held.edited:
+                break
+            origin = _origin(held, codec)
+    return named
+
+
 def _names_subject(ruling: _Post, record) -> bool:
     """Whether ``ruling`` names what ``record`` is about: its ``ref:`` or
     ``request:``, or a pull request or card its ``expect:`` names."""
@@ -3120,6 +3141,8 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     by_url = {post.url: post for post in (*older, *posts)}
     loops: dict = defaultdict(dict)
     unverified = set()
+    malformed: list = []
+    read_urls: list = []
     for post in posts:
         if post.type != INTERVENTION_TYPE:
             continue
@@ -3135,8 +3158,9 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
             if unknown:
                 raise ValueError('unknown scope or card ' + ', '.join(unknown))
         except ValueError as exc:
-            gaps.append(f'intervention {post.url}: malformed: {exc}')
+            malformed.append((post, str(exc)))
             continue
+        read_urls.append(post.url)
         if post.edited:
             # Its claimed origin and message id could be another loop's: only its own post is its own.
             root, identity = post.url, post.url
@@ -3148,6 +3172,12 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         key = (envelope['run'], root)
         if identity not in loops[key] or post.at >= loops[key][identity][0].at:
             loops[key][identity] = (post, record)
+    # A read replacement supersedes the attempt it names, so that attempt's
+    # malformed record is not reported once the replacement is in.
+    superseded = _superseded_attempts(read_urls, by_url, codec)
+    for post, reason in malformed:
+        if post.url not in superseded:
+            gaps.append(f'intervention {post.url}: malformed: {reason}')
 
     def proof(kind, target, posted):
         if kind in ('pr', 'closed'):
@@ -3222,7 +3252,12 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         # A first attempt that was not counted above still happened.
         uncounted = all(p.url != origin for p, _ in attempts.values()) and (
             (run, origin) in unverified or bool(first and first.edited))
-        proofs = tuple(proof(kind, target, post.at) for kind, target in record['proofs'])
+        # A replacement re-states the loop's proofs from where it began: with
+        # lineage known, judge them from the origin attempt's own post, not the
+        # replacement's later one. Unknown lineage keeps the replacement's time.
+        lineage_known = first is not None and not first.edited and (run, origin) not in unverified
+        posted = first.at if lineage_known else post.at
+        proofs = tuple(proof(kind, target, posted) for kind, target in record['proofs'])
         request = ''
         if record['receipt'] and launched(record['receipt'], post.at):
             label = 'acted'
