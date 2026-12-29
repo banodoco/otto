@@ -193,6 +193,7 @@ hypothesis sends no message. Route confirmed faults through the existing
 fault path. Use a separate issue only for a distinct deliverable.
 
 The actor comes from a complete workspace comms binding. Where none exist,
+or the only binding identifies the owner by login without any route,
 the optional `pulse-reviews.toml` pilot uses a current host, a trusted existing
 claim and a pinned assignment. It never schedules a wake. Rotate the binding
 when the holder changes. Missing credentials or an unavailable binding mean

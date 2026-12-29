@@ -20,7 +20,7 @@ from pathlib import Path
 from urllib.parse import quote
 from collections.abc import Mapping
 
-from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs,
+from .pulse_reviews import (ReviewSpec, ReviewEvidence, ReviewHold, review_specs, review_comms_bindings,
                             review_evidence, review_proof_ref)
 from .surfaces import instant
 from .gh import GitHubUnavailable
@@ -509,7 +509,7 @@ def collect_sources(workspace, document, *, run, assignments, records, posts, re
             bindings = tomllib.load(stream).get('bindings', {})
     else:
         bindings = {}
-    comms = getattr(getattr(getattr(workspace, 'config', None), 'comms', None), 'bindings', {})
+    comms = review_comms_bindings(workspace)
     if comms:
         bindings = {name: asdict(value) if is_dataclass(value) else dict(value)
                     for name, value in comms.items()}

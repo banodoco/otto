@@ -249,13 +249,21 @@ class ManagedReviewTests(unittest.TestCase):
 
     def test_carried_lane_keeps_original_mailbox_and_current_parent(self):
         from otto.pulse_review_cli import _message
-        (self.root / "otto.toml").write_text(CONFIG.split("[role.lead]")[0])
+        (self.root / "otto.toml").write_text(CONFIG.split("[role.lead]")[0] + """
+[role.owner]
+lines = []
+[bindings.owner]
+role = "owner"
+trusted = ["human"]
+""")
         bindings = CONFIG[CONFIG.index("[bindings.holder]"):].replace(
             '[bindings.holder]', '[bindings.holder]\nboard_run = "old-lane"')
         pilot = self.root / "pulse-reviews.toml"
         pilot.write_text('workspace = "sample"\n' + bindings)
         self.workspace = load_workspace(self.root)
         route = _routes(self.workspace)["holder"]
+        self.assertTrue(route.host_bound)
+        self.assertEqual(self.workspace.config.comms.bindings["owner"].trusted, ("human",))
         self.assertEqual(route.mailbox_run, "old-lane")
         self.assertEqual(route.run, "r1")
         slot = "slot:holder@" + self.now().strftime("%Y-%m-%dT%H:%M:%SZ")
@@ -280,6 +288,9 @@ class ManagedReviewTests(unittest.TestCase):
         self.assertFalse(self.inspect()["exceptions"])
         pilot.write_text(pilot.read_text().replace("old-lane", "bad run"))
         with self.assertRaisesRegex(ValueError, "board_run"):
+            _routes(self.workspace)
+        pilot.write_text('workspace = "sample"\n[bindings.owner]\nrole = "owner"\n')
+        with self.assertRaisesRegex(ValueError, "cannot replace"):
             _routes(self.workspace)
 
     def test_trusted_hold_survives_fresh_unread_start_and_lifts_on_independent_ruling(self):

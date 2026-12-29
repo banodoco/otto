@@ -66,7 +66,8 @@ class Route:
 
 def _routes(workspace):
     """Use comms bindings first. A review-only pilot never changes fleet scheduling."""
-    bindings = getattr(getattr(workspace.config, "comms", None), "bindings", {})
+    from .pulse_reviews import review_comms_bindings
+    bindings = review_comms_bindings(workspace)
     rows = {name: asdict(value) for name, value in bindings.items()}
     path = workspace.root / "pulse-reviews.toml"
     if not rows and path.is_file():
@@ -77,6 +78,8 @@ def _routes(workspace):
         rows = pilot.get("bindings", {})
         if not isinstance(rows, dict):
             raise ValueError("Invalid pilot binding table")
+        if "owner" in rows and "owner" in getattr(getattr(workspace.config, "comms", None), "bindings", {}):
+            raise ValueError("The review pilot cannot replace a declared workspace owner")
     routes = {}
     for name, row in rows.items():
         if not isinstance(row, dict) or not isinstance(row.get("board"), str):
