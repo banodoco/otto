@@ -108,6 +108,9 @@ def seed_pre_catalogue_declaration(test, root):
     declared = tomllib.loads(original.decode())
     test.assertEqual(declared.pop("organisation")["name"], "projects")
     test.assertIn("project", declared["kinds"])
+    # A pre-catalogue starter declared no pack selection either, so the
+    # selection today's ``new`` writes beside the pin (PK-20) is dropped with it.
+    declared.pop("packs", None)
     # The synthetic wheels use today's new command. A historical workspace
     # owned its project kind without pinning the old catalogue's resources.
     legacy = original.split(b"\n[organisation]\n", 1)[0]
