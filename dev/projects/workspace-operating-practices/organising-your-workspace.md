@@ -146,6 +146,28 @@ Give the pack a tool when a repeatable operation benefits from code. Declare its
 
 **Keep one source.** Put a pack's workstream where readers would expect it in the guide, by reference. Change the placement or add a local rule in your workspace. Edit the pack to change the method for every adopter. When a blank form becomes this project's draft, edit that draft. Supporting notes and sketches need no registration. Keep links to useful evidence near the decision that relies on it.
 
+## Give direction a home
+
+If one letter explains why your team exists, link it from Start. If you have outcomes worth assessing separately, give each a name and a stable reference. A simple first choice is one goal per file. A workspace that already reads goals under headings can keep that layout.
+
+For example, a studio wants viewers to finish a short film without help. A trial shows viewers lose the story halfway through. Record the observation and the repeat screening that would show improvement in a gap. Link a recut project to that gap. Finishing the edit prompts a new screening. Only its evidence can settle the gap. A review procedure can guide the screening, while the result stays with the work.
+
+## Let a collection grow
+
+Leave a thought as a note until someone needs to find it by type. Give a group an introduction when someone needs a way in. For example, `philosophy/making.md` can introduce `philosophy/making/`. A further essay can do the same for its own children. Inside the selected guide, opt participating essays into type search. Outside the guide, link the original contents page from Start using `path`. A link does not enrol those essays in the guide or require moving them. Keep an existing handmade contents page if its ordering matters. Link a raw interview without turning it into instructions.
+
+If the team repeats a procedure, make it a workstream. Put a subprocedure below it or name its procedural parent when it lives elsewhere. Reach it from other places by linking. If losing that step would break the process, require it in the selected template. A sketch beside it needs no header or approval simply because of where it lives.
+
+For a stricter collection, name it once in the workspace or selected template. Decide separately whether a particular page must exist and whether every page of a chosen type in that branch needs a particular section. For example, require one opening essay and require a Question section in each participating philosophy essay. Unfinished thoughts can stay ordinary notes. Check a good example and an intentionally incomplete one before applying the rule to an existing collection.
+
+## Choose what to enforce
+
+Ask what would break if a page, value or step disappeared. Keep suggestions in prose. Put a rule shared by every record on its kind. Put a requirement that applies only to a particular method on its template. A study can require a named owner and link to a standing task even though a sketch beside it needs neither. Leave examples and extra notes free to change. Decide when a value matters. A draft can be incomplete while a task awaiting dispatch needs proof.
+
+For a folder, require the smallest set of pages people depend on. A Philosophy introduction can require one opening essay. Separately, every participating philosophy essay underneath it might need a Question heading. Without the named essay requirement, an empty collection is fine. A scratch note beside an essay can stay plain Markdown. Inspect [the effective rules](checks.md#declare-the-requirement-once) for the folder to see where each came from, what it covers and when it runs. Edit that declaration once.
+
+Use the built-in checks for structure. When behaviour needs a test, test your pack's own examples first. Offer a consumer operation only where someone using the workspace needs that proof. Explain inputs, required permissions, when it runs and how to reproduce a failure. The workspace chooses whether to accept the requirement and separately grants execution. Try a good example, break exactly one promise and read the repair. Check the effect of an update and removal on a copy before sharing it.
+
 ## Check the result
 
 1. Ask a new reader to find the right action from Start and say where to stop.

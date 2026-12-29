@@ -68,6 +68,16 @@ For the amendment, PK-19 owns the inventory and selection interface. PK-20 owns 
 | RA Stage A completion review: the composed, trusted, tool-running pack mechanism and the accounting fixture | review | PK-17 | Read-only | ACCEPT or HOLD against Stage A's completion list, with the negative cases exercised (forged-but-rehashed shard, overlapping owned span, missing history, unbound route, name collision, bypassed trust grant) and dispositions recorded | [x] [ACCEPT](https://github.com/banodoco/otto/issues/863#issuecomment-8140069444) |
 | R Final independent completion review before publication, closing Stage B | review | PK-16, PK-27b, PK-28, RA | Read-only | Require current consumer replay receipts against the integrated revision. ACCEPT or HOLD against the full [completion list](plan.md#completion), including both installed consumer revisions, actual changed practice, all negative cases, manual retention and rollback. Preserve consumed review rounds and record dispositions. | [ ] |
 
+## Portable check handoff
+
+The [requirements](plan.md#checks-supplied-by-a-pack) feed the [Templates cards](../workspace-operating-practices/tasks.md#file-custody). At handoff confirm the actual revisions, reservations and tests with [Pack integration](https://github.com/banodoco/otto/issues/863). Do not assign the same change to two holders. Retain the accepted PK proofs and the current Stage B join.
+
+| Existing surface | Receiving owner | Required replay |
+| --- | --- | --- |
+| PK-7, PK-8, PK-23 and PK-24 operations, results, admissions and trust | WOP-V1 then WOP-2b | One mixed pack, structural checks offline, optional operation ungranted, required operation trusted. Omit a result, replay it after editing a tool asset, change the effective binding, revoke access, lower a floor and omit one affected file. Require the exact refusal. Two selected packs may use the same local check name. |
+| PK-19, PK-20, PK-21, PK-22 and PK-25 selection, provenance and pin review | WOP-V2 with the WOP-PT2 creator | Instantiate a live study. Attempt removal, inject a new dependant after preview, change the provider under the same name and remove one requirement by hand. Stop before writing. Migrate deliberately, remove, restore and revalidate with local notes intact. Verify the [scheduled pin decision](../workspace-operating-practices/migration.md#rehearse-scheduled-upgrades) even with no optional packs or unchanged selected IDs. |
+| PK-27a and PK-27b disposable hosts, PK-28 baseline and authorised PK-16 evidence when available | WOP-3a and receiving owners | Reuse the independent roots. Upgrade only selected hosts. Show the accepted required checks, grants, findings and unchanged neighbours on the installed pin. These fixtures never count as adoption. |
+
 ## Proposed pilot PK-18
 
 [Prove presenter recording in two offline workspaces](presenter-recording.md). Proposed follow-up, unassigned. Keep it outside the active table and both release gates. After PK-13a the pack integration orchestrator can bring the [scope decision](inputs.md#presenter-recording-pilot) to the owner and release Lead. Check source clearance and current reservations before scheduling. If accepted, agree its release and review coverage before adding a live row.

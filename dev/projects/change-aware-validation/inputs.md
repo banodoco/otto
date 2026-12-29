@@ -4,6 +4,8 @@
 
 ## Planning evidence
 
+**Portable validation.** Retain [M2's shadow-only acceptance](https://github.com/banodoco/otto/issues/58#issuecomment-7463689486). [Observed PR and pack gaps](../workspace-operating-practices/inputs.md#validation-baseline) need working full checks first. Preserve separate CI-5S and CI-5T authority. Use the [new comparison cases](tasks.md#representative-proof-matrix) when rehearsing a future switch. Existing manager assignments stay closed.
+
 **Future comparison cases.** The workspace navigation amendment after [#1221](https://github.com/banodoco/otto/pull/1221) adds cases for CI-5S and CI-5T when those are next authorised. A [real layout trial](../workspace-operating-practices/evidence/layout-probe.md) preserved document IDs with broken links. Reuse those failures for shadow parity. WOP-2d owns present-day reporting and trigger wiring. No prior result, review budget or routing approval changes.
 
 **Scope decision:** Pending — On 2 December 2026 the owner requested a plan to speed up checks, reuse Otto, and make validation depend on what actually changes in a PR (particularly planning-only changes). The owner then asked whether it belongs in Otto's development workspace and directed “move it there please”. Project location is decided; this draft proposes the bounded outcome, not acceptance of the selector contract, review rounds or a run. Next: independent sense check, owner approval of scope and budget.

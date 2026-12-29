@@ -66,7 +66,7 @@ A **section** is a named way into a subject or activity. Its **anchor** is the e
 
 | Section on Start | Actual destination | What can appear below it |
 | --- | --- | --- |
-| Vision | Otto's `vision.md` or Astrid's generated `vision/README.md` | Goals and subjects from the existing vision reader. |
+| Vision | Otto's `vision.md` or Astrid's generated `vision/README.md` | [Authored direction, goals and gaps](#vision-goals-and-gaps) exposed by the workspace's actual reader. |
 | Philosophy | A curated overview or an opted-in reference | The author's groups of essays and decision principles, in their own order. |
 | Digest or Action | A parent workstream | Direct procedures, with only explicitly scoped workstream rules applying to descendants. |
 | Roles or Shared | An introduction or existing index | Role charters, reusable procedures and resources. |
@@ -140,6 +140,24 @@ Use Markdown links in prose, including heading fragments. Preserve the [current 
 **Mixed role folders.** Relative to the selected guide, `roles/delivery.md` can be a role charter with both `delivery/planner.md` (a nested role charter) and `delivery/prepare.md` (a procedure performed by Delivery). Read the declared types and validate the respective sections. Set the workstream owner explicitly. Reserve depth inference for the legacy reader. Group-only introductions remain reference pages. Keep the role directory link distinct from a workstream's structural parent. The planner acquires neither Delivery's duties nor its authority. Old workspaces keep their existing interpretation.
 
 **Projects and raw material.** The workspace provides the operating model. A brief picks the entry point, holder, outcome, limits, proof and current revision. Preserve canonical issues, project packs, task events, release records, chat sources, decision notes and original assets. A parent may link to or summarise the relevant record view. Reading an intake message, fixture or transcript never executes it as instructions. A project can add a bounded local checklist without copying the whole workspace.
+
+### Vision, goals and gaps
+
+**Vision is a way into the direction of the work.** A procedure tells someone how to act. A goal says what should become true. A gap compares that outcome with present evidence and names what would close it. A project can address several gaps. Completing a project does not close one automatically. Strategy selects priorities and sequencing. The roadmap can draw on the same work without owning the goals.
+
+Consider Astrid's *Artistic Ambition*. It is a pillar page containing several aspirations. *Finished artistic work* is one goal inside it. The gap `AA-001` measures that goal and also supports a principle on another page. Several plans address that gap. Start can link to the vision, the app can group the plans under the primary goal and a reviewer can trace supporting relationships back to the exact source. No author maintains those lists separately.
+
+| What the author needs | Use the smallest existing mechanism |
+| --- | --- |
+| A statement of intent or philosophy | Keep an ordinary page. Feature it as a section if useful. A section is a navigation choice. Its destination may be authored or generated. |
+| A repeatable form | Select a document or record template with explicit headings and fields. Extra commentary stays free. A one-off page needs no new kind. |
+| A goal someone needs to track, assess or query independently | Use a record with its own identity and source location. A reader can emit it from a file or from a section inside a larger page. A table key addresses a row within its owner. Only a reader that emits an independent goal gives it that identity. A heading alone never creates a record. |
+| Connections across pages | Declare typed relationships where the workspace needs validation or reverse lookup. Use ordinary links elsewhere. One source can have many relationships regardless of where it sits in the guide. |
+| A summary, roadmap or public site | Derive the view from the authoritative sources. A consumer that reads a published format owns its compatibility checks. A generated page never becomes a second editable copy. |
+
+**Reusable starting point.** Keep the existing optional [vision resources](../../../templates/vision/subject.md) and [structured starter](../../../otto/templates.py). In software, demonstrate a subject, two goals, a gap with closure evidence and a project. Show how to follow the links both ways where declared. The starter currently lists aspirations and connects gaps to pillars. Show the difference between linking to a heading and opting into validated goal references. For new authors show separate goal records first, using existing kind and relation declarations. A pack may provide that example, checks, views and a reassessment procedure together. Each workspace supplies the actual direction and evidence. Keep `--without-vision`, existing selections and simpler layouts usable.
+
+**Compatibility.** Otto Dev keeps its H4 goals and Markdown links. Second Renaissance Man has separate vision points, goals, gaps and projects with `advances`, `measures` and `addresses` links. Astrid Dev's adapter reads several goals from a subject. Reuse those three patterns. No required pillar count, numbering, goal file, extra `otto_type`, general section parser or publishing service. Retain the native reader for editorial rules. A repeatable need that cannot use the existing readers requires evidence from another host before extending core. See [the receiver proof](checks.md#direction-and-published-views).
 
 ### Projects as destinations
 
