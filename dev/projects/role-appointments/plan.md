@@ -34,10 +34,18 @@ A role can span many jobs. A single-use launch grant expires independently of th
 
 ## From a project claim to a running manager
 
-1. **Publish the project once.** The planning PR adds scope, tasks and review limits to the directory. It creates no session. A claimant never has to register those limits again.
-2. **Claim ownership.** For an eligible [Astrid contributor claim](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/contribution-workflow.md#L168-L176), the PR changes only the Owner line. After merge, inspection reads the canonical revision and shows the owner and “not started”. Two competing claims resolve against that same line. The owner stays in the project record. The claim contains no machine information.
-3. **Authorize the run.** Follow the existing [scope and activation rules](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/contribution-workflow.md#L177-L181), including a reviewed activation PR where required. Reuse an existing authorized start. In a managed lane, resolve the approved manager from the brief and run record. Astrid’s [plan claim](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/workflow-transitions.md#L33-L34) can also establish the board. Respect each workspace's assignment rules. A project owner and a manager session can be different.
-4. **Start once.** An authorized local or AWS launch rechecks that assignment at its exact revision, reserves the role and delivers the brief. The launched session first redeems the grant with [`otto claim --appointment <id>`](../../agent/shared/workstreams/take-a-role.md). Otto automatically links the receipt and any machine lease, then includes the opaque reference in the first permitted STATUS. Neither the appointment nor the machine needs a separate registration PR. A second launch shows the holder and offers inspection or authorized transfer.
+**Publish the project once.** `otto new project <slug>` creates the local draft. For Otto dev, register the review limits on the trusted base before the project records land. No session starts. Claimants never have to register those limits again.
+
+**Choose the route that applies.** These are alternate ways to establish responsibility. Never run one automatically after the other.
+
+| Route | What gets filed | What the agent sees |
+| --- | --- | --- |
+| [Astrid contributor](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/contribution-workflow.md#L168-L181) | The PR changes only the Owner line. Use its merged revision, then follow existing scope and activation rules, including a reviewed activation PR where required. | While open, show the PR and pending status. After merge, show the owner and “not started” until an approved start exists. No extra owner file. |
+| [Managed assignment](https://github.com/banodoco/astrid-dev/blob/ad327785313e7e02e1a3031b7ceaad6d8a84bb3d/docs/workflow-transitions.md#L33-L34) | Use the workspace’s authorized transition. Astrid’s plan claim can set the accountable owner, activate the plan and establish a board. | Show the recorded assignment. A dispatcher lane may have no manager. Never turn a contributor login into a manager session or overwrite it through automatic activation. |
+
+**Start once.** An authorized local or AWS launch rechecks the exact assignment and run, reserves the role and delivers the brief. The receiving session first redeems the grant with [`otto claim --appointment <id>`](../../agent/shared/workstreams/take-a-role.md). A remote worker may request this same redemption through its controller. Otto links the receipt and any machine lease automatically. No appointment or machine registration PR is needed. A second launch shows the holder and offers inspection or authorized transfer.
+
+**Return one result.** A verified claim, first check-in, GitHub delivery and recurring coverage are separate facts. For example, a local manager can hold the role while a post awaits confirmation. In that case the next action is to reconcile the post. Never repeat the launch to fix a message.
 
 ## Existing work and decision
 

@@ -53,6 +53,23 @@ Read the task evidence and latest ruling alongside the project header. This snap
 | 5. Advisory. The successor’s lifetime was ambiguous. | Adopted. The completion scenario separates stale actions, verified same-run close and reopening. |
 | 6. Advisory. Missing inventory and late cleanup could be hidden. | Adopted. AP-2 reconciles both directions. AP-7 confirms cleanup after a closed board without reposting. |
 
+## Agent workflow and consolidation
+
+A separate Astra Max walk-through and six independent DeepSeek reviews examined filing, ownership, custody, visibility, fleet operations and the agent interface. A disposable checkout using the dev pin reproduced these cases.
+
+- `otto new project` created the three local records and refreshed navigation. The review checker still required a manifest entry. The workspace listed task acceptance, claim and release transitions. The [optional project claim template](../../../templates/dispatch/project-claim.toml) was absent from that list.
+- One controller accepted the first claimant, returned the same receipt on replay and refused a competitor for that grant. A second clean controller accepted a different claimant at version one for the same role. A manual dry run also left a pending grant. No remote or live host was involved.
+- [Generated briefs](../../../otto/runtime/brief.py) say redemption posts a marker. [Session instructions](../../../guidance/workstreams/start-session.md) tell the recipient to post the receipt. The [claim command](../../../otto/cli/__init__.py) prints or saves it. AP-5 and AP-7 must converge on one sender and consistent guidance.
+
+| Fact | Authoritative source | Consumer |
+| --- | --- | --- |
+| Project owner and activation | Accepted workspace records and run authority | The launcher checks the exact revision and holds. |
+| Current holder and right to act | One managed appointment update at the shared Git ref | AP-2, [Pulse](../../../docs/pulse.md) and [the directory](../../../otto/runtime/directory.py) read the same projection. An old receipt alone confers no permission. |
+| Scheduled work and machine | Schedule occurrence and Fleet allocation, each with its own generation | Join by reference. Never use a wake lease as the role appointment. The provider reports host exit independently. |
+| Publication | Verified PR or board message ID | Reconcile an unknown response using that ID and expected author or content. A failed post stays pending. |
+
+**Filing proposal for the contribution adapter.** One future command such as `otto project submit 42 --kind owner --json` could check eligibility, prepare the minimal owner diff, open or reuse the PR and return the URL, state and next action. For new project records it could sequence the registration and records PRs where required. Keep this proposal with [contribution automation](../contribution-automation/inputs.md). It is outside this project's appointment writer and is not required for local use.
+
 ## Owner decisions
 
 - [ ] [actor: owner, blocks: project:role-appointments, status: open] AP-D1 — Select a home and authorize a run when ready. Prefer integration alongside P4 and Stateless role jobs under the existing controller owner. Keep the parked Fleet lane and historical Controller proposal unchanged. Registration leaves the project queued.
