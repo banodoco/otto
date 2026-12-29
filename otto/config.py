@@ -32,7 +32,17 @@ from .skills import (
 )
 from .repos import REF_PATTERN, RepositoryRegistry, UnlistedRepository
 from .surfaces import STEPS, Surface
-from .core.declaration_text import DeclarationSourceMap, KeyPath, parse_declaration
+from .core.declaration_text import (
+    DeclarationSourceMap,
+    KeyPath,
+    parse_declaration,
+    read_declaration,
+)
+#: §2 keeps ``workspace`` from importing ``packs``, so the ``[dispatch]``
+#: declaration reader is not a pack import side effect: it lives in ``core``
+#: beneath both this module and the pack's runtime (P3-F1i), and every entry
+#: point that reads a workspace declaration reaches it the same way.
+from .core.dispatch_manifest import load_manifest, validate_board_forms
 from .core.inputs import capture_workspace_inputs
 from .core.workspace import (
     DEFAULT_CHECK_IN, DEFAULT_ISOLATION, DEFAULT_PUBLIC_SUMMARY,
@@ -158,23 +168,6 @@ _DURATION = re.compile(r"^[1-9]\d*[smhd]$")
 _PRIVILEGE = ("sudo", "doas", "su", "pkexec")
 
 
-def read_declaration(path: Path, *, display_path: str | None = None
-                     ) -> tuple[dict, DeclarationSourceMap]:
-    """Parse TOML and map semantic diagnostics to original key/table lines.
-
-    For Python versions without TOMLDecodeError.lineno, its documented
-    message carries the parser line; an EOF error belongs to the EOF line.
-    """
-    path = Path(path)
-    display = display_path if display_path is not None else path.as_posix()
-    try:
-        text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeError) as exc:
-        raise LocatedError(SourceLocation(display, 1),
-                           f"cannot read {display}: {getattr(exc, 'strerror', None) or exc}") from exc
-    return parse_declaration(text, display)
-
-
 def _setup_command_reason(command: str) -> str | None:
     """Why ``command`` cannot run as one unprivileged setup command, else ``None``.
 
@@ -281,19 +274,6 @@ PUBLIC_SUMMARY_MODES = ("none",)
 #: ``unpriced_share`` for the one-week rollout; ``enforce`` acts on them. Both
 #: fail safe on a missing or unpriced reader.
 BREAKER_MODES = ("observe", "enforce")
-
-#: The packaged ``[dispatch]`` manifest reader, declared by the dispatch pack at
-#: import.  §2 forbids a ``workspace`` module importing a ``packs`` module, so
-#: ``config`` holds the pair ``(loader, board-form validator)`` and never imports
-#: the pack itself.  ``loader`` runs outside the validator's ``try``, so its own
-#: error type is unchanged from the direct import it replaces.
-_DISPATCH_MANIFEST_READER = None
-
-
-def register_dispatch_manifest_reader(loader, validator) -> None:
-    """Declare the pack loader and board-form validator for ``[dispatch]``."""
-    global _DISPATCH_MANIFEST_READER
-    _DISPATCH_MANIFEST_READER = (loader, validator)
 
 
 #: CL-1: the three communication-line tiers. Machinery and tool faults are a
@@ -2220,14 +2200,9 @@ class WorkspaceReader:
             self.fail(key + ("manifest",), "dispatch manifest must be beneath the transitions directory")
         if len(relative.parts) < 2 or path.suffix != ".toml" or not path.is_file():
             self.fail(key + ("manifest",), "dispatch manifest must be a nested TOML file, not a transition command")
-        registered = _DISPATCH_MANIFEST_READER
-        if registered is None:
-            self.fail(key + ("manifest",),
-                      "the packaged dispatch manifest reader is not registered")
-        loader, validator = registered
-        manifest = loader(path, display_path=authored)
+        manifest = load_manifest(path, display_path=authored)
         try:
-            validator(manifest, self.data.get("boards", {}).get("types", {}))
+            validate_board_forms(manifest.forms, self.data.get("boards", {}).get("types", {}))
         except ValueError as exc:
             self.fail(key + ("manifest",), str(exc))
         return DispatchRegistration(authored)

@@ -764,14 +764,18 @@ DEFERRED_SCCS = {
         packs.delivery.delivery packs.delivery.delivery_guards"""),
     "runtime substrate: re-classified from BASELINE_CORE_PATH_SCC_MEMBERS, frozen for P4": _names("""
         runtime.quick_chat wake"""),
-    # Isolated by P3-F1i: ``config`` and ``effects`` no longer import the dispatch
-    # pack, so its cycle fell out of the core-path SCC. It touches zero
+    # Isolated by P3-F1i: ``config`` no longer imports the dispatch pack, so its
+    # cycle fell out of the core-path SCC. The declaration reader itself moved to
+    # ``core.dispatch_manifest`` (a ``workspace`` module may not import a pack, and
+    # ``config`` must read a ``[dispatch]`` manifest at load), and the reading half
+    # of ``dispatch_decisions``/``dispatch_known_red`` moved with it, so only the
+    # pack's runtime cycle is left here. It touches zero
     # ``core``/``workspace``/``engine`` modules; frozen here so it cannot grow, and
     # handed to P5 (pack-boundary consolidation) for dissolution.
     "packs.delivery.dispatch: isolated by P3-F1i, frozen for P5": _names("""
         packs.delivery.dispatch_admission packs.delivery.dispatch_capacity
-        packs.delivery.dispatch_config packs.delivery.dispatch_decisions
-        packs.delivery.dispatch_ports packs.delivery.dispatch_state"""),
+        packs.delivery.dispatch_config packs.delivery.dispatch_ports
+        packs.delivery.dispatch_state"""),
 }
 # END GENERATED BASELINE
 

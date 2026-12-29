@@ -3,10 +3,13 @@ from contextlib import redirect_stdout
 from dataclasses import asdict
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+import textwrap
 import tomllib
 import unittest
 
@@ -132,3 +135,44 @@ class DevUpgradeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "cannot resolve pinned resources.*no pack.toml"):
             rehearse(root, previous)
         self.assertEqual(path.read_text(), pinned)
+
+
+class ColdStartReadingTests(unittest.TestCase):
+    """A workspace's own declaration reads in a fresh interpreter that loads no pack.
+
+    The ``[dispatch]`` manifest reader must be reachable from the declaration path
+    itself, not by importing the ``delivery`` pack: ``otto.workspace.resolve`` and
+    the bootstrap upgrade are non-CLI entry points, and §2 keeps ``workspace`` from
+    reaching into ``packs`` at all.  This runs the public seam in its own process —
+    the way the dev-workspace job does — and refuses to be satisfied by any
+    import-side-effect registration.
+    """
+
+    def test_a_fresh_interpreter_reads_the_dispatch_declaration(self):
+        outer = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        root = outer / "candidate/dev"
+        shutil.copytree(REPO / "dev", root,
+                        ignore=shutil.ignore_patterns(".generated", "__pycache__"))
+        authored = tomllib.loads((root / "otto.toml").read_text())["dispatch"]["manifest"]
+        script = textwrap.dedent("""
+            import json, sys
+            from otto.workspace import resolve
+            result = resolve(sys.argv[1], validate_registrations=False)
+            workspace = result.values.get("workspace") if result.ok else None
+            print(json.dumps({
+                "ok": result.ok,
+                "detail": result.detail,
+                "manifest": workspace.config.dispatch.manifest if workspace else None,
+                "delivery_pack": sorted(m for m in sys.modules
+                                        if m.startswith("otto.packs.delivery")),
+            }))
+            """)
+        proc = subprocess.run([sys.executable, "-c", script, str(root)], cwd=REPO,
+                              env={**os.environ, "PYTHONPATH": str(REPO)},
+                              capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        payload = json.loads(proc.stdout)
+        self.assertTrue(payload["ok"], payload["detail"])
+        self.assertEqual(payload["manifest"], authored)
+        self.assertEqual(payload["delivery_pack"], [],
+                         "the cold start must not depend on importing the pack")
