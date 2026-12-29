@@ -95,21 +95,33 @@ preferences:
   review: external
 ```
 
-Verify the active profile before any turn. Match the configuration files that
-the workspace will actually use. The operator sets both absolute paths below.
+Use a disposable workspace and a fresh private directory for this preview.
+Set `WORKSPACE`, `PROFILE` and `PRIVATE_DIR` to absolute paths. The dry run
+can write appointment state. Keep the output private. It contains the brief.
+Run both commands in the same subshell so launch uses the exact files and
+state that status inspected, even if your usual shell sets other defaults.
 
 ```sh
-OTTO_HOST_PROFILE="$PROFILE" otto routing status \
-  --routing "$WORKSPACE/model-routing.yaml" \
-  --allocation "$WORKSPACE/model-allocation.yaml" \
-  --workspace "$WORKSPACE" --target local --json
+(
+  set -eu
+  export OTTO_HOST_PROFILE="$PROFILE"
+  export OTTO_MODEL_ROUTING="$WORKSPACE/model-routing.yaml"
+  export OTTO_MODEL_ALLOCATION="$WORKSPACE/model-allocation.yaml"
+  export OTTO_ROUTING_STATE="$PRIVATE_DIR/state.json"
+  otto routing status --routing "$OTTO_MODEL_ROUTING" \
+    --allocation "$OTTO_MODEL_ALLOCATION" --workspace "$WORKSPACE" \
+    --target local --json
+  otto launch --workspace "$WORKSPACE" --role worker --target cli-preview \
+    --release 1 --route review --backend local --fallback deny \
+    --profile "$PROFILE" --state-dir "$PRIVATE_DIR/appointments" --dry-run --json
+)
 ```
 
-Require `routes.review.selection.executor` to be `claude-code`. Use the same
-profile for `otto launch` with `--backend local --profile "$PROFILE" --dry-run`.
-Expect `would run pinned CLI executor`. This preview may create appointment
-state. Use an isolated test state directory. A read-only reply alone cannot
-claim a role that requires a write.
+In the first result require `routes.review.selection.executor` to be
+`claude-code`. In the second require `ok` to be true, `delivery.status` to be
+`dry-run`, `allocation.executor` to be `claude-code`, and `model` to be the exact
+qualified model you selected. Stop on any mismatch. A read-only reply alone
+cannot claim a role that requires a write.
 
 ## Claude Code compatibility
 

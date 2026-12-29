@@ -64,15 +64,9 @@ python3 -m otto.executor_conformance render my-cli \
 
 Verify the release independently. Review the two digests, flags, account, tool permissions and billing before enrolling a host. Never set metered to false to work around an unknown charge. For Claude Code, confirm the dedicated account cannot incur unapproved extra usage. A tool restriction in argv does not establish OS isolation.
 
-Use [local executor profiles](../../docs/local-cli-executors.md) for the private profile. Match the ID in the allocation, select a qualified provider/model and explicit effort. Set the same absolute profile path for routing status and launch.
+Run `python3 -m otto.executor_conformance guide --host` for the [private profile and dry run](../../docs/local-cli-executors.md). Match the ID in the allocation, select a qualified provider/model and explicit effort. Set the same profile, routing, allocation and state paths for status and launch. Verify `allocation.executor` and `model` in the dry-run JSON. Stop on fallback or drift.
 
-```sh
-OTTO_HOST_PROFILE="$PROFILE" otto routing status \
-  --routing "$ROUTING" --allocation "$ALLOCATION" \
-  --workspace "$WORKSPACE" --target local --json
-```
-
-Check the route’s selected executor. Add `--backend local --profile "$PROFILE" --dry-run` to the intended launch. Expect the pinned executor. Stop on fallback or drift. A live test requires separate authority and an isolated workspace. Verify one bounded turn and its redacted receipt before scheduling real work.
+A live test requires separate authority and an isolated workspace. Verify one bounded turn and its redacted receipt before scheduling real work.
 
 ## Completion
 

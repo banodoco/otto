@@ -3,11 +3,13 @@ from contextlib import redirect_stderr, redirect_stdout
 import hashlib
 from io import StringIO
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from otto import executor_conformance as kit
 from otto.executor_manifest import ExecutorManifestError, load_executor_manifest
@@ -116,3 +118,61 @@ class ContributorTests(unittest.TestCase):
         data["argv"][0] = "different"
         self.fixture.write_text(json.dumps(data))
         self.assertIn("argv", self.run_kit("check", self.folder, success=False))
+
+    @unittest.skipUnless(sys.platform == "linux", "local CLI profile")
+    def test_operator_guide_selects_the_same_pack_without_executing_it(self):
+        from otto import cli
+
+        workspace = self.home / "scratch"
+        workspace.mkdir()
+        guide = self.run_kit("guide", "--host")
+        routing, allocation = workspace / "model-routing.yaml", workspace / "model-allocation.yaml"
+        snippets = guide.split("```yaml\n")[1:]
+        self.assertEqual(len(snippets), 2)
+        for path, snippet in zip((routing, allocation), snippets):
+            path.write_text(snippet.split("```")[0].replace("REPLACE-ME", "model-a"))
+
+        folder = self.home / "claude-code"
+        self.run_kit("init", folder, "--from", "claude-code")
+        binary, marker = self.home / "claude", self.home / "executed"
+        binary.write_text(f'#!/bin/sh\ntouch "{marker}"\nexit 1\n')
+        binary.chmod(0o700)
+        manifest = self.home / "executor.toml"
+        pins = json.loads(self.run_kit("render", folder, "--binary", binary,
+                                       "--version-line", "offline", "--out", manifest))
+        profile, private = self.home / "host.toml", self.home / "private"
+        private.mkdir(mode=0o700)
+        profile.write_text(f'''[backends.local.executors.claude-code]
+manifest = "{manifest}"
+binary = "{binary}"
+manifest_sha256 = "{pins["manifest_sha256"]}"
+artifact_sha256 = "{pins["artifact_sha256"]}"
+home = "{private}"
+scope = "read-only"
+''')
+        profile.chmod(0o600)
+        self.enterContext(patch.dict(os.environ, {
+            "OTTO_HOST_PROFILE": str(profile), "OTTO_MODEL_ROUTING": str(routing),
+            "OTTO_MODEL_ALLOCATION": str(allocation), "OTTO_HOME": str(self.home / "otto"),
+            "OTTO_ROUTING_STATE": str(self.home / "state.json"),
+        }))
+
+        def report(*args):
+            out, err = StringIO(), StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = cli.main(list(map(str, args)))
+            self.assertEqual(code, 0, out.getvalue() + err.getvalue())
+            return json.loads(out.getvalue())
+
+        status = report("routing", "status", "--routing", routing, "--allocation", allocation,
+                        "--workspace", workspace, "--target", "local", "--json")
+        self.assertEqual(status["routes"]["review"]["selection"]["executor"], "claude-code")
+        preview = report("launch", "--workspace", workspace, "--role", "worker",
+                         "--target", "cli-preview", "--release", "1", "--route", "review",
+                         "--backend", "local", "--fallback", "deny", "--profile", profile,
+                         "--state-dir", self.home / "appointments", "--dry-run", "--json")
+        self.assertTrue(preview["ok"])
+        self.assertEqual(preview["delivery"]["status"], "dry-run")
+        self.assertEqual(preview["allocation"]["executor"], "claude-code")
+        self.assertEqual(preview["model"], "anthropic/model-a")
+        self.assertFalse(marker.exists())
