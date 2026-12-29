@@ -116,6 +116,7 @@ from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, Activ
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
+from .pulse_expected import ExpectedDispatchFinding
 from .pulse_claims import BoardClaim, Explanation, extract_board_claims, resolved_ref as _resolved_ref
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
@@ -193,7 +194,8 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
                    'attribution_basis')
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
-                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns')
+                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
+                          'expected_dispatches', 'expected_dispatch_coverage')
 
 
 @dataclass(frozen=True)
@@ -685,10 +687,15 @@ class PulseV2:
     accountability: dict[str, str] = field(default_factory=dict)
     accountability_evidence: dict[str, dict] = field(default_factory=dict)
     concerns: tuple[Concern, ...] = ()
+    expected_dispatches: tuple[ExpectedDispatchFinding, ...] = ()
+    expected_dispatch_coverage: str | None = None
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
         document = dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+        for row in document['expected_dispatches']:
+            for key in ('issued_at', 'due_at', 'missed_at', 'progress_at', 'hold_until'):
+                row[key] = row[key].isoformat() if row[key] is not None else None
         for row in document['concerns']:
             if not row['review_basis']:
                 del row['review_basis']
@@ -741,7 +748,8 @@ def _fits(document) -> bool:
 #: in order: ``(table, oldest first)``. Open pull requests list oldest first and
 #: lose the oldest; every other table lists what matters most first.
 _LAST_RESORT = (('open_prs', True), ('asks', False), ('blockers', False), ('stale_waits', False),
-                ('dropped', False), ('gaps', False), ('children', False))
+                ('dropped', False), ('gaps', False), ('children', False),
+                ('expected_dispatches', False))
 
 
 def _last_resort(document):
@@ -1302,7 +1310,7 @@ _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compac
            lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
            lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
            lambda d: _drop_rows(d, 'concerns', 0), lambda d: _fold_interventions(d, 0),
-           _drop_summary_flow)
+           lambda d: _drop_rows(d, 'expected_dispatches', 20), _drop_summary_flow)
 
 
 @dataclass(frozen=True)

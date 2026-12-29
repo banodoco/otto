@@ -161,12 +161,12 @@ FLAT_MODULES = {
     # The pulse command composes delivery and runtime readers with the GitHub adapter;
     # its event reader does the same, and its renderer reads their shared contract.
     # ``pulse_flow`` is the pure flow and bottleneck reduction beside them.
-    "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
+    "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
                "plan plan_dates plan_changes "
-               "task_events cadence"),
+               "task_events pulse_expected cadence"),
     "adapters": "gh git git_mirror github_budget shared_reads",
     # P3-4 co-located ``guidance``, ``boards`` and ``delivery`` (with
     # ``dispatch_*``) under ``otto/packs/<id>/``.  ``classify`` places the real
