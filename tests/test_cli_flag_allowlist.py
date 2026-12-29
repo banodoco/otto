@@ -125,7 +125,7 @@ ALLOWLIST = {
     'chat': frozenset({}),
     'chat attach': frozenset({'--coordination', '--expected-generation', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'chat directory': frozenset({'--assignments', '--json', '--liveness', '--out'}),
-    'chat next': frozenset({'--comments', '--cursor', '--issue', '--json', '--owner-id', '--repo-id', '--routes', '--timeout', '--wait'}),
+    'chat next': frozenset({'--comments', '--cursor', '--cursor-file', '--issue', '--json', '--owner-id', '--repo-id', '--routes', '--timeout', '--wait'}),
     'chat start': frozenset({'--coordination', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'chat take-over': frozenset({'--coordination', '--expected-generation', '--holder', '--issue', '--json', '--operation-id', '--repo-id', '--routes'}),
     'check': frozenset({'--base', '--body-file', '--event'}),

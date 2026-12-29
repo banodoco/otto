@@ -90,6 +90,51 @@ def _chat_authority(args):
     return GitHubBackedAuthority(FileCoordinationRef(args.coordination))
 
 
+def _github_read():
+    """The live GitHub GET the production thread reader is bound to."""
+    from .. import gh
+
+    return gh.read
+
+
+def _file_reader(path):
+    """A comments file read *for one thread only*.
+
+    The file is a projection of one thread's comments, but it is the reader that
+    must honour ``repository``/``issue``: a row naming a different repository or
+    issue is dropped here rather than folded into this thread's transcript, so two
+    threads can never bleed into one another.  Rows that name no thread at all are
+    dropped as well -- a comment whose thread cannot be read is never assumed to
+    belong to this one.
+    """
+    from ..runtime import quick_chat
+
+    comments = _read_json_file(path, what="comments")
+
+    class _FileReader:
+        def comments_after(self, *, repository, issue, after_id):
+            scoped = quick_chat.scope_comments(comments, repository=repository, issue=issue)
+            return [row for row in scoped
+                    if int(row.get("comment_id") or 0) > after_id]
+
+    return _FileReader()
+
+
+def _chat_cursor(cursor, cursor_file):
+    """The read's starting cursor: ``--cursor`` when given, else the persisted one.
+
+    A terminal always passes the cursor it persisted last, so a restart resumes
+    after the last comment it handled rather than re-reading the thread.
+    """
+    if cursor:
+        return int(cursor)
+    if cursor_file is not None and cursor_file.exists():
+        text = cursor_file.read_text(encoding="utf-8").strip()
+        if text:
+            return int(text)
+    return 0
+
+
 def _chat_command(args) -> int:
     """Dispatch one ``otto chat`` verb over the one thread contract."""
     from ..runtime import directory as directory_mod
@@ -116,39 +161,27 @@ def _chat_command(args) -> int:
             return exits.OK
 
         if args.chat_command == "next":
-            from ..runtime import quick_chat
-            from ..runtime.quick_chat import read_next
+            from ..runtime.quick_chat import GitHubThreadReader, read_next
 
             if args.owner_id is None:
                 raise ValueError("otto chat next needs --owner-id (or OTTO_OWNER_ID)")
             binding = _chat_binding(args)
-            comments = (_read_json_file(args.comments, what="comments")
-                        if args.comments else [])
-
-            class _FileReader:
-                """A comments file read *for one thread only*.
-
-                The file is a projection of one thread's comments, but it is the
-                reader that must honour ``repository``/``issue``: a row naming a
-                different repository or issue is dropped here rather than folded
-                into this thread's transcript, so two threads can never bleed
-                into one another.  Rows that name no thread at all are dropped as
-                well -- a comment whose thread cannot be read is never assumed to
-                belong to this one.
-                """
-
-                def comments_after(self, *, repository, issue, after_id):
-                    scoped = quick_chat.scope_comments(
-                        comments, repository=repository, issue=issue)
-                    return [row for row in scoped
-                            if int(row.get("comment_id") or 0) > after_id]
-
-            event = read_next(_FileReader(), binding=binding, owner_id=args.owner_id,
-                              cursor=args.cursor, wait=args.wait, timeout=args.timeout)
+            cursor_file = Path(args.cursor_file) if args.cursor_file is not None else None
+            cursor = _chat_cursor(args.cursor, cursor_file)
+            # A local projection when one is given (offline proof), else the live
+            # paginated GitHub read: one contract, one reader shape, two bindings.
+            reader = (_file_reader(args.comments) if args.comments is not None
+                      else GitHubThreadReader(_github_read()))
+            event = read_next(reader, binding=binding, owner_id=args.owner_id,
+                              cursor=cursor, wait=args.wait, timeout=args.timeout)
             if event is None:
                 if args.json:
                     emitter.out(json.dumps({"event": None}))
                 return exits.FAILURE
+            if cursor_file is not None:
+                # Persist the cursor so a restart resumes after this event: the
+                # last handled comment id is the one thing a fresh terminal needs.
+                cursor_file.write_text(f"{event.comment_id}\n", encoding="utf-8")
             emitter.out(json.dumps({"event": event.to_dict()}, sort_keys=True)
                   if args.json else f"{event.kind} {event.comment_id} {event.author}: {event.body}")
             return exits.OK
