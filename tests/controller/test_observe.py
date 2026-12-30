@@ -22,8 +22,30 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from deploy.aws.controller import notify, observe, watchdog  # noqa: E402
 from otto.runtime.directory import parse_liveness_snapshot  # noqa: E402
+
+
+def _load_adapters():
+    """Import ``deploy/aws/controller`` under a private package name.
+
+    Other suites assert that no ``deploy*`` module is left in ``sys.modules`` and
+    tests/aws prepends ``deploy/aws`` to ``sys.path`` (where ``controller`` would
+    shadow this test package), so the adapters are loaded by path instead.
+    """
+    import importlib
+    import importlib.util
+    import types
+
+    name = "otto_controller_adapters"
+    package = sys.modules.get(name)
+    if package is None:
+        package = types.ModuleType(name)
+        package.__path__ = [str(_REPO_ROOT / "deploy" / "aws" / "controller")]
+        sys.modules[name] = package
+    return tuple(importlib.import_module(f"{name}.{leaf}") for leaf in ("notify", "observe", "watchdog"))
+
+
+notify, observe, watchdog = _load_adapters()
 
 NOW = datetime(2026, 5, 1, 12, 0, 0, tzinfo=timezone.utc)
 
