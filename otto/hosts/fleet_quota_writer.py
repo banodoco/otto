@@ -25,7 +25,14 @@ Every purchase, first or repeated, is judged against the configuration and write
 lease in force at that moment. The last look rereads both immediately before the
 call. A writer replaced after it can still send that one call, which the saved
 token keeps to one machine; ``metadata`` carries the writer's generation so a
-provider can refuse it. Growing a disk spends too, so it reserves its GiB first.
+provider can refuse it.
+
+Growing a disk spends too, so it reserves its GiB first and is marked submitted
+before the provider hears of it. A submitted growth stays charged until the disk
+shows it or the provider positively rejected it: silence is not a refund.
+
+:meth:`FleetQuotaStore.pause_starts` stops all of this for every controller of the
+store, running or restarted, and leaves cleanup open.
 
 Slots come back on evidence
 ---------------------------
@@ -89,7 +96,7 @@ from .worker_limits import LimitRequest
 SCHEMA = 1
 """Bumped when the configuration document changes incompatibly."""
 
-STORE_SCHEMA = 2
+STORE_SCHEMA = 3
 """Bumped when the database shape changes. A store of another shape is refused, not migrated."""
 
 APPLICATION_ID = 0x4F54464C
@@ -139,7 +146,11 @@ FLEET_REFUSALS: Mapping[str, tuple[str, str]] = MappingProxyType({
     "budget-exceeded": ("budget", "Do not launch. The slot and cost stay held until the reservation is settled."),
     "lifetime-exceeded": ("policy", "Do not launch. The slot and cost stay held until the reservation is settled."),
     "generation-terminated": ("identity", "Reopen the work under a higher generation."),
+    "role-not-allowed": ("authority", "Present the role and level of an appointment that has an allowance."),
+    "lease-expired": ("custody", "Do not start new work. Have the cleanup owner settle this machine."),
     "growth-pending": ("custody", "Confirm or cancel the disk growth already reserved first."),
+    "disk-growth-uncertain": ("custody", "Do not send it again. Confirm it on a provider readback. It stays "
+                                         "charged until then."),
     "unknown-growth": ("identity", "Check the growth ID against the allocation's history."),
 })
 """``{code: (kind, operator text)}``: the core refusals plus the ones only a deployed writer meets."""
@@ -211,7 +222,8 @@ class ProtectedFleetConfig:
     ``role_allowances`` maps ``role@level`` (or ``role`` at any level) to how many
     machines may be held in that role's own scope when it asks for one more. They
     bound a request and are never added together: machines count whoever asked
-    for them. When any is set, a role without one may not provision.
+    for them. When any is set, a role without one may not provision, and a caller
+    with several roles must say which it is acting in.
     """
 
     policy_version: int
@@ -393,7 +405,9 @@ class AppointmentAuthority(Protocol):
 
     An authority that also offers the core ``AuthorityReader`` methods,
     ``assignment(demand)`` and ``binding(actor_id)``, is asked for those facts
-    directly and the caller's own claims about them are ignored.
+    directly, and a claim they do not support is refused. ``authorizes`` must
+    refuse a ``role`` or ``role_level`` that is not the one the token stands for:
+    only it can tell which of an actor's appointments was presented.
     """
 
     def authorizes(self, query: AuthorityQuery) -> bool: ...
@@ -646,10 +660,16 @@ class TransferRequest:
     new_cleanup_owner: str
     authorized_by: str
     authority_token: str = field(repr=False)
+    #: The role ``authorized_by`` acts in. Needed when it holds more than one.
+    requester_role: str | None = None
+    requester_level: str | None = None
 
     def __post_init__(self) -> None:
         for name in ("operation_id", "new_holder", "new_cleanup_owner", "authorized_by"):
             _token(getattr(self, name), name)
+        if self.requester_role is not None:
+            _token(self.requester_role, "requester_role")
+        _require(self.requester_level in (None, *LEVELS), "invalid-value", "unknown requester level")
 
 
 @dataclass(frozen=True)
@@ -742,7 +762,8 @@ class TransferResult:
 class DiskGrowth:
     """GiB charged before a disk is grown.
 
-    ``target_gib`` is the total to grow to. ``state`` is reserved, confirmed,
+    ``target_gib`` is the total to grow to. ``state`` is reserved; submitted once
+    the provider may have been asked, so the effect is unknown; then confirmed,
     cancelled, or closed when the machine was released first.
     """
 
@@ -837,10 +858,11 @@ CREATE TABLE disk_growths (
     allocation_id TEXT NOT NULL REFERENCES reservations (allocation_id),
     extra_gib INTEGER NOT NULL CHECK (extra_gib > 0),
     target_gib INTEGER NOT NULL,
-    state TEXT NOT NULL CHECK (state IN ('reserved', 'confirmed', 'cancelled', 'closed')),
+    state TEXT NOT NULL CHECK (state IN ('reserved', 'submitted', 'confirmed', 'cancelled', 'closed')),
     updated_at REAL NOT NULL
 );
-CREATE UNIQUE INDEX one_unsettled_growth_per_allocation ON disk_growths (allocation_id) WHERE state = 'reserved';
+CREATE UNIQUE INDEX one_unsettled_growth_per_allocation ON disk_growths (allocation_id)
+    WHERE state IN ('reserved', 'submitted');
 CREATE TABLE provider_history (
     sequence INTEGER PRIMARY KEY AUTOINCREMENT,
     at REAL NOT NULL,
@@ -859,7 +881,11 @@ CREATE TABLE writer_lease (
     generation INTEGER NOT NULL,
     policy_version INTEGER NOT NULL,
     config_digest TEXT NOT NULL,
-    granted_at REAL NOT NULL
+    granted_at REAL NOT NULL,
+    starts_paused INTEGER NOT NULL DEFAULT 0 CHECK (starts_paused IN (0, 1)),
+    pause_reason TEXT,
+    paused_at REAL,
+    paused_by TEXT
 );
 CREATE TABLE fenced_writers (
     writer_id TEXT NOT NULL,
@@ -967,6 +993,22 @@ class FleetTransaction:
             FROM reservations""", (now,)).fetchone()
         return seconds, gib
 
+    def charged_machines(self) -> frozenset[str]:
+        """The token and host id of every machine this store charges for, held or released.
+
+        A withdrawn reservation charges nothing, so a machine found under its token is not here.
+        """
+
+        return frozenset(value for row in self._db.execute(
+            "SELECT provider_token, provider_host_id FROM reservations WHERE state != 'cancelled_before_launch'")
+            for value in row if value is not None)
+
+    def pause(self) -> str | None:
+        """Who paused new starts and why, or ``None``."""
+
+        row = self._db.execute("SELECT paused_by, pause_reason FROM writer_lease WHERE starts_paused").fetchone()
+        return None if row is None else f"new starts were paused by {row[0]}: {row[1]}"
+
     def insert(self, **columns) -> FleetAllocation:
         self._db.execute(f"INSERT INTO reservations ({', '.join(columns)}, version) "
                          f"VALUES ({', '.join('?' * len(columns))}, 1)", tuple(columns.values()))
@@ -1008,9 +1050,14 @@ class FleetTransaction:
     def growth(self, growth_id: str) -> DiskGrowth | None:
         return _growth(self._db, growth_id)
 
-    def growth_states(self, allocation_id: str) -> list[str]:
-        return [row[0] for row in self._db.execute("SELECT state FROM disk_growths WHERE allocation_id = ?",
-                                                   (allocation_id,))]
+    def growth_count(self, allocation_id: str) -> int:
+        return self._db.execute("SELECT COUNT(*) FROM disk_growths WHERE allocation_id = ?",
+                                (allocation_id,)).fetchone()[0]
+
+    def unsettled_growth(self, allocation_id: str) -> DiskGrowth | None:
+        row = self._db.execute("SELECT growth_id FROM disk_growths WHERE allocation_id = ? "
+                               "AND state IN ('reserved', 'submitted')", (allocation_id,)).fetchone()
+        return None if row is None else self.growth(row[0])
 
     def add_growth(self, growth: DiskGrowth, now: float) -> None:
         self._db.execute("INSERT INTO disk_growths VALUES (?, ?, ?, ?, ?, ?)",
@@ -1018,10 +1065,10 @@ class FleetTransaction:
                           growth.state, now))
 
     def settle_growths(self, allocation_id: str, state: str, now: float) -> None:
-        """Settle this allocation's one unsettled growth, if it has one."""
+        """Move this allocation's one unsettled growth, if it has one, to ``state``."""
 
-        self._db.execute("UPDATE disk_growths SET state = ?, updated_at = ? "
-                         "WHERE allocation_id = ? AND state = 'reserved'", (state, now, allocation_id))
+        self._db.execute("UPDATE disk_growths SET state = ?, updated_at = ? WHERE allocation_id = ? "
+                         "AND state IN ('reserved', 'submitted')", (state, now, allocation_id))
 
     def update(self, allocation_id: str, expected_version: int, now: float, **columns) -> FleetAllocation:
         """Change one allocation if it is still at ``expected_version``."""
@@ -1045,8 +1092,9 @@ class FleetQuotaStore:
     """One SQLite file. Each transaction opens its own connection, so any thread or process may use it.
 
     A missing file is an error, never an empty store, which would report every
-    slot free. :meth:`provision`, :meth:`activate` and :meth:`fence` are protected
-    operations: file access is what authorises them.
+    slot free. :meth:`provision`, :meth:`activate`, :meth:`fence`,
+    :meth:`pause_starts` and :meth:`resume_starts` are protected operations: file
+    access is what authorises them.
     """
 
     def __init__(self, path: str | os.PathLike) -> None:
@@ -1067,7 +1115,8 @@ class FleetQuotaStore:
             mode = db.execute("PRAGMA journal_mode = WAL").fetchone()[0]
             _require(mode == "wal", "store-unusable", "this filesystem does not support the store's log")
             db.executescript("BEGIN IMMEDIATE;" + _TABLES)
-            db.execute("INSERT INTO writer_lease VALUES (1, ?, ?, ?, ?, ?)",
+            db.execute("INSERT INTO writer_lease (id, writer_id, generation, policy_version, config_digest, "
+                       "granted_at) VALUES (1, ?, ?, ?, ?, ?)",
                        (writer.writer_id, writer.generation, config.policy_version, config.digest, now))
             db.execute("COMMIT")
         return store
@@ -1119,7 +1168,8 @@ class FleetQuotaStore:
         """Protected operation: install a newer configuration, a newer writer, or both.
 
         Every process still running under the replaced pair is refused from its
-        next transaction on. Existing allocations keep their slots.
+        next transaction on. Existing allocations keep their slots, and a pause
+        stays in force.
         """
 
         _allow(config.digest is not None, "config-unverified", "the configuration was not verified")
@@ -1154,7 +1204,33 @@ class FleetQuotaStore:
         db.execute("INSERT OR IGNORE INTO fenced_writers VALUES (?, ?, ?, ?)",
                    (writer.writer_id, writer.generation, reason, now))
 
+    def pause_starts(self, *, reason: str, actor: str, now: float) -> None:
+        """Protected operation: refuse every new purchase, growth and transfer from now on.
+
+        It binds every controller of this store, already running or started later,
+        until :meth:`resume_starts`. Stops, releases and evidence are unaffected.
+        Pausing again keeps the first record.
+        """
+
+        _token(actor, "actor")
+        _require(isinstance(reason, str) and bool(reason.strip()) and reason.isprintable(), "invalid-value",
+                 "a pause needs a printable reason")
+        with self._connect() as db:
+            db.execute("UPDATE writer_lease SET starts_paused = 1, pause_reason = ?, paused_at = ?, paused_by = ? "
+                       "WHERE starts_paused = 0", (reason, now, actor))
+
+    def resume_starts(self) -> None:
+        """Protected operation: allow new starts again, under whatever configuration is active."""
+
+        with self._connect() as db:
+            db.execute("UPDATE writer_lease SET starts_paused = 0, pause_reason = NULL, paused_at = NULL, "
+                       "paused_by = NULL")
+
     # ----- reads: no writer lease needed ------------------------------------
+
+    def starts_paused(self) -> bool:
+        with self._connect() as db:
+            return bool(db.execute("SELECT starts_paused FROM writer_lease").fetchone()[0])
 
     def allocations(self) -> tuple[FleetAllocation, ...]:
         with self._connect() as db:
@@ -1198,10 +1274,21 @@ _UNSETTLED = ("reserved", "booting", "uncertain")
 _TIGHTENED = MappingProxyType({
     **dict.fromkeys(("missing-ceiling", "zero-ceiling", "scope-incomplete", "slot-not-permitted",
                      "host-class-not-allowed", "ceiling-reached", "role-ceiling-reached",
-                     "role-zero-allowance", "unknown-role"), "policy-tightened"),
+                     "role-not-allowed"), "policy-tightened"),
     **dict.fromkeys(("machine-hours-exhausted", "storage-exhausted"), "budget-exceeded"),
     **dict.fromkeys(("lease-too-long", "lifetime-too-long"), "lifetime-exceeded")})
 """How an admission refusal reads when it stops the purchase for a slot that is already held."""
+
+
+def _require_unexpired(allocation: FleetAllocation, now: float) -> None:
+    """Refuse to hand out a machine past its time. It stays charged until it is cleaned up."""
+
+    if allocation.provider_host_id is None:
+        return
+    for code, what, end in (("lifetime-over", "approved lifetime", allocation.lifetime_expires_at),
+                            ("lease-expired", "lease", allocation.lease_expires_at)):
+        _allow(end is None or now < end, code, f"{allocation.allocation_id}'s {what} has ended; "
+               f"{allocation.cleanup_owner} must settle it")
 
 
 def _same_step(current: FleetAllocation, seen: FleetAllocation) -> bool:
@@ -1252,7 +1339,8 @@ class FleetQuotaWriter:
     def reserve_and_launch(self, request: FleetRequest) -> FleetDecision:
         """Return this demand's one machine, reserving and buying it if it has none.
 
-        Repeat it with the same identity after any failure. A refusal writes nothing.
+        Repeat it with the same identity after any failure. A refusal reserves nothing.
+        A machine whose lease or lifetime has ended is refused, never returned for reuse.
         """
 
         inventory = self._provider.list_inventory()
@@ -1260,9 +1348,7 @@ class FleetQuotaWriter:
             with self._transaction() as tx:
                 outcome, allocation = self._reserve(tx, request, inventory)
         except FleetQuotaRefused as refusal:
-            waiting = refusal.kind in ("capacity", "budget")
-            return FleetDecision("waiting" if waiting else "refused", None, refusal.code, refusal.detail,
-                                 refusal.scope)
+            return self._refused(refusal)
         self._checkpoint("fail_after_reserve_before_launch")
         try:
             allocation = self._settle(allocation, request, inventory)
@@ -1272,15 +1358,27 @@ class FleetQuotaWriter:
                                  refusal.detail, refusal.scope)
         if allocation.state == "cancelled_before_launch":
             return FleetDecision("launch_failed", allocation, detail="rejected or withdrawn; nothing was bought")
+        try:
+            # Settling may have found the original machine only after its time was up.
+            _require_unexpired(allocation, self._clock())
+        except FleetQuotaRefused as refusal:
+            return self._refused(refusal)
         return FleetDecision(outcome, allocation)
+
+    @staticmethod
+    def _refused(refusal: FleetQuotaRefused) -> FleetDecision:
+        waiting = refusal.kind in ("capacity", "budget")
+        return FleetDecision("waiting" if waiting else "refused", None, refusal.code, refusal.detail,
+                             refusal.scope)
 
     def _authorise_reserve(self, request: FleetRequest) -> None:
         """The caller may ask, and asks for the scope the run was actually assigned to."""
 
         demand, scope = request.demand, request.scope
+        role, level = self._presented_role(request.requester, request.requester_role, request.requester_level)
         self._authorise(AuthorityQuery(
             "reserve", request.requester, request.authority_token, demand, scope, assignment=request.assignment,
-            role=request.requester_role, role_level=request.requester_level))
+            role=role, role_level=level))
         assignment = self._assignment(request)
         if assignment is None:
             _allow(scope.lane is not None, "direct-lead-disallowed",
@@ -1315,6 +1413,7 @@ class FleetQuotaWriter:
         self._authorise_reserve(request)
         existing = self._find(tx, request)
         if existing is not None:
+            _require_unexpired(existing, now)
             tx.answer(identity, existing.allocation_id)
             return "existing", existing
         self._within_policy(tx, request, inventory, now)
@@ -1361,13 +1460,15 @@ class FleetQuotaWriter:
                f"{live.holder}, cleanup by {live.cleanup_owner}", scope=live.scope.key)
         return live
 
-    def _spending_allowed(self, now: float) -> None:
-        config = self._config
+    def _spending_allowed(self, tx: FleetTransaction, now: float) -> None:
+        config, pause = self._config, tx.pause()
+        _allow(pause is None, "starts-paused", pause or "")
         _allow(not config.cleanup_only, "starts-paused", "this writer was started for cleanup only")
         _allow(now < config.expires_at, "config-expired", f"policy {config.policy_version} has expired")
 
-    def _start_allowed(self, scope: ScopePath, inventory: InventoryReading, now: float) -> None:
-        self._spending_allowed(now)
+    def _start_allowed(self, tx: FleetTransaction, scope: ScopePath, inventory: InventoryReading,
+                       now: float) -> None:
+        self._spending_allowed(tx, now)
         config = self._config
         for key in scope.keys().values():
             _allow(key in config.ceilings, "missing-ceiling", f"no ceiling is set for {key}", scope=key)
@@ -1394,48 +1495,63 @@ class FleetQuotaWriter:
             _, key, used = tightest
             raise FleetQuotaRefused("ceiling-reached", f"{used} of {ceilings[key]} machines are held", scope=key)
 
+    def _presented_role(self, actor: str, role: str | None, level: str | None) -> tuple[str | None, str | None]:
+        """The ``(role, level)`` the caller acts in, so the authority can check it against the token.
+
+        What the caller omits is filled in only when everything it holds leaves one
+        answer. A caller with several roles is never given one of them.
+        """
+
+        read = getattr(self._authority, "binding", None)
+        if read is None or not self._config.role_allowances:
+            return role, level
+        binding = read(actor)
+        held = {(grant.role, grant.scope.level) for grant in (binding.roles if binding else ())
+                if role in (None, grant.role) and level in (None, grant.scope.level)}
+        return held.pop() if len(held) == 1 else (role, level)
+
     def _role_room(self, others: list[FleetAllocation], actor: str, role: str | None, level: str | None,
                    scope: ScopePath, charged: frozenset[str] = frozenset()) -> None:
-        """One machine must also fit within what the asking role may hold in its own scope.
-
-        The authority names the role where it can; ``role`` and ``level`` choose
-        between several. Unnamed, the narrowest role covering the scope is used.
-        """
+        """One machine must also fit within what the presented role may hold in its own scope."""
 
         allowances, keys = self._config.role_allowances, scope.keys()
         if not allowances:
             return
-        read = getattr(self._authority, "binding", None)
-        if read is None:
-            level = level or scope.level
-        else:
+        role, level = self._presented_role(actor, role, level)
+        _allow(role is not None and level is not None, "role-not-allowed",
+               f"{actor} must name the role and level it is acting in")
+        key, read = keys.get(level), getattr(self._authority, "binding", None)
+        if read is not None:
             binding = read(actor)
-            grants = [grant for grant in (binding.roles if binding else ())
-                      if grant.scope.key in keys.values() and role in (None, grant.role)
-                      and level in (None, grant.scope.level)]
-            grant = max(grants, key=lambda grant: LEVELS.index(grant.scope.level), default=None)
-            role, level = (None, level) if grant is None else (grant.role, grant.scope.level)
-        allowance = None if role is None else allowances.get(f"{role}@{level}", allowances.get(role))
-        _allow(allowance is not None and level in keys, "unknown-role",
-               f"no allowance is set for {actor} as {role} at {level} level")
-        _allow(allowance > 0, "role-zero-allowance", f"{role} may not provision independently")
-        key = keys[level]
+            _allow(any((grant.role, grant.scope.level, grant.scope.key) == (role, level, key)
+                       for grant in (binding.roles if binding else ())), "role-not-allowed",
+                   f"{actor} does not hold {role} at {level} level over {scope.key}")
+        allowance = allowances.get(f"{role}@{level}", allowances.get(role, 0))
+        _allow(key is not None and allowance > 0, "role-not-allowed",
+               f"{role} at {level} level may not provision {scope.key}")
         used = sum(1 for allocation in others if key in allocation.charged_keys)
         _allow(key in charged or used < allowance, "role-ceiling-reached",
                f"{used} machines are held; {role} may take it to {allowance}", scope=key)
 
-    def _affordable(self, tx: FleetTransaction, now: float, seconds: int = 0, gib: int = 0) -> None:
+    def _affordable(self, tx: FleetTransaction, now: float, inventory: InventoryReading, seconds: int = 0,
+                    gib: int = 0) -> None:
         """Whole seconds are compared, so a request that exactly fills the budget is exact."""
 
         limit, (used, _) = self._config.cost_bounds.max_machine_hours, tx.committed(now)
         _allow(used + seconds <= limit * 3600, "machine-hours-exhausted",
                f"{used / 3600:g} of {limit:g} machine-hours are committed; this needs {seconds / 3600:g}")
-        self._storage_affordable(tx, now, gib)
+        self._storage_affordable(tx, now, inventory, gib)
 
-    def _storage_affordable(self, tx: FleetTransaction, now: float, gib: int) -> None:
-        limit, (_, used) = self._config.cost_bounds.max_storage_gib, tx.committed(now)
-        _allow(used + gib <= limit, "storage-exhausted",
-               f"{used} of {limit} GiB are committed; this needs {gib}")
+    def _storage_affordable(self, tx: FleetTransaction, now: float, inventory: InventoryReading,
+                            gib: int = 0) -> None:
+        """Machines outside this quota share the storage limit. They are counted, and never adopted."""
+
+        limit, (_, used), ours = self._config.cost_bounds.max_storage_gib, tx.committed(now), tx.charged_machines()
+        outside = sum(getattr(host, "storage_gib", None) or 0 for host in inventory.hosts
+                      if host.token not in ours and host.host_id not in ours)
+        _allow(used + outside + gib <= limit, "storage-exhausted",
+               f"{used} of {limit} GiB are committed and {outside} more are on machines outside this quota; "
+               f"this needs {gib}")
 
     def _host_class_allowed(self, host_class: str) -> None:
         _allow(host_class in self._config.allowed_host_classes, "host-class-not-allowed",
@@ -1451,7 +1567,7 @@ class FleetQuotaWriter:
 
         ask, cost = held.ask if held else request.ask, self._config.cost_bounds
         slot, assignment = request.demand.slot_name, self._assignment(request)
-        self._start_allowed(request.scope, inventory, now)
+        self._start_allowed(tx, request.scope, inventory, now)
         _allow(assignment is None or assignment.state != "blocked", "project-blocked",
                f"{request.demand.project_run} is blocked")
         self._scope_complete(request.scope)
@@ -1467,9 +1583,9 @@ class FleetQuotaWriter:
         self._role_room(others, request.requester, request.requester_role, request.requester_level,
                         request.scope)
         if held is None:
-            self._affordable(tx, now, ask.lifetime_seconds, ask.storage_gib)
+            self._affordable(tx, now, inventory, ask.lifetime_seconds, ask.storage_gib)
         else:
-            self._affordable(tx, now)
+            self._affordable(tx, now, inventory)
 
     def _purchase_allowed(self, tx: FleetTransaction, current: FleetAllocation, request: FleetRequest,
                           inventory: InventoryReading, now: float) -> None:
@@ -1660,17 +1776,21 @@ class FleetQuotaWriter:
     def reserve_disk_growth(self, allocation_id: str, extra_gib: int, authority_token: str, *,
                             actor: str | None = None, growth_id: str | None = None,
                             now: float | None = None) -> DiskGrowth:
-        """Charge ``extra_gib`` before the disk is grown. Grow it to ``target_gib`` only once this returns.
+        """Charge ``extra_gib`` before the disk is grown.
 
-        ``actor`` defaults to the current holder. One growth may be unsettled per
-        allocation; name ``growth_id`` to make a retry return the original. The
-        limits are judged at the writer's own time; ``now`` only dates the record.
+        Then call :meth:`mark_disk_growth_submitted`, and only then ask the provider
+        to grow it to ``target_gib``. ``actor`` defaults to the current holder. One
+        growth may be unsettled per allocation; name ``growth_id`` to make a retry
+        return the original, which is refused while it is unsent and no longer
+        allowed. The limits are judged at the writer's own time; ``now`` only dates
+        the record.
         """
 
         _require(type(extra_gib) is int and extra_gib >= 1, "invalid-value",
                  "extra_gib must be a positive integer")
         if growth_id is not None:
             _token(growth_id, "growth_id")
+        inventory = self._provider.list_inventory()
         with self._transaction() as tx:
             clock = self._clock()
             at = clock if now is None else now
@@ -1680,23 +1800,53 @@ class FleetQuotaWriter:
             if known is not None:
                 _allow((known.allocation_id, known.extra_gib) == (allocation_id, extra_gib),
                        "operation-conflict", f"{growth_id} was already used for a different growth")
+                if known.state == "reserved":
+                    self._growth_allowed(tx, current, inventory, clock)
                 return known
-            _allow(current.state in ("active", "stopped_assigned"), "wrong-state",
-                   f"{allocation_id} is {current.state}")
-            states = tx.growth_states(allocation_id)
-            _allow("reserved" not in states, "growth-pending", f"{allocation_id} has an unsettled disk growth")
-            self._spending_allowed(clock)
-            _allow(clock < current.lifetime_expires_at, "lifetime-over",
-                   "the machine's approved lifetime has ended")
-            self._storage_affordable(tx, clock, extra_gib)
+            _allow(tx.unsettled_growth(allocation_id) is None, "growth-pending",
+                   f"{allocation_id} has an unsettled disk growth")
+            self._growth_allowed(tx, current, inventory, clock, extra_gib)
             target = current.storage_gib_reserved + extra_gib
-            growth = DiskGrowth(growth_id or f"{allocation_id}-disk-{len(states) + 1}", allocation_id, extra_gib,
-                                target, "reserved")
+            growth = DiskGrowth(growth_id or f"{allocation_id}-disk-{tx.growth_count(allocation_id) + 1}",
+                                allocation_id, extra_gib, target, "reserved")
             grown = tx.update(allocation_id, current.version, at, storage_gib_reserved=target)
             tx.add_growth(growth, at)
             tx.append(grown, "disk_growth_reserved", actor, at, growth_id=growth.growth_id, extra_gib=extra_gib,
                       target_gib=target)
             return growth
+
+    def _growth_allowed(self, tx: FleetTransaction, current: FleetAllocation, inventory: InventoryReading,
+                        now: float, extra_gib: int = 0) -> None:
+        """What must hold for a growth not yet sent. One already reserved is in the totals: pass no ``extra_gib``."""
+
+        _allow(current.state in ("active", "stopped_assigned"), "wrong-state",
+               f"{current.allocation_id} is {current.state}")
+        self._spending_allowed(tx, now)
+        _allow(now < current.lifetime_expires_at, "lifetime-over", "the machine's approved lifetime has ended")
+        _allow(inventory.complete is True, "inventory-incomplete", "the provider inventory is incomplete")
+        self._storage_affordable(tx, now, inventory, extra_gib)
+
+    def mark_disk_growth_submitted(self, growth_id: str, *, now: float | None = None) -> DiskGrowth:
+        """Record that the provider is about to be asked. Send the call once, and only after this returns.
+
+        It is the last look before the spend, so it rechecks the writer lease, any
+        pause and the budget. A second call is refused: the first may have been
+        sent, so the growth must be read back and not repeated.
+        """
+
+        inventory = self._provider.list_inventory()
+        with self._transaction() as tx:
+            clock, growth = self._clock(), tx.growth(growth_id)
+            at = clock if now is None else now
+            _allow(growth is not None, "unknown-growth", f"no disk growth {growth_id}")
+            _allow(growth.state != "submitted", "disk-growth-uncertain", f"{growth_id} may already have been sent")
+            _allow(growth.state == "reserved", "wrong-state", f"{growth_id} is {growth.state}")
+            current = tx.require(growth.allocation_id)
+            self._growth_allowed(tx, current, inventory, clock)
+            tx.settle_growths(current.allocation_id, "submitted", at)
+            tx.append(current, "disk_growth_submitted", self._writer.writer_id, at, growth_id=growth_id,
+                      target_gib=growth.target_gib)
+            return replace(growth, state="submitted")
 
     def confirm_disk_growth(self, growth_id: str, *, now: float | None = None) -> DiskGrowth:
         """Settle a growth the provider verifiably shows. The charge stays."""
@@ -1706,24 +1856,26 @@ class FleetQuotaWriter:
             at, growth = self._clock() if now is None else now, tx.growth(growth_id)
             if growth.state == "confirmed":
                 return growth
-            _allow(growth.state == "reserved", "wrong-state", f"{growth_id} is {growth.state}")
+            _allow(growth.state in ("reserved", "submitted"), "wrong-state", f"{growth_id} is {growth.state}")
             _allow(reading.verified is True and reading.gib >= growth.target_gib, "disposition-unverified",
                    f"the provider does not show a {growth.target_gib} GiB disk")
             current = tx.require(growth.allocation_id)
-            charged = max(current.storage_gib_reserved, reading.gib)
-            settled = tx.update(current.allocation_id, current.version, at, storage_gib_reserved=charged)
+            changes = ({"storage_gib_reserved": max(current.storage_gib_reserved, reading.gib)}
+                       if current.counted else {"retained_storage_gib": reading.gib})
+            settled = tx.update(current.allocation_id, current.version, at, **changes)
             tx.settle_growths(current.allocation_id, "confirmed", at)
             tx.append(settled, "disk_growth_confirmed", self._writer.writer_id, at, growth_id=growth_id,
                       observed_gib=reading.gib)
             return replace(growth, state="confirmed")
 
     def cancel_disk_growth(self, growth_id: str, authority_token: str, *, actor: str | None = None,
+                           provider_confirmed_not_applied: bool = False,
                            now: float | None = None) -> DiskGrowth:
-        """Return the GiB of a growth that will not happen.
+        """Return the GiB of a growth that will not happen. The disk must verifiably read ungrown.
 
-        The provider must verifiably show the disk ungrown, and the caller states
-        that no growth call is outstanding. One that lands later is charged by
-        :meth:`reconcile_storage`.
+        That reading alone never refunds a submitted growth, which may still land.
+        Pass ``provider_confirmed_not_applied`` only when the provider positively
+        rejected the call before accepting it. A timeout or a lost reply is not that.
         """
 
         reading = self._growth_reading(growth_id)
@@ -1733,16 +1885,30 @@ class FleetQuotaWriter:
             current = self._guarded(tx, "grow_disk", growth.allocation_id, actor, authority_token)
             if growth.state == "cancelled":
                 return growth
-            _allow(growth.state == "reserved", "wrong-state", f"{growth_id} is {growth.state}")
+            _allow(growth.state in ("reserved", "submitted"), "wrong-state", f"{growth_id} is {growth.state}")
+            _allow(growth.state == "reserved" or provider_confirmed_not_applied is True, "disk-growth-uncertain",
+                   f"{growth_id} was sent and may still take effect")
             before = growth.target_gib - growth.extra_gib
             _allow(reading.verified is True and reading.gib <= before, "disposition-unverified",
                    f"the provider does not show the disk still at {before} GiB")
-            returned = tx.update(current.allocation_id, current.version, at,
-                                 storage_gib_reserved=current.storage_gib_reserved - growth.extra_gib)
+            changes = ({"storage_gib_reserved": current.storage_gib_reserved - growth.extra_gib}
+                       if current.counted else {"retained_storage_gib": reading.gib})
+            returned = tx.update(current.allocation_id, current.version, at, **changes)
             tx.settle_growths(current.allocation_id, "cancelled", at)
             tx.append(returned, "disk_growth_cancelled", actor, at, growth_id=growth_id,
-                      extra_gib=growth.extra_gib)
+                      extra_gib=growth.extra_gib, was=growth.state)
             return replace(growth, state="cancelled")
+
+    @staticmethod
+    def _surviving_gib(tx: FleetTransaction, allocation_id: str, gib: int, verified: bool, now: float) -> int:
+        """What to charge after release. A growth that may still land on a surviving disk stays charged."""
+
+        growth = tx.unsettled_growth(allocation_id)
+        if (growth is not None and growth.state == "submitted"
+                and not (verified and (gib == 0 or gib >= growth.target_gib))):
+            return max(gib, growth.target_gib)
+        tx.settle_growths(allocation_id, "closed", now)
+        return gib
 
     def _growth_reading(self, growth_id: str) -> StorageReading:
         allocation = self._store.allocation(self._store.disk_growth(growth_id).allocation_id)
@@ -1796,8 +1962,9 @@ class FleetQuotaWriter:
             _allow(storage is not None and current.provider_host_id in (None, host.host_id),
                    "disposition-unverified", "the provider does not report this machine released")
             # Unread storage is charged as if all of it survived.
-            retained = (storage.gib if storage.verified is True
-                        else max(current.storage_gib_reserved, host.storage_gib))
+            retained = self._surviving_gib(
+                tx, allocation_id, storage.gib if storage.verified is True
+                else max(current.storage_gib_reserved, host.storage_gib), storage.verified is True, now)
             released = tx.update(
                 allocation_id, current.version, now, state="released", provider_host_id=host.host_id,
                 released_at=now, disposition=host.state, launch_deadline=None, retained_storage_gib=retained,
@@ -1807,7 +1974,6 @@ class FleetQuotaWriter:
                       retained_storage_gib=retained, storage_verified=storage.verified is True)
             if current.donor_blocked:
                 tx.append(released, "donor_returned", self._writer.writer_id, now, evidence="verified release")
-            tx.settle_growths(allocation_id, "closed", now)
             tx.terminate(released, now)
             self._checkpoint("fail_during_release_write")
             return FleetRelease(True, released)
@@ -1833,8 +1999,9 @@ class FleetQuotaWriter:
                 if reading.gib > current.storage_gib_reserved:
                     changes["storage_gib_reserved"] = reading.gib
             else:
-                if reading.gib != current.retained_storage_gib:
-                    changes["retained_storage_gib"] = reading.gib
+                retained = self._surviving_gib(tx, allocation_id, reading.gib, True, now)
+                if retained != current.retained_storage_gib:
+                    changes["retained_storage_gib"] = retained
                 if current.hardware_gone_at is None and host is not None and host.state == "terminated":
                     changes["hardware_gone_at"] = now
             if not changes:
@@ -1879,8 +2046,11 @@ class FleetQuotaWriter:
     def _transfer_allowed(self, tx: FleetTransaction, current: FleetAllocation, transfer: TransferRequest,
                           now: float) -> None:
         target = transfer.target_scope
+        role, level = self._presented_role(transfer.authorized_by, transfer.requester_role,
+                                           transfer.requester_level)
         self._authorise(AuthorityQuery("transfer", transfer.authorized_by, transfer.authority_token,
-                                       current.demand, target, current.allocation_id, transfer.donor_scope))
+                                       current.demand, target, current.allocation_id, transfer.donor_scope,
+                                       role=role, role_level=level))
         _allow(current.version == transfer.expected_version, "version-conflict",
                f"{current.allocation_id} is at version {current.version}, not {transfer.expected_version}")
         _allow(current.state not in _UNSETTLED, "operation-pending",
@@ -1895,15 +2065,16 @@ class FleetQuotaWriter:
         _allow(not current.donor_blocked, "donor-return-pending",
                f"{current.donor_scope.key if current.donor_scope else ''} has not had its slot returned")
         _allow(now < current.lifetime_expires_at, "lifetime-over", "the machine's approved lifetime has ended")
-        # A transfer buys nothing, so an incomplete inventory does not stop it.
-        self._start_allowed(target, InventoryReading(True, ()), now)
+        # A transfer buys nothing, so the inventory does not bear on it.
+        no_reading = InventoryReading(True, ())
+        self._start_allowed(tx, target, no_reading, now)
         self._scope_complete(target)
         self._host_class_allowed(current.ask.host_class)
         # A level both paths share already counts this machine.
         others = [other for other in tx.live() if other.allocation_id != current.allocation_id]
         self._room(others, [key for key in target.keys().values() if key not in current.charged_keys])
-        self._role_room(others, transfer.authorized_by, None, None, target, current.charged_keys)
-        self._affordable(tx, now)
+        self._role_room(others, transfer.authorized_by, role, level, target, current.charged_keys)
+        self._affordable(tx, now, no_reading)
 
     def confirm_donor_returned(self, allocation_id: str) -> FleetAllocation:
         """Unblock the donor's slot once the appointment authority reports its custody ended."""

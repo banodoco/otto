@@ -41,6 +41,7 @@ from otto.hosts.fleet_quota_writer import (
     Ec2TransportAdapterSpec,
     FleetQuotaRefused,
     FleetRequest,
+    ProtectedFleetConfig,
 )
 from otto.hosts.quota_recovery import HostOwnershipClass, Mutation
 from otto.hosts.quota_register import assert_redacted
@@ -124,21 +125,21 @@ class LivePilotGateTests(unittest.TestCase):
 
     def test_the_illustrative_numbers_never_open_the_decision_gate(self):
         self.assertIsNone(ILLUSTRATIVE_DECISION.decided_by)
-        report = check_live_pilot_gates(approved_gates(mq_d2_decision=ILLUSTRATIVE_DECISION))
+        report = check_live_pilot_gates(approved_gates(mq_d2_decision=ILLUSTRATIVE_DECISION), candidate=CANDIDATE)
         self.assertEqual(report.missing, ("mq_d2_decision",))
         self.assertTrue(any("not decided by the owner" in p for p in report.problems_of("mq_d2_decision")))
 
     def test_every_gate_alone_keeps_the_pilot_shut(self):
-        self.assertTrue(check_live_pilot_gates(approved_gates()).open)
-        require_live_pilot_gates(approved_gates())
+        self.assertTrue(check_live_pilot_gates(approved_gates(), candidate=CANDIDATE).open)
+        require_live_pilot_gates(approved_gates(), candidate=CANDIDATE)
         for name in GATE_NAMES:
             with self.subTest(missing=name):
                 gates = approved_gates(**{name: None})
-                report = check_live_pilot_gates(gates)
+                report = check_live_pilot_gates(gates, candidate=CANDIDATE)
                 self.assertFalse(report.open)
                 self.assertEqual(report.missing, (name,))
                 with self.assertRaises(LiveGateClosed) as caught:
-                    require_live_pilot_gates(gates)
+                    require_live_pilot_gates(gates, candidate=CANDIDATE)
                 self.assertIn(name, caught.exception.detail)
                 for other in GATE_NAMES:
                     if other != name:
@@ -147,7 +148,7 @@ class LivePilotGateTests(unittest.TestCase):
     def test_a_record_of_the_wrong_kind_is_not_an_approval(self):
         for name in GATE_NAMES:
             with self.subTest(gate=name):
-                report = check_live_pilot_gates(approved_gates(**{name: "approved"}))
+                report = check_live_pilot_gates(approved_gates(**{name: "approved"}), candidate=CANDIDATE)
                 self.assertEqual(report.missing, (name,))
 
     def test_the_review_disposition_must_clear_the_hold_on_the_exact_candidate(self):
@@ -155,22 +156,56 @@ class LivePilotGateTests(unittest.TestCase):
             "a hold": approved_review(outcome="hold"),
             "a round that was only requested": approved_review(outcome="re-review"),
             "an open blocking finding": approved_review(open_blocking_findings=1),
-            "a short commit": approved_review(reviewed_candidate="d5501b75"),
+            "a short commit": approved_review(reviewed_candidate=CANDIDATE[:8]),
+            "an uppercase commit": approved_review(reviewed_candidate=CANDIDATE.upper()),
+            "a padded commit": approved_review(reviewed_candidate=CANDIDATE + " "),
             "no recorded link": approved_review(recorded_in=""),
             "no named decider": approved_review(decided_by=None),
         }
         for label, review in cases.items():
             with self.subTest(label):
-                self.assertEqual(check_live_pilot_gates(approved_gates(r_review_disposition=review)).missing,
-                                 ("r_review_disposition",))
+                self.assertEqual(check_live_pilot_gates(approved_gates(r_review_disposition=review),
+                                                        candidate=CANDIDATE).missing, ("r_review_disposition",))
         for outcome in ("accept", "owner-amendment", "orchestrator-ruling"):
             with self.subTest(outcome=outcome):
                 self.assertTrue(check_live_pilot_gates(
-                    approved_gates(r_review_disposition=approved_review(outcome=outcome))).open)
-        stale = check_live_pilot_gates(approved_gates(), candidate="808e7b88")
+                    approved_gates(r_review_disposition=approved_review(outcome=outcome)), candidate=CANDIDATE).open)
+        stale = check_live_pilot_gates(approved_gates(), candidate="808e7b88" + "0" * 32)
         self.assertEqual(stale.missing, ("r_review_disposition",))
         self.assertTrue(any("not the candidate" in p for p in stale.problems_of("r_review_disposition")))
-        self.assertTrue(check_live_pilot_gates(approved_gates(), candidate="d5501b75").open)
+        self.assertTrue(check_live_pilot_gates(approved_gates(), candidate=CANDIDATE).open)
+
+    def test_the_live_gate_needs_the_exact_full_candidate_commit(self):
+        """No prefix, omission, case change or extra text stands in for the one reviewed 40-character SHA."""
+
+        other = "e6612c86" + "0" * 32
+        cases = {
+            "an omitted candidate": None,
+            "an empty candidate": "",
+            "a one-character prefix": "d",
+            "a seven-character prefix": CANDIDATE[:7],
+            "a twelve-character prefix": CANDIDATE[:12],
+            "the reviewed commit with extra text": CANDIDATE + "extra",
+            "the reviewed commit padded": CANDIDATE + "\n",
+            "an uppercase commit": CANDIDATE.upper(),
+            "another full commit": other,
+        }
+        for label, candidate in cases.items():
+            with self.subTest(label):
+                gates = approved_gates()
+                report = check_live_pilot_gates(gates, candidate=candidate)
+                self.assertFalse(report.open)
+                self.assertEqual(report.missing, ("r_review_disposition",))
+                with self.assertRaises(LiveGateClosed) as caught:
+                    require_live_pilot_gates(gates, candidate=candidate)
+                self.assertEqual(caught.exception.code, "live-gates-closed")
+        # a reviewed commit that is only a prefix of the candidate is closed too, whichever side is longer
+        for label, review in {"a reviewed prefix": CANDIDATE[:12], "a reviewed commit with extra text": CANDIDATE + "x"}.items():
+            with self.subTest(label):
+                gates = approved_gates(r_review_disposition=approved_review(reviewed_candidate=review))
+                self.assertEqual(check_live_pilot_gates(gates, candidate=CANDIDATE).missing, ("r_review_disposition",))
+                self.assertEqual(check_live_pilot_gates(gates, candidate=review).missing, ("r_review_disposition",))
+        self.assertTrue(check_live_pilot_gates(approved_gates(), candidate=CANDIDATE).open)
 
     def test_the_owner_decision_names_every_limit_and_both_owners(self):
         cases = {
@@ -191,18 +226,18 @@ class LivePilotGateTests(unittest.TestCase):
         }
         for label, change in cases.items():
             with self.subTest(label):
-                report = check_live_pilot_gates(approved_gates(mq_d2_decision=approved_decision(**change)))
+                report = check_live_pilot_gates(approved_gates(mq_d2_decision=approved_decision(**change)), candidate=CANDIDATE)
                 self.assertEqual(report.missing, ("mq_d2_decision",), report.problems_of("mq_d2_decision"))
 
     def test_the_hub_owner_binds_destination_audience_publisher_and_contact(self):
-        empty = check_live_pilot_gates(approved_gates(hub_owner_approval=HubApproval()))
+        empty = check_live_pilot_gates(approved_gates(hub_owner_approval=HubApproval()), candidate=CANDIDATE)
         self.assertEqual(empty.problems_of("hub_owner_approval"), (
             "no destination", "no approved audience", "no authorized publisher", "no recovery contact"))
         for label, approval in {"someone else approved it": approved_hub(approved_by="the-lead"),
                                 "nobody approved it": approved_hub(approved_by=None),
                                 "no recorded link": approved_hub(recorded_in=None)}.items():
             with self.subTest(label):
-                self.assertEqual(check_live_pilot_gates(approved_gates(hub_owner_approval=approval)).missing,
+                self.assertEqual(check_live_pilot_gates(approved_gates(hub_owner_approval=approval), candidate=CANDIDATE).missing,
                                  ("hub_owner_approval",))
 
     def test_each_rollout_receipt_and_each_adapter_gap_is_required(self):
@@ -210,7 +245,7 @@ class LivePilotGateTests(unittest.TestCase):
                   "iam_writer_fencing_ref", "p4_rs4_ref", "p4_p4_6_ref")
         for name in fields:
             with self.subTest(field=name):
-                report = check_live_pilot_gates(approved_gates(ap_and_fleet_rollout=approved_rollout(**{name: None})))
+                report = check_live_pilot_gates(approved_gates(ap_and_fleet_rollout=approved_rollout(**{name: None})), candidate=CANDIDATE)
                 self.assertEqual(report.missing, ("ap_and_fleet_rollout",))
                 self.assertEqual(report.problems_of("ap_and_fleet_rollout"), (f"{name} is not recorded",))
         gaps = tuple(gap.port_method for gap in Ec2TransportAdapterSpec().gaps)
@@ -218,7 +253,7 @@ class LivePilotGateTests(unittest.TestCase):
         for gap in gaps:
             with self.subTest(gap=gap):
                 partial = approved_rollout(adapter_gaps_closed=tuple(g for g in gaps if g != gap))
-                report = check_live_pilot_gates(approved_gates(ap_and_fleet_rollout=partial))
+                report = check_live_pilot_gates(approved_gates(ap_and_fleet_rollout=partial), candidate=CANDIDATE)
                 self.assertEqual(report.problems_of("ap_and_fleet_rollout"), (f"adapter gaps still open: {gap}",))
 
 
@@ -249,7 +284,7 @@ class OfflineOnlyTests(Fixture):
         self.assertEqual(self.counters(), (0, 0, 0, 0, 0))
 
     def test_open_gates_do_not_make_the_rehearsal_live(self):
-        report = rehearse_lead_qualification(self.stack, gates=approved_gates())
+        report = rehearse_lead_qualification(self.stack, gates=approved_gates(), candidate=CANDIDATE)
         self.assertTrue(report.live_gates.open)
         self.assertFalse(report.production_enabled)
         self.assertEqual(report.live_calls, 0)
@@ -363,7 +398,7 @@ class MigrationTests(Fixture):
         self.stack.assign("p1")
         allocation = self.stack.coordinator.start(lead, self.stack.request("p1")).allocation
         assignment = self.stack.work_for("p1", "rita")
-        self.stack.work.claim(allocation.allocation_id, assignment)
+        self.stack.work.claim(allocation.allocation_id, assignment, project="p1")
         self.stack.driver.bind(allocation, assignment)
         refs = [self.stack.checkpoints.upload(assignment, 0, b"patch")]
         self.stack.checkpoints.commit(assignment, refs, base_revision="abc", next_step="done",
@@ -527,6 +562,31 @@ class LeadQualificationTests(Fixture):
         refused = self.stack.guard.preflight(Mutation.TERMINATE, host)
         self.assertEqual((refused.allowed, refused.code), (False, "pre-existing-host-protected"))
 
+    def test_a_standalone_host_stays_unmanaged_but_consumes_shared_storage_headroom(self):
+        """A 20 GiB machine Fleet never bought is never touched, yet its disk counts against the storage ceiling."""
+
+        shared = replace(ILLUSTRATIVE_DECISION, max_storage_gib=50)            # exactly one 50 GiB machine fits
+        self.assertEqual(shared.storage_gib, 50)
+        with tempfile.TemporaryDirectory() as root:
+            alone = rehearse_lead_qualification(OfflineStack(Path(root) / "alone", shared))
+            self.assertTrue(alone.qualified, alone.failed_checks)              # the ceiling alone admits the machine
+        stack = OfflineStack(Path(self.stack.root) / "shared", shared)
+        host = stack.provider.provision(*STANDALONE).host_id
+        p = stack.provider
+        before = (p.provision_calls, p.purchases, p.charges, p.stop_calls, p.release_calls)
+        report = rehearse_lead_qualification(stack)
+        self.assertEqual([(h.host_id, h.classification) for h in report.migration.unmanaged], [(host, "pre-existing")])
+        self.assertEqual((report.launch_status, report.purchases, report.charges), ("waiting", 0, 0))
+        self.assertTrue(any("storage-exhausted" in blocker for blocker in report.blockers), report.blockers)
+        self.assertFalse(report.qualified)
+        self.assertEqual(stack.store.allocations(), ())
+        self.assertEqual((p.provision_calls, p.purchases, p.charges, p.stop_calls, p.release_calls), before)
+
+        self.assertEqual(next(h for h in stack.provider.list_inventory().hosts if h.host_id == host).state, "running")
+        headroom = rehearse_lead_qualification(OfflineStack(Path(self.stack.root) / "roomy",
+                                                            replace(shared, max_storage_gib=70)))
+        self.assertTrue(headroom.qualified, headroom.failed_checks)            # 20 + 50 fits when the ceiling grows
+
     def test_retained_storage_and_residual_cost_are_accounted(self):
         self.provider.surviving_storage_gib = 20
         report = rehearse_lead_qualification(self.stack, work_seconds=1800)
@@ -617,7 +677,7 @@ class SafeRollbackTests(Fixture):
         self.assertFalse(report.can_re_enter)
 
     def test_re_entry_stays_closed_without_the_owner_even_when_every_gate_is_still_open(self):
-        report = rehearse_safe_rollback(self.stack, reason="drill", gates=approved_gates())
+        report = rehearse_safe_rollback(self.stack, reason="drill", gates=approved_gates(), candidate=CANDIDATE)
         conditions = {c.code: c.met for c in report.re_entry_conditions}
         self.assertTrue(conditions["live-gates-reconfirmed"])
         self.assertFalse(conditions["owner-reapproval"])
@@ -675,6 +735,37 @@ class SafeRollbackTests(Fixture):
         self.assertFalse({c.code: c.met for c in report.re_entry_conditions}["storage-settled"])
         [row] = report.allocations
         self.assertEqual(row.retained_storage_gib, 20)
+
+    def test_the_pause_binds_a_live_second_controller_and_a_restarted_one_in_the_store(self):
+        self.stack.fence_legacy()
+        original = self.stack.runtime_config
+        live = self.stack.controller(original)                           # holds the original document and generation
+        self.assertFalse(original.cleanup_only)
+        report = rehearse_safe_rollback(self.stack, reason="owner asked for a pause", settle_active_work=False)
+        self.assertTrue(report.safe, report.failed_checks)
+        self.assertTrue(self.stack.store.starts_paused())
+        self.assertTrue(self.stack.runtime_config.cleanup_only)          # the stack's own writers are cleanup-only
+        fresh = ProtectedFleetConfig.verify(self.stack.config.to_bytes(), self.stack.config.digest,
+                                            now=self.stack.clock())
+        self.assertFalse(fresh.cleanup_only)                             # a restart reads the unpaused document
+        restarted = self.stack.controller(fresh)
+        lead = self.lead_claim()
+        for name, (_, _, coordinator) in {"live": live, "restarted": restarted}.items():
+            with self.subTest(controller=name):
+                run = f"after-pause-{name}"
+                self.stack.assign(run)
+                before = (self.counters(), len(self.stack.store.allocations()), len(self.stack.transport.payloads))
+                refused = coordinator.start(lead, self.stack.request(run))
+                self.assertEqual((refused.status, refused.code), ("refused", "starts-paused"))
+                self.assertEqual((self.counters(), len(self.stack.store.allocations()),
+                                  len(self.stack.transport.payloads)), before)
+        # authorised cleanup carries on through the controller that was already running
+        demand = DemandKey(self.stack.decision.workspace, self.stack.decision.assignments[0])
+        closed = live[2].close_project(lead, demand)
+        self.assertEqual(closed.status, "closed")
+        self.assertEqual(self.stack.store.allocations()[0].state, "released")
+        self.stack.store.resume_starts()
+        self.assertFalse(self.stack.store.starts_paused())
 
     def test_a_pause_never_stops_or_releases_a_machine_by_itself(self):
         report = rehearse_safe_rollback(self.stack, reason="drill")

@@ -421,10 +421,15 @@ class _Ancestry:
     :meth:`chain` is the ancestry that limits a scope's headroom: the parents Fleet has seen, else
     the scopes that could be its parent. :meth:`above` is the ancestry privacy must consider: those,
     plus every possible parent whenever the parent level holds more than one scope. A parent is never guessed.
+
+    ``hidden`` are scopes Fleet may no longer show but that once could have been a parent: the audience's private
+    scopes and the ancestry earlier handoffs recorded. They count as possible parents for :meth:`above` only, so a
+    lane that once served a private release stays withheld after that release leaves the current ceilings.
     """
 
-    def __init__(self, snapshot: "FleetSnapshot") -> None:
+    def __init__(self, snapshot: "FleetSnapshot", hidden: Iterable[str] = ()) -> None:
         self._observed: dict[str, set[str]] = {}
+        self._hidden = set(hidden)
         self._universe = set(snapshot.ceilings)
         for allocation in snapshot.allocations:
             for path in (allocation.scope, allocation.donor_scope):
@@ -437,13 +442,14 @@ class _Ancestry:
                     self._observed.setdefault(child, set()).add(parent)
         self._memo: dict[tuple[str, bool], frozenset[str]] = {}
 
-    def _options(self, key: str) -> set[str]:
+    def _options(self, key: str, cautious: bool) -> set[str]:
         level, _, rest = key.partition(":")
         if level not in LEVELS:
             return set()
         workspace = None if level == "portfolio" else rest.split("/")[0]
+        universe = self._universe | self._hidden if cautious else self._universe
         for broader in reversed(LEVELS[:LEVELS.index(level)]):
-            options = {k for k in self._universe if k.partition(":")[0] == broader
+            options = {k for k in universe if k.partition(":")[0] == broader
                        and (broader == "portfolio" or k.partition(":")[2].split("/")[0] == workspace)}
             if options:
                 return options
@@ -452,9 +458,9 @@ class _Ancestry:
     def _parents(self, key: str, cautious: bool) -> set[str]:
         observed = self._observed.get(key)
         if observed is None:
-            return self._options(key)
+            return self._options(key, cautious)
         if cautious:
-            options = self._options(key)
+            options = self._options(key, True)
             if len(options) > 1:
                 return observed | options
         return observed
@@ -481,6 +487,12 @@ class _Ancestry:
     def above_path(self, *paths: ScopePath | None) -> frozenset[str]:
         return frozenset(a for path in paths if path is not None
                          for key in path.keys().values() for a in self.above(key))
+
+
+def _handoff_ancestors(records: Iterable[HandoffRecord]) -> tuple[str, ...]:
+    """Every ancestor any supplied handoff recorded, whether or not Fleet still shows it."""
+
+    return tuple(key for record in records for key in record.ancestors)
 
 
 def _evidence(allocation: FleetAllocation, events: Sequence[str]) -> str:
@@ -653,11 +665,11 @@ class RegisterSummary:
 def build_summary(snapshot: FleetSnapshot, *, destination: RegisterDestination, audience: AudiencePolicy,
                   last_sync_at: float | None, discrepancies: Sequence[str] = (), pending: Sequence[str] = (),
                   handoffs: int = 0, previous_threads: Sequence[str] = (),
-                  escalation: str | None = None) -> RegisterSummary:
+                  escalation: str | None = None, handoff_ancestors: Iterable[str] = ()) -> RegisterSummary:
     now, live = snapshot.at, snapshot.live
     held = {key: sum(1 for a in live if key in a.charged_keys)
             for key in {*snapshot.ceilings, *(k for a in live for k in a.charged_keys)}}
-    ancestry = _Ancestry(snapshot)
+    ancestry = _Ancestry(snapshot, (*audience.private_scopes, *handoff_ancestors))
 
     def lineage(key: str) -> list[str]:
         """The scope and what limits it, narrowest first."""
@@ -1221,7 +1233,8 @@ class MachineAllocationsPublisher:
 
     def _targets(self, snapshot: FleetSnapshot, handoffs: Iterable[HandoffRecord]) -> list[_Target]:
         audience, targets, previous = self._audience, [], {}
-        ancestry = _Ancestry(snapshot)
+        handoffs = tuple(handoffs)
+        ancestry = _Ancestry(snapshot, (*audience.private_scopes, *_handoff_ancestors(handoffs)))
         for allocation in sorted(snapshot.allocations, key=lambda a: (a.created_at, snapshot.births[a.allocation_id],
                                                                     a.allocation_id)):
             demand = str(allocation.demand)
@@ -1405,7 +1418,7 @@ class MachineAllocationsPublisher:
                 self._ledger.wanted[target.entry.marker_id] = target.entry.revision
             self._save()
             try:
-                return self._pass(snapshot, targets, len(records), now)
+                return self._pass(snapshot, targets, len(records), _handoff_ancestors(records), now)
             except HubError as error:
                 return self._failed(type(error).__name__, targets, now)
             except RegisterRefused as refusal:
@@ -1414,7 +1427,8 @@ class MachineAllocationsPublisher:
             finally:
                 self._save()
 
-    def _pass(self, snapshot: FleetSnapshot, targets: list[_Target], handoffs: int, now: float) -> SyncReport:
+    def _pass(self, snapshot: FleetSnapshot, targets: list[_Target], handoffs: int,
+              handoff_ancestors: tuple[str, ...], now: float) -> SyncReport:
         destination, hub, ledger = self._destination, self._hub, self._ledger
         thread, previous = self._guarded_thread()
         outcome, urls, refused = _outcome(), {}, set()
@@ -1455,7 +1469,7 @@ class MachineAllocationsPublisher:
         last = now if current else ledger.last_success_at
         summary = build_summary(
             snapshot, destination=destination, audience=self._audience, last_sync_at=last, discrepancies=problems,
-            pending=pending, handoffs=handoffs, previous_threads=previous,
+            pending=pending, handoffs=handoffs, previous_threads=previous, handoff_ancestors=handoff_ancestors,
             escalation=None if current or resolved is None else resolved.route)
         text = assert_redacted(render_summary(summary), secrets=[s for t in targets for s in t.secrets])
         issue = hub.read_issue(*thread)

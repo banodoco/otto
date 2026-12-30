@@ -39,7 +39,10 @@ disposal authority, or lets the retirer near the task adapter. It then fences on
 the allocation's exact ``operation/attempt/generation``, ends only the named
 assignment, drains and verifies a checkpoint before any stop, and frees the slot
 at most once. The work whose checkpoint is the evidence is the one the work
-source says was claimed; a request's own assignment must equal it. An
+source says *this project* claimed, and only a checkpoint whose whole identity
+(workspace, run, task, repo, issue, holder, generation, attempt) matches it is
+evidence; a request's own assignment must equal it. A forced-loss close needs the
+cancellation authority and an arrived deadline whether or not a job is retired. An
 assignment that is ``active`` *or* ``draining`` is live work: neither a close nor
 the gate disposes of a host that still carries one. A replay of an old close, or
 a retry carrying a terminated predecessor's identity, changes nothing and
@@ -54,8 +57,10 @@ The provider is asked to grow a disk only against a ``DiskGrowth`` the Fleet
 writer reserved for an authorised actor, in the same transaction that charged the
 storage budget. :meth:`QuotaRecoveryCoordinator.grow_disk` reserves, grows,
 and then confirms the growth on a provider readback, or cancels it when the
-provider verifiably did not grow; :meth:`HostMutationGuard.grow_disk` refuses a
-call that carries no live reservation.
+the guard positively refused it before submission; :meth:`HostMutationGuard.grow_disk`
+refuses a call that carries no live reservation. A provider call that failed after
+it may have been submitted (a lost reply to an asynchronous growth) never refunds the
+charge: it stays reserved and escalated until a readback shows the disk.
 
 The watcher does not need new starts
 ------------------------------------
@@ -72,10 +77,11 @@ escalated too: no pause hides it.
 
 from __future__ import annotations
 
+import inspect
 import os
 import sqlite3
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Any, Callable, Iterator, Mapping, Protocol
@@ -99,6 +105,7 @@ from .fleet_quota_writer import (
     StorageReading,
 )
 from .worker_checkpoint import Assignment, CheckpointStore
+from .worker_drain import Code as DrainCode
 from .worker_drain import DrainCoordinator, Identity, Reason, StopDriver
 # ``worker_drain`` puts ``deploy/aws`` on the import path before this line runs.
 from driver.errors import NotOwner  # noqa: E402
@@ -522,16 +529,20 @@ class HostMutationGuard:
     def release_host(self, host_id: str) -> None:
         self.perform(Mutation.TERMINATE, host_id, lambda: self._provider.release_host(host_id))
 
-    def grow_disk(self, host_id: str, growth: DiskGrowth, *, store: FleetQuotaStore | None = None) -> Effect:
+    def grow_disk(self, host_id: str, growth: DiskGrowth, *, store: FleetQuotaStore | None = None,
+                  submit: Callable[[str], Any] | None = None) -> Effect:
         """Grow ``host_id``'s disk to ``growth.target_gib``, only against a live Fleet reservation.
 
         ``growth`` must be a disk growth the Fleet writer reserved for this host, and
         it is read back from ``store`` here: a made-up or settled one, one for another
         host, or none at all is refused before the provider is reached. The claim is
         per growth, so a retry reads the disk back instead of growing it twice.
+        ``submit`` is the writer's ``mark_disk_growth_submitted``: it runs after the
+        claim and immediately before the provider call, so from then on the growth is
+        recorded as possibly sent and its charge can no longer be returned unseen.
         """
 
-        if not isinstance(growth, DiskGrowth) or store is None:
+        if not isinstance(growth, DiskGrowth) or store is None or submit is None:
             raise HostMutationRefused(
                 "growth-unbudgeted", f"{host_id} may grow only against a Fleet storage reservation; none was given")
         try:
@@ -548,9 +559,12 @@ class HostMutationGuard:
                                       f"{growth.growth_id} was reserved for {allocation.allocation_id}, not {host_id}")
         if not hasattr(self._provider, "grow_disk"):
             raise HostMutationRefused("mutation-unsupported", "the provider has no disk growth operation")
-        return self.perform(Mutation.GROW_DISK, host_id,
-                            lambda: self._provider.grow_disk(host_id, growth.target_gib),
-                            family=f"grow:{growth.growth_id}")
+
+        def effect() -> Any:
+            submit(growth.growth_id)
+            return self._provider.grow_disk(host_id, growth.target_gib)
+
+        return self.perform(Mutation.GROW_DISK, host_id, effect, family=f"grow:{growth.growth_id}")
 
     def guard_driver(self, driver: StopDriver, host_of: Callable[[str, str], str]) -> "GuardedTaskDriver":
         return GuardedTaskDriver(driver, self, host_of)
@@ -783,9 +797,29 @@ class CleanupReport:
 
 
 class WorkSource(Protocol):
-    """Who, if anyone, has claimed the machine's work. ``None`` means no one did."""
+    """Who, if anyone, has claimed work on a machine. ``None`` means no one did.
 
-    def claimed_work(self, allocation_id: str) -> Assignment | None: ...
+    A shared machine carries one claim per ``(allocation_id, project)``: with a
+    ``project`` the answer is that project's own work and never a sibling's; without
+    one it is any work claimed on the machine. A source whose method takes no
+    ``project`` can only answer for the whole machine.
+    """
+
+    def claimed_work(self, allocation_id: str, project: str | None = None) -> Assignment | None: ...
+
+
+def claimed_work(work: WorkSource, allocation_id: str, project: str | None = None) -> Assignment | None:
+    """Ask ``work`` for one project's claim when it can tell projects apart, else for the machine's."""
+
+    if project is not None:
+        try:
+            parameters = inspect.signature(work.claimed_work).parameters
+        except (TypeError, ValueError):
+            parameters = {}
+        if "project" in parameters or any(item.kind is inspect.Parameter.VAR_KEYWORD
+                                          for item in parameters.values()):
+            return work.claimed_work(allocation_id, project=project)
+    return work.claimed_work(allocation_id)
 
 
 @dataclass(frozen=True)
@@ -883,9 +917,11 @@ class QuotaRecoveryCoordinator:
 
         Nothing reaches the provider unless the actor is authorised and the Fleet
         writer reserved the storage first; an oversized, unauthorised, concurrent or
-        protected-host request therefore makes no provider call. A provider failure
-        returns the charge when the provider verifiably did not grow. Name
-        ``growth_id`` to make a retry resume the same growth.
+        protected-host request therefore makes no provider call and, having been
+        refused before submission, returns its charge. A provider call that fails
+        after it may have been sent keeps the charge as ``pending`` (code
+        ``disk-growth-uncertain``): an accepted asynchronous growth with a lost reply
+        is still spent. Name ``growth_id`` to make a retry resume the same growth.
         """
 
         try:
@@ -910,24 +946,37 @@ class QuotaRecoveryCoordinator:
                                 detail=refusal.detail)
         if growth.state == "reserved":
             try:
-                self._guard.grow_disk(record.host_id, growth, store=self._store)
-            except HostMutationRefused as refused:
+                self._guard.grow_disk(record.host_id, growth, store=self._store,
+                                      submit=lambda growth_id: self._writer.mark_disk_growth_submitted(
+                                          growth_id, now=self._clock()))
+            except (HostMutationRefused, FleetQuotaRefused) as refused:
+                # Refused at the gate, or by the writer's last look before the spend: the provider was never
+                # called, so the charge can go back.
                 return self._cancel_growth(allocation, growth, actor, authority_token, refused.code, refused.detail)
-            except Exception as failure:   # noqa: BLE001  the provider boundary: any failure must settle the charge
-                return self._cancel_growth(allocation, growth, actor, authority_token, "provider-failed",
-                                           f"{type(failure).__name__}: {failure}")
+            except Exception as failure:   # noqa: BLE001  the provider boundary
+                # The writer marked the growth submitted before the call, so it is charged and stays so: the
+                # request may have been accepted with only the reply lost, and an asynchronous growth can still
+                # land. A retry with the same ``growth_id`` reads it back.
+                return GrowthResult(
+                    "pending", self._store.allocation(allocation_id), self._store.disk_growth(growth.growth_id),
+                    "disk-growth-uncertain",
+                    f"{type(failure).__name__}: {failure}; the growth may have been accepted, so its "
+                    f"{growth.extra_gib} GiB stays charged",
+                    f"{allocation.cleanup_owner}: disk-growth-uncertain: settle disk growth {growth.growth_id} on a "
+                    f"provider readback of {growth.target_gib} GiB")
         try:
             growth = self._writer.confirm_disk_growth(growth.growth_id, now=self._clock())
         except FleetQuotaRefused as refusal:
             return GrowthResult(
-                "pending", self._store.allocation(allocation_id), growth, refusal.code, refusal.detail,
+                "pending", self._store.allocation(allocation_id), self._store.disk_growth(growth.growth_id),
+                refusal.code, refusal.detail,
                 f"{allocation.cleanup_owner}: {growth.growth_id} is charged but the provider does not show "
                 f"{growth.target_gib} GiB yet")
         return GrowthResult("grown", self._store.allocation(allocation_id), growth)
 
     def _cancel_growth(self, allocation: FleetAllocation, growth: DiskGrowth, actor: str, authority_token: str,
                        code: str, detail: str) -> GrowthResult:
-        """Return a charge the provider verifiably never spent; keep it, and say so, when that cannot be shown."""
+        """Return a charge for a growth refused before submission; keep it, and say so, when that cannot be shown."""
 
         try:
             cancelled = self._writer.cancel_disk_growth(growth.growth_id, authority_token, actor=actor,
@@ -968,7 +1017,7 @@ class QuotaRecoveryCoordinator:
         if not self._authorised(allocation, action, request.actor, request.authority_token):
             return CloseResult("refused", allocation, survivors=survivors, code="not-authorised",
                                detail=f"{request.actor} may not {action} {allocation.allocation_id}")
-        claimed = self._work.claimed_work(allocation.allocation_id)
+        claimed = claimed_work(self._work, allocation.allocation_id, request.project)
         if request.assignment is not None and request.assignment != claimed:
             return CloseResult(
                 "refused", allocation, survivors=survivors, code="assignment-mismatch",
@@ -1004,6 +1053,12 @@ class QuotaRecoveryCoordinator:
                 escalation=f"{allocation.cleanup_owner}: return {allocation.provider_host_id}; its slot is held")
         evidence = self._evidence(allocation, request, claimed)
         if evidence is None:
+            gap = self._cancellation_gap(request, now) if request.reason in Reason.FORCED and request.loss_reason \
+                else None
+            if gap is not None:
+                return self._held("drain-held", allocation, survivors, gap,
+                                  f"a forced cancellation of {request.project} needs explicit launch terms and an "
+                                  "arrived absolute deadline; nothing was stopped")
             return self._held("drain-held", allocation, survivors, "no-verified-checkpoint",
                               f"no complete checkpoint for {claimed.attempt_id if claimed else 'its work'} "
                               "is stored off the host; nothing was stopped")
@@ -1020,17 +1075,34 @@ class QuotaRecoveryCoordinator:
         return CloseResult(status, allocation, survivors=survivors, code=code, detail=detail,
                            escalation=f"{allocation.cleanup_owner}: {detail}", **fields)
 
+    @staticmethod
+    def _cancellation_gap(request: CloseRequest, now: float) -> str | None:
+        """Why a forced cancellation may not proceed yet: the drain's own rule, applied with or without a job."""
+
+        if not request.authority.strip() or request.deadline <= 0:
+            return DrainCode.NO_AUTHORITY
+        if now < request.deadline:
+            return DrainCode.DEADLINE_NOT_REACHED
+        return None
+
     def _evidence(self, allocation: FleetAllocation, request: CloseRequest, work: Assignment | None
                   ) -> _Evidence | None:
-        """What shows the claimed ``work`` is off the machine, or ``None`` if nothing yet does."""
+        """What shows the claimed ``work`` is off the machine, or ``None`` if nothing yet does.
+
+        A checkpoint is evidence only if the store holds it for this very assignment. A loss
+        is evidence only for a cancellation whose authority and deadline the drain would accept.
+        """
 
         if work is None:
-            return _Evidence("no-work", f"no work was ever claimed on {allocation.allocation_id}")
+            return _Evidence("no-work", f"no work was claimed by {request.project} on {allocation.allocation_id}")
         restored = self._checkpoints.restore(work.attempt_id)
-        if (restored.found and restored.complete and restored.task == work.task
-                and restored.workspace == work.workspace):
+        if (restored.found and restored.complete and restored.attempt_id == work.attempt_id
+                and restored.task == work.task and restored.workspace == work.workspace
+                and restored.run == work.run and restored.repo == work.repo and restored.issue == work.issue
+                and restored.holder == work.holder and restored.generation == work.generation):
             return _Evidence("checkpoint", f"{work.attempt_id}#{restored.sequence}")
-        if request.reason in Reason.FORCED and request.loss_reason and request.authority and request.deadline > 0:
+        if (request.reason in Reason.FORCED and request.loss_reason
+                and self._cancellation_gap(request, self._clock()) is None):
             return _Evidence("forced-loss", request.loss_reason)
         return None
 
@@ -1118,7 +1190,7 @@ class QuotaRecoveryCoordinator:
         if allocation.state in CLOSED_STATES:
             return CloseResult("already-closed", allocation, survivors=survivors, code="already-closed",
                                verdict=self.verdict(allocation_id))
-        if self._work.claimed_work(allocation_id) is not None:
+        if claimed_work(self._work, allocation_id) is not None:
             return CloseResult("claimed", allocation, survivors=survivors, code="claimed",
                                detail="its work was claimed; this is not an unclaimed machine")
         if allocation.state in UNSETTLED:
@@ -1204,36 +1276,61 @@ class QuotaRecoveryCoordinator:
         return ReopenResult(status, decision, decision.code or "", decision.detail)
 
     def recover_work(self, *, previous: Assignment, successor: Assignment, predecessor_allocation_id: str,
-                     reopened: ReopenResult, observed_at: float) -> RecoveryResult:
+                     reopened: ReopenResult, observed_at: float, require_checkpoint: bool = True
+                     ) -> RecoveryResult:
         """Plan and record the one recovery that moves unfinished work to the successor.
 
         Evidence comes from the stores, never from the caller: the previous
         holder has exited only if its machine was verifiably released, the
-        successor is admitted only if the writer granted it a fresh allocation,
-        and the resumed checkpoint is the revision the store actually holds.
+        successor is admitted only if the Fleet store shows the reopened
+        allocation held by that successor attempt at a newer generation, and the
+        resumed checkpoint is the revision the store actually holds. Unfinished
+        work (``require_checkpoint``) is held, and nothing is recorded, while no
+        complete checkpoint is stored.
         """
 
         stamp = datetime.fromtimestamp(observed_at, timezone.utc).isoformat()
         predecessor = self._store.allocation(predecessor_allocation_id)
-        gone = predecessor.state == "released"
-        allocation = reopened.decision.allocation if reopened.decision else None
-        admitted = (reopened.status in ("reopened", "existing") and allocation is not None and allocation.counted)
+        gone = (predecessor.state == "released" and predecessor.identity.attempt_id == previous.attempt_id
+                and previous.generation in (None, predecessor.identity.generation))
         decision = plan_recovery(RecoveryRequest(
             previous=previous, now=stamp, successor=successor,
             observations=(Observation(stamp, ObservedState.EXITED if gone else ObservedState.LIVE),),
             release=ReleaseEvidence(gone, predecessor.identity.operation_id, successor.holder, stamp if gone else None),
-            admission=AdmissionEvidence(
-                admitted, successor.holder, successor.attempt_id,
-                allocation.identity.generation if allocation else None,
-                allocation.identity.operation_id if allocation else None),
+            admission=self._admission(predecessor, successor, reopened),
             checkpoints=self._checkpoints, checkpoint_digest=self._stored_checkpoint(previous)))
+        if (require_checkpoint and decision.restored is None
+                and decision.outcome in (RecoveryOutcomeKind.RESUME, RecoveryOutcomeKind.REPLACE)):
+            decision = replace(decision, outcome=RecoveryOutcomeKind.HOLD, reason="checkpoint-missing",
+                               gaps=decision.gaps + ("checkpoint-missing: no complete checkpoint is stored off-host",))
         entry = None
         if decision.outcome in (RecoveryOutcomeKind.RESUME, RecoveryOutcomeKind.REPLACE):
             entry = self._recoveries.accept(decision)
         return RecoveryResult(decision, entry)
 
+    def _admission(self, predecessor: FleetAllocation, successor: Assignment, reopened: ReopenResult
+                   ) -> AdmissionEvidence:
+        """Read the successor's admission off the reopened Fleet allocation itself, not off the caller's arguments.
+
+        It counts only if the store holds that allocation live, for the predecessor's demand and scope, in
+        the successor's name and attempt, at a generation above the predecessor's.
+        """
+
+        granted = reopened.decision.allocation if reopened.decision else None
+        if reopened.status not in ("reopened", "existing") or granted is None:
+            return AdmissionEvidence(False)
+        try:
+            live = self._store.allocation(granted.allocation_id)
+        except FleetQuotaRefused:
+            return AdmissionEvidence(False)
+        identity = live.identity
+        admitted = (live.counted and live.allocation_id != predecessor.allocation_id
+                    and live.demand == predecessor.demand and live.scope == predecessor.scope
+                    and identity.generation > predecessor.identity.generation)
+        return AdmissionEvidence(admitted, live.holder, identity.attempt_id, identity.generation, identity.operation_id)
+
     def _stored_checkpoint(self, previous: Assignment) -> str | None:
-        """The revision of the checkpoint off-host, or ``None`` when none is stored.
+        """The revision of the complete checkpoint off-host, or ``None`` when none is stored.
 
         The planner hands a checkpoint to a *different* attempt only against the
         exact revision it was told about, so the digest is read from the store
@@ -1242,7 +1339,7 @@ class QuotaRecoveryCoordinator:
         """
 
         restored = self._checkpoints.restore(previous.attempt_id)
-        return restored.manifest_digest if restored.found else None
+        return restored.manifest_digest if restored.found and restored.complete else None
 
     def record_result(self, event_id: str, *, attempt: str, result_id: str) -> Mapping[str, Any]:
         """Record a recovered attempt's result. A superseded attempt's is refused."""
@@ -1310,7 +1407,7 @@ class CleanupWatcher:
             else:
                 self._escalate(escalations, allocation, released.code or "release-unconfirmed", released.detail)
             return
-        work = self._work.claimed_work(allocation.allocation_id)
+        work = claimed_work(self._work, allocation.allocation_id)
         lease_over = allocation.lease_expires_at is not None and now >= allocation.lease_expires_at
         expired = lease_over or now >= allocation.lifetime_expires_at
         if allocation.state in UNSETTLED:
@@ -1346,9 +1443,11 @@ class CleanupWatcher:
             result = coordinator.settle_unclaimed(allocation.allocation_id, actor=self._actor,
                                                   authority_token=self._token)
         else:
+            project = live[0] if live else work.task
             result = coordinator.close_assignment(CloseRequest(
-                allocation.allocation_id, allocation.identity, live[0] if live else work.task, self._actor,
-                self._token, assignment=work, reason=Reason.LIFETIME_THRESHOLD))
+                allocation.allocation_id, allocation.identity, project, self._actor, self._token,
+                assignment=claimed_work(self._work, allocation.allocation_id, project),
+                reason=Reason.LIFETIME_THRESHOLD))
         self._finish(result, actions, escalations)
 
     def _claimed_unsettled_expired(self, allocation: FleetAllocation, work: Assignment, actions: list,
@@ -1361,7 +1460,8 @@ class CleanupWatcher:
         """
 
         result = self._coordinator.close_assignment(CloseRequest(
-            allocation.allocation_id, allocation.identity, work.task, self._actor, self._token, assignment=work,
+            allocation.allocation_id, allocation.identity, work.task, self._actor, self._token,
+            assignment=claimed_work(self._work, allocation.allocation_id, work.task),
             reason=Reason.LIFETIME_THRESHOLD))
         if result.status in ("closed", "cancelled", "already-closed"):
             actions.append((allocation.allocation_id, result.status))
@@ -1411,4 +1511,5 @@ __all__ = ["AuditEntry", "CLAIM_GRACE_SECONDS", "CleanupReport", "CleanupWatcher
            "GrowthResult", "GuardedTaskDriver", "HostMutationGuard", "HostMutationRefused", "HostOwnershipClass",
            "HostRecord",
            "JobExitCapacity", "Mutation", "QuotaRecoveryCoordinator", "RecoveryBook", "RecoveryResult",
-           "ReleaseResult", "ReopenResult", "StorageResult", "WorkSource", "verify_machine_disposition"]
+           "ReleaseResult", "ReopenResult", "StorageResult", "WorkSource", "claimed_work",
+           "verify_machine_disposition"]
