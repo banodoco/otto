@@ -58,7 +58,7 @@ placement = "required"
 members = [{ name = "quoting", type = "reference" }]
 ```
 
-- **`typed-guidance` is mandatory for a typed pack.** An older engine then refuses it at `otto packs add`, before any write. That is the only place Otto checks a capability today. If someone edits `[[packs]]` by hand, `otto check` still refuses the pack's first typed page, because `otto_type` is unknown there. A pack that ships only names is accepted in silence and has no effect. WOP-V1 moves the capability check into ordinary loading, so a new engine gives one answer in both places.
+- **`typed-guidance` is mandatory for a typed pack.** Otto `8f679e0d` then refuses it at `otto packs add`, before any write. That is the only place it checks a capability. The older `fb38a210`, which Otto Dev still runs, does not check there either. Whichever way the pack got in, `otto check` on both engines refuses the pack's first typed page, because `otto_type` is unknown there. A pack that ships only names is accepted in silence and has no effect. WOP-V1 moves the capability check into ordinary loading, so a new engine gives one answer in both places.
 - A pack without the capability is read by path.
 - `placement = "required"` blocks selection until the host answers. Without it, an unplaced document stays findable and keeps any explicit `parent`.
 - A pack collection has no location. The host supplies it with `[guidance.collections.<name>]`, `from = "pack:<id>:<name>"` and `at`.

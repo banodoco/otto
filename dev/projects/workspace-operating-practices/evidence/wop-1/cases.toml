@@ -118,7 +118,7 @@ given = "A pack that ships guidance_types is selected on an engine without the t
 expect = "Refused at packs add by requires.capabilities = [\"typed-guidance\"], and at otto check by its first typed page if the selection was edited by hand."
 result = "refuse"
 code = "unmet-capability"
-today = "packs add refuses. A hand-edited selection is not capability-checked: a pack with names only passes, a typed page is refused as unsupported metadata."
+today = "packs add refuses on 8f679e0d and accepts on fb38a210. A hand-edited selection is not capability-checked: a pack with names only passes, a typed page is refused as unsupported metadata."
 owner = "WOP-V1"
 
 # --- Reading a page ----------------------------------------------------------
@@ -259,6 +259,14 @@ id = "intro-bare-folder"
 family = "introduction"
 given = "roles/ with two charters and no roles.md."
 expect = "Both charters resolve and Start links to each. Otto writes no page."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "intro-passive"
+family = "introduction"
+given = "shared.md is a reference with a title, a description and one paragraph. Three procedures sit in shared/."
+expect = "It lists or links them. They gain no parent, rule or order from it, and it needs no procedure sections."
 result = "accept"
 owner = "WOP-2 WOP-2a"
 

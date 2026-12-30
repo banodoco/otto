@@ -77,7 +77,7 @@ The first two rows were recomputed with each revision's own engine, and again by
 
 ## Checks and observed gaps
 
-The two engines gave the same answers to every probe.
+`8f679e0d` and `fb38a210` gave the same verdict on every probe but one. `otto packs add` refuses a pack whose required capability is missing on the first, and accepts it on the second.
 
 | Case | Snapshot | With a base |
 | --- | --- | --- |
@@ -93,7 +93,7 @@ The two engines gave the same answers to every probe.
 - **The coverage floor does nothing when installed.** It looks under the package root, and the wheel has no floor file. Both CI legs install Otto.
 - **The loss detector has two false positives.** Deleting a comment from a surviving test file reads as a deleted file. Ticking a box reads as weakened acceptance. Fix these before WOP-2d supplies a base.
 - **A pack activates by filename stem.** Selecting `workstreams/foo.md` also activates `workstreams/deeper/foo.md`.
-- **Capabilities are checked only by `otto packs add`.** See [the contract](../../contract.md#1-declarations).
+- **Capabilities are checked only by `otto packs add`, and only since the current pins.** See [the contract](../../contract.md#1-declarations).
 
 Unknown from here: branch protection and required status names, and every receiver's own jobs.
 

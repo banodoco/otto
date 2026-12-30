@@ -4,7 +4,7 @@
 
 ## Planning evidence
 
-**WOP-1, 30 December 2026.** The [contract](contract.md) freezes names, rules and fixtures. The [baseline](evidence/wop-1/baseline.md) records the manifest, prior bytes, checks, projects and roster at Otto `8f679e0d`. It supersedes the counts below where they differ. Two findings change later work. The Hub `c31f5fa7…` bytes are recoverable, but the installed upgrade path cannot read that revision. An engine checks a pack's required capabilities only at `otto packs add`.
+**WOP-1, 30 December 2026.** The [contract](contract.md) freezes names, rules and fixtures. The [baseline](evidence/wop-1/baseline.md) records the manifest, prior bytes, checks, projects and roster at Otto `8f679e0d`. It supersedes the counts below where they differ. Two findings change later work. The Hub `c31f5fa7…` bytes are recoverable, but the installed upgrade path cannot read that revision. A pack's required capabilities are checked only at `otto packs add`, and not at all by the engine Otto Dev has pinned.
 
 **Start decision, 30 December 2026.** The [owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) supersedes the setup hold below. Otto Lead may queue and deploy this lane, reuse or reprovision verified idle capacity or provision a new AWS machine under the [standing fleet limits](https://github.com/banodoco/otto/issues/174#issuecomment-8206695931). Confirm ownership and leases, preserve recoverable work and track cleanup. The review policy, execution checks and receiver decisions remain separate.
 

@@ -298,6 +298,9 @@ def verify():
                             ("current_audience", "audience"), ("skill_name", "skill_name")):
             if row[left] != now[key][right]:
                 errors.append(f"{key}: {left} was {row[left]!r}, now {now[key][right]!r}")
+    listed = {row["qualified_id"] for row in manifest if row["workspace"] == "astrid-dev"}
+    errors += [f"Astrid Dev entry dropped: {row['qualified_id']}" for row in read(HERE.parent / "inventory.csv")
+               if row["workspace"] == "astrid-dev" and row["qualified_id"] not in listed]
     for row in read(HERE / "resources.csv"):
         for name, rev in PRIOR.items():
             if blob_sha(rev, row["path"]) != row[name]:
