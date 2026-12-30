@@ -919,7 +919,7 @@ future_work = true
         status = _Post("acme/team#11", 1, "https://github.com/acme/team/issues/11#issuecomment-1",
                        self.now(), "holder", "supervisor", "STATUS", "", message.message_id,
                        "", body, "holder-bot", False, "r1", True)
-        for malformed in (body.replace("type: STATUS", "cc: other\ntype: STATUS"),
+        for malformed in (body.replace("type: STATUS", "bcc: other\ntype: STATUS"),
                           body.replace(marker + "\n", marker + " — ")):
             self.posts = [status._replace(body=malformed)]
             self.assertFalse(self.inspect()["exceptions"])

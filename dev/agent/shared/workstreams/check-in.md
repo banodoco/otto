@@ -62,7 +62,7 @@ continue with ordinary Pulse and the existing process. See
 [Managed review in the normal check-in](../../../../docs/pulse.md#managed-review-in-the-normal-check-in)
 for response fields, pilot fallback and Deep Dive evidence rules.
 
-If the checked sender cannot publish, keep the staged answers. When an ordinary fallback STATUS is authorized, use the canonical board header and bound session. Mention other recipients in the body. An extra `cc:` header prevents the review reader from accepting the post. Put `pulse-sender: blocked` alone on one body line, followed by the diagnostic on a separate line. Distinguish a workspace load failure from a sender failure. Verify recovery from a checked post and the supervisor’s `--reviews pending --full` read.
+If the checked sender cannot publish, keep the staged answers. When an ordinary fallback STATUS is authorized, use the canonical board header and bound session. Mention other recipients in the body. A header field the board format does not declare prevents the review reader from accepting the post. Put `pulse-sender: blocked` alone on one body line, followed by the diagnostic on a separate line. Distinguish a workspace load failure from a sender failure. Verify recovery from a checked post and the supervisor’s `--reviews pending --full` read.
 
 When the Otto Lead needs to check an escalation, run
 `otto --root dev pulse --for otto-lead --reviews pending --full` from the
