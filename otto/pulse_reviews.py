@@ -992,9 +992,12 @@ def _occurrence_deadline(spec, history, outcome):
     """The first deadline of the current occurrence: a re-post keeps it, a recurrence earns its own."""
     if spec.condition not in (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION):
         return spec
-    original = min((_time(row.deadline) for row in history if _time(row.deadline)
-                    and (not outcome.since or instant(row.issued_at) > outcome.since)),
-                   default=None)
+    # The first duty issued in this occurrence sets the due time, whether a later re-post
+    # moves it earlier or later.
+    first = min((row for row in history if _time(row.deadline)
+                 and (not outcome.since or instant(row.issued_at) > outcome.since)),
+                key=lambda row: (instant(row.issued_at), _time(row.deadline)), default=None)
+    original = _time(first.deadline) if first else None
     return replace(spec, deadline=_iso(original)) if original else spec
 
 

@@ -782,23 +782,37 @@ def _concern_lines(row, full):
     return [part for line in lines for part in _wrap_detail(line)]
 
 
-def _dispatch_frontier_lines(rows):
-    """The eligible frontier and what became of it, joined from the same rows.
+#: Source labels that say where a row came from, not what to check.
+_SCOPE_LABELS = ('lane:', 'permit:', 'schedule:')
+
+
+def _checkable(refs):
+    return next((ref for ref in refs or () if not ref.startswith(_SCOPE_LABELS)), '')
+
+
+def _dispatch_frontier_lines(doc, rows):
+    """The eligible frontier and what became of it, joined from the same document.
 
     Every row is eligible work before any capacity or transport shortlist. A verified start
-    is independent evidence of one; an acceptance is a bound attempt. The oldest actionable
-    row is the open one that has waited longest, with the proof the reader can check first.
+    is an independently witnessed one, even while a blocker is still active. An acceptance is
+    a task whose card has a landed, merged checkpoint; a bound attempt is shown apart, since
+    a handoff nobody took is bound too. The oldest actionable row is the open one that has
+    waited longest, leaving out intentional holds, with the first evidence worth checking.
     """
     if not rows:
         return []
-    started = sum(row['state'] in ('running', 'recovered') for row in rows)
-    accepted = sum(bool(row.get('binding')) for row in rows)
-    lines = [_field('  frontier', f'{len(rows)} eligible · {accepted} accepted · {started} verified starts')]
-    actionable = [row for row in rows if row['open']]
+    started = sum(row['state'] in ('running', 'recovered') or bool(row.get('start_ref')) for row in rows)
+    landed = {point['card'].casefold() for point in doc.get('checkpoints') or ()
+              if point.get('state') == 'landed' and point.get('pr')}
+    accepted = sum(row['scope'].removeprefix('task:').casefold() in landed for row in rows)
+    bound = sum(bool(row.get('binding')) for row in rows)
+    lines = [_field('  frontier', f'{len(rows)} eligible · {accepted} accepted · {started} verified starts'
+                                 f' · {bound} bound')]
+    actionable = [row for row in rows if row['open'] and row['state'] != 'held']
     if actionable:
         oldest = min(actionable, key=lambda row: (_instant(row['due_at']) or datetime.max.replace(
             tzinfo=timezone.utc), row['scope']))
-        proof = next(iter(oldest.get('refs') or ()), '') or 'none yet'
+        proof = _checkable(oldest.get('refs')) or 'none yet'
         lines.extend(_wrap_detail(_field(
             '  oldest', f"{oldest['scope'].removeprefix('task:')} · expected by "
             f"{_stamp(oldest['due_at'])} · proof {proof}")))
@@ -824,7 +838,7 @@ def _expected_dispatch_lines(doc, full):
     if len(relevant) > len(shown):
         counts.append(f'{len(relevant) - len(shown)} more with --full')
     lines = [_field('EXPECTED DISPATCH', ' · '.join(counts))]
-    lines.extend(_dispatch_frontier_lines(rows))
+    lines.extend(_dispatch_frontier_lines(doc, rows))
     for row in shown:
         scope = row['scope'].removeprefix('task:')
         lines.extend(_wrap_detail(f"  {scope} · {row['state']} · {row['reason']}"))

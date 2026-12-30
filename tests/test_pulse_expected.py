@@ -1,8 +1,9 @@
 """Expected work keeps its debt until the exact attempt has verified progress."""
-from dataclasses import replace
+from dataclasses import asdict, replace
 from datetime import datetime, timedelta, timezone
 import unittest
 
+from otto.pulse_render import _expected_dispatch_lines
 from otto.pulse_expected import (DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot,
                                  expected_dispatch_visibility, reduce_expected_dispatches)
 
@@ -183,3 +184,63 @@ class ExpectedDispatchTests(unittest.TestCase):
             replace(INCIDENT_EXPECTATION, due_at=at(16, 20))
         with self.assertRaises(ValueError):
             replace(INCIDENT_EXPECTATION, issued_at=ISSUED.replace(tzinfo=None))
+
+
+def row(result):
+    """The finding as the Pulse document carries it."""
+    data = asdict(result)
+    for key in ('issued_at', 'due_at', 'missed_at', 'progress_at', 'hold_until'):
+        data[key] = data[key].isoformat() if data[key] is not None else None
+    return data
+
+
+def render(*findings, checkpoints=()):
+    document = {'expected_dispatch_coverage': 'complete', 'omitted': {},
+                'expected_dispatches': [row(item) for item in findings],
+                'checkpoints': list(checkpoints)}
+    return '\n'.join(_expected_dispatch_lines(document, False))
+
+
+class FrontierRenderTests(unittest.TestCase):
+    def test_a_never_taken_handoff_is_bound_but_neither_accepted_nor_started(self):
+        text = render(finding(read(REFUSED, INCIDENT_EXPECTATION)))
+        self.assertRegex(text, r'frontier\s+1 eligible · 0 accepted · 0 verified starts · 1 bound')
+
+    def test_a_witnessed_start_counts_while_a_blocker_is_still_active(self):
+        blocked = replace(INCIDENT_EXPECTATION, binding=NEW, blocker='dirty_checkout')
+        start = observation(blocked, 'start', at(19, 40), '142 runtime proof')
+        result = finding(read(REFUSED, blocked, evidence=(start,)))
+        self.assertEqual((result.state, result.open, result.start_ref),
+                         ('open', True, '142 runtime proof'))
+        self.assertRegex(render(result), r'1 eligible · 0 accepted · 1 verified starts · 1 bound')
+
+    def test_only_a_landed_merged_card_is_an_acceptance(self):
+        taken = replace(INCIDENT_EXPECTATION, binding=NEW, blocker=None)
+        start = observation(taken, 'start', at(19, 40), 'start proof')
+        progress = observation(taken, 'progress', at(19, 45), 'progress proof')
+        recovered = finding(read(REFUSED, taken, evidence=(start, progress)))
+        landed = {'card': '142/R1.12', 'project': 'project:142', 'state': 'landed', 'pr': 'acme/otto#9'}
+        for points, accepted in (((), 0), ((replace_state(landed, state='started'),), 0),
+                                 ((replace_state(landed, pr=None),), 0), ((landed,), 1)):
+            with self.subTest(points=points):
+                self.assertRegex(render(recovered, checkpoints=points),
+                                 rf'1 eligible · {accepted} accepted · 1 verified starts')
+
+    def test_the_oldest_actionable_row_skips_holds_and_scope_labels(self):
+        held = replace(INCIDENT_EXPECTATION, expectation_id='old-held', scope='task:142/R1.1',
+                       binding='', blocker=None, hold_reason='Waiting for the lease', refs=('lease:42',),
+                       hold_until=REFUSED + timedelta(hours=2), missed_at=None,
+                       due_at=ISSUED + timedelta(minutes=5))
+        newer = replace(INCIDENT_EXPECTATION, expectation_id='newer', scope='task:142/R1.2',
+                        binding='', blocker=None, missed_at=None, due_at=ISSUED + timedelta(hours=1),
+                        refs=('lane:steerable-motion', 'permit:abc', 'schedule:sm-lane-dispatch', RELEASE))
+        snapshot = read(REFUSED, held, newer)
+        results = reduce_expected_dispatches(snapshot, end=REFUSED)
+        self.assertEqual({item.expectation_id: item.state for item in results},
+                         {'old-held': 'held', 'newer': 'open'})
+        self.assertIn(f'oldest 142/R1.2 · expected by 29 Dec 17:39Z · proof {RELEASE}',
+                      ' '.join(render(*results).split()))
+
+
+def replace_state(point, **changes):
+    return {**point, **changes}

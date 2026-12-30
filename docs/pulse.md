@@ -357,8 +357,12 @@ coverage is unavailable, or nothing for a verified empty inventory. Without a
 provider a duty read from the document carries no authority. The stock CLI
 installs none.
 The plain read shows the eligible frontier before any capacity or transport
-shortlist, how many of those have an accepted attempt and a verified start,
-and the oldest open one with the first proof to check.
+shortlist and, beside it, the tasks whose card has landed with a merged pull
+request (accepted), the independently witnessed starts (even while a blocker is
+still active) and the bound attempts, which a handoff nobody took also has. It
+names the oldest open duty, leaving out intentional holds, with the first
+evidence reference worth checking rather than a `lane:`, `permit:` or
+`schedule:` label.
 
 A board post from a shared bot alone cannot establish who reviewed a finding.
 Pulse labels the response count as reported until the exact checked send can

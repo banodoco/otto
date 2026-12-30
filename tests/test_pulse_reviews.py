@@ -267,6 +267,20 @@ class PulseReviewTests(unittest.TestCase):
                                      custody=[gates(repost, 34)])
         self.assertEqual((finding.state, finding.due), ('still-failing', at(30)))
 
+    def test_the_first_issued_duty_sets_the_original_due_time_even_when_a_repost_moves_it(self):
+        first = spec(condition='attempt-outcome', dispatch=True, deadline=at(120))
+        failed = proof(first, 4, 'provider:terminal', False)
+        for label, revised in (('earlier', at(100)), ('later', at(140))):
+            with self.subTest(label):
+                repost = replace(first, issued_at=at(6), deadline=revised)
+                finding, = reconcile_reviews([first, repost], [failed], now=at(20),
+                                             custody=[gates(repost, 19)])
+                self.assertEqual(finding.due, at(120))
+                # Delivery order does not matter: the earliest issuance decides.
+                finding, = reconcile_reviews([repost, first], [failed], now=at(20),
+                                             custody=[gates(repost, 19)])
+                self.assertEqual(finding.due, at(120))
+
     def test_follow_rechecks_only_count_new_eligible_misses_and_never_hide_changed_evidence(self):
         subject = spec()
         missing = proof(subject, 1, 'provider:missing', False)

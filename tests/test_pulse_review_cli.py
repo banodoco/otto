@@ -963,7 +963,7 @@ future_work = true
         again = targets(second)[PLANT]
         self.assertEqual((again["spec"], again["due"], again["state"]),
                          (duty["spec"], duty["due"], duty["state"]))
-        self.assertRegex(plain, r"frontier\s+2 eligible · 1 accepted · 1 verified starts")
+        self.assertRegex(plain, r"frontier\s+2 eligible · 0 accepted · 1 verified starts · 1 bound")
         self.assertRegex(plain, r"oldest\s+garden/plant · expected by 29 Dec 20:00Z · proof fixture:inventory")
 
     def test_fallback_sender_diagnostic_needs_a_valid_envelope_and_separate_marker(self):

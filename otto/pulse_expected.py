@@ -167,6 +167,8 @@ class ExpectedDispatchFinding:
     progress_at: datetime | None = None
     missed_at: datetime | None = None
     hold_until: datetime | None = None
+    #: The independently witnessed start, even while a blocker is still active.
+    start_ref: str = ''
 
 
 def _identity(item):
@@ -237,7 +239,8 @@ def _finding(item, *, state, reason, action='', open=False, start=None, progress
         item.expectation_id, item.scope, item.run, item.repo, item.dispatcher, item.binding,
         item.issued_at, item.due_at, state, reason, action, refs, open,
         progress.ref if progress else '', progress.observed_at if progress else None,
-        item.missed_at or missed_at, item.hold_until if state == 'held' else None)
+        item.missed_at or missed_at, item.hold_until if state == 'held' else None,
+        start.ref if start else '')
 
 
 def _assess(item, *, end, observed_at, visible, evidence, trusted):
