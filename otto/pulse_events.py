@@ -279,7 +279,9 @@ class CardCheckpoint:
 
 @dataclass(frozen=True)
 class BlockerItem:
-    """A posted block; resolved once answered or its author reports itself unblocked."""
+    """A posted block, or the aggregate a check-in reports; resolved only once recovery is
+    stated: a ``resolved:`` line naming it, or its reporter's own ``blocked=0``. An answer
+    leaves it open."""
 
     ref: str
     scope: str | None
@@ -1564,7 +1566,9 @@ _PAST_MERGE = re.compile(r'deploy|publish|qualif|\bprov(?:e[ns]?|ing)\b|\bproofs
                          r'|install|\bbump|\bpin(?:s|ned)?\b|\btag(?:s|ged)?\b', re.IGNORECASE)
 _BLOCK_LINE = re.compile(r'^\W{0,4}block', re.IGNORECASE)
 _BLOCKED_COUNT = re.compile(r'\bblocked=(\d+)')
-_BLOCKED_CHECK_IN = re.compile(r'^check-in:\s*blocked\b', re.MULTILINE)
+#: A ``check-in:`` line, read loosely where the strict parser refuses it: a malformed
+#: report is still seen rather than silently ignored.
+_CHECK_IN_LINE = re.compile(r'^check-in:[ \t]*(?:(ok|idle|blocked|failed)\b)?.*$', re.MULTILINE)
 _VERDICT = re.compile(r'\b(ACCEPT|HOLD)\b')
 #: A verdict a post states: a verdict, re-check or return naming ``ACCEPT`` or ``HOLD``.
 _STATED_VERDICT = re.compile(r'(?i:verdict|re-check|returned|returns)\b[^A-Z\n]{0,12}(ACCEPT|HOLD)\b'
@@ -2041,53 +2045,106 @@ def _post_scope(graph, declared, post) -> str | None:
     return declared.scope_of(graph, post.role) or (next(iter(scopes)) if len(scopes) == 1 else None)
 
 
-def _blockers(graph, declared, posts, resolutions, owners, workspace: str,
-              floor: datetime | None = None) -> list[BlockerItem]:
-    """Posted blocks, resolved by a lead or owner answer or by their author unblocking.
+def _check_in_report(body: str, checkin) -> tuple[str, int | None] | None:
+    """``(state, blocked)`` the ``check-in:`` line of ``body`` reports, ``None`` without one.
 
-    A block addressed to the owner closes on no bot post: on a shared account
-    neither a ruling nor the author's own ``from:`` is verified. Of the blocks
-    older than ``floor`` only those resolved since it, and each author's latest
-    unresolved one, are kept.
+    The workspace's own check-in parser reads a well-formed line; one it refuses is read
+    loosely so a malformed report is still seen. ``blocked`` is ``None`` when the line
+    states no count.
+    """
+    if checkin and (line := checkin(body)):
+        return line['state'], line['blocked']
+    if not (head := _CHECK_IN_LINE.search(body)):
+        return None
+    count = _BLOCKED_COUNT.search(head[0])
+    return head[1] or '', int(count[1]) if count else None
+
+
+def _is_stale_holder(post: _Post, item: dict) -> bool:
+    """Whether ``post`` speaks for ``item``'s role from a session its holder has moved past:
+    an older generation, or another session of the same generation."""
+    held, claimed = item['generation'], post.generation
+    if held.isdigit() and claimed.isdigit() and int(claimed) != int(held):
+        return int(claimed) < int(held)
+    return bool(item['session'] and post.session and item['session'] != post.session)
+
+
+def _resolves(post: _Post, item: dict) -> bool:
+    """Whether ``post`` carries an affirmative ``resolved:`` line naming ``item``.
+
+    An answer, a ruling or an acknowledgement settles nothing: recovery is stated, by the
+    block's own author or by a lead or the owner, on the block's own board and never by a
+    post that was edited after it was read.
+    """
+    if post.edited or post.board != item['board'] or not (_rules(post.role) or post.role == item['author']):
+        return False
+    refs = {ref for ref in (item['comment_id'], item['message_id'], item['url']) if ref}
+    return any((match := _RESOLVED.match(line.replace('`', ''))) and _resolved_ref(match[1]) in refs
+               for line in post.body.splitlines())
+
+
+def _blockers(graph, declared, posts, owners, workspace: str,
+              floor: datetime | None = None, checkin=None) -> list[BlockerItem]:
+    """Posted blocks, kept open until recovery is stated.
+
+    A block is a ``BLOCKED`` post, or the aggregate a role's check-in reports: the
+    ``blocked`` state, or a positive ``blocked=N`` whatever the state says. An answer
+    (a ruling, an acknowledgement, "stay parked") does not close one. A block closes on a
+    ``resolved:`` line naming it (:func:`_resolves`); an aggregate also closes when its
+    reporter's own newer check-in, of the same run and board, reports ``blocked=0``, which
+    never touches that reporter's explicit ``BLOCKED`` posts. A session its holder has moved
+    past (:func:`_is_stale_holder`) neither refreshes nor closes the aggregate.
+
+    A block addressed to the owner closes on no bot post: on a shared account neither a
+    ruling nor the author's own ``from:`` is verified. Of the blocks older than ``floor``
+    only those resolved since it, and each author's latest unresolved one, are kept.
     """
     items: list[dict] = []
     for post in posts:
         open_items = [item for item in items
                       if not item['resolved_at'] and not (post.bot and item['for_owner'])]
-        if _rules(post.role) and (post.type in resolutions or post.type == 'PROSE-OWNER'):
-            for item in open_items:
-                refs = [ref for ref in (item['comment_id'], item['message_id']) if ref]
-                if any(ref in post.reply_to or ref in post.body for ref in refs):
-                    item.update(resolved_by=post.role, resolved_at=post.at)
-        count = _BLOCKED_COUNT.search(post.body)
-        unblocked = post.type in ('STATUS', 'ACK') and bool(count) and int(count[1]) == 0
-        if unblocked:
-            for item in open_items:
-                if item['author'] == post.role:
-                    item.update(resolved_by=post.role, resolved_at=post.at)
+        for item in open_items:
+            if _resolves(post, item):
+                item.update(resolved_by=post.role, resolved_at=post.at)
+        report = _check_in_report(post.body, checkin) if post.type in ('STATUS', 'ACK') else None
+        state, count = report or ('', None)
+        aggregate = next((item for item in open_items if item['kind'] == 'aggregate'
+                          and (item['board'], item['author'], item['run'])
+                          == (post.board, post.role, post.run)
+                          and not item['resolved_at']), None)
+        if report and count == 0 and state != 'blocked':
+            if aggregate and not post.edited and not _is_stale_holder(post, aggregate):
+                aggregate.update(resolved_by=post.role, resolved_at=post.at)
             continue
-        check_in = _BLOCKED_CHECK_IN.search(post.body)
+        raised = report and (state == 'blocked' or bool(count))
         if post.type == 'BLOCKED':
             if any(post.message_id and item['message_id'] == post.message_id for item in items):
                 continue  # a corrected repost of the same block
-            summary = post.summary
-        elif check_in and not any(item['author'] == post.role and item['board'] == post.board
-                                  and not item['resolved_at'] for item in items):
+            summary, kind = post.summary, 'explicit'
+        elif raised:
+            label = f'check-in: {state}' + (f' | blocked={count}' if count else '')
             summary = next((line.strip(' *-') for line in post.body.splitlines()
-                            if _BLOCK_LINE.match(line)), 'check-in: blocked')
+                            if _BLOCK_LINE.match(line)), label)
+            if aggregate:
+                if not _is_stale_holder(post, aggregate):
+                    aggregate.update(summary=short(summary, SUMMARY_LIMIT),
+                                     session=post.session, generation=post.generation)
+                continue
+            kind = 'aggregate'
         else:
             continue
         items.append(dict(board=post.board, author=post.role, message_id=post.message_id,
                           comment_id=str(post.comment_id), summary=short(summary, SUMMARY_LIMIT),
-                          scope=_post_scope(graph, declared, post),
+                          scope=_post_scope(graph, declared, post), kind=kind, run=post.run,
+                          session=post.session, generation=post.generation,
                           opened_at=post.at, resolved_by=None, resolved_at=None, url=post.url,
                           for_owner='owner' in _addressees(post.to, owners)))
     if floor:
-        latest = {(item['board'], item['author']): item for item in items
+        latest = {(item['board'], item['author'], item['kind']): item for item in items
                   if item['opened_at'] < floor and not item['resolved_at']}
         items = [item for item in items if item['opened_at'] >= floor
                  or item['resolved_at'] and item['resolved_at'] >= floor
-                 or latest.get((item['board'], item['author'])) is item]
+                 or latest.get((item['board'], item['author'], item['kind'])) is item]
     return [BlockerItem(ref=item['board'], scope=item['scope'], summary=item['summary'],
                         author=item['author'], opened_at=item['opened_at'].isoformat(),
                         resolved=bool(item['resolved_at']), resolved_by=item['resolved_by'],
@@ -2425,8 +2482,9 @@ def _loops(posts, repositories, floor: datetime | None = None):
     * Custody moves only through a handover the successor acknowledges
       (:func:`_handover_verdict`). A ``resolved:`` line then closes its ref for every
       ledger only when its sender's role, session and generation are the holder of
-      record; before any confirmed transfer, any sender's line closes it as it always
-      did. A refused line is a request to verify, never a closure. A ledger of the
+      record; before any confirmed transfer, a line closes the ref only for the ledgers
+      of its own board and run (a sibling board retiring its own mirror closes nothing
+      here), whichever its sender. A refused line is a request to verify, never a closure. A ledger of the
       holder's own role from another session or generation (:func:`_displaced`) neither
       replaces the holder's entry nor drops it by leaving it out, whole-ledger
       ``STATUS`` or not.
@@ -2436,14 +2494,21 @@ def _loops(posts, repositories, floor: datetime | None = None):
       by the line of a role whose standing the window cannot show.
     """
     carried, named, dropped = {}, {}, {}
-    locked, custody, carriers, by_id = {}, {}, defaultdict(set), {}
-    unverified: set[str] = set()
+    # Due times, custody and carriers are each one board's: a mirror of a loop on another
+    # board neither locks its due time, holds it nor settles it.
+    boards_locked, boards_custody = defaultdict(dict), defaultdict(dict)
+    boards_carriers = defaultdict(lambda: defaultdict(set))
+    boards_unverified: defaultdict[str, set[str]] = defaultdict(set)
+    by_id = {}
     for post in posts:
         for ident in (post.message_id, str(post.comment_id or ''), post.url):
             if ident:
                 by_id[post.board, ident] = post
         if 'LOOP:' not in post.body and 'resolved:' not in post.body.casefold():
             continue
+        locked, custody, carriers = (boards_locked[post.board], boards_custody[post.board],
+                                     boards_carriers[post.board])
+        unverified = boards_unverified[post.board]
         repository = post.board.partition('#')[0]
         mentioned, resolved = defaultdict(list), set()
         for line in post.body.splitlines():
@@ -2470,6 +2535,7 @@ def _loops(posts, repositories, floor: datetime | None = None):
                     entries[index] = state, {**fields, 'original_due': locked[ref]}
         settled = {ref for ref in resolved
                    if ref not in custody or ref not in unverified and custody[ref] == _custody_of(post)}
+        held_by_post = {ref for ref in settled if ref in custody}
         for ref in settled:
             for table in (locked, custody, carriers):
                 table.pop(ref, None)
@@ -2481,8 +2547,12 @@ def _loops(posts, repositories, floor: datetime | None = None):
         if floor is not None and post.at < floor:
             continue
         if settled:
+            # A line settles what its own run carries on its own board; only the holder of
+            # record settles the ledgers of every run, as a transfer confirmed on the board.
             for table in (carried, dropped):
-                for key in [key for key in table if key[2] in settled]:
+                for key in [key for key, (ledger, _) in table.items()
+                            if key[2] in settled and ledger.board == post.board
+                            and (key[1] == post.run or key[2] in held_by_post)]:
                     del table[key]
         if 'LOOP:' in post.body and (mentioned or settled):
             named[post.board, post.run, post.role] = tuple({*mentioned, *settled})
@@ -3668,7 +3738,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
                                          floor=end - LEDGER_AGE)
     asks = _loop_asks(graph, declared, obligations, owners, pulls, merged.keys(), superseded, end, name)
     resolutions = board_codec.resolutions if board_codec else ()
-    blockers = _blockers(graph, declared, history, resolutions, owners, name, floor=since)
+    blockers = _blockers(graph, declared, history, owners, name, floor=since,
+                         checkin=board_codec.checkin if board_codec else None)
     posted = _post_asks(graph, declared, history, blockers, resolutions, owners, board_codec, pulls,
                         since, end, name, {receipt for ask in asks
                                            for receipt in (ask.receipt, *ask.sources)}) \
