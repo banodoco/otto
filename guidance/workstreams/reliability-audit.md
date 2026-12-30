@@ -7,7 +7,7 @@ applies_to: mr-backstop, chairman
 
 # Reliability audit
 
-This is the triggered reliability pass: one periodic, **independent** read of whether the fleet is genuinely moving and whether each reported problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it as the independent reliability half of its stewardship; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault — a pass does not wait to be told something is wrong — and it reports only the exceptions it can prove.
+This is the triggered reliability pass: one periodic, **independent** read of whether the fleet is genuinely moving and whether each reported problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it as the independent reliability half of its stewardship; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault — a pass does not wait to be told something is wrong — and it reports only the exceptions it can prove. What it finds feeds [Owner Pulse report](backstop-report.md) (what the owner reads) and [Backstop system fix](backstop-system-fix.md) (the repair of the system that should have caught it).
 
 ## When to use
 
