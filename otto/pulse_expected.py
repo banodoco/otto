@@ -111,6 +111,22 @@ class DispatchEvidence:
 
 
 @dataclass(frozen=True)
+class HostObservation:
+    """The dispatcher's host, observed by the source itself: reachable and running, and
+    nothing more. It says nothing about any task, so it never recovers one."""
+
+    host: str
+    observed_at: datetime
+    reachable: bool
+    running: bool
+
+    def __post_init__(self):
+        if (not self.host.strip() or not _time(self.observed_at)
+                or not isinstance(self.reachable, bool) or not isinstance(self.running, bool)):
+            raise ValueError('expected a named host, a timezone-aware time and boolean reachable and running')
+
+
+@dataclass(frozen=True)
 class ExpectedDispatchSnapshot:
     """The source attests coverage through observed_at and a freshness bound.
 
@@ -125,6 +141,7 @@ class ExpectedDispatchSnapshot:
     expectations: tuple[ExpectedDispatch, ...] = ()
     evidence: tuple[DispatchEvidence, ...] = ()
     trusted_verifiers: frozenset[str] = frozenset()
+    host: HostObservation | None = None
 
     def __post_init__(self):
         if not _time(self.observed_at) or not _time(self.valid_until) or self.valid_until < self.observed_at:
@@ -167,6 +184,20 @@ def _covered(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> boo
         item.issued_at <= snapshot.observed_at
         and (item.missed_at is None or item.missed_at <= snapshot.observed_at)
         for item in snapshot.expectations)
+
+
+def host_healthy(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool | None:
+    """Whether the host the source observed was reachable and running at ``end``.
+
+    ``None`` when no host was observed, the observation came after ``end`` or the
+    snapshot no longer holds at ``end``: an unknown host is not a healthy one. This reads
+    no task, finding or evidence, and no task, finding or evidence reads it: a healthy
+    host with a stalled or missed dispatch is still stalled or missed.
+    """
+    host = snapshot.host if snapshot else None
+    if host is None or not host.observed_at <= end <= snapshot.valid_until:
+        return None
+    return host.reachable and host.running
 
 
 def expected_dispatch_visibility(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool:
