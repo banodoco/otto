@@ -14,9 +14,13 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
+# The run-sheet sections have their one home in ``core`` (P3-R1.2), so the
+# ``calibration`` pack's card builder reads them without a sibling-pack edge;
+# this pack re-exports the tuple so its importers are unchanged.
+from ...core.review import RUN_SECTIONS
+
 CASES_DIR = Path("agent-tests/cases")
 RUNS_DIR = Path("agent-tests/runs")
-RUN_SECTIONS = ("Governing finding", "Round 1", "Synthesis", "Changes", "Round 2", "Owner questions", "Next")
 HOSTS = ("claude-cloud", "claude-subagent", "codex-app", "codex-in-claude", "chatgpt-web")
 ACTORS = ("N", "X", "S", "T")
 SECTIONS = ("Given", "Fixture", "Expect", "Must not", "Ask the owner")

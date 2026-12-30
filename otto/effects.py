@@ -49,6 +49,10 @@ from .core.board_reader import (
     continuation_line, continuation_link, is_successor_marker, message_marker,
     resolve_segments, segment_key, successor_marker,
 )
+# The one owner/name rule has its home in ``core`` (P3-R1.2): this engine module
+# and the ``adapters`` GitHub reader (:mod:`otto.gh`) both name a repository the
+# same way without an ``adapters -> engine`` edge.
+from .core.github_names import repository_name
 
 #: The pack's promotion-readback validator, declared at import (§2 forbids
 #: ``engine`` from importing ``packs``).  See :func:`register_promotion_outcome`.
@@ -500,17 +504,8 @@ def _ticked_cell(value: str, suffix: str | None) -> str:
     return "[x]" + value[3:] if suffix is None else "[x]" + (" " + suffix if suffix else "")
 
 
-def _repository_name(repo):
-    """One owner/name rule for every GitHub call Otto makes."""
-    if (not isinstance(repo, str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repo)
-            or repo.split("/")[1] in (".", "..")):
-        raise ValueError("GitHub repository must be owner/name")
-    return repo
-
-
 def _repository(repo):
-    return "/repos/" + _repository_name(repo) + "/issues"
+    return "/repos/" + repository_name(repo) + "/issues"
 
 
 def _single_line(value, label):
@@ -727,7 +722,7 @@ def _board_edit_issue(endpoint, body, credentials):
         raise ValueError("invalid GitHub board request")
     with _gh_body_file(body) as path:
         status, _ = _gh_run(["issue", "edit", match.group(2), "--repo",
-                             _repository_name(match.group(1)), "--body-file", path])
+                             repository_name(match.group(1)), "--body-file", path])
     if status != 0:
         raise ValueError("GitHub board request could not be verified")
 
@@ -743,7 +738,7 @@ def _repository_access(destination, fetch):
     if match is None:
         raise SendError("credentials")
     try:
-        repository = _repository_name(match.group(1))
+        repository = repository_name(match.group(1))
         item = fetch("/repos/" + repository)
     except Exception:
         raise SendError("credentials") from None
@@ -1107,7 +1102,7 @@ def _native_create_issue(repo: str, title: str, body: str, marker: str, *,
     All callers must configure the same shared store and permitted poster.
     A prior unbound marker refuses; an attempted operation only looks up.
     """
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     endpoint = _repository(repo)
     _single_line(title, "issue title")
     body = _marked_body(body, marker)
@@ -1123,7 +1118,7 @@ def _native_create_issue(repo: str, title: str, body: str, marker: str, *,
 def _native_comment_issue(repo: str, number: int, body: str, marker: str, *,
                   reconcile: bool = False) -> Effect:
     """Post one comment, or read back its original verified provider identity."""
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     base = _repository(repo)
     if type(number) is not int or number < 1:
         raise ValueError("GitHub issue number must be a positive integer")
@@ -1331,7 +1326,7 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     reservations. Both paths use the same writer lock and native send fence.
     """
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
@@ -1421,7 +1416,7 @@ def _root_declared_run(issue) -> str | None:
 
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
-        self.repo = _repository_name(repo).lower()
+        self.repo = repository_name(repo).lower()
         if type(root) is not int or root < 1:
             raise ValueError("GitHub board root issue must be a positive integer")
         _single_line(run, "board run")
@@ -1854,7 +1849,7 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
     body refuses unless the stored row or the caller names one of its runs.
     """
 
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     if type(root) is not int or root < 1:
         raise ValueError("GitHub board root issue must be a positive integer")
     if run is not None:

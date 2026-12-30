@@ -55,8 +55,8 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import git_mirror, github_budget as budget
+from .core.github_names import repository_name
 from .core.observations import ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext
-from .effects import _repository_name
 
 STATS = {"304": 0, "200": 0}
 _TIMINGS = {}
@@ -368,7 +368,7 @@ def _cache_scope(scope: str | None) -> str:
     """
     if scope:
         return scope
-    from .packs.boards.boards import BoardReadError, board_credential_scope
+    from .core.board_reader import BoardReadError, board_credential_scope
     key = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     label = _CACHE_SCOPES.get(key)
     if label is None:
@@ -387,12 +387,12 @@ def _credential(scope: str | None):
     """This host's credential-partitioned budget (see ``otto/github_budget.py``).
 
     The scope defaults to the same credential fingerprint the board reader
-    already caches under (``otto/boards.py::board_credential_scope``), so two
-    credentials on one host keep two budgets and neither spends the other's
+    already caches under (``otto.core.board_reader.board_credential_scope``), so
+    two credentials on one host keep two budgets and neither spends the other's
     quota.
     """
     if scope is None:
-        from .packs.boards.boards import board_credential_scope
+        from .core.board_reader import board_credential_scope
         scope = board_credential_scope()
     return budget.for_credential(scope)
 
@@ -759,7 +759,7 @@ def checks(repository: str, number: int, *, run=None, operation: str | None = No
     rollup's reported ``cost``/``remaining`` feed the budget; an incomplete read
     raises :class:`GitHubUnavailable` rather than reporting an empty rollup.
     """
-    owner, name = _repository_name(repository).split("/")
+    owner, name = repository_name(repository).split("/")
     number = _number(number)
     payload = _graphql(ROLLUP_QUERY, {"owner": owner, "name": name, "number": number}, "checks",
                        run=run, operation=operation, control=control, scope=scope)
@@ -779,7 +779,7 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
     :class:`GitHubUnavailable` rather than returning a partial answer. Where
     GraphQL is refused, each commit is one REST read.
     """
-    owner, name = _repository_name(repository).split("/")
+    owner, name = repository_name(repository).split("/")
     shas = list(dict.fromkeys(shas))
     if not all(isinstance(sha, str) and _OID.fullmatch(sha) for sha in shas):
         raise ValueError(f"{repository}: not a commit sha")
@@ -1012,7 +1012,7 @@ def branch_checks(refs, *, deadline: float, run=None, control: bool = False,
     readable = []
     for key in answers:
         try:
-            _repository_name(key[0])
+            repository_name(key[0])
         except ValueError:
             continue
         readable.append(key)
@@ -1133,7 +1133,7 @@ class RepositoryBatch:
 
     def __init__(self, repository: str, *, run=None, operation: str | None = None,
                  control: bool = False, scope: str | None = None, mirror=None):
-        self.repository = _repository_name(repository)
+        self.repository = repository_name(repository)
         self.owner, self.name = self.repository.split("/")
         self._run = run or _run
         self._operation = operation

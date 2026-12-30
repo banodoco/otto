@@ -40,15 +40,14 @@ diagnostic by ``otto.bootstrap.failure``). ``python -m otto.cli`` runs
 ``otto/cli/__main__.py``, which shares the one exit helper ``otto.exits``.
 """
 
-from dataclasses import asdict
 import inspect
 from pathlib import Path
 import sys
 import re
 import json
-from ..bootstrap import (board_post, board_watch, failure, host_control, permissions_mutation,
-                         pin_instructions, providers, schedules_export, task_dispatch,
-                         workspace_setup)
+from ..bootstrap import (board_post, board_watch, dispatch, failure, host_control,
+                         permissions_mutation, pin_instructions, providers, schedules_export,
+                         task_dispatch, workspace_setup)
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
 # Names tests and older callers import from ``otto.cli``; the implementations are
@@ -65,15 +64,14 @@ from . import gh as gh_handler
 from . import graph as graph_handler
 from . import schedule as schedule_handler
 from . import transitions as transitions_handler
-from .. import checks, exits, transitions, views
+from .. import exits, transitions
 # ``cli`` may not import the bare ``otto`` root (§2), so the version the
 # console reports is reached through the composition-root package.
 from ..bootstrap import __version__
 from ..pack_cli import compose_workspace
-from ..config import load_skill_config, load_workspace
-from ..pipelines import list_pipelines, show_pipeline
-from ..skills.builder import build_packages
-from ..skills.installer import install_packages
+# ``load_skill_config`` is re-exported here as well: callers (and tests) import it
+# from ``otto.cli``, and the implementations stay the workspace's own.
+from ..config import load_skill_config, load_workspace  # noqa: F401
 from ..templates import PACKAGE_ROOT
 
 
@@ -724,156 +722,20 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
                                    health_provider=health_provider,
                                    obligations_provider=obligations_provider)
 
+
 def _dispatch(args, workspace) -> int:
-    # One composition per command, threaded to every reader it runs (PK-5b).
-    # With no ``[[packs]]`` selected the composed layer list is exactly the
-    # wheel-plus-workspace pair, so the output is byte-identical to the
-    # two-root readers.
-    composed = compose_workspace(workspace, package_root=PACKAGE_ROOT)
-    if args.command == "transition":
-        receipt = transitions.invoke(workspace, args.name, args.arguments,
-                                     dry_run=args.dry_run, composed=composed)
-        emitter.out(receipt.render(), end="")
-        return int(not receipt.ok)
-    if args.command == "list":
-        return checks.list_registry(_workspace_registry(workspace, listing=True,
-                                                        composed=composed))
-    if args.command == "check":
-        entries = _workspace_registry(workspace, composed=composed)
-        context = checks.Context(workspace.root, args.base, args.event, args.body_file)
-        return checks.run_registry(context, entries, ordered=True)
-    if args.command == "views":
-        provider = workspace._declared_provider
-        # Evaluate once before writes. The opted-in generator relocates that
-        # outcome snapshot across generated source regions before projections.
-        findings = provider.findings() if provider is not None else []
-        try:
-            declared, errors = views.load_views(workspace, composed=composed)
-            if errors:
-                for message in checks._ordered(findings):
-                    emitter.out(f"ERROR declared-tables: {message}")
-                for message in errors:
-                    emitter.err(message)
-                return exits.FAILURE
-            changed = views.sync(workspace.root, declared, workspace=workspace)
-        except (OSError, ValueError):
-            # A failed settlement invalidates serving the batch, but not
-            # the diagnostics certified against its latest published source
-            # transition. Do not retry validation or print obsolete locations.
-            latest = provider.certified_findings() if provider is not None else None
-            if latest is not None:
-                findings = latest
-            for message in checks._ordered(findings):
-                emitter.out(f"ERROR declared-tables: {message}")
-            raise
-        if provider is not None:
-            findings = provider.findings()
-        for message in checks._ordered(findings):
-            emitter.out(f"ERROR declared-tables: {message}")
-        for target in changed:
-            emitter.out(target)
-        return int(bool(findings))
-    if args.command == "skills":
-        config = checks.skill_config(workspace)
-        if args.subcommand == "check":
-            errors = checks._skill_findings(workspace, composed=composed)
-            for message in errors:
-                emitter.out(message)
-            return int(bool(errors))
-        if args.subcommand == "build":
-            actions = build_packages(workspace.root, config, composed=composed)
-        else:
-            actions = install_packages(workspace.root, config, args.destination,
-                                       dry_run=args.dry_run, composed=composed)
-        for action in actions:
-            emitter.out(action)
-        return exits.OK
-    if args.command == "pipeline":
-        output = (list_pipelines(workspace, composed=composed) if args.subcommand == "list"
-                  else show_pipeline(workspace, args.pipeline, args.record, composed=composed))
-        emitter.out(output, end="")
-        return exits.OK
-    raise AssertionError("unhandled command")
+    """`otto transition|list|check|views|skills|pipeline`: the composition root's use case.
+
+    The decision and its effects live in the composition root
+    (``otto.bootstrap.dispatch``, P3-R1.2); this door keeps the name tests and
+    older callers import from ``otto.cli`` and renders through ``emitter``.
+    """
+    return dispatch.run(args, workspace, out=emitter.out, err=emitter.err)
 
 
 def _guidance(args, composed=None) -> int:
-    from ..skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
-    from ..skills.builder import _real_anchors
-    workstreams = providers.guidance_workstreams()
-    guidance_uses, render_guidance, selected_settings = (
-        workstreams.guidance_uses, workstreams.render_guidance, workstreams.selected_settings)
-
-    config = load_skill_config(args.root)
-    inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
-    if args.guidance_command == "list":
-        records = [document_provenance(doc) for doc in inventory]
-        if args.json:
-            emitter.out(json.dumps(records, ensure_ascii=False, indent=2))
-        else:
-            for record in records:
-                status = "effective" if record["effective"] else "replaced"
-                emitter.out(f"{record['id']} [{status}; {record['kind']}] — {record['title']}")
-                if record["replaces"]:
-                    emitter.out(f"  Masks {record['replaces']} at SHA-256 {record['masked_sha256']}")
-        return exits.OK
-    # Follow the same qualified links emitted by roles and workstreams.
-    from urllib.parse import unquote
-    address, separator, fragment = args.identity.partition("#")
-    identity, query, mode = address.partition("?")
-    identity, fragment = unquote(identity), unquote(fragment)
-    if query:
-        if identity != "otto:settings" or mode != "effective" or not fragment:
-            raise ValueError(f"unknown guidance link {args.identity!r}")
-        setting = selected_settings(args.root).get(fragment)
-        if setting is None:
-            raise ValueError(f"unknown selected setting {fragment!r}")
-        if args.json:
-            emitter.out(json.dumps({"id": args.identity, **asdict(setting)}, indent=2))
-        else:
-            emitter.out(f"{fragment} — {setting.value} {setting.unit} from {setting.source}")
-            emitter.out(f"Default {setting.default} {setting.unit} from {setting.default_source}")
-            emitter.out(f"Guidance for {setting.consumer}. Actual schedules require a run binding.")
-        return exits.OK
-    if ":resource/" in identity and not any(doc.canonical_id == identity for doc in inventory):
-        from hashlib import sha256
-        target = qualified_source_target(inventory, identity, workspace=(
-            f"workspace:{config.workspace_name}", args.root))
-        allowed = target.suffix.lower() == ".md"
-        if target.suffix == ".toml":
-            # Only follow declaration backlinks, never arbitrary TOML files.
-            uses = guidance_uses(args.root, config, inventory, composed=composed)
-            allowed = any(use.source == identity for rows in uses.values() for use in rows)
-        if not target.is_file() or not allowed:
-            raise ValueError(f"guidance show needs a Markdown resource or linked declaration: {identity}")
-        raw = target.read_bytes()
-        source = raw.decode("utf-8")
-        if separator and fragment not in _real_anchors(source):
-            raise ValueError(f"missing heading in {args.identity}")
-        origin, path = identity.split(":resource/", 1)
-        record = {"id": identity, "origin": origin, "path": path, "kind": "resource",
-                  "content_sha256": sha256(raw).hexdigest(), "source": source}
-        if args.json:
-            emitter.out(json.dumps(record, ensure_ascii=False, indent=2))
-        else:
-            emitter.out(f"{identity} — {path}")
-            emitter.out(f"Source SHA-256: {record['content_sha256']}")
-            emitter.out(source, end="" if source.endswith("\n") else "\n")
-        return exits.OK
-    doc = _lookup(inventory, identity)
-    # Keep the authored source separate from generated navigation.
-    original = doc.source_text
-    body = render_guidance(doc, inventory, args.root, config, portable=True, composed=composed)
-    if separator and fragment not in _real_anchors(body):
-        raise ValueError(f"missing heading in {args.identity}")
-    if args.json:
-        emitter.out(json.dumps({**document_provenance(doc), "source": original,
-                          "body": body}, ensure_ascii=False, indent=2))
-    else:
-        emitter.out(f"{doc.canonical_id} — {doc.source_path}")
-        emitter.out(f"Source SHA-256: {doc.content_sha256}")
-        emitter.out(original.split("\n---\n", 1)[0] + "\n---\n")
-        emitter.out(body, end="" if body.endswith("\n") else "\n")
-    return exits.OK
+    """`otto guidance`: the composition root's document reader (P3-R1.2)."""
+    return dispatch.run_guidance(args, out=emitter.out)
 
 
 def _graph(args) -> int:
@@ -2317,9 +2179,7 @@ def main(argv: list[str] | None = None) -> int:
             from ..calibration import cli as calibration_cli
             return calibration_cli.run(args)
         if args.command == "guidance":
-            return _guidance(args, compose_workspace(
-                load_workspace(args.root, validate_registrations=False),
-                package_root=PACKAGE_ROOT))
+            return dispatch.run_guidance(args, out=emitter.out)
         if args.command == "workstreams":
             workstreams = providers.guidance_workstreams()
             workspace = load_workspace(args.root, validate_registrations=False)
@@ -2442,7 +2302,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "chat":
             return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
-        return _dispatch(args, workspace)
+        return dispatch.run(args, workspace, out=emitter.out, err=emitter.err)
     except Exception as exc:
         # One classifier, in the library (``otto.bootstrap.failure``): a typed
         # refusal, or the ``OSError``/``ValueError``/``CalledProcessError`` a

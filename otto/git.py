@@ -1,14 +1,15 @@
-"""Generic Git record readers."""
+"""Generic Git record readers.
+
+The one Git ``subprocess`` transport lives in ``core`` (§2 keeps ``engine`` and
+``packs`` from importing an ``adapters`` module); this adapter imports it and
+builds the record readers beside it on the same result.
+"""
 from __future__ import annotations
 
 import subprocess
 from pathlib import Path
 
-
-def git_result(root: Path, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess[str]:
-    """Run Git in a repository and retain its status, stdout and stderr."""
-    return subprocess.run(["git", *args], cwd=root, text=True, input=stdin,
-                          capture_output=True, check=False)
+from .core.git_result import git_result
 
 
 def git_output(root: Path, *args: str) -> str:

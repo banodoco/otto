@@ -37,7 +37,9 @@ from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
     _table_break, _tables, _task_cell, _task_table, live_lines, read_task_rows,
 )
-from .git import git_result
+# §2 keeps ``engine`` from importing ``adapters``; the Git transport has its one
+# home in ``core`` (P3-R1.2).
+from .core.git_result import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
 from .inventory import (ComposedInventory, ResolvedPack, compose_roots, compose_workspace,
                         wheel_default)

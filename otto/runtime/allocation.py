@@ -63,10 +63,10 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from otto import exits
+from otto.core.model_identity import UNKNOWN_MODEL, is_unknown_identity, model_id_of, models_match
 from otto.runtime.routing import (
     TRANSPORTS,
     find_routing_file,
-    model_id_of,
     parse_routing_yaml,
     provider_of,
     resolve_route,
@@ -153,13 +153,6 @@ ENVELOPE_VERSION = 1
 #: The schema version of one outcome record (MA-C §6, Rule O1).
 OUTCOME_VERSION = 1
 
-#: The contract's sentinel for a run that reported no model (MA-C provenance
-#: split): ``observed_model`` is recorded as this literal when an executor names
-#: none. An identity of ``"unknown"`` names no concrete model, so — exactly like
-#: a missing observation — it is the unknown identity Rule O1 never pauses on
-#: and never a substitution against the requested model (case N12).
-UNKNOWN_MODEL = "unknown"
-
 #: The kinds :func:`clear_state` understands.
 STATE_KINDS = ("override", "window", "cooldown")
 
@@ -174,10 +167,6 @@ _DURATION = re.compile(r"^(?P<value>\d+(?:\.\d+)?)\s*(?P<unit>[smhdwSMHDW]?)$")
 
 #: The characters no name or value in either file may carry.
 _CONTROL = re.compile(r"[\x00-\x1f\x7f]")
-
-#: A trailing date stamp a provider appends to an already-versioned model id.
-_DATE_SUFFIX = re.compile(r"[-_.](?:\d{6,}|\d{4}[-_]\d{2}[-_]\d{2})$")
-
 
 # --------------------------------------------------------------------------- #
 # Errors
@@ -1246,54 +1235,6 @@ def select_route(route=None, *, role=None, model=None, routing=None, routing_pat
 # --------------------------------------------------------------------------- #
 # Outcomes
 # --------------------------------------------------------------------------- #
-def _without_date(segment: str) -> str:
-    """``segment`` with any trailing date stamp removed; never emptied."""
-    trimmed = segment
-    while True:
-        shorter = _DATE_SUFFIX.sub("", trimmed)
-        if not shorter or shorter == trimmed:
-            return trimmed
-        trimmed = shorter
-
-
-def _model_segments(model) -> tuple[str, ...]:
-    """A model id as its dotted path, provider prefix and date stamp removed."""
-    body = model_id_of(str(model)).lower()
-    return tuple(_without_date(segment) for segment in body.split("."))
-
-
-def models_match(requested, observed) -> bool:
-    """True when two model ids name the same model.
-
-    A dotted provider/team prefix and a trailing date stamp are ignored, so
-    ``provider/team.name-1``, ``name-1`` and ``name-1-20260101`` all agree,
-    while a different version or name — ``name-2``, ``name-1-2`` — does not.
-    An empty id says nothing, so it matches rather than accuses.
-    """
-    left, right = _model_segments(requested), _model_segments(observed)
-    if not left[-1] or not right[-1]:
-        return True
-    if left == right:
-        return True
-    shorter, longer = (left, right) if len(left) <= len(right) else (right, left)
-    return longer[-len(shorter):] == shorter
-
-
-def is_unknown_identity(observed) -> bool:
-    """Whether a reported model identity is absent or the ``"unknown"`` sentinel.
-
-    Rule O1 / case N12: an unknown identity — no observation at all, or the
-    contract's ``"unknown"`` sentinel — names no concrete model, so it cools
-    nothing and is never a substitution. Compared case-insensitively after
-    stripping, so a run that reports ``"Unknown"`` is still unknown, not a
-    divergent model.
-    """
-    if observed is None:
-        return True
-    text = str(observed).strip()
-    return not text or text.casefold() == UNKNOWN_MODEL
-
-
 def _decision_parts(decision) -> tuple[str, str]:
     """``(billing, requested_model)`` from a decision or a bare outcome dict."""
     if not isinstance(decision, Mapping):

@@ -23,6 +23,7 @@ import tempfile
 from pathlib import Path
 from contextlib import contextmanager
 from ... import effects
+from ...core.github_names import repository_name
 
 BINDINGS_VERSION = 1
 
@@ -53,7 +54,7 @@ def validate_scope(scope: str) -> str:
 def _validate_repository(repository: str) -> str:
     # One owner/name rule for every GitHub call Otto makes; GitHub is
     # case-insensitive, so the canonical persisted form is lowercase.
-    return effects._repository_name(repository).lower()
+    return repository_name(repository).lower()
 
 
 def _validate_entry(scope: str, entry: object) -> dict:
