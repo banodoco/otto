@@ -723,6 +723,21 @@ def _task_queue_dispatch(args, workspace, *, snapshot_provider=None, health_prov
                                    obligations_provider=obligations_provider)
 
 
+def _dispatch(args, workspace) -> int:
+    """`otto transition|list|check|views|skills|pipeline`: the composition root's use case.
+
+    The decision and its effects live in the composition root
+    (``otto.bootstrap.dispatch``, P3-R1.2); this door keeps the name tests and
+    older callers import from ``otto.cli`` and renders through ``emitter``.
+    """
+    return dispatch.run(args, workspace, out=emitter.out, err=emitter.err)
+
+
+def _guidance(args, composed=None) -> int:
+    """`otto guidance`: the composition root's document reader (P3-R1.2)."""
+    return dispatch.run_guidance(args, out=emitter.out)
+
+
 def _graph(args) -> int:
     """`otto graph resolve|capture`: read-only reads against the configured remotes."""
     from ..packs.delivery import release_graph

@@ -773,6 +773,7 @@ hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
 packs.boards.correspondence -> hosts.session_index
 packs.delivery.dispatch_ports -> hosts.schedule
+packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
 wake -> packs.boards.comms
