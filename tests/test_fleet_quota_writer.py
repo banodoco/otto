@@ -1,0 +1,870 @@
+"""MQ-3 focused proof: two controllers, one store, one counting provider, one clock.
+
+Every number is a fixture and none is an approved limit. No test can reach a
+real provider: the writer refuses any provider that is not a declared fixture
+unless a verified file enables production, and that refusal is itself proved.
+"""
+
+import hashlib
+import inspect
+import json
+import os
+import sqlite3
+import subprocess
+import sys
+import tempfile
+import threading
+import unittest
+from dataclasses import replace
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from deploy.aws.driver.client import TaskDriver
+from deploy.aws.driver.ec2_fleet_transport import Ec2FleetTransport
+from deploy.aws.driver.ec2_task_driver import Ec2TaskDriverTransport
+from otto.core.machine_quotas import (
+    LAUNCH_WINDOW_SECONDS,
+    ControlledClock,
+    CostBounds,
+    DemandKey,
+    MachineAsk,
+    QuotaError,
+    ScopePath,
+)
+from otto.dedication import AW3_CALLS
+from otto.hosts.fleet_quota_writer import (
+    PROVISION_RETRY_SECONDS,
+    Ec2TransportAdapterSpec,
+    FaultInjectingCountingProvider,
+    FleetQuotaRefused,
+    FleetQuotaStore,
+    FleetQuotaWriter,
+    FleetRequest,
+    InjectedCrash,
+    ProtectedFleetConfig,
+    TransferRequest,
+    WriterIdentity,
+)
+from otto.hosts.worker_limits import LimitRequest
+
+HOUR = 3600
+START = 1_800_000_000.0
+COST = CostBounds(host_class="medium", hourly_rate_usd=0.05, storage_gib_month_usd=0.08,
+                  max_machine_hours=400, max_storage_gib=4000, max_lease_seconds=2 * HOUR,
+                  max_total_lifetime_seconds=8 * HOUR)
+ASK = MachineAsk(host_class="medium", lease_seconds=2 * HOUR, lifetime_seconds=8 * HOUR, storage_gib=50)
+LANE_A = ScopePath("acme", "studio", "r1", "A")
+LANE_B = ScopePath("acme", "studio", "r1", "B")
+WRITER = WriterIdentity("fleet-quota-writer", 1)
+LEAD = {"actor": "lead", "authority_token": "good"}
+
+
+def draft(*, workspace=8, release=8, a=2, b=2, cost=None, **changes):
+    settings = dict(
+        policy_version=1, expires_at=START + 1000 * HOUR,
+        ceilings={"portfolio:acme": 40, "workspace:studio": workspace, "release:studio/r1": release,
+                  "lane:studio/A": a, "lane:studio/B": b},
+        cost_bounds=replace(COST, **(cost or {})), allowed_host_classes=("medium",))
+    return ProtectedFleetConfig(**{**settings, **changes})
+
+
+def digest_of(config):
+    return hashlib.sha256(config.to_bytes()).hexdigest()
+
+
+def verified(config, **options):
+    return ProtectedFleetConfig.verify(config.to_bytes(), digest_of(config), **{"now": START, **options})
+
+
+class FixtureAuthority:
+    """Accepts one token. ``ended`` holds the donor returns its owner has recorded."""
+
+    def __init__(self):
+        self.ended, self.queries = set(), []
+
+    def authorizes(self, query):
+        self.queries.append(query)
+        return query.authority_token == "good"
+
+    def donor_custody_ended(self, allocation_id, donor_scope):
+        return (allocation_id, donor_scope.key) in self.ended
+
+
+class Fixture(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.clock = ControlledClock(START)
+        self.provider = FaultInjectingCountingProvider()
+        self.authority = FixtureAuthority()
+
+    def open(self, config=None, *, name="fleet.db"):
+        """Two controllers over one new store."""
+
+        self.config = verified(config or draft())
+        self.store = FleetQuotaStore.provision(self.root / name, self.config, WRITER, START)
+        self.one, self.two = self.controller(), self.controller()
+
+    def controller(self, **changes):
+        settings = dict(config=self.config, store=FleetQuotaStore(self.store.path), provider=self.provider,
+                        authority=self.authority, writer=WRITER, clock=self.clock,
+                        checkpoint=self.provider.checkpoint)
+        return FleetQuotaWriter(**{**settings, **changes})
+
+    @staticmethod
+    def request(run, scope=LANE_A, *, operation=None, attempt="a1", ask=ASK, **changes):
+        settings = dict(demand=DemandKey("studio", run), scope=scope,
+                        identity=LimitRequest(operation or f"op-{run}", attempt, 1), ask=ask,
+                        requester="lead", holder="lead", cleanup_owner="lead", authority_token="good")
+        return FleetRequest(**{**settings, **changes})
+
+    def launched(self, run, scope=LANE_A, **changes):
+        decision = self.one.reserve_and_launch(self.request(run, scope, **changes))
+        self.assertEqual((decision.outcome, decision.code), ("granted", None))
+        return decision.allocation
+
+    def transfer(self, allocation, target=LANE_B, **changes):
+        settings = dict(allocation_id=allocation.allocation_id, operation_id="move-1",
+                        expected_version=allocation.version, donor_scope=allocation.scope, target_scope=target,
+                        new_holder="orchestrator-b", new_cleanup_owner="lead", authorized_by="lead",
+                        authority_token="good")
+        return TransferRequest(**{**settings, **changes})
+
+    def race(self, *calls):
+        """Run every call at once; return the results in order."""
+
+        barrier, results = threading.Barrier(len(calls)), [None] * len(calls)
+
+        def run(index, call):
+            barrier.wait()
+            try:
+                results[index] = call()
+            except BaseException as error:
+                results[index] = error
+
+        threads = [threading.Thread(target=run, args=item) for item in enumerate(calls)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return results
+
+    def events(self, allocation):
+        return [event.event for event in self.store.history(allocation.allocation_id)]
+
+    def held(self, key):
+        return sum(1 for allocation in self.store.allocations() if key in allocation.charged_keys)
+
+    def assertBought(self, purchases):
+        self.assertEqual((self.provider.purchases, self.provider.charges), (purchases, purchases))
+
+    def assertRefused(self, code, call, *args, **kwargs):
+        with self.assertRaises(FleetQuotaRefused) as caught:
+            call(*args, **kwargs)
+        self.assertEqual(caught.exception.code, code)
+        return caught.exception
+
+
+class TwoControllersRace(Fixture):
+    ROUNDS = 8
+
+    def assertOneWinner(self, decisions, code, scope):
+        self.assertEqual(sorted(d.outcome for d in decisions), ["granted", "waiting"], decisions)
+        loser = next(d for d in decisions if d.outcome == "waiting")
+        self.assertEqual((loser.code, loser.limiting_scope, loser.allocation), (code, scope, None))
+        self.assertBought(1)
+        self.assertEqual(self.provider.provision_calls, 1)
+        self.assertEqual(len(self.store.allocations()), 1)
+
+    def _race(self, config, second_scope, code, scope):
+        for number in range(self.ROUNDS):
+            with self.subTest(round=number):
+                self.provider = FaultInjectingCountingProvider()
+                self.open(config, name=f"race-{number}.db")
+                self.assertOneWinner(self.race(
+                    lambda: self.one.reserve_and_launch(self.request("p1")),
+                    lambda: self.two.reserve_and_launch(self.request("p2", second_scope))), code, scope)
+
+    def test_last_lane_slot(self):
+        self._race(draft(a=1), LANE_A, "ceiling-reached", "lane:studio/A")
+
+    def test_last_release_slot_between_two_lanes(self):
+        self._race(draft(release=1), LANE_B, "ceiling-reached", "release:studio/r1")
+
+    def test_last_workspace_slot_between_two_lanes(self):
+        self._race(draft(workspace=1), LANE_B, "ceiling-reached", "workspace:studio")
+
+    def test_a_budget_with_room_for_exactly_one(self):
+        self._race(draft(cost={"max_machine_hours": 8}), LANE_B, "machine-hours-exhausted", None)
+        self._race_storage()
+
+    def _race_storage(self):
+        self.provider = FaultInjectingCountingProvider()
+        self.open(draft(cost={"max_storage_gib": 50}), name="storage.db")
+        self.assertOneWinner(self.race(
+            lambda: self.one.reserve_and_launch(self.request("p1")),
+            lambda: self.two.reserve_and_launch(self.request("p2", LANE_B))), "storage-exhausted", None)
+
+    def test_a_decision_made_before_the_other_controller_commits(self):
+        """Controller one reads the provider, then two takes the last slot, then one writes."""
+
+        self.open(draft(a=1))
+        real, winner = self.provider.list_inventory, []
+
+        def interleaved():
+            reading = real()
+            self.provider.list_inventory = real
+            winner.append(self.two.reserve_and_launch(self.request("p2")))
+            return reading
+
+        self.provider.list_inventory = interleaved
+        loser = self.one.reserve_and_launch(self.request("p1"))
+        self.assertOneWinner([winner[0], loser], "ceiling-reached", "lane:studio/A")
+
+    def test_one_request_through_both_controllers_buys_once(self):
+        for number in range(self.ROUNDS):
+            with self.subTest(round=number):
+                self.provider = FaultInjectingCountingProvider()
+                self.open(draft(a=1), name=f"same-{number}.db")
+                decisions = self.race(lambda: self.one.reserve_and_launch(self.request("p1")),
+                                      lambda: self.two.reserve_and_launch(self.request("p1")))
+                self.assertEqual({d.allocation.allocation_id for d in decisions},
+                                 {self.store.allocations()[0].allocation_id})
+                self.assertBought(1)
+                self.assertEqual(self.store.allocations()[0].state, "active")
+
+    def test_separate_processes_share_one_limit(self):
+        """No shared memory: only the store can stop the second and third purchase."""
+
+        self.open(draft(a=1))
+        script = f"""
+import sys, time
+from pathlib import Path
+sys.path[:0] = [{str(ROOT)!r}, {str(ROOT / 'tests')!r}]
+import test_fleet_quota_writer as t
+root, run = Path(sys.argv[1]), sys.argv[2]
+provider = t.FaultInjectingCountingProvider()
+writer = t.FleetQuotaWriter(config=t.verified(t.draft(a=1)), store=t.FleetQuotaStore(root / "fleet.db"),
+                            provider=provider, authority=t.FixtureAuthority(), writer=t.WRITER,
+                            clock=t.ControlledClock(t.START))
+(root / f"ready-{{run}}").touch()
+while not (root / "go").exists():
+    time.sleep(0.001)
+print(writer.reserve_and_launch(t.Fixture.request(run)).outcome, provider.purchases)
+"""
+        runs = ("p1", "p2", "p3")
+        children = [subprocess.Popen([sys.executable, "-B", "-c", script, str(self.root), run],
+                                     stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for run in runs]
+        try:
+            while not all((self.root / f"ready-{run}").exists() for run in runs):
+                self.assertFalse([c.stderr.read() for c in children if c.poll() not in (None, 0)])
+            (self.root / "go").touch()
+            answers = [child.communicate(timeout=60) for child in children]
+        finally:
+            for child in children:
+                child.kill()
+                child.wait()
+        self.assertEqual(sorted(out.strip() for out, _ in answers), ["granted 1", "waiting 0", "waiting 0"],
+                         answers)
+
+    def test_a_write_from_a_stale_version_is_refused(self):
+        self.open()
+        seen = self.launched("p1")
+        self.provider.set_host(seen.provider_host_id, state="stopped")
+        self.two.mark_stopped(seen.allocation_id)
+        with self.assertRaises(FleetQuotaRefused) as caught:
+            with self.store.transaction(WRITER, self.config.digest) as tx:
+                tx.update(seen.allocation_id, seen.version, START, holder="intruder")
+        self.assertEqual(caught.exception.code, "version-conflict")
+        self.assertEqual(self.store.allocation(seen.allocation_id).holder, "lead")
+
+
+class ReplayAndIdentity(Fixture):
+    def test_an_active_allocation_is_returned_unchanged(self):
+        self.open(draft(a=1))
+        first = self.launched("p1")
+        again = self.two.reserve_and_launch(self.request("p1"))
+        self.assertEqual((again.outcome, again.allocation), ("existing", first))
+        self.assertBought(1)
+        self.assertEqual(self.provider.provision_calls, 1)
+
+    def test_a_new_operation_or_requester_for_the_same_demand_gets_the_same_machine(self):
+        self.open()
+        first = self.launched("p1")
+        other = self.two.reserve_and_launch(self.request("p1", operation="op-other", attempt="a9",
+                                                         requester="orchestrator"))
+        self.assertEqual((other.outcome, other.allocation), ("existing", first))
+        self.assertBought(1)
+
+    def test_a_lost_reply_is_settled_from_the_original_token(self):
+        self.open(draft(a=1))
+        self.provider.inject("fail_after_launch_before_persist")
+        lost = self.one.reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual((lost.state, lost.provider_host_id), ("uncertain", None))
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+
+        found = self.two.reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual((found.state, found.provider_token), ("active", lost.provider_token))
+        self.assertBought(1)
+        self.assertEqual(self.provider.provision_calls, 1)
+
+    def test_a_request_the_provider_never_saw_is_repeated_with_the_same_token(self):
+        self.open()
+        self.provider.inject("lost_before_launch")
+        lost = self.one.reserve_and_launch(self.request("p1")).allocation
+        found = self.two.reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual((lost.state, found.state), ("uncertain", "active"))
+        self.assertEqual(found.provider_token, lost.provider_token)
+        self.assertEqual(self.provider.provision_calls, 2)
+        self.assertBought(1)
+
+    def test_an_operation_cannot_serve_two_demands_or_two_machines(self):
+        self.open()
+        self.launched("p1")
+        self.assertEqual(self.one.reserve_and_launch(self.request("p2", operation="op-p1", attempt="a2")).code,
+                         "operation-conflict")
+        self.assertEqual(self.one.reserve_and_launch(
+            self.request("p1", ask=replace(ASK, storage_gib=60))).code, "operation-conflict")
+
+    def test_a_demand_that_changed_scope_gets_no_second_machine(self):
+        self.open()
+        self.launched("p1")
+        moved = self.one.reserve_and_launch(self.request("p1", LANE_B, operation="op-new", attempt="a2"))
+        self.assertEqual((moved.code, moved.limiting_scope), ("scope-moved", "lane:studio/A"))
+        self.assertBought(1)
+
+    def test_after_release_only_a_new_attempt_buys_a_replacement(self):
+        self.open(draft(a=1))
+        first = self.launched("p1")
+        self.one.reserve_and_launch(self.request("p1", operation="op-joined", attempt="a7"))
+        self.one.release_host(first.allocation_id, **LEAD)
+        self.one.confirm_released(first.allocation_id, verified_by_provider=True)
+        for late in (self.request("p1"), self.request("p1", operation="op-joined", attempt="a7")):
+            self.assertEqual(self.two.reserve_and_launch(late).code, "attempt-finished")
+        self.assertBought(1)
+        second = self.two.reserve_and_launch(self.request("p1", attempt="a2"))
+        self.assertEqual(second.outcome, "granted")
+        self.assertNotEqual(second.allocation.provider_token, first.provider_token)
+        self.assertBought(2)
+
+    def test_a_retry_buys_only_what_is_still_approved(self):
+        cases = {"lifetime-over": lambda: self.clock.advance(8 * HOUR),
+                 "provider-token-expired": lambda: self.clock.advance(PROVISION_RETRY_SECONDS),
+                 "inventory-incomplete": lambda: setattr(self.provider, "inventory_complete", False)}
+        for code, change in cases.items():
+            for bought in (False, True):
+                with self.subTest(code=code, bought=bought):
+                    self.setUp()
+                    self.open()
+                    self.provider.inject("fail_after_launch_before_persist" if bought else "lost_before_launch")
+                    self.one.reserve_and_launch(self.request("p1"))
+                    change()
+                    retry = self.two.reserve_and_launch(self.request("p1"))
+                    self.assertEqual(self.provider.provision_calls, 1)
+                    if bought:      # Recording the original machine is always allowed.
+                        self.assertEqual((retry.code, retry.allocation.provider_host_id), (None, "host-1"))
+                    else:
+                        self.assertEqual((retry.code, retry.allocation.state), (code, "uncertain"))
+                    self.assertEqual(self.held("lane:studio/A"), 1)
+
+
+class FaultsAtEveryBoundary(Fixture):
+    CRASHES = {     # boundary: (state left behind, provider calls before the retry)
+        "fail_before_reserve_write": (None, 0),
+        "fail_after_reserve_before_launch": ("reserved", 0),
+        "fail_after_attempt_before_launch": ("uncertain", 0),
+        "fail_during_confirm_write": ("uncertain", 1),
+    }
+
+    def test_a_crash_at_any_launch_boundary_costs_at_most_one_machine(self):
+        for boundary, (state, calls) in self.CRASHES.items():
+            with self.subTest(boundary):
+                self.setUp()
+                self.open(draft(a=1))
+                self.provider.inject(boundary)
+                with self.assertRaises(InjectedCrash):
+                    self.one.reserve_and_launch(self.request("p1"))
+                left = self.store.allocations()
+                self.assertEqual([a.state for a in left], [state] if state else [])
+                self.assertEqual(self.provider.provision_calls, calls)
+                self.assertBought(calls)
+                if state:       # Whatever was written still blocks the slot.
+                    self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+
+                self.clock.advance(LAUNCH_WINDOW_SECONDS)
+                done = self.two.reserve_and_launch(self.request("p1")).allocation
+                self.assertEqual(done.state, "active")
+                self.assertEqual(self.provider.provision_calls, 1)
+                self.assertBought(1)
+                if state:
+                    self.assertEqual(done.provider_token, left[0].provider_token)
+                self.assertEqual(self.events(done).count("launch_confirmed"), 1)
+
+    def test_nobody_repeats_a_launch_that_may_be_in_flight(self):
+        self.open()
+        self.provider.inject("fail_after_attempt_before_launch")
+        with self.assertRaises(InjectedCrash):
+            self.one.reserve_and_launch(self.request("p1"))
+        self.clock.advance(LAUNCH_WINDOW_SECONDS - 1)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p1")).allocation.state, "uncertain")
+        self.assertEqual(self.provider.provision_calls, 0)
+
+    def test_a_definite_rejection_returns_the_slot_but_a_later_one_does_not(self):
+        self.open(draft(a=1))
+        self.provider.inject("reject_launch")
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1")).outcome, "launch_failed")
+        self.assertEqual(self.held("lane:studio/A"), 0)
+        self.provider.inject("lost_before_launch")
+        self.one.reserve_and_launch(self.request("p2"))
+        self.provider.inject("reject_launch")
+        self.assertEqual(self.one.reserve_and_launch(self.request("p2")).allocation.state, "uncertain")
+        self.assertEqual(self.held("lane:studio/A"), 1)
+
+    def test_a_crash_during_release_frees_the_slot_on_the_retry_only(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.provider.inject("fail_during_release_write")
+        with self.assertRaises(InjectedCrash):
+            self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertEqual(self.store.allocation(held.allocation_id).state, "draining")
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+        results = self.race(*[
+            lambda writer=writer: writer.confirm_released(held.allocation_id, verified_by_provider=True)
+            for writer in (self.one, self.two)])
+        self.assertEqual(sorted(result.freed for result in results), [False, True])
+        self.assertEqual(self.events(held).count("release"), 1)
+        self.assertBought(1)
+
+    def test_a_crash_during_transfer_changes_neither_side(self):
+        self.open()
+        held = self.launched("p1")
+        self.provider.inject("fail_during_transfer_write")
+        with self.assertRaises(InjectedCrash):
+            self.one.transfer_allocation(self.transfer(held))
+        self.assertEqual(self.store.allocation(held.allocation_id), held)
+        self.assertEqual((self.held("lane:studio/A"), self.held("lane:studio/B")), (1, 0))
+        self.assertTrue(self.two.transfer_allocation(self.transfer(held)).committed)
+        self.assertBought(1)
+
+    def test_a_watcher_can_settle_an_uncertain_launch_without_buying(self):
+        self.open()
+        for run, fault, settled in (("p1", "fail_after_launch_before_persist", "active"),
+                                    ("p2", "lost_before_launch", "uncertain")):
+            self.provider.inject(fault)
+            lost = self.one.reserve_and_launch(self.request(run)).allocation
+            self.assertEqual((lost.state, self.two.recover(lost.allocation_id).state), ("uncertain", settled))
+        self.assertEqual(self.provider.provision_calls, 2)
+        self.assertBought(1)
+
+
+class SlotsReturnOnEvidence(Fixture):
+    def test_a_stopped_machine_keeps_its_slot(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.assertRefused("disposition-unverified", self.one.mark_stopped, held.allocation_id)
+        self.one.stop_host(held.allocation_id, **LEAD)
+        self.assertEqual(self.one.mark_stopped(held.allocation_id).state, "stopped_assigned")
+        self.clock.advance(9 * HOUR)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+        self.assertRefused("disposition-unverified", self.one.confirm_released, held.allocation_id,
+                           verified_by_provider=True)
+        self.assertEqual((self.provider.stop_calls, self.provider.release_calls), (1, 0))
+
+    def test_the_callers_word_is_not_evidence(self):
+        self.open()
+        held = self.launched("p1")
+        for state in ("running", "stopped", "shutting-down"):
+            self.provider.set_host(held.provider_host_id, state=state)
+            for claim in (True, False):
+                self.assertRefused("disposition-unverified", self.one.confirm_released, held.allocation_id,
+                                   verified_by_provider=claim)
+        self.assertEqual(self.held("lane:studio/A"), 1)
+
+    def test_history_and_surviving_storage_outlive_the_machine(self):
+        self.open(draft(a=1, cost={"max_storage_gib": 100}))
+        self.provider.surviving_storage_gib = 30
+        held = self.launched("p1")
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.clock.advance(HOUR)
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertEqual(self.store.allocation(held.allocation_id).retained_storage_gib, 30)
+        big = self.request("p2", ask=replace(ASK, storage_gib=71))
+        self.assertEqual(self.two.reserve_and_launch(big).code, "storage-exhausted")
+
+        self.provider.set_host(held.provider_host_id, storage_gib=0)
+        self.provider.storage_verified = False
+        self.assertRefused("disposition-unverified", self.one.reconcile_storage, held.allocation_id)
+        self.provider.storage_verified = True
+        self.assertEqual(self.one.reconcile_storage(held.allocation_id).retained_storage_gib, 0)
+        self.assertEqual(self.two.reserve_and_launch(big).outcome, "granted")
+
+        self.assertEqual(self.events(held), ["reserve", "launch_attempt", "launch_confirmed",
+                                             "release_requested", "release", "storage_reconciled"])
+        self.assertEqual({e.provider_token for e in self.store.history(held.allocation_id)},
+                         {held.provider_token})
+        with sqlite3.connect(self.store.path) as db:
+            for statement in ("DELETE FROM provider_history", "UPDATE provider_history SET actor = 'x'",
+                              "DELETE FROM reservations"):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+        db.close()
+
+    def test_unreadable_storage_is_charged_in_full(self):
+        self.open()
+        held = self.launched("p1")
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.provider.storage_verified = False
+        released = self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertTrue(released.freed)
+        self.assertEqual(released.allocation.retained_storage_gib, 50)
+
+    def test_a_grown_disk_raises_the_charge_and_never_lowers_it(self):
+        self.open()
+        held = self.launched("p1")
+        for observed, charged in ((100, 100), (20, 100)):
+            self.provider.set_host(held.provider_host_id, storage_gib=observed)
+            self.assertEqual(self.one.reconcile_storage(held.allocation_id).storage_gib_reserved, charged)
+
+    def test_hours_settle_to_time_held_only_once_the_hardware_is_gone(self):
+        self.open(draft(cost={"max_machine_hours": 15}))
+        held = self.launched("p1")
+        self.clock.advance(7 * HOUR)
+        self.provider.set_host(held.provider_host_id, state="pooled")
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "machine-hours-exhausted")
+        self.provider.set_host(held.provider_host_id, state="terminated", storage_gib=0)
+        self.one.reconcile_storage(held.allocation_id)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).outcome, "granted")
+
+    def test_an_unlaunched_reservation_can_be_withdrawn_and_an_attempted_one_cannot(self):
+        self.open(draft(a=1))
+        self.provider.inject("fail_after_reserve_before_launch")
+        with self.assertRaises(InjectedCrash):
+            self.one.reserve_and_launch(self.request("p1"))
+        stuck = self.store.allocations()[0]
+        self.assertEqual(self.one.cancel_before_launch(stuck.allocation_id, **LEAD).state,
+                         "cancelled_before_launch")
+        self.provider.inject("lost_before_launch")
+        attempted = self.one.reserve_and_launch(self.request("p2")).allocation
+        self.assertRefused("wrong-state", self.one.cancel_before_launch, attempted.allocation_id, **LEAD)
+
+    def test_host_operations_need_authority(self):
+        self.open()
+        held = self.launched("p1")
+        for operation in (self.one.stop_host, self.one.release_host, self.one.cancel_before_launch):
+            for token in ("", "forged"):
+                self.assertRefused("not-authorised", operation, held.allocation_id, actor="lead",
+                                   authority_token=token)
+        self.assertEqual((self.provider.stop_calls, self.provider.release_calls), (0, 0))
+        refused = self.one.reserve_and_launch(self.request("p2", authority_token="forged"))
+        self.assertEqual((refused.outcome, refused.code), ("refused", "not-authorised"))
+        self.assertNotIn("good", repr(self.request("p1")) + repr(self.transfer(held))
+                         + repr(self.authority.queries))
+
+
+class Transfers(Fixture):
+    def test_the_donor_waits_for_a_verified_return(self):
+        self.open(draft(a=1, b=1))
+        held = self.launched("p1")
+        result = self.one.transfer_allocation(self.transfer(held))
+        moved = result.allocation
+        self.assertTrue(result.committed)
+        self.assertEqual((moved.scope, moved.holder, moved.donor_scope, moved.donor_returned),
+                         (LANE_B, "orchestrator-b", LANE_A, False))
+        self.assertEqual((moved.provider_token, moved.provider_host_id),
+                         (held.provider_token, held.provider_host_id))
+        # Both lanes are full; the shared release counts the one machine once.
+        self.assertEqual([self.held(key) for key in ("lane:studio/A", "lane:studio/B", "release:studio/r1")],
+                         [1, 1, 1])
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).limiting_scope, "lane:studio/A")
+        self.assertRefused("disposition-unverified", self.one.confirm_donor_returned, held.allocation_id)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+
+        self.authority.ended.add((held.allocation_id, "lane:studio/A"))
+        self.assertTrue(self.one.confirm_donor_returned(held.allocation_id).donor_returned)
+        self.assertEqual(self.one.confirm_donor_returned(held.allocation_id).version, moved.version + 1)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).outcome, "granted")
+        self.assertEqual(self.two.reserve_and_launch(self.request("p3", LANE_B)).limiting_scope, "lane:studio/B")
+        self.assertEqual(self.events(held)[-3:], ["transfer_attempt", "transfer_committed", "donor_returned"])
+
+    def test_a_full_destination_changes_neither_side(self):
+        self.open(draft(a=2, b=1))
+        held, incumbent = self.launched("p1"), self.launched("p2", LANE_B)
+        before = self.store.allocations()
+        result = self.one.transfer_allocation(self.transfer(held))
+        self.assertEqual((result.committed, result.code, result.limiting_scope),
+                         (False, "ceiling-reached", "lane:studio/B"))
+        self.assertEqual(self.store.allocations(), before)
+        self.assertEqual(self.events(held)[-2:], ["transfer_attempt", "transfer_rejected"])
+        self.assertEqual(self.store.history(held.allocation_id)[-1].detail["code"], "ceiling-reached")
+        self.assertNotIn("transfer_rejected", self.events(incumbent))
+        self.assertBought(2)
+
+    def test_a_full_parent_on_the_destination_path_also_refuses(self):
+        config = draft(a=2)
+        self.open(replace(config, ceilings={**config.ceilings, "release:studio/r2": 1, "lane:studio/C": 2}))
+        other = ScopePath("acme", "studio", "r2", "C")
+        held = self.launched("p1")
+        self.launched("p2", other)
+        result = self.one.transfer_allocation(self.transfer(held, other))
+        self.assertEqual((result.code, result.limiting_scope), ("ceiling-reached", "release:studio/r2"))
+        self.assertEqual(self.store.allocation(held.allocation_id), held)
+
+    def test_a_transfer_inside_a_full_shared_parent_needs_no_extra_slot(self):
+        self.open(draft(release=1))
+        self.assertTrue(self.one.transfer_allocation(self.transfer(self.launched("p1"))).committed)
+
+    def test_two_transfers_race_for_the_last_destination_slot(self):
+        for number in range(6):
+            with self.subTest(round=number):
+                self.provider = FaultInjectingCountingProvider()
+                self.open(draft(a=2, b=1), name=f"move-{number}.db")
+                first, second = self.launched("p1"), self.launched("p2")
+                results = self.race(
+                    lambda: self.one.transfer_allocation(self.transfer(first)),
+                    lambda: self.two.transfer_allocation(self.transfer(second, operation_id="move-2")))
+                self.assertEqual(sorted(r.committed for r in results), [False, True])
+                self.assertEqual(self.held("lane:studio/B"), 1)
+
+    def test_a_transfer_replays_and_a_stale_or_unauthorised_one_is_recorded_and_refused(self):
+        self.open()
+        held = self.launched("p1")
+        move = self.transfer(held)
+        for code, bad in {
+            "not-authorised": replace(move, authority_token="forged"),
+            "version-conflict": replace(move, expected_version=held.version - 1),
+            "scope-moved": replace(move, donor_scope=LANE_B, target_scope=LANE_A),
+            "transfer-no-change": replace(move, target_scope=LANE_A),
+            "missing-ceiling": replace(move, target_scope=replace(LANE_B, lane="Z")),
+            "scope-incomplete": replace(move, target_scope=ScopePath("acme", "studio", None, "B")),
+        }.items():
+            with self.subTest(code):
+                self.assertEqual(self.one.transfer_allocation(bad).code, code)
+                self.assertEqual(self.store.allocation(held.allocation_id), held)
+        first = self.one.transfer_allocation(move)
+        self.assertEqual(self.two.transfer_allocation(move), first)
+        self.assertEqual(self.events(held).count("transfer_committed"), 1)
+        query = self.authority.queries[-1]
+        self.assertEqual((query.action, query.donor_scope, query.scope), ("transfer", LANE_A, LANE_B))
+        # The old scope's delayed request cannot revive or duplicate the machine.
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1")).code, "scope-moved")
+        self.assertEqual(self.one.transfer_allocation(self.transfer(
+            first.allocation, LANE_A, operation_id="move-2")).code, "donor-return-pending")
+
+    def test_an_unsettled_or_draining_machine_cannot_move(self):
+        self.open()
+        self.provider.inject("lost_before_launch")
+        uncertain = self.one.reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual(self.one.transfer_allocation(self.transfer(uncertain)).code, "operation-pending")
+        draining = self.one.release_host(self.launched("p2").allocation_id, **LEAD)
+        self.assertEqual(self.one.transfer_allocation(self.transfer(draining)).code, "wrong-state")
+
+    def test_a_verified_release_returns_the_donors_slot_too(self):
+        self.open(draft(a=1, b=1))
+        held = self.launched("p1")
+        self.one.transfer_allocation(self.transfer(held))
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        for run, scope in (("p2", LANE_A), ("p3", LANE_B)):
+            self.assertEqual(self.two.reserve_and_launch(self.request(run, scope)).outcome, "granted")
+
+
+class ProtectedConfiguration(Fixture):
+    def install(self, config, *, mode=0o400):
+        path = self.root / "fleet-quota.json"
+        path.write_bytes(config.to_bytes())
+        path.chmod(mode)
+        return path
+
+    def load(self, path, config, **options):
+        return ProtectedFleetConfig.load(path, digest_of(config), **{
+            "agent_roots": [self.root / "workspace"], "now": START, **options})
+
+    def test_a_live_provider_is_refused_by_default(self):
+        class LiveProvider(FaultInjectingCountingProvider):
+            fixture = False
+
+        class Undeclared(FaultInjectingCountingProvider):
+            fixture = None
+
+        self.open()
+        self.assertFalse(self.config.production_enabled)
+        document = json.loads(draft().to_bytes())
+        del document["production_enabled"]
+        raw = json.dumps(document).encode()
+        silent = ProtectedFleetConfig.verify(raw, hashlib.sha256(raw).hexdigest(), now=START)
+        for config in (self.config, silent):
+            for provider in (LiveProvider(), Undeclared()):
+                self.assertRefused("production-disabled", self.controller, config=config, provider=provider)
+                self.assertEqual(provider.provision_calls, 0)
+
+        # Enabling it in memory is not enough: it must come from the protected file.
+        enabled = draft(production_enabled=True)
+        self.assertRefused("config-unverified", self.controller, config=verified(enabled),
+                           provider=LiveProvider())
+        self.controller(config=self.load(self.install(enabled), enabled), provider=LiveProvider())
+
+    def test_only_the_approved_document_loads(self):
+        config = draft()
+        path = self.install(config)
+        self.assertEqual(self.load(path, config).source_path, os.path.realpath(path))
+        self.assertRefused("config-digest-mismatch", self.load, path, draft(a=99))
+        self.assertRefused("config-unverified", ProtectedFleetConfig.verify, config.to_bytes(), "", now=START)
+        self.assertRefused("config-unverified", self.controller_for_draft)
+
+    def controller_for_draft(self):
+        self.open()
+        self.controller(config=draft())
+
+    def test_an_expired_document_loads_for_cleanup_only(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(1000 * HOUR)
+        self.assertRefused("config-expired", verified, draft(a=1), now=self.clock())
+        self.assertEqual(self.one.reserve_and_launch(self.request("p2", LANE_B)).code, "config-expired")
+        janitor = self.controller(config=verified(draft(a=1), now=self.clock(), cleanup_only=True))
+        self.assertEqual(janitor.reserve_and_launch(self.request("p2", LANE_B)).code, "starts-paused")
+        janitor.release_host(held.allocation_id, **LEAD)
+        self.assertTrue(janitor.confirm_released(held.allocation_id, verified_by_provider=True).freed)
+
+    def test_a_file_an_agent_could_change_is_refused(self):
+        config = draft()
+        for mode in (0o600, 0o420, 0o402):
+            with self.subTest(mode=oct(mode)):
+                path = self.install(config, mode=mode)
+                self.assertRefused("config-agent-writable", self.load, path, config)
+                path.unlink()
+        path = self.install(config)
+        self.assertRefused("config-agent-writable", self.load, path, config, agent_roots=[self.root])
+        self.assertRefused("config-unverified", self.load, path, config, agent_roots=[])
+        link = self.root / "link.json"
+        link.symlink_to(path)
+        self.assertRefused("config-unverified", self.load, link, config)
+        self.root.chmod(0o777)
+        self.addCleanup(self.root.chmod, 0o700)
+        self.assertRefused("config-agent-writable", self.load, path, config)
+
+    def test_malformed_documents_are_errors(self):
+        good = json.loads(draft().to_bytes())
+        for change in ({"ceilings": {"lane:A": 1}}, {"ceilings": {"lane:studio/A": -1}},
+                       {"production_enabled": 1}, {"surprise": 1}, {"schema": 2},
+                       {"allowed_host_classes": ["large"]}, {"allowed_host_classes": []}):
+            raw = json.dumps({**good, **change}).encode()
+            with self.subTest(change), self.assertRaises(QuotaError) as caught:
+                ProtectedFleetConfig.verify(raw, hashlib.sha256(raw).hexdigest(), now=START)
+            self.assertEqual(caught.exception.code, "invalid-config")
+        raw = draft().to_bytes().replace(b'"policy_version":1', b'"policy_version":1,"policy_version":9')
+        with self.assertRaises(QuotaError):
+            ProtectedFleetConfig.verify(raw, hashlib.sha256(raw).hexdigest(), now=START)
+
+    def test_requests_outside_the_bounds_are_refused_before_any_write(self):
+        self.open(draft(b=0))
+        for code, request in {
+            "host-class-not-allowed": self.request("p", ask=replace(ASK, host_class="huge")),
+            "lease-too-long": self.request("p", ask=replace(ASK, lease_seconds=3 * HOUR)),
+            "lifetime-too-long": self.request("p", ask=replace(ASK, lifetime_seconds=9 * HOUR)),
+            "zero-ceiling": self.request("p", LANE_B),
+            "missing-ceiling": self.request("p", replace(LANE_A, lane="Z")),
+            "scope-incomplete": self.request("p", ScopePath("acme", "studio", None, "A")),
+        }.items():
+            with self.subTest(code):
+                self.assertEqual(self.one.reserve_and_launch(request).code, code)
+        self.provider.inventory_complete = False
+        self.assertEqual(self.one.reserve_and_launch(self.request("p")).code, "inventory-incomplete")
+        self.assertEqual((self.store.allocations(), self.provider.provision_calls), ((), 0))
+
+
+class OneProtectedWriter(Fixture):
+    def test_controllers_cannot_decide_under_different_ceilings(self):
+        self.open(draft(a=1))
+        self.launched("p1")
+        generous = verified(draft(a=9, policy_version=2))
+        self.assertEqual(self.controller(config=generous).reserve_and_launch(self.request("p2")).code,
+                         "config-digest-mismatch")
+        self.store.activate(generous, WRITER, START)
+        self.assertEqual(self.one.reserve_and_launch(self.request("p2")).code, "config-digest-mismatch")
+        self.assertEqual(self.controller(config=generous).reserve_and_launch(self.request("p2")).outcome,
+                         "granted")
+        self.assertRefused("stale-config", self.store.activate, self.config, WRITER, START)
+
+    def test_a_replaced_writer_is_fenced_even_with_a_launch_in_flight(self):
+        self.open()
+        successor, buy = WriterIdentity("fleet-quota-writer", 2), self.provider.provision
+
+        def replaced_while_buying(**call):
+            host = buy(**call)
+            self.store.activate(self.config, successor, START)
+            return host
+
+        self.provider.provision = replaced_while_buying
+        overtaken = self.one.reserve_and_launch(self.request("p1"))
+        self.assertEqual((overtaken.code, overtaken.allocation.state), ("writer-fenced", "uncertain"))
+        self.assertEqual(self.one.reserve_and_launch(self.request("p2")).code, "writer-fenced")
+        held = self.controller(writer=successor).reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual(held.state, "active")
+        self.assertBought(1)
+
+    def test_a_legacy_writer_cannot_take_the_lease_or_return_after_fencing(self):
+        self.open()
+        legacy = WriterIdentity("fleet-baseline-controller", 7)
+        self.assertEqual(self.controller(writer=legacy).reserve_and_launch(self.request("p1")).code,
+                         "writer-fenced")
+        self.store.fence(legacy, "archived", START)
+        self.assertRefused("writer-fenced", self.store.activate, self.config, legacy, START)
+        self.store.fence(WRITER, "emergency stop", START)
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1")).code, "writer-fenced")
+        self.assertBought(0)
+
+    def test_a_missing_or_foreign_store_is_never_an_empty_one(self):
+        self.open()
+        foreign = self.root / "foreign.db"
+        foreign.touch()
+        for path in (self.root / "missing.db", foreign):
+            with self.assertRaises(QuotaError) as caught:
+                self.controller(store=FleetQuotaStore(path)).reserve_and_launch(self.request("p1"))
+            self.assertEqual(caught.exception.code, "store-unusable")
+        self.assertFalse((self.root / "missing.db").exists())
+        with self.assertRaises(QuotaError):
+            FleetQuotaStore.provision(self.store.path, self.config, WRITER, START)
+
+
+class DeployedInterfaces(unittest.TestCase):
+    """Read-only checks against the files Fleet Operations owns."""
+
+    def test_the_four_task_operations_keep_their_signatures(self):
+        self.assertEqual(AW3_CALLS, ("run_task", "describe_tasks", "list_tasks", "stop_task"))
+        expected = {
+            Ec2TaskDriverTransport: {
+                "run_task": ["cluster", "task_definition", "client_token", "count", "launch_type",
+                             "started_by", "tags", "overrides"],
+                "describe_tasks": ["cluster", "tasks"],
+                "list_tasks": ["cluster", "started_by", "next_token", "max_results"],
+                "stop_task": ["cluster", "task", "reason"]},
+            TaskDriver: {"launch": ["intent"], "inspect": ["operation_id"],
+                         "drain": ["operation_id", "checkpoint_ref"]},
+        }
+        for owner, methods in expected.items():
+            for name, parameters in methods.items():
+                with self.subTest(f"{owner.__name__}.{name}"):
+                    self.assertEqual(list(inspect.signature(getattr(owner, name)).parameters)[1:], parameters)
+        public = {name for name in vars(Ec2TaskDriverTransport) if not name.startswith("_")}
+        self.assertEqual(public, set(AW3_CALLS))
+
+    def test_the_adapter_mapping_names_real_host_operations_and_covers_the_port(self):
+        spec = Ec2TransportAdapterSpec()
+        self.assertEqual([m.port_method for m in spec.mappings],
+                         ["provision", "describe_by_token", "list_inventory", "stop_host", "release_host",
+                          "reconcile_storage"])
+        self.assertEqual(spec.transport, f"{Ec2FleetTransport.__module__}.{Ec2FleetTransport.__name__}")
+        for mapping in spec.mappings:
+            if mapping.transport_method is not None:
+                self.assertTrue(callable(getattr(Ec2FleetTransport, mapping.transport_method)))
+                self.assertNotIn(mapping.transport_method, AW3_CALLS)
+
+
+if __name__ == "__main__":
+    unittest.main()
