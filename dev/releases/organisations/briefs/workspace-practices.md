@@ -11,7 +11,7 @@
 
 **Status:** queued
 
-**State:** Setup only. The owner withheld launch on 29 December 2026. No sessions, schedule, worker capacity, file reservations or adoption windows are assigned. Keep the project on hold until the owner explicitly starts this lane.
+**State:** The [owner authorised implementation](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) on 30 December 2026 and asked Otto Lead to queue and deploy the lane. The actual run start is pending the checks below. Each receiving owner retains their own adoption window.
 
 **Orchestrator:** `workspace-practices-orchestrator` coordinates the project, confirms dependencies and hands verified results to [Otto Lead](https://github.com/banodoco/otto/issues/174).
 
@@ -27,11 +27,11 @@ Make workspace guidance and project structure reusable, keep ordinary notes free
 
 ## Run start and limits
 
-**Owner hold.** Neither a merged plan, a policy change, an open board nor an earlier Templates launch authorises work here. Leave the project out of automatic work supply. Do not start WOP-1, wake hosts, post grants, assign workers or spend capacity during setup.
+**Start authorised.** The [owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) supersedes the 29 December setup hold. Otto Lead may reuse or reprovision a verified idle machine or provision a new AWS machine under the [standing fleet limits](https://github.com/banodoco/otto/issues/174#issuecomment-8206695931). Check ownership, active work and leases first. Preserve recoverable work and track cleanup. Keep worker dispatch pending until the actual run start is recorded.
 
-On a later explicit start, the Lead and orchestrator must first verify the following.
+Before dispatch, the Lead and orchestrator must verify the following.
 
-1. Read the accepted decision, [WOP-D1 and WOP-D3](../../../projects/workspace-operating-practices/inputs.md#owner-decisions), the [trusted review policy](../../../../scripts/review-stops.toml) and the advertised Otto main revision. Confirm a single project membership and reconcile any intervening claims or task events. Earlier planning reviews consume no run allowance.
+1. Check [WOP-D1 and WOP-D3](../../../projects/workspace-operating-practices/inputs.md#owner-decisions), the [trusted review policy](../../../../scripts/review-stops.toml) and the advertised Otto main revision. Confirm a single project membership and both registered stops on main. Reconcile any intervening claims or task events. Earlier planning reviews consume no run allowance.
 2. Confirm the actual holders, trusted programmatic dispatcher entrypoint, [route bindings](../../../model-routing.yaml), capacity and proof venue under [managed dispatch](../../managed-workers/dispatch.md). Bind the real sessions only then. Verify an addressed board round trip and record the actual Run start in the project inputs. A missing binding or permit keeps dispatch blocked. Never borrow a Templates session or grant.
 3. Start with WOP-1 alone. Give the dispatcher the accepted head and the [inventory requirements](../../../projects/workspace-operating-practices/migration.md#workspace-adoption-roster). Verify its first receipt and the tested baseline before the design review. Use the [branch policy](../../../.otto/branch-policy.toml) for Otto card PRs from current main. The Lead verifies and merges eligible changes. Receiver owners control changes in their own repositories.
 

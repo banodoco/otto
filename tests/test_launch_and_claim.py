@@ -917,10 +917,10 @@ class LeadLaunchRubricTests(LaunchCase):
              "multi-repo-delivery": "frozen/read-only",
              "runtime-and-allocation": "programmatic-dispatcher"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
-        # Dispatch mode describes future routing. Check the hold on this lane's own row.
+        # Dispatch mode describes future routing. Check the start decision and pending state on this lane.
         practices, = (line for line in text.splitlines()
                       if line.startswith("| `workspace-practices` |"))
-        self.assertIn("queued, owner hold", practices)
+        self.assertIn("queued, start authorised", practices)
         self.assertIn("`releases/organisations/briefs/workspace-practices.md`", practices)
         self.assertIn("declared; not started yet", practices)
         self.assertIn("owner hold: no migration", text)

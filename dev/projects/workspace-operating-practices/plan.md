@@ -15,7 +15,7 @@
 
 **Estimate:** Develop and rehearse the shared reader and author guidance, then run independent receiver migrations. Size each against the WOP-1 survey.
 
-**Waiting on:** An explicit owner start, confirmation of the [review policy and holders](inputs.md#owner-decisions) and the [lane readiness checks](../../releases/organisations/briefs/workspace-practices.md#run-start-and-limits). The [board](https://github.com/banodoco/otto/issues/1237) is open for setup only. Each receiver controls its own cutover.
+**Waiting on:** Confirmation of the [review policy and holders](inputs.md#owner-decisions) and the [lane readiness checks](../../releases/organisations/briefs/workspace-practices.md#run-start-and-limits). The [owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) directs Otto Lead to queue and deploy the lane on [#1237](https://github.com/banodoco/otto/issues/1237). Each receiver controls its own cutover.
 
 ## Outcome and scope
 

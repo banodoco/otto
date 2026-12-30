@@ -5,8 +5,8 @@ release. Their board envelope run is `otto-organisations-2026-12`, not the
 release slug. The workspace schema has no host, slot or health table; the two
 JSON files are linked from `dev/otto.toml` and use the delivered schemas.
 
-The separate [board directory](boards.json) maps the Workspace practices lane
-and its one project to the same coordination issue. These addresses grant no
+The separate [board directory](boards.json) keeps the Reliability addresses and maps
+the Workspace practices lane and its project to one issue. Addresses grant no
 authority to schedule, wake or dispatch a worker. See the [lane brief](../releases/organisations/briefs/workspace-practices.md#run-start-and-limits)
 for the conditions on starting work.
 
