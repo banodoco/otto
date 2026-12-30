@@ -148,3 +148,34 @@ class DispatcherGuardTests(unittest.TestCase):
         with patch.object(Path, "home", return_value=self.root):
             self.assertEqual(sessions("ttys000", ["bun", "/tmp/omp"]), {self.session})
             self.assertEqual(sessions("ttys000", ["unrelated"]), set())
+
+    def test_workspace_practices_dispatcher_is_bound_and_checked_like_every_lane(self):
+        role = "workspace-practices-dispatcher"
+        # No registry, then no binding for this role: neither yields a permit.
+        incumbent = self.start(self.session)
+        self.assertIn("no dispatcher registry", self.call("check", 1, incumbent, role=role).stderr)
+        self.success("bind", 0, incumbent, role="boards-hosts-manager")
+        self.assertIn("unbound role", self.call("check", 1, incumbent, role=role).stderr)
+        # One process cannot hold two lanes, in either order.
+        self.assertIn("another role", self.call("bind", 0, incumbent, role=role).stderr)
+        wop_session = str(uuid4())
+        holder = self.start(wop_session)
+        binding = self.success("bind", 0, holder, wop_session, role)
+        self.assertEqual((binding["role"], binding["generation"]), (role, 1))
+        self.assertEqual(binding, self.success("check", 1, holder, wop_session, role))
+        self.assertTrue(self.success("status", role=role)["session_matches"])
+        # Stale generation, wrong holder and an already bound role are refused.
+        self.assertIn("stale generation", self.call("check", 0, holder, wop_session, role).stderr)
+        self.assertIn("stale generation", self.call("check", 2, holder, wop_session, role).stderr)
+        self.assertIn("not the current", self.call("check", 1, incumbent, self.session, role).stderr)
+        self.assertIn("already bound", self.call("bind", 0, holder, wop_session, role).stderr)
+        self.assertIn("another role", self.call("bind", 0, holder, wop_session, "templates-dispatcher").stderr)
+        # A process that has exited is no longer the holder.
+        self.stop(holder)
+        self.assertIn("not the current", self.call("check", 1, holder, wop_session, role).stderr)
+        self.assertFalse(self.success("status", role=role)["process_present"])
+
+    def test_unknown_roles_and_subcommands_have_no_binding_policy(self):
+        for role in ("workspace-practices-orchestrator", "workspace-practices", "templates"):
+            self.assertEqual(self.call("bind", 0, self.start(self.session), role=role).returncode, 2)
+        self.assertEqual(self.call("start", 0, role="workspace-practices-dispatcher").returncode, 2)
