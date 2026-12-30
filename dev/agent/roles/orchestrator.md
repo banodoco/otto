@@ -21,6 +21,8 @@ Find the release and brief in [releases](../../releases/). Check the current hol
 
 Sequence accepted work within the grant. Refer changes of scope, release joins or capacity beyond the grant to the Lead. Refer judgement or ownership disputes outside the accepted grant to the Lead before authorising a start. The [operating contract](otto:operating-contract) and accepted brief govern every action.
 
+**Management is yours; engineering is delegated.** Run authorized management actions yourself. Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../shared/workstreams/check-in.md#own-the-outcome-delegate-the-engineering). Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — its dispatcher, controller, scheduler, permits or credentials — send that change to its owner.
+
 ## Responsibilities
 
 - [Run the lane](orchestrator/lane-orchestrator.md) from its canonical task tables and [prepare each project](orchestrator/start-project.md).
