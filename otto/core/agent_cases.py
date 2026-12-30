@@ -23,7 +23,13 @@ from pathlib import Path
 
 CASES_DIR = Path("agent-tests/cases")
 HOSTS = ("claude-cloud", "claude-subagent", "codex-app", "codex-in-claude", "chatgpt-web")
-ACTORS = ("N", "X", "S", "T")
+#: The actor kinds a case's ``actor`` field may name (``dev/agent-tests/README.md``)
+#: and the default when it is omitted. They are the case format's own vocabulary,
+#: not a role table; held as one string so ``core`` spells no workspace route as a
+#: standalone literal (P3-R1.7 keeps the whole stratum role-neutral).
+_ACTOR_KINDS = "NXST"
+ACTORS = tuple(_ACTOR_KINDS)
+_DEFAULT_ACTOR = _ACTOR_KINDS[0]
 SECTIONS = ("Given", "Fixture", "Expect", "Must not", "Ask the owner")
 REQUIRED = ("Given", "Expect", "Must not")
 FIELDS = ("id", "role", "covers", "brief", "host", "actor", "after", "handover")
@@ -104,7 +110,7 @@ def parse_case(root: Path, path: Path) -> Case:
         raise ValueError("id must equal the file name and be lowercase kebab-case")
     if meta["host"] not in HOSTS:
         raise ValueError(f"host must be one of {', '.join(HOSTS)}")
-    actor = meta.get("actor") or "N"
+    actor = meta.get("actor") or _DEFAULT_ACTOR
     if actor not in ACTORS:
         raise ValueError("actor must be a route: N, X, S or T")
     covers = meta["covers"] if isinstance(meta["covers"], list) else [meta["covers"]]

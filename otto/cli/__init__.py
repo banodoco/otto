@@ -73,13 +73,14 @@ from ..bootstrap.workspace_setup import heading_changes as _heading_changes
 # ``application`` and ``bootstrap`` and nothing below them.
 from ..bootstrap import ports
 from ..bootstrap.ports import PACKAGE_ROOT, exits, load_skill_config, load_workspace  # noqa: F401
-from ..bootstrap.ports import transitions  # noqa: F401
+from ..bootstrap.ports import transitions as transitions_engine  # noqa: F401
 from ..bootstrap.boards import check_authored_body as _check_authored_body  # noqa: F401
 from ..bootstrap.boards import gate_observer as _gate_observer  # noqa: F401
 from ..bootstrap.boards import intervention_history as _intervention_history  # noqa: F401
 from ..bootstrap.chat import _chat_authority  # noqa: F401
-from ..bootstrap.comms import _answer_posted, _comms_check_in, _comms_dive_brief, _comms_records  # noqa: F401
+from ..bootstrap.comms import _comms_records  # noqa: F401
 from ..bootstrap.pulse import _PULSE_SCHEMA_VERSION, board_codec as _board_codec  # noqa: F401
+from ..bootstrap.pulse import _report_malformed_findings  # noqa: F401
 from ..bootstrap.pulse import read_pulse as _read_pulse  # noqa: F401
 from . import broker as broker_handler
 from . import contract as contract_handler
@@ -99,6 +100,27 @@ for _use_case in (adherence_dispatch, boards_dispatch, chat_dispatch, comms_disp
                   permissions_dispatch, pulse_dispatch, routing_dispatch, schedules_dispatch):
     _use_case.wire(emitter)
 del _use_case
+
+
+#: The facade seams for the moved ``otto comms`` use cases: this module owns the
+#: patchable ``_comms_records`` global, so a test that patches ``otto.cli``'s
+#: reader reaches the use case through the ``records`` keyword rather than the
+#: use case's own module global.
+def _comms_check_in(args, workspace, config, *, records=None):
+    """``otto comms check-in``: post one role's check-in line through this stratum."""
+    return comms_dispatch._comms_check_in(args, workspace, config,
+                                          records=records or _comms_records)
+
+
+def _comms_dive_brief(args, workspace, *, records=None):
+    """``otto comms dive-brief``: render one Deep Dive brief through this stratum."""
+    return comms_dispatch._comms_dive_brief(args, workspace, records=records or _comms_records)
+
+
+def _answer_posted(args, reply_to, *, ask_id=None, records=None):
+    """Whether ``reply_to`` names the posted comment answering ``ask_id``."""
+    return comms_dispatch._answer_posted(args, reply_to, ask_id=ask_id,
+                                         records=records or _comms_records)
 
 
 #: ``otto new project``: the literal first argument that selects a project pack.
@@ -348,7 +370,8 @@ def main(argv: list[str] | None = None) -> int:
             # layer ``application`` only re-exports); ``otto/cli.py`` already
             # imports it, so injecting it here keeps ``otto.pack_cli`` — and
             # ``otto.application`` — out of the frozen core-path SCC.
-            return packs_run(args.root, args, workspace_config, commit_boundary=transitions)
+            return packs_run(args.root, args, workspace_config,
+                             commit_boundary=transitions_engine)
         if args.command == "tool":
             workspace_config = ports.config_module()
             from ..pack_cli import run_tool as tool_run

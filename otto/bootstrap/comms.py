@@ -50,7 +50,7 @@ def run(args, *, records=None) -> int:
         return exits.OK
 
     if args.comms_command == "show":
-        record = comms_module.readback(_comms_records(args), args.message_id)
+        record = comms_module.readback(records(args), args.message_id)
         if args.json:
             emitter.out(json.dumps({"message_id": record.message_id, "found": record.found,
                               "line": record.line, "interrupt": record.interrupt},
@@ -107,7 +107,7 @@ def run(args, *, records=None) -> int:
     # written. A record whose body differs under the same id is a conflict and
     # is refused rather than silently discarded.
     reconciliation = comms_module.reconcile_posted(
-        _comms_records(args), plan.message_id, plan.body)
+        records(args), plan.message_id, plan.body)
     if reconciliation.found:
         if not reconciliation.same:
             raise ValueError(
@@ -152,7 +152,7 @@ def _comms_lifecycle(args, config, *, records=None):
         raise ValueError(f"comms {args.comms_command}: session {args.session!r} "
                          "resolves to no assignment")
     found = None
-    for message, _created in _comms_records(args):
+    for message, _created in records(args):
         if message.message_id == args.message_id:
             found = message
             break
@@ -202,7 +202,7 @@ def _comms_inbox(args, config, *, records=None):
     binding = binding_for_session(config, args.session)
     if binding is None:
         raise ValueError(f"comms inbox: session {args.session!r} resolves to no assignment")
-    block = inbox_view(_comms_records(args), BindingStore(args.state_dir),
+    block = inbox_view(records(args), BindingStore(args.state_dir),
                        role=args.role, session=args.session,
                        generation=binding.generation or 0,
                        board_url=f"{args.repo}#{args.issue}",
@@ -292,7 +292,7 @@ def _comms_dive_record(args, workspace, config, *, records=None) -> int:
     # changed DEEP record is refused rather than silently discarded under an
     # existing marker (an identical one replays idempotently).
     reconciliation = reconcile_posted(
-        _comms_records(read_args), plan.message_id, plan.body)
+        records(read_args), plan.message_id, plan.body)
     if reconciliation.found:
         if not reconciliation.same:
             raise ValueError(
@@ -348,7 +348,7 @@ def _comms_check_in(args, workspace, config, *, records=None) -> int:
                 else args.body_file.read_text(encoding="utf-8"))
     # A failed read must never be read as an empty one: _comms_records raises on
     # a transport failure, so it is never passed here as an empty tuple.
-    records = _comms_records(args)
+    records = records(args)
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
                         role=args.role, slot=args.slot, fields=fields, body=body)
     from ..pulse_review_cli import review_binding, writer
@@ -474,7 +474,7 @@ def _answer_posted(args, reply_to, *, ask_id=None, records=None):
         return False
     from ..packs.boards.comms import RESOLUTION_MESSAGE_TYPES
 
-    for message, _ in _comms_records(args):
+    for message, _ in records(args):
         if message.message_id != reply_to:
             continue
         if getattr(message, "message_type", None) not in RESOLUTION_MESSAGE_TYPES:
@@ -520,7 +520,7 @@ def _comms_records(args):
 def _comms_posted_at(args, message_id, *, records=None):
     """The just-posted comment's provider ``created_at``, read back by its id."""
     records = records or _comms_records
-    for message, created_at in _comms_records(args):
+    for message, created_at in records(args):
         if message.message_id == message_id:
             return created_at
     return None
@@ -546,7 +546,7 @@ def _check_for_ask(config, binding, plan, args, *, records=None):
 
     from ..packs.boards import comms as comms_module
 
-    index = comms_module.build_ask_index(_comms_records(args))
+    index = comms_module.build_ask_index(records(args))
     ask = index.get(args.for_ask)
     if ask is None:
         raise ValueError(

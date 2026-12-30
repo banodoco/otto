@@ -1073,9 +1073,10 @@ def _render_baseline() -> str:
     def owner_block(pairs, owners):
         """The frozen table's own format: one ``(src, dst): owner`` entry per pair."""
         lines = []
+        default_owner = "P4-<owner> — say why it is P4\u2019s"
         for pair in sorted(pairs):
             lines.append(f'    {pair!r}:')
-            lines.append(f'        {owners.get(pair, "P4-<owner> — say why it is P4\u2019s")!r},')
+            lines.append(f'        {owners.get(pair, default_owner)!r},')
         return "\n".join(lines)
 
     out = ['P4_DEFERRED_RUNTIME_HOST_EDGES = {',
