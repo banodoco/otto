@@ -306,3 +306,14 @@
 #
 # Queued, unallocated; proposed rounds await owner allocation.
 "github-identity-consolidation" = { stops = [] }
+
+# --- operational-accountability-golden-path (owner request, 30 December 2026) ---
+# Registration ahead of the pack's records, because the guard reads this
+# manifest at the trusted base. The owner asked for this project to be planned
+# and driven to completion with two bounded review stops: `RS1` on the ratified
+# contract and its delivery proof, before custody and actuator work (Stage 2),
+# and `RS2` before the authority cutover (Stage 3). Each carries route `review`,
+# one round, recorded as its linked verdict. This is not the standing RS1 and R
+# shape of #1215, so merging this entry is its own authority. It grants no run
+# or spend.
+"operational-accountability-golden-path" = { stops = ["RS1", "RS2"], routes = ["review", "review"], counters = false }
