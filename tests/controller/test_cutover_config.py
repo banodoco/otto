@@ -451,7 +451,9 @@ class SlotParityTest(unittest.TestCase):
                              [spec.schedule_id for spec in specs])
             self.assertIsNone(convert._role_conflicts(conversion.rows) or None)
             from otto.controller.cadence import tick_for
-            self.assertEqual(300, tick_for(specs).seconds)
+            # Board polls are staggered across minutes 2-59/5, so the controller's
+            # derived cadence must resolve minutes, not five-minute blocks.
+            self.assertEqual(60, tick_for(specs).seconds)
 
 
 class RenderTest(unittest.TestCase):
