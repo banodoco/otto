@@ -1,0 +1,38 @@
+{
+  "Comment": "Statements the live ControllerRole needs, in addition to ManageAstridOnly, for fleet_quota_index.py. Replace <bucket>, <region> and <account-id>. Without them a launch that carries a client_token is refused before anything is bought, and every other action is unaffected.",
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "QuotaHistoryList",
+      "Effect": "Allow",
+      "Action": "s3:ListBucket",
+      "Resource": "arn:aws:s3:::<bucket>",
+      "Condition": {"StringLike": {"s3:prefix": "quota-history/*"}}
+    },
+    {
+      "Sid": "QuotaHistoryReadWrite",
+      "Effect": "Allow",
+      "Action": ["s3:GetObject", "s3:PutObject"],
+      "Resource": "arn:aws:s3:::<bucket>/quota-history/*"
+    },
+    {
+      "Sid": "QuotaTagOnCreation",
+      "Effect": "Allow",
+      "Action": "ec2:CreateTags",
+      "Resource": "arn:aws:ec2:<region>:<account-id>:instance/*",
+      "Condition": {
+        "StringEquals": {"ec2:CreateAction": "RunInstances", "aws:RequestTag/OmpFleet": "astrid"},
+        "ForAllValues:StringEquals": {
+          "aws:TagKeys": ["Name", "OmpFleet", "OttoQuotaToken", "OttoAllocationId", "OttoWriterGeneration"]
+        }
+      }
+    },
+    {
+      "Sid": "QuotaReadVolumes",
+      "Effect": "Allow",
+      "Action": "ec2:DescribeVolumes",
+      "Resource": "*",
+      "Condition": {"StringEquals": {"aws:RequestedRegion": "<region>"}}
+    }
+  ]
+}
