@@ -306,3 +306,30 @@
 #
 # Queued, unallocated; proposed rounds await owner allocation.
 "github-identity-consolidation" = { stops = [] }
+
+# --- pulse-escalation-and-reliability (records PR #1260, 30 December 2026) ---
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# structured-sense-checks (#621), actor-agenda, momentum-and-stall-visibility,
+# the unified-pulse-and-task-events (#1021), pulse-units (#1087) and
+# github-identity-consolidation entries above. The pack is queued and
+# unallocated: its records first appear in the companion records pull request
+# (#1260), and the guard reads a declared pack's records and this manifest at the
+# trusted base (`git show <base>:...`), so a pack whose records first appear in a
+# pull request cannot be read there. This entry lands first precisely so the
+# records PR is compared against a real declaration instead of an exemption.
+#
+# The declared policy is the standing owner approval's standard pair
+# (https://github.com/banodoco/otto/pull/1215, restated in dev/overlays/plan.md):
+# one independent contract review (`RS1`) on the load-bearing contract the pack
+# freezes first, and one final review (`R`) on the integrated candidate. Both
+# carry route `review` with linked verdicts and the uncounted form
+# (`counters = false`), so a consumed stop is recorded as its canonical linked
+# review entry on the plan's task event ref alone. The pack's pre-greenlight
+# `plan_judgment` read is a planning gate, not a delivery stop: it consumes no
+# round, has no row in tasks.md and is deliberately not declared here. A HOLD
+# requires remediation before progression and no stop may be reset or replaced
+# once consumed. Registration grants no run or spend.
+#
+# Queued and unallocated; PER-D2 in its inputs.md still decides the lane, the
+# holder and the start order. The two stops are declared rather than proposed.
+"pulse-escalation-and-reliability" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
