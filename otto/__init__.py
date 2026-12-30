@@ -96,13 +96,21 @@ def _compose_engine_seams() -> None:
     Called on first use by ``core.engine_seams.__getattr__``, so a process that
     imports only ``otto.config`` (or calls ``load_workspace``) still builds its
     ``CheckPolicy`` values, its declared-batch provider, its packaged rule
-    factory and its organisation bundle instead of raising ``RuntimeError``.
+    factory and its organisation bundle -- and, since P3-F1o, reads the
+    ``engine`` stratum's own upward callables -- instead of raising
+    ``RuntimeError``.
     """
     global _COMPOSED_ENGINE_SEAMS
     if _COMPOSED_ENGINE_SEAMS:
         return
     _COMPOSED_ENGINE_SEAMS = True
     # Import for their module-scope ``register_*`` calls; the names are unused.
+    # The first three hand over the workspace reader's callables; the rest hand
+    # over the ``engine`` stratum's own upward calls (P3-F1o), so the eight
+    # engine modules import one another in one direction only.
+    from . import builtins  # noqa: F401
     from . import checks  # noqa: F401
+    from . import conformance  # noqa: F401
     from . import declarations  # noqa: F401
     from . import templates  # noqa: F401
+    from . import transitions  # noqa: F401

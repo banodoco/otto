@@ -723,7 +723,6 @@ wake -> packs.boards.comms
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-builtins checks conformance declarations effects templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
@@ -745,15 +744,19 @@ builtins checks conformance declarations effects templates transitions views
 #: (``CheckPolicy``, ``_DeclaredBatchProvider``, ``rule_factory`` and the
 #: organisation trio) over the engine's declared seam in ``core.engine_seams``.
 #: Nothing new is deferred — with ``records``/``config`` no longer reaching
-#: ``checks``, the four are acyclic and the core-path SCC is exactly the eight
-#: ``engine`` modules.
+#: ``checks``, the four are acyclic.  P3-F1o then dissolved the last core-path
+#: SCC, the eight ``engine`` modules (``builtins``, ``checks``, ``conformance``,
+#: ``declarations``, ``effects``, ``templates``, ``transitions``, ``views``), by
+#: handing their upward callables over the same declared seam in
+#: ``core.engine_seams``, so ``BASELINE_CORE_PATH_SCC_MEMBERS`` above is empty.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
 #: P4's stated scope; it is frozen so it is visible and cannot grow.  The
 #: runtime-substrate SCC frozen here at ``18f71ae0`` fused into the core-path
-#: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
-#: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
+#: SCC at ``17ef7d4d``; P3-F1n re-classified it back out, and it is frozen
+#: below under "runtime substrate"; the T1 delta inventory §8 records why.
+#: Nothing else is deferred.
 DEFERRED_SCCS = {
     "controller: P4-5a host-local leaf, frozen": _names("""
         controller controller.fence controller.runner controller.shadow"""),

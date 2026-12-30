@@ -157,7 +157,7 @@ def pack_declarations(workspace: Workspace):
     """
     if not delivery_selected(workspace):
         return (), ()
-    from .declarations import discover_declarations
+    from .core.engine_seams import discover_declarations
     return discover_declarations(PACKAGE_ROOT, DELIVERY_LIFECYCLE)
 
 
@@ -427,7 +427,7 @@ def workspace_registry(workspace: Workspace, *, composed=None,
     # shadow each other. Filename stems identify declarations without
     # parsing or loading any registry here.
     if registration is not None and registration.directory is not None:
-        from .declarations import declaration_stems
+        from .core.engine_seams import declaration_stems
         stems = declaration_stems(workspace.root, registration.directory)
         # A packaged lifecycle declaration is a declaration too: a legacy
         # registration may not silently shadow one, exactly as for a
@@ -591,14 +591,14 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
     """
     registration = workspace.config.transitions
     if registration is not None and registration.directory is not None:
-        from .declarations import resolve_declared
+        from .core.engine_seams import resolve_declared
         resolved = resolve_declared(workspace, name)
         if resolved is not None:
             declaration, error = resolved
             if error is not None:
                 raise ValueError(
                     f"transition {name!r}: declared command cannot be invoked: {error}")
-            from .declarations import invoke_declared
+            from .core.engine_seams import invoke_declared
             return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
                                    composed=composed)
     entries = workspace_registry(workspace, composed=composed)
@@ -615,7 +615,7 @@ def invoke(workspace: Workspace, name: str, argv=(), *, dry_run=False,
             # A declaration resolved from packaged code may name a rule the
             # workspace's own [transitions] rules registry does not supply: the
             # packaged software rules answer for it, workspace rules first.
-            from .declarations import invoke_declared, packaged_rule_fallback
+            from .core.engine_seams import invoke_declared, packaged_rule_fallback
             return invoke_declared(workspace, declaration, argv, dry_run=dry_run,
                                    composed=composed,
                                    fallback_rules=packaged_rule_fallback(
@@ -1844,7 +1844,7 @@ def _dispatch_task_readiness(workspace, project, task, *, composed=None):
         return None
     label = f"{project.ref}: task {task}"
     try:
-        from .declarations import Invocation, load_rule_registry
+        from .core.engine_seams import Invocation, load_rule_registry
         registry = load_rule_registry(workspace, composed=composed)
         reader = registry.readers.get("dispatch.snapshot")
         if reader is None:
@@ -2251,3 +2251,22 @@ def register_transitions(workspace, *, composed=None):
                    arguments=_arguments(QUALIFICATION_ARGS),
                    guards=(Guard("exact-qualification", inspect_qualification),)),
     )
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``templates`` and ``checks`` build a workspace's check registry through
+    ``workspace_registry`` / ``register_checks`` and the delivery-check
+    predicates, and ``checks`` runs ``_project_done``.  §2 keeps the ``engine``
+    stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``templates → transitions`` /
+    ``checks → transitions`` import.  The composition root reconciles it on
+    first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_transition_callables
+    register_transition_callables(workspace_registry, _project_done,
+                                  delivery_selected, inactive_checks, register_checks)
+
+
+_register_engine_callables()

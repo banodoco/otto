@@ -21,6 +21,16 @@ is copied, wrapped or re-declared.
 import CheckPolicy``): the first access composes the seam through
 :func:`__getattr__`, so reading a workspace never has to import an engine module
 itself, and an isolated ``import otto.config`` still loads no ``engine``.
+
+The same seam also carries the ``engine`` stratum's own upward calls (P3-F1o).
+Eight engine modules used to import one another in both directions -- a
+``checks → templates/transitions/builtins/declarations/conformance`` set of
+function-body imports, ``declarations → builtins``, ``templates →
+declarations/transitions``, ``transitions → declarations`` and ``views →
+templates`` -- which closed one non-trivial strongly-connected component.  §2
+keeps that component forbidden, so each of those modules now hands the callables
+it owns to this seam at import and its consumer reads the name from here inside
+the function that needs it, exactly as ``otto.config`` does.
 """
 from __future__ import annotations
 
@@ -30,6 +40,13 @@ from __future__ import annotations
 SEAM_NAMES = frozenset({
     "CheckPolicy", "_DeclaredBatchProvider", "rule_factory",
     "organisation_bundle", "compose_selections", "same_record_schema",
+    "builtins_module", "workspace_registry",
+    "_project_done", "delivery_selected", "inactive_checks", "register_checks",
+    "discover", "validate_declarations", "discover_declarations", "declaration_stems",
+    "resolve_declared", "invoke_declared", "packaged_rule_fallback",
+    "Invocation", "load_rule_registry", "RecordHandle", "DecisionEvidence",
+    "StateRead", "_git", "_base_commit", "COMMON", "check_pack_shape",
+    "vision_summary_view", "PIPELINE_CONFORMANCE", "check_pipeline_conformance",
 })
 
 #: The engine-owned callables, keyed by the name ``otto.config`` imports.  Empty
@@ -73,6 +90,85 @@ def register_organisation_services(organisation_bundle, compose_selections,
     _SEAMS["organisation_bundle"] = organisation_bundle
     _SEAMS["compose_selections"] = compose_selections
     _SEAMS["same_record_schema"] = same_record_schema
+
+
+def register_builtins_module(module) -> None:
+    """Declare the ``builtins`` module itself, for late-bound attribute access.
+
+    ``declarations`` guards and materialises declared builtin effects
+    (``guard`` / ``effect_for`` / ``record_result`` / ``Refusal`` /
+    ``LIST_JOIN_*`` / ``OVERRIDABLE_GUARD_CODES``) and ``checks`` reads
+    ``guard``.  Those call sites resolve the name off the module at call time,
+    so the seam hands the module over rather than the individual callables.
+    """
+    _SEAMS["builtins_module"] = module
+
+
+def register_transition_callables(workspace_registry, project_done,
+                                  delivery_selected, inactive_checks,
+                                  register_checks) -> None:
+    """Declare ``transitions``'s registry and delivery-check callables.
+
+    ``templates`` and ``checks`` compose ``workspace_registry``/``register_checks``
+    and the delivery-check predicates while they build a workspace's checks.
+    """
+    _SEAMS["workspace_registry"] = workspace_registry
+    _SEAMS["_project_done"] = project_done
+    _SEAMS["delivery_selected"] = delivery_selected
+    _SEAMS["inactive_checks"] = inactive_checks
+    _SEAMS["register_checks"] = register_checks
+
+
+def register_declaration_callables(discover, validate_declarations,
+                                   discover_declarations, declaration_stems,
+                                   resolve_declared, invoke_declared,
+                                   packaged_rule_fallback, invocation,
+                                   load_rule_registry, record_handle,
+                                   decision_evidence, state_read) -> None:
+    """Declare ``declarations``'s reader, rule and handle callables.
+
+    ``templates`` composes the workspace reader, ``transitions`` the declared
+    rule resolver and ``checks`` the handle/evidence types the declarations
+    reader hands a check.
+    """
+    _SEAMS["discover"] = discover
+    _SEAMS["validate_declarations"] = validate_declarations
+    _SEAMS["discover_declarations"] = discover_declarations
+    _SEAMS["declaration_stems"] = declaration_stems
+    _SEAMS["resolve_declared"] = resolve_declared
+    _SEAMS["invoke_declared"] = invoke_declared
+    _SEAMS["packaged_rule_fallback"] = packaged_rule_fallback
+    _SEAMS["Invocation"] = invocation
+    _SEAMS["load_rule_registry"] = load_rule_registry
+    _SEAMS["RecordHandle"] = record_handle
+    _SEAMS["DecisionEvidence"] = decision_evidence
+    _SEAMS["StateRead"] = state_read
+
+
+def register_template_callables(git, base_commit, common, check_pack_shape,
+                                vision_summary_view) -> None:
+    """Declare ``templates``'s git/document helpers, ``COMMON`` and the vision view.
+
+    ``checks`` reads the git/document helpers while it compares a workspace
+    against a pinned base and ``views`` composes ``vision_summary_view`` -- the
+    engine's own summary view, not a pack's.
+    """
+    _SEAMS["_git"] = git
+    _SEAMS["_base_commit"] = base_commit
+    _SEAMS["COMMON"] = common
+    _SEAMS["check_pack_shape"] = check_pack_shape
+    _SEAMS["vision_summary_view"] = vision_summary_view
+
+
+def register_conformance_callables(pipeline_conformance,
+                                   check_pipeline_conformance) -> None:
+    """Declare ``conformance``'s pipeline-conformance check and its id.
+
+    ``checks`` runs the conformance check as one of its own; §2 keeps the two in
+    the same ``engine`` stratum but this seam keeps the import one-directional.
+    """
+    _SEAMS["PIPELINE_CONFORMANCE"] = pipeline_conformance
+    _SEAMS["check_pipeline_conformance"] = check_pipeline_conformance
 
 
 def __getattr__(name: str):
