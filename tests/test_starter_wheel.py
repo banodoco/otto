@@ -9,6 +9,9 @@ import unittest
 import venv
 import zipfile
 
+# Setup only: entering the composition root is what wires the seams this
+# module's in-process calls read through.  No assertion depends on it.
+import otto.bootstrap  # noqa: F401
 from otto import __version__
 
 

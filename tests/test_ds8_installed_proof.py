@@ -52,6 +52,9 @@ import tempfile
 import unittest
 import venv
 
+# Setup only: entering the composition root is what wires the seams this
+# module's in-process calls read through.  No assertion depends on it.
+import otto.bootstrap  # noqa: F401
 from otto import __version__
 from tests.dev_candidate import prepare_candidate_dev
 
