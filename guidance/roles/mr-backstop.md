@@ -44,7 +44,7 @@ Two passes, two objects. The **`6h` pass asks whether the check-ins worked**; th
 
 ## Handoff
 
-Report the steward verdict, the evidence behind it, the one correction requested and its next-check-in verification point, using [Check in](../workstreams/check-in.md#report-by-role).
+Report the steward verdict, the evidence behind it, the one correction requested and its next-check-in verification point, using [Check in](../workstreams/check-in.md#report-by-role). For the independent reliability pass — every lane checked without Pulse, the six-step remediation chain, the dispatcher proof and an exceptions-only report — run [Run a reliability audit](../workstreams/reliability-audit.md).
 
 ## Steward template
 
