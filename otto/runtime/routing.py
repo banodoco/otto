@@ -1320,5 +1320,21 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _register_routing_readers() -> None:
+    """Hand the routing readers to :mod:`otto.checks` at import.
+
+    §2 forbids ``engine`` from importing ``packs``: the ``model_routing`` and
+    ``allocation_valid`` checks read the ``model-routing.yaml`` document this
+    pack owns, so the engine carries the seam between them.  The composition
+    root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from ..checks import register_routing_readers
+    register_routing_readers(DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES,
+                             load_routing, missing_required_routes)
+
+
+_register_routing_readers()
+
+
 if __name__ == "__main__":  # pragma: no cover - exercised through main()
     exits.run(main)

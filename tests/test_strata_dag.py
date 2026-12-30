@@ -702,7 +702,6 @@ calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> runtime.allocation runtime.routing
 cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     hosts.session_index impact
     packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
@@ -712,7 +711,7 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
     usage wake
-config -> declarations runtime.schedules templates
+config -> declarations templates
 gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
@@ -726,9 +725,8 @@ wake -> packs.boards.comms
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence builtins checks config conformance declarations effects managed_models pipelines
-records relationships runtime runtime.allocation runtime.brief runtime.lanes runtime.launch
-runtime.supervisor templates transitions views
+builtins checks config conformance declarations effects pipelines records relationships
+templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
@@ -736,7 +734,13 @@ runtime.supervisor templates transitions views
 #: is acyclic: P3-F1l removed every core-path import of ``otto.packs.boards.*``
 #: (``config``/``effects``/``runtime.brief``), and the boards pack that remained
 #: (``boards`` ← ``comms``/``comms_inbox``/``correspondence``/``health``) has no
-#: cycle at all, so it is several singletons and not an SCC.
+#: cycle at all, so it is several singletons and not an SCC.  P3-F1m peeled the
+#: ``runtime`` pack out the same way — ``config`` read ``WAKE_OWNERS`` from
+#: ``runtime.schedules`` and ``checks`` read the routing and allocation readers
+#: directly — and both now reach a moved home in ``core`` or the engine's
+#: registration seam; unlike the boards pack, what is left of the runtime pack is
+#: still cyclic (its members reach ``config``/``views`` lazily), so it is frozen
+#: below instead of dissolving.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
@@ -783,6 +787,18 @@ DEFERRED_SCCS = {
     "packs.guidance: isolated by P3-F1j, frozen for P5": _names("""
         packs.guidance.agent_tests packs.guidance.workstreams skills.builder
         skills.documents"""),
+    # Isolated by P3-F1m: the core path's three remaining imports of the runtime
+    # pack are gone (``config`` read ``WAKE_OWNERS`` from ``runtime.schedules``;
+    # ``checks`` read the routing and allocation readers directly), so the pack's
+    # own cycle fell out of the core-path SCC. ``WAKE_OWNERS`` moved to its one
+    # home in ``core.schedules`` and the two reader sets arrive over the engine's
+    # registration seam, which ``runtime.routing``/``runtime.allocation`` fill at
+    # import. It touches zero ``core``/``workspace``/``engine`` modules; frozen
+    # here so it cannot grow, and handed to P4 (the headless-runtime project,
+    # which owns ``runtime``) for dissolution.
+    "runtime pack: isolated by P3-F1m, frozen for P4": _names("""
+        adherence managed_models runtime runtime.allocation runtime.brief
+        runtime.lanes runtime.launch runtime.supervisor"""),
 }
 # END GENERATED BASELINE
 

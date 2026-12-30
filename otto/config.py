@@ -2006,7 +2006,7 @@ class WorkspaceReader:
         """
 
         from .core.board_vocabulary import INTERRUPT_TYPES, LINE_PURPOSES
-        from .runtime.schedules import WAKE_OWNERS
+        from .core.schedules import WAKE_OWNERS
 
         role_key = ("role",)
         role_table = self.table(raw_role if raw_role is not None else {}, role_key)

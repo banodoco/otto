@@ -85,6 +85,8 @@ import tomllib
 from collections.abc import Iterable, Sequence
 from pathlib import Path
 
+from ..core.schedules import WAKE_OWNERS  # noqa: F401  (re-export; see module note)
+
 SCHEMA_VERSION = "schedules/1"
 
 #: The brief declares its wake in exactly one fenced block with this info string.
@@ -100,12 +102,10 @@ OPT_OUT = "none"
 REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
-#: The three wake owners a route may name: ``relay`` (today's behaviour, the
-#: ``personal-relay`` host owns every wake), ``controller`` (``otto-controller``
-#: owns the wake) and ``manual`` (no component wakes the role automatically — a
-#: human acts). A route declares exactly one, so a later cutover can never
-#: double-wake a lane still on another.
-WAKE_OWNERS = ("relay", "controller", "manual")
+#: ``WAKE_OWNERS`` is the declared wake-owner vocabulary, whose one home is
+#: :mod:`otto.core.schedules` (P3-F1m); it is re-exported here so
+#: ``otto.runtime.schedules.WAKE_OWNERS`` keeps its name and every use below
+#: (:func:`_wake_owner`) reads the same object.
 
 #: The wake owner an undeclared route resolves to — today's behaviour.
 DEFAULT_WAKE_OWNER = "relay"

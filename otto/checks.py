@@ -60,6 +60,55 @@ def _skill_package_readers():
     return readers
 
 
+#: The runtime pack's ``model-routing.yaml`` and ``model-allocation.yaml``
+#: readers, declared at import (§2 forbids ``engine`` from importing ``packs``).
+#: ``(DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES, load_routing,
+#: missing_required_routes)`` and ``(DEFAULT_FILENAME, load_allocation)``; see
+#: :func:`register_routing_readers` and :func:`register_allocation_readers`.
+_ROUTING_READERS = None
+_ALLOCATION_READERS = None
+
+
+def register_routing_readers(default_filename, required_rubric_routes, load, missing) -> None:
+    """Declare the runtime pack's routing readers.
+
+    ``default_filename`` names the document an operator edits, and
+    ``required_rubric_routes`` the bands every routing document must name;
+    ``load`` parses one and ``missing`` reports the bands a table omits.  Both
+    the ``model_routing`` and the ``allocation_valid`` checks read the document,
+    and §2 forbids ``engine`` from importing ``packs``, so the runtime pack
+    hands the four over at import instead of being imported here.
+    """
+    global _ROUTING_READERS
+    _ROUTING_READERS = (default_filename, required_rubric_routes, load, missing)
+
+
+def register_allocation_readers(default_filename, load) -> None:
+    """Declare the runtime pack's allocation reader.
+
+    ``default_filename`` names the workspace-owned sidecar ``allocation_valid``
+    reads and ``load`` parses it against a routing document; the pack hands
+    both over at import, for the same reason as
+    :func:`register_routing_readers`.
+    """
+    global _ALLOCATION_READERS
+    _ALLOCATION_READERS = (default_filename, load)
+
+
+def _runtime_readers():
+    routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
+    if routing is None or allocation is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_runtime()
+        routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
+    if routing is None:
+        raise RuntimeError("no model-routing readers are registered")
+    if allocation is None:
+        raise RuntimeError("no model-allocation readers are registered")
+    return routing, allocation
+
+
 @dataclass(frozen=True)
 class Context:
     root: Path
@@ -3104,12 +3153,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         return errors + views.check_registered(workspace, selected, [])
 
     def model_routing(context):
-        from .runtime.routing import (
-            DEFAULT_FILENAME,
-            REQUIRED_RUBRIC_ROUTES,
-            load_routing,
-            missing_required_routes,
-        )
+        routing, _ = _runtime_readers()
+        (DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES, load_routing,
+         missing_required_routes) = routing
         path = root / DEFAULT_FILENAME
         if not path.is_file():
             return []
@@ -3125,8 +3171,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         return []
 
     def allocation_valid(context):
-        from .runtime.allocation import DEFAULT_FILENAME as ALLOCATION_FILE, load_allocation
-        from .runtime.routing import DEFAULT_FILENAME as ROUTING_FILE, load_routing
+        routing, allocation = _runtime_readers()
+        ROUTING_FILE, _, load_routing, _ = routing
+        ALLOCATION_FILE, load_allocation = allocation
         # Workspace files only: a sidecar is read against the workspace's own
         # routing document and never the operator's agent directory. The sidecar
         # is opt-in, so a workspace without one passes; but a sidecar that is
