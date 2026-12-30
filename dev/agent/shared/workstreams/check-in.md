@@ -117,13 +117,21 @@ When the pulse exposes a stall that is yours, you own the outcome until it recov
 
 **A Fix Manager is a bounded assignment, not a role.** It may commission read-only scouts, choose the lowest repair level that works, request an independent [sense check](sense-check.md), commission isolated implementation and verification, and return an exact candidate with adoption targets, rollback and the recovery readback. It must not take lane custody, create a competing dispatcher, edit the live supervising machinery, controller, scheduler or credentials, approve its own work or declare the originating obligation closed.
 
-1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead. On intake the Fix Manager posts one short `STATUS` with its working hypothesis and repair level: one-off repair, scoped bugfix, rule or machinery fix, or a project or owner gate.
+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead.
 2. **Investigate, then act or sense-check.** Bounded route `N` scouts gather context. Where the cause and minimal fix are clear and inside the assignment, implement and prove it. Where the fix is consequential, risky or crosses systems, sense-check it before building.
-3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.
-4. **Hand back and be acknowledged.** The Fix Manager returns a `STATUS` with the exact candidate or receipt, adoption targets, rollback and the machine readback that will prove recovery. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.
+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman, or bring the owner what is theirs, with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.
+4. **Hand back and be acknowledged.** The Fix Manager returns its `stage: handed-back` report. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.
 5. **Work inside a fixed time.** The assignment runs inside the `INTERVENTION`'s `deadline:`, which is never moved. A timeout or inconclusive return is a miss: the first changes holder or approach, the second moves custody one level up.
 
-**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback. A merged fix or a Fix Manager's report is not recovery, and the assigning holder stays accountable until recovery is proved.
+**Report by stage.** Each Fix Manager `STATUS` carries `intervention: <comment URL>` and one `stage:` line:
+
+- `stage: investigating` — working hypothesis and repair level (one-off repair, scoped bugfix, rule or machinery fix, or project or owner gate), posted at intake so readers see it is being worked and what is thought wrong.
+- `stage: attempting` — the exact repair, pull request or command in progress, with its receipt.
+- `stage: validated` — the targeted proof passed on the candidate. This is not recovery.
+- `stage: handed-back` — receipt, adoption targets, rollback and the exact machine readback that will prove recovery.
+- `stage: escalated` — systemic or out of scope: who it was routed to, with the evidence and any safe containment.
+
+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback, and only the assigning holder, accountable until then, verifies it. An acknowledgement, a revised deadline, `stage: validated` or unrelated progress is never recovery.
 
 ### Act on a bottleneck
 

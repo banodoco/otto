@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "b4dd990dbd89436781cf04ab000d18ad85178219f9d76e1098abf755d8ae3b2b",
+      "sha256": "bd7a88d4e00863bdf64da700a3c6760a7a04875843f605baf7945a5835443285",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "ea7b140ab9289b2fb0c2c40299a2119a34c122ae60163cf318a27e1f87a04c45",
+      "sha256": "effc53e445bee0a8af70fffbc8d545f26950eebe57f53e57b4b9500878deea02",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "604fab57bac9016faaa7bd16430d1891bfb84976748c864b635ea1bb38c40a32",
+      "otto.toml": "57c34e1a212553ed6f212153bc440eb3ae75ef250e2b9e37676b97ab9e977541",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "123ad2322a914a92837b160191f2202d438720cc581b7cd4ed3db61f2688a6db",
+      "otto.toml": "6ba52646d442f1a1b868b781bf7632b308a05af3c7beb1db4dc64fa05d4af9ff",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1121,7 +1121,7 @@
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
        "guidance/roles/mr-backstop.md": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
-       "guidance/roles/orchestrator.md": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
+       "guidance/roles/orchestrator.md": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
@@ -1151,7 +1151,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "985fdb18a6a7fd5ecc48cdc4c92226ad3146c155f1cc1b6c6cf272134200692a",
-       "guidance/workstreams/check-in.md": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
+       "guidance/workstreams/check-in.md": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -1711,8 +1711,8 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
-       "after_sha256": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
+       "after": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
+       "after_sha256": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
        "before": "0d54c74baba8a104fd51934f811b8d0a46e3b9d93e5b4c435763d1703a7027f5",
        "before_sha256": "0d54c74baba8a104fd51934f811b8d0a46e3b9d93e5b4c435763d1703a7027f5",
        "diff": [
@@ -1731,7 +1731,7 @@
         "-Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).\n",
         "+Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the lane's management is yours as its **single writer**: dispatch, integrate, repair records and run authorized management actions yourself rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).\n",
         "+\n",
-        "+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — its dispatcher, controller, scheduler, permits or credentials — send that change to its owner.\n",
+        "+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — the code or settings of its dispatcher, controller, scheduler, permit checks or credentials — send that change to its owner. Renewing a permit through its existing procedure is management, not an edit.\n",
         " \n",
         " ## Responsibilities\n",
         "@@ -58,5 +60,5 @@\n",
@@ -1772,7 +1772,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "2534b3a0e18815e798e05434fa96f9cb369922461bb7c89beedd18a01b179b15",
+         "after_sha256": "ad9656e2e3310edf13e144d2453373afecf43e11aeb6c4e6293218b8e13e8365",
          "anchor": "authority",
          "before_sha256": "eef3e3e684313ecfd8a91e5f81eee7db3d87e7c785faf447f0067ec756ce76c3",
          "heading": "Authority",
@@ -1804,7 +1804,7 @@
        "key": "guidance/roles/orchestrator.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 9303aa220441); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> dba7838d49cc); review the diff and resolve it explicitly"
       },
       {
        "after": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
@@ -2034,14 +2034,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 985fdb18a6a7); review the diff and resolve it explicitly"
       },
       {
-       "after": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
-       "after_sha256": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
+       "after": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
+       "after_sha256": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,114 @@\n",
+        "@@ -91,7 +91,122 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -2108,13 +2108,21 @@
         "+\n",
         "+**A Fix Manager is a bounded assignment, not a role.** It may commission read-only scouts, choose the lowest repair level that works, request an independent [sense check](sense-check.md), commission isolated implementation and verification, and return an exact candidate with adoption targets, rollback and the recovery readback. It must not take lane custody, create a competing dispatcher, edit the live supervising machinery, controller, scheduler or credentials, approve its own work or declare the originating obligation closed.\n",
         "+\n",
-        "+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead. On intake the Fix Manager posts one short `STATUS` with its working hypothesis and repair level: one-off repair, scoped bugfix, rule or machinery fix, or a project or owner gate.\n",
+        "+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead.\n",
         "+2. **Investigate, then act or sense-check.** Bounded route `N` scouts gather context. Where the cause and minimal fix are clear and inside the assignment, implement and prove it. Where the fix is consequential, risky or crosses systems, sense-check it before building.\n",
-        "+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.\n",
-        "+4. **Hand back and be acknowledged.** The Fix Manager returns a `STATUS` with the exact candidate or receipt, adoption targets, rollback and the machine readback that will prove recovery. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.\n",
+        "+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman, or bring the owner what is theirs, with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.\n",
+        "+4. **Hand back and be acknowledged.** The Fix Manager returns its `stage: handed-back` report. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.\n",
         "+5. **Work inside a fixed time.** The assignment runs inside the `INTERVENTION`'s `deadline:`, which is never moved. A timeout or inconclusive return is a miss: the first changes holder or approach, the second moves custody one level up.\n",
         "+\n",
-        "+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback. A merged fix or a Fix Manager's report is not recovery, and the assigning holder stays accountable until recovery is proved.\n",
+        "+**Report by stage.** Each Fix Manager `STATUS` carries `intervention: <comment URL>` and one `stage:` line:\n",
+        "+\n",
+        "+- `stage: investigating` — working hypothesis and repair level (one-off repair, scoped bugfix, rule or machinery fix, or project or owner gate), posted at intake so readers see it is being worked and what is thought wrong.\n",
+        "+- `stage: attempting` — the exact repair, pull request or command in progress, with its receipt.\n",
+        "+- `stage: validated` — the targeted proof passed on the candidate. This is not recovery.\n",
+        "+- `stage: handed-back` — receipt, adoption targets, rollback and the exact machine readback that will prove recovery.\n",
+        "+- `stage: escalated` — systemic or out of scope: who it was routed to, with the evidence and any safe containment.\n",
+        "+\n",
+        "+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback, and only the assigning holder, accountable until then, verifies it. An acknowledgement, a revised deadline, `stage: validated` or unrelated progress is never recovery.\n",
         "+\n",
         "+### Act on a bottleneck\n",
         "+\n",
@@ -2159,21 +2167,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +213,6 @@\n",
+        "@@ -106,4 +221,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +230,5 @@\n",
+        "@@ -121,5 +238,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +287,20 @@\n",
+        "@@ -178,15 +295,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -2200,7 +2208,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +310,18 @@\n",
+        "@@ -196,4 +318,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -2222,7 +2230,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "4207e27533a19ecd314f87918ef2576e7528f8a57e456600548037a8ec17fdc7",
+         "after_sha256": "0ca304f95c7590ff8c0af7f3aceb3c8ada725650810cc578dc369e7b13bb9e1e",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -2240,7 +2248,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> c012ce716131); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> bcae599a7e9f); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -3337,11 +3345,11 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "6e528c52ffc04bb7516d3d82e6f891b853da6ac0ff77fa20df11fe62cf91243c",
+       "after": "10ebfad29e2908fe8edc7754286e8a4700de1eac00aaade75c2341f216a88933",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "af25dbb69a9a89e7ed37e25c6b80b1dcd7ea86373d22024be46e6eb1101a2de9",
+       "after": "d03f0f4050eff110ca04718dbfd393e3e8d3a3919bf4b70f5fc53c2a276cc65d",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -3440,13 +3448,13 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> 5285e4fd0c50); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 9303aa220441); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> dba7838d49cc); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 985fdb18a6a7); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> c012ce716131); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> bcae599a7e9f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
@@ -3864,7 +3872,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "b4dd990dbd89436781cf04ab000d18ad85178219f9d76e1098abf755d8ae3b2b",
+      "sha256": "bd7a88d4e00863bdf64da700a3c6760a7a04875843f605baf7945a5835443285",
       "version": "1"
      },
      "marketing": {
@@ -3879,7 +3887,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "ea7b140ab9289b2fb0c2c40299a2119a34c122ae60163cf318a27e1f87a04c45",
+      "sha256": "effc53e445bee0a8af70fffbc8d545f26950eebe57f53e57b4b9500878deea02",
       "version": "1"
      }
     },
@@ -3994,7 +4002,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "604fab57bac9016faaa7bd16430d1891bfb84976748c864b635ea1bb38c40a32",
+      "otto.toml": "57c34e1a212553ed6f212153bc440eb3ae75ef250e2b9e37676b97ab9e977541",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -4063,7 +4071,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "123ad2322a914a92837b160191f2202d438720cc581b7cd4ed3db61f2688a6db",
+      "otto.toml": "6ba52646d442f1a1b868b781bf7632b308a05af3c7beb1db4dc64fa05d4af9ff",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -4624,7 +4632,7 @@
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
        "guidance/roles/mr-backstop.md": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
-       "guidance/roles/orchestrator.md": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
+       "guidance/roles/orchestrator.md": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
        "guidance/settings.md": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
@@ -4654,7 +4662,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "985fdb18a6a7fd5ecc48cdc4c92226ad3146c155f1cc1b6c6cf272134200692a",
-       "guidance/workstreams/check-in.md": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
+       "guidance/workstreams/check-in.md": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -5214,8 +5222,8 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
-       "after_sha256": "9303aa220441b52d1a0e971939614730d0242ae10779918c77c3bec67badf291",
+       "after": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
+       "after_sha256": "dba7838d49cc690d9e42a7dafda40bfba478d765a1bf985435c163846f908fd4",
        "before": "0d54c74baba8a104fd51934f811b8d0a46e3b9d93e5b4c435763d1703a7027f5",
        "before_sha256": "0d54c74baba8a104fd51934f811b8d0a46e3b9d93e5b4c435763d1703a7027f5",
        "diff": [
@@ -5234,7 +5242,7 @@
         "-Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).\n",
         "+Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the lane's management is yours as its **single writer**: dispatch, integrate, repair records and run authorized management actions yourself rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).\n",
         "+\n",
-        "+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — its dispatcher, controller, scheduler, permits or credentials — send that change to its owner.\n",
+        "+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — the code or settings of its dispatcher, controller, scheduler, permit checks or credentials — send that change to its owner. Renewing a permit through its existing procedure is management, not an edit.\n",
         " \n",
         " ## Responsibilities\n",
         "@@ -58,5 +60,5 @@\n",
@@ -5275,7 +5283,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "2534b3a0e18815e798e05434fa96f9cb369922461bb7c89beedd18a01b179b15",
+         "after_sha256": "ad9656e2e3310edf13e144d2453373afecf43e11aeb6c4e6293218b8e13e8365",
          "anchor": "authority",
          "before_sha256": "eef3e3e684313ecfd8a91e5f81eee7db3d87e7c785faf447f0067ec756ce76c3",
          "heading": "Authority",
@@ -5307,7 +5315,7 @@
        "key": "guidance/roles/orchestrator.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 9303aa220441); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> dba7838d49cc); review the diff and resolve it explicitly"
       },
       {
        "after": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
@@ -5537,14 +5545,14 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 985fdb18a6a7); review the diff and resolve it explicitly"
       },
       {
-       "after": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
-       "after_sha256": "c012ce716131e32f3866cbc68bf0d7a6bd3d28e438a514b5dd253ac1739dda3d",
+       "after": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
+       "after_sha256": "bcae599a7e9fc524a5e072c4a4c27a043d1337ad3480ddc08bbeb032d95ff326",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
         "--- before/guidance/workstreams/check-in.md\n",
         "+++ after/guidance/workstreams/check-in.md\n",
-        "@@ -91,7 +91,114 @@\n",
+        "@@ -91,7 +91,122 @@\n",
         " ### Read the facts, never re-derive them\n",
         " \n",
         "-Every depth reads its facts from the same one command, at the depth's own scope: `otto pulse [scope] [--window <duration>] [--json]`, over output, flow, cause and effort at all five zooms — initiative, release, lane, project and card. A Fast Pulse reads the scope it owns; a Deep Dive reads one level down and takes the reports already reduced in `children` instead of re-reading the boards below. Card execution state — claims, ticks, holds, evidence — is the plan's append-only task event ref, read with `otto task-events show --plan <plan>`; a status never needs a pull request to exist.\n",
@@ -5611,13 +5619,21 @@
         "+\n",
         "+**A Fix Manager is a bounded assignment, not a role.** It may commission read-only scouts, choose the lowest repair level that works, request an independent [sense check](sense-check.md), commission isolated implementation and verification, and return an exact candidate with adoption targets, rollback and the recovery readback. It must not take lane custody, create a competing dispatcher, edit the live supervising machinery, controller, scheduler or credentials, approve its own work or declare the originating obligation closed.\n",
         "+\n",
-        "+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead. On intake the Fix Manager posts one short `STATUS` with its working hypothesis and repair level: one-off repair, scoped bugfix, rule or machinery fix, or a project or owner gate.\n",
+        "+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead.\n",
         "+2. **Investigate, then act or sense-check.** Bounded route `N` scouts gather context. Where the cause and minimal fix are clear and inside the assignment, implement and prove it. Where the fix is consequential, risky or crosses systems, sense-check it before building.\n",
-        "+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.\n",
-        "+4. **Hand back and be acknowledged.** The Fix Manager returns a `STATUS` with the exact candidate or receipt, adoption targets, rollback and the machine readback that will prove recovery. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.\n",
+        "+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman, or bring the owner what is theirs, with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.\n",
+        "+4. **Hand back and be acknowledged.** The Fix Manager returns its `stage: handed-back` report. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.\n",
         "+5. **Work inside a fixed time.** The assignment runs inside the `INTERVENTION`'s `deadline:`, which is never moved. A timeout or inconclusive return is a miss: the first changes holder or approach, the second moves custody one level up.\n",
         "+\n",
-        "+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback. A merged fix or a Fix Manager's report is not recovery, and the assigning holder stays accountable until recovery is proved.\n",
+        "+**Report by stage.** Each Fix Manager `STATUS` carries `intervention: <comment URL>` and one `stage:` line:\n",
+        "+\n",
+        "+- `stage: investigating` — working hypothesis and repair level (one-off repair, scoped bugfix, rule or machinery fix, or project or owner gate), posted at intake so readers see it is being worked and what is thought wrong.\n",
+        "+- `stage: attempting` — the exact repair, pull request or command in progress, with its receipt.\n",
+        "+- `stage: validated` — the targeted proof passed on the candidate. This is not recovery.\n",
+        "+- `stage: handed-back` — receipt, adoption targets, rollback and the exact machine readback that will prove recovery.\n",
+        "+- `stage: escalated` — systemic or out of scope: who it was routed to, with the evidence and any safe containment.\n",
+        "+\n",
+        "+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback, and only the assigning holder, accountable until then, verifies it. An acknowledgement, a revised deadline, `stage: validated` or unrelated progress is never recovery.\n",
         "+\n",
         "+### Act on a bottleneck\n",
         "+\n",
@@ -5662,21 +5678,21 @@
         "+from someone else's. [Entry kinds and thresholds](../../docs/pulse.md#moving-but-bottlenecked).\n",
         " \n",
         " ### Deep Dive — the fresh-eyes pattern\n",
-        "@@ -106,4 +213,6 @@\n",
+        "@@ -106,4 +221,6 @@\n",
         " Every continuing role reads the same two depths; only its window differs. No interval is repeated here — read it from [settings](../settings.md#check-in-cadence).\n",
         " \n",
         "+Your role page has your exact command. `--for` takes the name you post in `from:`. Asks match that exact name, so a generic `lead` or `project-manager` finds none of yours.\n",
         "+\n",
         " **Orchestrator** — the lane's cross-project flow:\n",
         " \n",
-        "@@ -121,5 +230,5 @@\n",
+        "@@ -121,5 +238,5 @@\n",
         " - Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.\n",
         " \n",
         "-**Chairman** — the portfolio, above every Lead:\n",
         "+**Chairman** — the portfolio, above every Lead (`--for chairman`):\n",
         " \n",
         " - Fast Pulse (`3h`): dead roles, machinery faults and `FEED`/`DRAIN`; **act on a lane only after its Lead has missed one full cycle** — the cycle is the gate, except where a stall blocks recovery, where one cycle is the ceiling ([Lead-missed-cycle rule](../settings.md#check-in-cadence)).\n",
-        "@@ -178,15 +287,20 @@\n",
+        "@@ -178,15 +295,20 @@\n",
         " ### Closed-loop carry-over\n",
         " \n",
         "-Every unblock you launched is **your loop to carry until an artifact proves it closed** — the carry-over is the closed-loop record, and `LAST` is where it lives. Replace the bare `moved` / `flat` / `worse` verdict with one line per open loop, in exactly this form:\n",
@@ -5703,7 +5719,7 @@
         "+**`PENDING` while another actor still has to act.** A Lead, the Chairman, the owner or a named reviewer who must merge a green pull request, answer a question or approve a record is an **unfulfilled external ask**, so the loop stays `PENDING` until their action lands. `VERIFIED_MOVING` is reserved for work **actively progressing with nothing outstanding outside yourself** — the pull request is moving through review, the card is being built, the check is running — and it is not an optimistic word for \"a merged pull request is waiting on someone\". The distinction is mechanical, not a matter of degree: `otto/pulse_events.py` keeps exactly `PENDING` and `RE_STALLED` in its open set, so a loop written `VERIFIED_MOVING` **stops being an ask** — it leaves every `NEEDS YOU` row, and a later `STATUS` that drops it is not counted as `DROPPED`. That exemption lasts only as far as the `expect` you wrote: once its deadline passes, a `VERIFIED_MOVING` loop reads as an ask again — and it was never a licence to leave the line out, because the loop is still yours to carry. Marking an owner's pending action `VERIFIED_MOVING` therefore hides the ask the loop was opened to carry. If anyone still owes you an action, write `PENDING`.\n",
         " \n",
         " **The four closed-loop rules.**\n",
-        "@@ -196,4 +310,18 @@\n",
+        "@@ -196,4 +318,18 @@\n",
         " 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.\n",
         " 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.\n",
         "+\n",
@@ -5725,7 +5741,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "4207e27533a19ecd314f87918ef2576e7528f8a57e456600548037a8ec17fdc7",
+         "after_sha256": "0ca304f95c7590ff8c0af7f3aceb3c8ada725650810cc578dc369e7b13bb9e1e",
          "anchor": "fast-pulse-and-deep-dive",
          "before_sha256": "62b2a9a6aff8e07b7d81a65774dc5b90cde4c8b284d8ae562905d47ce1bfff56",
          "heading": "Fast Pulse and Deep Dive",
@@ -5743,7 +5759,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> c012ce716131); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> bcae599a7e9f); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -6840,11 +6856,11 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
-       "after": "6e528c52ffc04bb7516d3d82e6f891b853da6ac0ff77fa20df11fe62cf91243c",
+       "after": "10ebfad29e2908fe8edc7754286e8a4700de1eac00aaade75c2341f216a88933",
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "af25dbb69a9a89e7ed37e25c6b80b1dcd7ea86373d22024be46e6eb1101a2de9",
+       "after": "d03f0f4050eff110ca04718dbfd393e3e8d3a3919bf4b70f5fc53c2a276cc65d",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -6943,13 +6959,13 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> 5285e4fd0c50); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> 9303aa220441); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> dba7838d49cc); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 985fdb18a6a7); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> c012ce716131); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> bcae599a7e9f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
