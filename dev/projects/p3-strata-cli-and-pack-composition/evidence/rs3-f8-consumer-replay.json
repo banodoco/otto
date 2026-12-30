@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "03cfb2f9d0f547f3aa782f8af9d27fa4fde55728456c575b29ca61d4baa9fffc",
+      "sha256": "747bd6ebce3abda504b427567bb53a296f55ad281ffe98edd8f9fc52014efa66",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "d1b56e3b4f703788c00a8bb4b1b8e0f124446e87fe3aa92d72aba088d4c55ace",
+      "sha256": "3f16561427c2c5902b265434f517e4e1c42b4e4334afd60bb634d39e87619df4",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "27bc8f4f0e8439117758da38720f4aac36f2924b6ac1fad87af2fdf8065dd44b",
+      "otto.toml": "2a1dd0c5c7d34c61882829595b81564fd1115bcfec1bb53633eda2bdb275443c",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "5e5001a5732b01016c5a58cc5dd83e1c1a6a05bc87ea66fd09f6e44273d38908",
+      "otto.toml": "41f7e11e26d1601c481d3b8240dca0525af85508c8d9e264500867e53a959c19",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1138,7 +1138,7 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-       "guidance/workstreams/backstop-report.md": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+       "guidance/workstreams/backstop-report.md": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
        "guidance/workstreams/backstop-system-fix.md": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
@@ -2050,14 +2050,14 @@
        "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
       },
       {
-       "after": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
-       "after_sha256": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+       "after": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
+       "after_sha256": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-report.md\n",
         "+++ after/guidance/workstreams/backstop-report.md\n",
-        "@@ -0,0 +1,36 @@\n",
+        "@@ -0,0 +1,51 @@\n",
         "+---\n",
         "+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.\n",
         "+skill: true\n",
@@ -2079,6 +2079,21 @@
         "+\n",
         "+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.\n",
         "+\n",
+        "+**Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:\n",
+        "+\n",
+        "+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs implemented/merged 1h / 3h | Current status |\n",
+        "+| --- | --- | --- | --- | --- |\n",
+        "+| one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+\n",
+        "+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered.\n",
+        "+\n",
+        "+Read the table by four rules:\n",
+        "+\n",
+        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.\n",
+        "+- **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.\n",
+        "+- **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.\n",
+        "+- **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.\n",
+        "+\n",
         "+## Inputs\n",
         "+\n",
         "+`otto pulse` output for the window; the latest [reliability audit](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.\n",
@@ -2089,11 +2104,11 @@
         "+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.\n",
         "+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.\n",
         "+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.\n",
-        "+5. **An empty window posts one heartbeat line and nothing else**: the window, the evidence read and the cursor, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. It is verified from this window's reads, carries no repeated narrative, and is this report's one exception to the silent unchanged pulse.\n",
+        "+5. **An empty window stays compact without losing the report.** Print the lane table — with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+One report or one heartbeat per granted slot, every claim backed by a machine fact and nothing restated that did not change.\n"
+        "+One report per granted slot, carrying the lane table and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
        ],
        "headings": [
         {
@@ -2104,7 +2119,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "5a2d248f589320ccf7a2d77429f260fa15e2ef2fe34c10d67dd7e9cc9ac61349",
+         "after_sha256": "549121b0b851848c47ad3a233d4b1d3dbb5696d05f0dd70e53714a9b005ee1f0",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
@@ -2118,14 +2133,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "5070fe7d33d8ba29cdfe6b64a026b23214516b03f0a3f7e12b25bd314c34aabd",
+         "after_sha256": "d5917ff14685e950b507ec1624b78397643516ef231c12e544c5850f9646a367",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "dca9c0632cb515d1d2678e45da3fafb4c186276a929b046e65c058e7b8ef14ae",
+         "after_sha256": "3839c0afdfb14b10045ad2f1ef14d468ce8aec3c8ab8d411f12cb384d915cf64",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -2136,7 +2151,7 @@
        "key": "guidance/workstreams/backstop-report.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> f4a362faf428); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> ca87d614a77b); review the diff and resolve it explicitly"
       },
       {
        "after": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
@@ -3644,11 +3659,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-report/.astrid-marketing-generated": {
-       "after": "373daf777d0e8ba91493b833d97cd867880bb8b7018e6af85fb4057d5d7fceaa",
+       "after": "3dec3135b48fd87b4d51621cf10514caa8668d8fb32a03948fde5c8e2ce5baed",
        "before": null
       },
       ".generated/skills/otto-backstop-report/SKILL.md": {
-       "after": "da507cc341578f9ff17e038f358ddc9389a324417973e24cb705a25b68073426",
+       "after": "4c3c87b2e0b7b582b7a119bef98ca472f54dcb5bc5dd01d2cab9e0c8690ea28b",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
@@ -3928,7 +3943,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/settings.md changed (03040429b89f -> 41e8b259e750); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> f4a362faf428); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> ca87d614a77b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 76fb3678c271); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
@@ -4352,7 +4367,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "03cfb2f9d0f547f3aa782f8af9d27fa4fde55728456c575b29ca61d4baa9fffc",
+      "sha256": "747bd6ebce3abda504b427567bb53a296f55ad281ffe98edd8f9fc52014efa66",
       "version": "1"
      },
      "marketing": {
@@ -4367,7 +4382,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "d1b56e3b4f703788c00a8bb4b1b8e0f124446e87fe3aa92d72aba088d4c55ace",
+      "sha256": "3f16561427c2c5902b265434f517e4e1c42b4e4334afd60bb634d39e87619df4",
       "version": "1"
      }
     },
@@ -4482,7 +4497,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "27bc8f4f0e8439117758da38720f4aac36f2924b6ac1fad87af2fdf8065dd44b",
+      "otto.toml": "2a1dd0c5c7d34c61882829595b81564fd1115bcfec1bb53633eda2bdb275443c",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -4551,7 +4566,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "5e5001a5732b01016c5a58cc5dd83e1c1a6a05bc87ea66fd09f6e44273d38908",
+      "otto.toml": "41f7e11e26d1601c481d3b8240dca0525af85508c8d9e264500867e53a959c19",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5129,7 +5144,7 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-       "guidance/workstreams/backstop-report.md": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+       "guidance/workstreams/backstop-report.md": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
        "guidance/workstreams/backstop-system-fix.md": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
@@ -6041,14 +6056,14 @@
        "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
       },
       {
-       "after": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
-       "after_sha256": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+       "after": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
+       "after_sha256": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-report.md\n",
         "+++ after/guidance/workstreams/backstop-report.md\n",
-        "@@ -0,0 +1,36 @@\n",
+        "@@ -0,0 +1,51 @@\n",
         "+---\n",
         "+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.\n",
         "+skill: true\n",
@@ -6070,6 +6085,21 @@
         "+\n",
         "+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.\n",
         "+\n",
+        "+**Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:\n",
+        "+\n",
+        "+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs implemented/merged 1h / 3h | Current status |\n",
+        "+| --- | --- | --- | --- | --- |\n",
+        "+| one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+\n",
+        "+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered.\n",
+        "+\n",
+        "+Read the table by four rules:\n",
+        "+\n",
+        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.\n",
+        "+- **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.\n",
+        "+- **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.\n",
+        "+- **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.\n",
+        "+\n",
         "+## Inputs\n",
         "+\n",
         "+`otto pulse` output for the window; the latest [reliability audit](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.\n",
@@ -6080,11 +6110,11 @@
         "+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.\n",
         "+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.\n",
         "+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.\n",
-        "+5. **An empty window posts one heartbeat line and nothing else**: the window, the evidence read and the cursor, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. It is verified from this window's reads, carries no repeated narrative, and is this report's one exception to the silent unchanged pulse.\n",
+        "+5. **An empty window stays compact without losing the report.** Print the lane table — with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+One report or one heartbeat per granted slot, every claim backed by a machine fact and nothing restated that did not change.\n"
+        "+One report per granted slot, carrying the lane table and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
        ],
        "headings": [
         {
@@ -6095,7 +6125,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "5a2d248f589320ccf7a2d77429f260fa15e2ef2fe34c10d67dd7e9cc9ac61349",
+         "after_sha256": "549121b0b851848c47ad3a233d4b1d3dbb5696d05f0dd70e53714a9b005ee1f0",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
@@ -6109,14 +6139,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "5070fe7d33d8ba29cdfe6b64a026b23214516b03f0a3f7e12b25bd314c34aabd",
+         "after_sha256": "d5917ff14685e950b507ec1624b78397643516ef231c12e544c5850f9646a367",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "dca9c0632cb515d1d2678e45da3fafb4c186276a929b046e65c058e7b8ef14ae",
+         "after_sha256": "3839c0afdfb14b10045ad2f1ef14d468ce8aec3c8ab8d411f12cb384d915cf64",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -6127,7 +6157,7 @@
        "key": "guidance/workstreams/backstop-report.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> f4a362faf428); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> ca87d614a77b); review the diff and resolve it explicitly"
       },
       {
        "after": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
@@ -7635,11 +7665,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-report/.astrid-marketing-generated": {
-       "after": "373daf777d0e8ba91493b833d97cd867880bb8b7018e6af85fb4057d5d7fceaa",
+       "after": "3dec3135b48fd87b4d51621cf10514caa8668d8fb32a03948fde5c8e2ce5baed",
        "before": null
       },
       ".generated/skills/otto-backstop-report/SKILL.md": {
-       "after": "da507cc341578f9ff17e038f358ddc9389a324417973e24cb705a25b68073426",
+       "after": "4c3c87b2e0b7b582b7a119bef98ca472f54dcb5bc5dd01d2cab9e0c8690ea28b",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
@@ -7919,7 +7949,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
       "inherited procedure guidance/settings.md changed (03040429b89f -> 41e8b259e750); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> f4a362faf428); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> ca87d614a77b); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 76fb3678c271); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",

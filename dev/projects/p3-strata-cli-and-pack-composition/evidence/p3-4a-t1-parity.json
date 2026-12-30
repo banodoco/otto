@@ -299,7 +299,7 @@
    "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
    "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
    "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-   "guidance/workstreams/backstop-report.md": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+   "guidance/workstreams/backstop-report.md": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
    "guidance/workstreams/backstop-system-fix.md": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
    "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
    "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
@@ -463,7 +463,7 @@
    "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
    "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
    "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-   "guidance/workstreams/backstop-report.md": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+   "guidance/workstreams/backstop-report.md": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
    "guidance/workstreams/backstop-system-fix.md": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
    "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
    "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
@@ -585,7 +585,7 @@
    "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
    "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
    "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-   "guidance/workstreams/backstop-report.md": "f4a362faf428817b14453c968f7a9d1205a0a6a23c9e961d7299160ba7f0b79f",
+   "guidance/workstreams/backstop-report.md": "ca87d614a77b6482084362da78d84ef25fa6106a2ef3b58ad9944facb51aa8f5",
    "guidance/workstreams/backstop-system-fix.md": "76fb3678c2711cf21a7ccaf09e33bcd4463182c76684f412e3a20e0a33cf3590",
    "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
    "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
@@ -704,7 +704,7 @@
  "selections": {
   "hub": {
    "name": "hub",
-   "sha256": "03cfb2f9d0f547f3aa782f8af9d27fa4fde55728456c575b29ca61d4baa9fffc",
+   "sha256": "747bd6ebce3abda504b427567bb53a296f55ad281ffe98edd8f9fc52014efa66",
    "version": "1"
   },
   "marketing": {
@@ -719,7 +719,7 @@
   },
   "software": {
    "name": "software",
-   "sha256": "d1b56e3b4f703788c00a8bb4b1b8e0f124446e87fe3aa92d72aba088d4c55ace",
+   "sha256": "3f16561427c2c5902b265434f517e4e1c42b4e4334afd60bb634d39e87619df4",
    "version": "1"
   }
  },
@@ -834,7 +834,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "27bc8f4f0e8439117758da38720f4aac36f2924b6ac1fad87af2fdf8065dd44b",
+   "otto.toml": "2a1dd0c5c7d34c61882829595b81564fd1115bcfec1bb53633eda2bdb275443c",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
    "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -903,7 +903,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "5e5001a5732b01016c5a58cc5dd83e1c1a6a05bc87ea66fd09f6e44273d38908",
+   "otto.toml": "41f7e11e26d1601c481d3b8240dca0525af85508c8d9e264500867e53a959c19",
    "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
    "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
    "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
