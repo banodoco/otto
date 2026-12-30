@@ -153,6 +153,7 @@ class ColdStartReadingTests(unittest.TestCase):
         authored = tomllib.loads((root / "otto.toml").read_text())["dispatch"]["manifest"]
         script = textwrap.dedent("""
             import json, sys
+            import otto.bootstrap
             from otto.workspace import resolve
             result = resolve(sys.argv[1], validate_registrations=False)
             workspace = result.values.get("workspace") if result.ok else None
