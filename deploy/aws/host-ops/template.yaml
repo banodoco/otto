@@ -252,7 +252,9 @@ Resources:
           commit the Chairman's own otto runtime resolves to. It refuses a
           dirty checkout before and after the move, and a runtime that does not
           resolve to the pin, so the broker can refuse a repin that did not
-          take. No fetch of a branch, no force, no install.
+          take. A refusal after the move restores the checkout to the head it
+          started from, and proves that head, before it exits non-zero. No
+          fetch of a branch, no force, no install.
         parameters:
           pin:
             type: String
@@ -278,8 +280,26 @@ Resources:
                   dirty="$(as_user git -C "$repo" status --porcelain --untracked-files=all)"
                   [ -z "$dirty" ] || exit 4
                   previous="$(as_user git -C "$repo" rev-parse HEAD)"
+                  # Once the checkout has been moved, any refusal below (head,
+                  # dirt, or a runtime that does not resolve to the pin) puts it
+                  # back on the head it started from and reads that head back,
+                  # so a refused repin never leaves /srv/otto mutated. A restore
+                  # that cannot be proved exits 6 instead of the refusal's code.
+                  moved=0
+                  restore() {
+                    rc=$?
+                    trap - EXIT
+                    if [ "$rc" -ne 0 ] && [ "$moved" -eq 1 ]; then
+                      as_user git -C "$repo" checkout --quiet --detach "$previous" || exit 6
+                      [ "$(as_user git -C "$repo" rev-parse HEAD)" = "$previous" ] || exit 6
+                      echo "repin refused (exit $rc); restored $repo to $previous" >&2
+                    fi
+                    exit "$rc"
+                  }
+                  trap restore EXIT
                   if [ "$previous" != "$pin" ]; then
                     as_user git -C "$repo" fetch --depth=1 origin "$pin"
+                    moved=1
                     as_user git -C "$repo" checkout --quiet --detach "$pin"
                   fi
                   head="$(as_user git -C "$repo" rev-parse HEAD)"

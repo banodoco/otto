@@ -451,6 +451,20 @@ class RepinDocumentScriptTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertNotIn(self.pin, proc.stdout)
 
+    def test_a_runtime_refusal_after_the_move_restores_the_previous_head(self):
+        _git(self.repo, "checkout", "-q", "--detach", self.first)
+        elsewhere = self.work / "elsewhere"
+        (elsewhere / "otto").mkdir(parents=True)
+        (elsewhere / "otto" / "__init__.py").write_text("", encoding="utf-8")
+        self.pth.write_text(f"{elsewhere}\n", encoding="utf-8")
+        proc = self._run()
+        # Refused (non-zero), and the restore itself did not fail (not 6).
+        self.assertNotIn(proc.returncode, (0, 6), proc.stdout + proc.stderr)
+        self.assertNotIn(self.pin, proc.stdout)
+        self.assertEqual(_git(self.repo, "rev-parse", "HEAD"), self.first)
+        self.assertEqual(_git(self.repo, "status", "--porcelain", "--untracked-files=all"), "")
+        self.assertIn(f"restored {self.repo} to {self.first}", proc.stderr)
+
     def test_a_host_with_no_otto_command_is_refused(self):
         _git(self.repo, "checkout", "-q", "--detach", self.pin)
         bare = self.work / "bare"
