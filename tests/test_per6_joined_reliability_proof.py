@@ -6,7 +6,8 @@ pause) and the reliability backstop (``otto#1257``/``#1264``) each prove their o
 their own suite. This file proves what none of them can alone, against the installed
 candidate:
 
-* the backstop role and its three workstreams resolve from the candidate, wire to one another
+* the backstop role and its four workstreams (three after ``#1257``/``#1264``, plus the
+  throughput tier) resolve from the candidate, wire to one another
   and state the dispatcher rule the verifier below implements -- one rule, one home;
 * the frozen worked loop still composes with the later seams: a former holder's stale
   ``resolved:`` (``gp-14``, ``gp-15``) never clears the successor, the current holder's
@@ -50,8 +51,11 @@ with patch.object(sys, "path", [str(ROOT / "scripts"), *sys.path]):
 
 ROLE_ID = "otto:roles/mr-backstop"
 AUDIT_ID = "otto:workstreams/reliability-audit"
+#: The three-tier split added ``backstop-throughput`` beside the three the
+#: ``#1257``/``#1264`` join recorded, so the role must link it too.
 BACKSTOP_WORKSTREAMS = (AUDIT_ID, "otto:workstreams/backstop-report",
-                        "otto:workstreams/backstop-system-fix")
+                        "otto:workstreams/backstop-system-fix",
+                        "otto:workstreams/backstop-throughput")
 
 #: The revisions this proof joins, exactly as the evidence record states them.
 JOINED = {
