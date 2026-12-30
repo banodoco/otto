@@ -25,18 +25,22 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 
 ## Backstop cadences
 
-Mr. Backstop's three passes are **defaults, not laws**. A workspace declares one **Backstop tick** — its base interval — and each pass takes that tick at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`. The tick and the start offsets come from the workspace's schedule grant, the same third source as any other cadence ([override precedence](#override-precedence)); where a grant is silent, the table below is the default.
+Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.
 
-| Pass | Default | Multiple | Start offset | Audits | It answers |
-| --- | --- | --- | --- | --- | --- |
-| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+10m` | every declared lane | did the fleet move this window? |
-| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+40m` | a stalled lane and its accountable role | why was it not unblocked, and what equips that role? |
-| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+70m` | a lane that is moving | why is it not moving faster? |
+**Where the contract is declared.** In the workspace's **schedule declaration** — the `check_in` that carries each pass's interval and the `due_minutes` phase that carries its offset, on the pass's own route row. It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`): those describe a lane's own reporting and deep-work cadence and never name a Backstop pass. Where a declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.
 
-- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. A workspace may move the offsets; it may not make two of them the same.
-- **A moving lane and a stalled lane are different objects.** The deep dive owns a lane that is stuck; the throughput audit owns a lane that is running too slowly. Neither audits the other's lane, and a pass reporting on the wrong one has drifted out of its window.
-- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.
-- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant and every writer rule are unchanged by any schedule.
+| Pass | Default | Multiple | Start offset | Its finding |
+| --- | --- | --- | --- | --- |
+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+05m` | every declared lane's movement |
+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+15m` | a missed obligation, a stall or a failure to recover |
+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+25m` | a measured delay on work that is progressing |
+
+- **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.
+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.
+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default), so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.
+- **The Chairman's window stays reserved.** No Backstop pass starts inside the Chairman's declared pass window — the Chairman's `3h` pass opens at `:30` of the tick ([who runs when](#check-in-cadence)) — and the deep dive and the throughput audit read a Chairman pass that has **already closed**, never a running one. Every default starts inside the tick's first half-hour, before that `:30`, so the guard holds by construction.
+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover — **including inside a lane that reads `MOVING`**; the throughput audit owns measured delay and cycle-time friction on work that is progressing. A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.
+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant, the [custody and handback gate](workstreams/backstop-throughput.md#the-custody-and-handback-gate) and every writer rule are unchanged by any schedule — and no packaged default retires a pass a workspace has already bound ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).
 
 ## Role ownership of the check-in collector
 <!-- applies_to: chairman, leader, orchestrator -->

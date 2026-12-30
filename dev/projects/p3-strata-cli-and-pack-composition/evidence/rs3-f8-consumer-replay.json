@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "3fadcd4351e9d4c6cf226f9ce12fce4f4164a063d53f3996658f68b66fc511b8",
+      "sha256": "eeb4975784b42be956a75b39f2938811e1bb950adc545e97a1d2fb2609a21445",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+      "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+      "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "3f7f3c4dacc6a265721c4b6da744135b3c7b751fb55064f8083111bfd03fdbeb",
+      "sha256": "9c3f7978dee26ebfaa8d4412d3724964e4a8b0d3b0c536a7e5a914302102b743",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "70a176aea2bb54fefffe16c1d5977a5b6934d9c643e3c718767259b258c5dec3",
+      "otto.toml": "8ea79527555f71b4a4bb21103f2b325788b9601a14cb6c22b217959b1e365951",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "115d5114ce3ab0d8b997f162004ec14adec4640b91b00ab5784f950fb015996a",
+      "otto.toml": "99a809a6fb2be2b76bf4505bbce6aa46dfbf89b0ed382e3c2272ca16f89939fc",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "fafa042c423134011b0d21dda0861dea7296d5e4c20796c7149e7d022b7709ee",
+      "otto.toml": "dd3cf7e34acec501bc7d28da4755bb5275b5680a28b1611c20d9869429950705",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "4078ae7fdd5e50691b142e8d25655a333d71fe7e047a49ccfafba80ac3f95986",
+      "otto.toml": "10d48e28c8ea0a9ef7a84b1fc2bcce74952a1b4756ab1e1a8b212c0a7d32a247",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
        "version": "1"
       },
       "otto": {
@@ -759,7 +759,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
        "version": "1"
       },
       "otto": {
@@ -888,7 +888,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "fbed199bdec5f3bdbe4a23a1c4f7542b0d9136d2afececdcb19af3407bcebf14"
+       "sha256": "62b61cd45644ada1db85b30545730b9628765c49aebd8ad50ee2247cc9d692ce"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+       "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
        "version": "1"
       },
       "otto": {
@@ -1120,11 +1120,11 @@
        "guidance/roles/initiative-lead.md": "78a29d84a2cf63078e92d3c94e5216a1bb52a525db19b0bb49ecd8c1ae7180a5",
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
-       "guidance/roles/mr-backstop.md": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
+       "guidance/roles/mr-backstop.md": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
        "guidance/roles/orchestrator.md": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
@@ -1139,8 +1139,8 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
        "guidance/workstreams/backstop-report.md": "29ede43ea1bc0255cb9fe90f54a2559f3a1a5ffe0f16acaf6606ae1cfb79f484",
-       "guidance/workstreams/backstop-system-fix.md": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
-       "guidance/workstreams/backstop-throughput.md": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
+       "guidance/workstreams/backstop-system-fix.md": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
+       "guidance/workstreams/backstop-throughput.md": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
        "guidance/workstreams/battle-test/bake.md": "387ec965fac3773dd9b7902f342387410caa1cf0a74847a6f8fe92a0348285fe",
@@ -1189,7 +1189,7 @@
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/reliability-audit.md": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
+       "guidance/workstreams/reliability-audit.md": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -1492,7 +1492,7 @@
      },
      "changes": [
       {
-       "after": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+       "after": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1758,18 +1758,18 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
-       "after_sha256": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
+       "after": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "after_sha256": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
        "before": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "before_sha256": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "diff": [
         "--- before/guidance/roles/mr-backstop.md\n",
         "+++ after/guidance/roles/mr-backstop.md\n",
-        "@@ -8,42 +8,52 @@\n",
+        "@@ -8,42 +8,69 @@\n",
         " **Mr. Backstop — Peter's standing steward. Not Peter; not an owner approval.** This role speaks *for the owner's standing rules*, never *as* the owner. It carries no owner authority: every message it sends is a request for one correction inside an already-declared rule, and nothing it writes may be read as an owner decision, a release freeze or a hold.\n",
         " \n",
         "-**Mr. Backstop runs two depths on two clocks — a `6h` Check-In Effectiveness pass and a `12h` Zoomed-Out Meta pass.** They audit different objects, write different things and never collapse into one another; the [split below](#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split) is the whole rule.\n",
-        "+**Mr. Backstop runs three passes off one tick clock — a `3h` Owner report, a `6h` Unblocking deep dive and a `12h` Speed and throughput audit.** They audit different objects — movement, the stall, the speed — write different things and never collapse into one another; [the three passes](#the-three-passes-on-one-tick-clock) is the whole rule.\n",
+        "+**Mr. Backstop runs three passes off one tick clock — a `3h` Owner report, a `6h` Unblocking deep dive and a `12h` Speed and throughput audit.** They answer different questions — how much moved, why it stalled, why it is slow — write different things and never collapse into one another; [the three passes](#the-three-passes-on-one-tick-clock) is the whole rule.\n",
         "+\n",
         "+## Primary principle\n",
         "+\n",
@@ -1780,12 +1780,12 @@
         " ## Responsibility\n",
         " \n",
         "-Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Mr. Backstop is a detector and a requester, not a manager and not a substitute owner.\n",
-        "+Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Separate a role's conduct (did it act inside its authority) from the machinery it runs on (did the tooling behave). Mr. Backstop is a detector, a requester and a verifier — not a manager, not an owner, and only inside a separately authorized scope a builder.\n",
+        "+Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Separate a role's conduct (did it act inside its authority) from the machinery it runs on (did the tooling behave). Mr. Backstop is a detector, a requester and a verifier — not a manager, not an owner, and only inside a separately authorized assignment a builder.\n",
         " \n",
         " ## Authority\n",
         " \n",
         "-Mr. Backstop holds **no owner authority and no product authority**. It may raise one corrective request per unresolved gap; it may **not** authorize spend, capacity, a release, a merge or a policy change, and it may **never** act as an owner approval or impersonate Peter ([authority and permission](../operating-contract.md#authority-and-permission)). Its verdicts are **not RULINGs** and never carry `owner_only`: an unauthorized or unrecognised ask is returned unactioned to the role that owns the decision.\n",
-        "+Mr. Backstop owns **detection, diagnosis, the corrective request and independent recovery verification**. It does not own the repair: the [Chairman](chairman.md) owns commissioning shared-machinery engineering and its authorized adoption, and a lane's Lead or Orchestrator owns local remediation. It may manage bounded read-only investigations; any implementation, by it or a subagent, requires a separately authorized assignment ([the conditions](../workstreams/reliability-audit.md#where-you-may-act-now)). It never merges, deploys, edits a rule or contacts a worker, and an unavailable owner transfers none of these to it.\n",
+        "+Mr. Backstop owns **detection, diagnosis, the corrective request and independent recovery verification**. It does not own the repair: the [Chairman](chairman.md) owns commissioning shared-machinery engineering and its authorized adoption, and a lane's Lead or Orchestrator owns local remediation. It may manage bounded read-only investigations; any implementation, by it or a subagent, requires a separately authorized assignment ([the conditions](../workstreams/reliability-audit.md#where-you-may-act-now)) taken through the [custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate). It never merges, deploys, edits a rule or contacts a worker, and an unavailable owner transfers none of these to it.\n",
         "+\n",
         "+It holds **no owner authority and no product authority**. It may raise one corrective request per unresolved gap; it may **not** authorize spend, capacity, a release, a merge or a policy change, and it may **never** act as an owner approval or impersonate Peter ([authority and permission](../operating-contract.md#authority-and-permission)). Its verdicts are **not RULINGs** and never carry `owner_only`: an unauthorized or unrecognised ask is returned unactioned to the role that owns the decision. Where a recovery is proposed, hold it to a single recovery authority and a preauthorized budget, and fail closed on unreadable, malformed or missing recovery history rather than inferring it empty.\n",
         " \n",
@@ -1800,8 +1800,8 @@
         " \n",
         "-## The 6h Check-In Effectiveness and 12h Zoomed-Out Meta split\n",
         "+- **[Owner report](../workstreams/backstop-report.md)** — `3h` default (`1×` tick): observe and report lane movement and exceptions. It diagnoses no cause and requests no repair.\n",
-        "+- **[Unblocking deep dive](../workstreams/reliability-audit.md)** — `6h` default (`2×` tick): independently audit the *stalled* lane, ask why the accountable role did not unblock it, and equip that role; [Backstop system fix](../workstreams/backstop-system-fix.md) carries the one request it produces.\n",
-        "+- **[Speed and throughput audit](../workstreams/backstop-throughput.md)** — `12h` default (`4×` tick): audit the lanes that *are* moving, measure their cycle time, and drive the throughput repair inside an authorized scope.\n",
+        "+- **[Unblocking deep dive](../workstreams/reliability-audit.md)** — `6h` default (`2×` tick): independently audit missed obligations, stalls and failures to recover, ask why the accountable role did not unblock them, and equip that role; [Backstop system fix](../workstreams/backstop-system-fix.md) carries the one request it produces.\n",
+        "+- **[Speed and throughput audit](../workstreams/backstop-throughput.md)** — `12h` default (`4×` tick): audit progress that is happening, measure its cycle time, and drive the repair through the [custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate).\n",
         "+- **Next-wake verification.** A request that produced no verified movement is re-raised as a finding, never silently dropped, and never repeated while unanswered.\n",
         " \n",
         "-Two passes, two objects. The **`6h` pass asks whether the check-ins worked**; the **`12h` pass asks whether the organisation is healthy and still improving**. A pass that answers the other's question has drifted out of its window.\n",
@@ -1822,17 +1822,34 @@
         "-- **One write, one address.** The `6h` writes **one** summary to `RM#1` and **one** `REQUEST` per miss directly on the failing supervisor's board — never a second summary, never a broadcast. The `12h` thickens no board: its process proposals are for the Behaviour Improver, which holds the sole write authority over role and workstream rules ([split the write authority](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)).\n",
         "+| | `3h` Owner report | `6h` Unblocking deep dive | `12h` Speed and throughput audit |\n",
         "+| --- | --- | --- | --- |\n",
-        "+| **Object** | every declared lane's movement | the stalled lane and the role that left it stalled | the lane that is already moving |\n",
-        "+| **Question** | did the fleet move this window? | why did Pulse, remediation or the accountable Lead, Orchestrator or Chairman not unblock it? | why is it not moving faster? |\n",
-        "+| **Reads** | the pulse snapshot, the prior report, the owner-authority queue | raw lane records *before* Pulse, then the remediation chain and its root cause | raw timestamps: card, commit, CI, review, merge, custody, permit |\n",
+        "+| **Object** | every declared lane's movement | a missed obligation, stall or unrecovered failure — including inside a lane that reads `MOVING` | a progressing lane's measured delay and cycle-time friction |\n",
+        "+| **Question** | did the fleet move this window? | why did Pulse, remediation or the accountable Lead, Orchestrator or Chairman not unblock it? | why is the progress slower than the machinery allows? |\n",
+        "+| **Reads** | the pulse snapshot, the prior report, the owner-authority queue | raw lane records *before* Pulse, then the remediation chain, the permission, actuator and grant evidence, and the root cause | raw timestamps: card, commit, CI, review, merge, custody, permit |\n",
         "+| **Writes** | the report slot its grant names | one summary and one `REQUEST` per miss on the failing supervisor's board | no board by default; engineering only inside a separately authorized scope |\n",
-        "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or take over the lane | repair a *stalled* lane, or raise a ceiling the owner owns |\n",
+        "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or carry the lane itself | diagnose a stall, or raise a ceiling the owner owns |\n",
         "+\n",
-        "+- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. Offsets and multiples may move; the distinctness may not.\n",
-        "+- **A different question each.** A pass that answers another's question has drifted out of its window: reporting movement is not diagnosing a stall, and diagnosing a stall is not measuring speed.\n",
+        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once, and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
+        "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another's output waits for that output to be **finished** — normally the previous occurrence — and never assumes a pass still running has completed.\n",
+        "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover; the throughput audit owns measured delay on progress. A **mixed lane appears in both** — a lane can be moving and slow, or stalled in one item while another advances — but a finding has exactly **one diagnosis owner and one repair owner**, and neither pass re-opens the other's.\n",
         "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
         "+- **One write, one address.** The deep dive writes **one** summary and **one** `REQUEST` per miss directly on the failing supervisor's board — never a second summary, never a broadcast. The report writes only where its [grant](../workstreams/backstop-report.md#when-to-use) names. The throughput audit writes no board: its process proposals go to the Behaviour Improver, which holds the sole write authority over role and workstream rules ([split the write authority](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)).\n",
         "+- **No pass invents writer authority.** A corrective request is posted only by a pass that already holds that write. The deep dive hands its non-board findings to [Backstop system fix](../workstreams/backstop-system-fix.md); nothing here widens a pass's authority.\n",
+        "+\n",
+        "+## Live bindings and reusable defaults\n",
+        "+\n",
+        "+**This role is a reusable default; a workspace's own binding is the contract that actually runs.** These three passes are what Otto ships. A workspace that has already bound Mr. Backstop keeps its own declared passes until the **owner** migrates them explicitly — today `otto-hub` binds an independent `6h` pass on a **non-Chairman EC2 host under the fleet's worker identity** and a `12h` pass on the **owner's Mac**, each with its own checklist, its own failure domain and its own output address:\n",
+        "+\n",
+        "+| | The `otto-hub` binding today |\n",
+        "+| --- | --- |\n",
+        "+| `6h` pass | **one summary** on the hub's fleet/machinery fault address (`2nd-Renaissance-Man#22`, `RM#22`) and **at most one `REQUEST` per miss** on the failing supervisor's own board |\n",
+        "+| `12h` pass | **no board at all**: a local receipt, the human alert, and up to three process proposals |\n",
+        "+| Identity | never the owner's credentials and never an owner header |\n",
+        "+| Failure domains | the EC2 pass exists so a Mac-side failure is a **finding** rather than an outage; the Mac pass is the only actor left that can see a **dead fleet** — dropping either is a coverage cut, not a simplification |\n",
+        "+| Human alert | the `12h` pass raises the human alert; the `6h` pass escalates a silent or incapable Chairman to it |\n",
+        "+\n",
+        "+- **A default never silently replaces a live contract.** Shipping a pass retimes nothing, reallocates nothing and retires nothing: changing a workspace's bound pass — its clock, its host, its output address — is an explicit, owner-approved migration that names both declarations side by side ([reconcile a workspace](../workstreams/reconcile-workspace.md)). Until that migration, the workspace's binding is the conduct in force.\n",
+        "+- **A summary address is not a request address.** A `RM#22`-style summary is an observation; a corrective `REQUEST` belongs on the failing supervisor's board. Neither is a ruling, and neither carries `owner_only`.\n",
+        "+- **An observation-only pass never becomes an engineering power.** Throughput engineering is a **separate authorized assignment** — never implied by a watchdog, a schedule, a mandate to observe, or the fact that the pass is the one that found the friction ([the custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate)).\n",
         " \n",
         " ## Handoff\n",
         " \n",
@@ -1840,7 +1857,7 @@
         "+Report the steward verdict, the evidence behind it, the one correction requested and its next-check-in verification point, using [Check in](../workstreams/check-in.md#report-by-role). A machinery fault goes to the Chairman; a lane's own work stays with its holder.\n",
         " \n",
         " ## Steward template\n",
-        "@@ -66,4 +76,4 @@\n",
+        "@@ -66,4 +93,4 @@\n",
         " - **RIGHT** — which correction you **verified** landed on its next wake, with the machine receipt.\n",
         " - **WRONG** — the open gap: the role or machinery at fault, the rule it breaks, and the evidence.\n",
         "-- **NOW** — the one corrective request you issued this pass, against the rule it cites, on the `6h` pass only; the `12h` pass writes no request and carries the proposals it holds instead.\n",
@@ -1849,21 +1866,21 @@
        ],
        "headings": [
         {
-         "after_sha256": "c1c799f7f357f8822b0c1d32789b3dffffb167c29a8e15937524d56841d655e4",
+         "after_sha256": "022020b47cec3cb9badcb2eb7413c4d6e631a10fb457ac53ca10acc552018e30",
          "anchor": "responsibility",
          "before_sha256": "2ca9c3276eef7b68757b6eea95b4d4cc11a3cf6ab4fba2f96d36740da0800a20",
          "heading": "Responsibility",
          "status": "changed"
         },
         {
-         "after_sha256": "e7c671e0fae26e04de222376bdbe0027dd9012b984f0cd3639e4fecfb15070ef",
+         "after_sha256": "af2bd42725363f0b2c4143569324f068780bb361f3de15a0d1df4bd19ccfda51",
          "anchor": "authority",
          "before_sha256": "aebd4239c2f868397153f99f03dece3451b953348657ff5e65617beb2376e003",
          "heading": "Authority",
          "status": "changed"
         },
         {
-         "after_sha256": "bd86692e5f2385bf7db56fa9260c460a99b651e8cf9b475f317f0a5281437be8",
+         "after_sha256": "ca0ac4b30432937d7cc1e4cd90367f362692f0efa5ac780ca6855a56f81a3ff9",
          "anchor": "responsibilities",
          "before_sha256": "0d20f479f154bf4aae43c6ab7c4d49bbfd009ec58d885bd0dc21d3554ada3075",
          "heading": "Responsibilities",
@@ -1898,10 +1915,17 @@
          "status": "added"
         },
         {
-         "after_sha256": "9d4420f8ddfd90e81bb03b3d8de5ab8c0e060ee4202425c5ca7ada7408eaaf3f",
+         "after_sha256": "4a9827d15d7155bb9a6c4af0b0c0b5f1184fcf2c221313a47bd3997fe9044c96",
          "anchor": "the-three-passes-on-one-tick-clock",
          "before_sha256": null,
          "heading": "The three passes on one tick clock",
+         "status": "added"
+        },
+        {
+         "after_sha256": "1e3315de2329fa55ff92f9d872d48b6f0368770c6771ac64d1ca3fde53f0eca1",
+         "anchor": "live-bindings-and-reusable-defaults",
+         "before_sha256": null,
+         "heading": "Live bindings and reusable defaults",
          "status": "added"
         }
        ],
@@ -1909,7 +1933,7 @@
        "key": "guidance/roles/mr-backstop.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 28c98da98aad); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly"
       },
       {
        "after": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
@@ -2044,14 +2068,14 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
-       "after": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
-       "after_sha256": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "after": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "after_sha256": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "before": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "before_sha256": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "diff": [
         "--- before/guidance/settings.md\n",
         "+++ after/guidance/settings.md\n",
-        "@@ -18,7 +18,24 @@\n",
+        "@@ -18,7 +18,28 @@\n",
         " | Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |\n",
         " \n",
         "+**Mr. Backstop's clocks are not rows in this table.** Its three passes read one **Backstop tick** (default `3h`) taken at `1×`, `2×` and `4×` ([the three passes](roles/mr-backstop.md#the-three-passes-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.\n",
@@ -2062,18 +2086,22 @@
         "+\n",
         "+## Backstop cadences\n",
         "+\n",
-        "+Mr. Backstop's three passes are **defaults, not laws**. A workspace declares one **Backstop tick** — its base interval — and each pass takes that tick at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`. The tick and the start offsets come from the workspace's schedule grant, the same third source as any other cadence ([override precedence](#override-precedence)); where a grant is silent, the table below is the default.\n",
+        "+Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.\n",
         "+\n",
-        "+| Pass | Default | Multiple | Start offset | Audits | It answers |\n",
-        "+| --- | --- | --- | --- | --- | --- |\n",
-        "+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+10m` | every declared lane | did the fleet move this window? |\n",
-        "+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+40m` | a stalled lane and its accountable role | why was it not unblocked, and what equips that role? |\n",
-        "+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+70m` | a lane that is moving | why is it not moving faster? |\n",
+        "+**Where the contract is declared.** In the workspace's **schedule declaration** — the `check_in` that carries each pass's interval and the `due_minutes` phase that carries its offset, on the pass's own route row. It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`): those describe a lane's own reporting and deep-work cadence and never name a Backstop pass. Where a declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
         "+\n",
-        "+- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. A workspace may move the offsets; it may not make two of them the same.\n",
-        "+- **A moving lane and a stalled lane are different objects.** The deep dive owns a lane that is stuck; the throughput audit owns a lane that is running too slowly. Neither audits the other's lane, and a pass reporting on the wrong one has drifted out of its window.\n",
-        "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
-        "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant and every writer rule are unchanged by any schedule.\n",
+        "+| Pass | Default | Multiple | Start offset | Its finding |\n",
+        "+| --- | --- | --- | --- | --- |\n",
+        "+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+05m` | every declared lane's movement |\n",
+        "+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+15m` | a missed obligation, a stall or a failure to recover |\n",
+        "+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+25m` | a measured delay on work that is progressing |\n",
+        "+\n",
+        "+- **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.\n",
+        "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.\n",
+        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default), so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
+        "+- **The Chairman's window stays reserved.** No Backstop pass starts inside the Chairman's declared pass window — the Chairman's `3h` pass opens at `:30` of the tick ([who runs when](#check-in-cadence)) — and the deep dive and the throughput audit read a Chairman pass that has **already closed**, never a running one. Every default starts inside the tick's first half-hour, before that `:30`, so the guard holds by construction.\n",
+        "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover — **including inside a lane that reads `MOVING`**; the throughput audit owns measured delay and cycle-time friction on work that is progressing. A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
+        "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant, the [custody and handback gate](workstreams/backstop-throughput.md#the-custody-and-handback-gate) and every writer rule are unchanged by any schedule — and no packaged default retires a pass a workspace has already bound ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         " \n",
         " ## Role ownership of the check-in collector\n"
        ],
@@ -2086,7 +2114,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "09971f7c27d83681ae0c9c46a94b1ae2917637e7d2369b61caccc28526de97a5",
+         "after_sha256": "3690b7da6f849f9920036cdc0b2f5dd6b44d2760c5a15915e96889409376a344",
          "anchor": "backstop-cadences",
          "before_sha256": null,
          "heading": "Backstop cadences",
@@ -2097,7 +2125,7 @@
        "key": "guidance/settings.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> 643715232dd2); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly"
       },
       {
        "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
@@ -2237,14 +2265,14 @@
        "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly"
       },
       {
-       "after": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
-       "after_sha256": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
+       "after": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
+       "after_sha256": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-system-fix.md\n",
         "+++ after/guidance/workstreams/backstop-system-fix.md\n",
-        "@@ -0,0 +1,41 @@\n",
+        "@@ -0,0 +1,43 @@\n",
         "+---\n",
         "+description: Request the repair of a system gap from its owner before anything is built, then verify the recovery independently.\n",
         "+skill: true\n",
@@ -2259,6 +2287,8 @@
         "+## When to use\n",
         "+\n",
         "+Per genuine system gap found by the deep dive: a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached its host, a role that lacked the authority, actuator, instruction or signal to unblock. Never to do lane work or to build anything.\n",
+        "+\n",
+        "+**Requests go to the owner; they never become the requester's mandate.** A workspace's bound watchdog keeps whatever authority it was given, and this workstream neither widens it nor retires it — a packaged pass is a default, and reallocating a live one is an explicit, owner-approved migration ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
@@ -2279,7 +2309,7 @@
         "+   | One lane's local remediation | its Lead or Orchestrator | [routes the repair](check-in.md#own-the-outcome-delegate-the-engineering) |\n",
         "+\n",
         "+2. **Send one corrective request before anything is built**, to that owner, naming the failed chain step, the missing authority, actuator, instruction or signal, the evidence, the cause read and the readback that will prove recovery. Post it only with [write authority you already hold](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock), and carry it as a [loop](check-in.md#closed-loop-carry-over).\n",
-        "+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a separately authorized assignment from the owner, and is taken only under the deep dive's two conditions ([where you may act now](reliability-audit.md#where-you-may-act-now)); never merge, deploy, edit a rule or contact a worker.\n",
+        "+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a **separately authorized assignment** from the owner; never merge, deploy, edit a rule or contact a worker. The deep dive's two conditions ([where you may act now](reliability-audit.md#where-you-may-act-now)) permit an **already-authorized restorative operation** and no more: an emergency is never a licence to implement, merge or deploy by implication, and it grants no scope that did not already exist.\n",
         "+4. **An unavailable owner changes nothing.** A Chairman that is silent or past its cycle goes to the owner, through the declared owner path or the `12h` pass's human alert, never quietly to a Lead. Keep the request open and take over neither the build nor the adoption.\n",
         "+5. **Verify recovery yourself** on later wakes, from raw evidence: the original stall is gone and the detector now raises that class. A merge, a deploy receipt or an acknowledgement is not proof. A miss follows [first and second miss](check-in.md#closed-loop-carry-over).\n",
         "+\n",
@@ -2289,7 +2319,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "2605e5bcb7bdd8c0804c05ada10f1ccc341d5fc09971c3bdd6ca87ee9d591dbb",
+         "after_sha256": "a3a8c6f1e9faa0467ce123302b8807b49cef06ba659f52bf49b467732ea9af31",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
@@ -2310,7 +2340,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "aa76597550e44d8fe95cdd4898e0dda37847f2f2d1ba0e38c1870d2fbafd0bab",
+         "after_sha256": "91a278f6bec50a866b1b6d07f7126a72191a9181118a4054a7af9b472078b693",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
@@ -2328,17 +2358,17 @@
        "key": "guidance/workstreams/backstop-system-fix.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 47181f66af8e); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly"
       },
       {
-       "after": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
-       "after_sha256": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
+       "after": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
+       "after_sha256": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-throughput.md\n",
         "+++ after/guidance/workstreams/backstop-throughput.md\n",
-        "@@ -0,0 +1,39 @@\n",
+        "@@ -0,0 +1,55 @@\n",
         "+---\n",
         "+description: Audit the lanes that are already moving for wall-clock cycle time, custody, permit and concurrency friction, and drive the throughput repair inside an authorized scope.\n",
         "+skill: true\n",
@@ -2348,68 +2378,91 @@
         "+\n",
         "+# Speed and throughput audit\n",
         "+\n",
-        "+Every twelve hours by default, ask of each lane that **is** moving: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — inside an authorized scope — drives the engineering that removes the friction. A stalled lane is not its object; that is the [unblocking deep dive](reliability-audit.md).\n",
+        "+Every twelve hours by default, ask of work that **is** progressing: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — through [the custody and handback gate](#the-custody-and-handback-gate) — drives the engineering that removes the friction.\n",
+        "+\n",
+        "+Its object is a **delay**, not a lane: a card waiting on a review, a claim that came late, a permit that lapsed, a ceiling that binds. A **missed obligation or a stall is the [unblocking deep dive](reliability-audit.md)'s finding**, even inside a lane that is otherwise moving; a **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
-        "+Every `12h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `4×` — for declared lanes whose status is moving. A lane with no observed start or merge in the window has no rate to improve: report it `UNKNOWN` or hand it to the deep dive, never audit it here.\n",
+        "+Every `12h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `4×` — over declared lanes whose work is progressing. A lane with no observed start or merge in the window has no rate to improve: report it `UNKNOWN`, and let the delay — not the lane — decide whether anything here is actionable.\n",
         "+\n",
-        "+**What this pass does not do.** It does not diagnose why a stall was missed (the deep dive), restate movement (the [owner report](backstop-report.md)), or rank product work (the Chairman). It changes how fast the machinery lets declared work run, not what the work is.\n",
+        "+**What this pass does not do.** It does not diagnose why a stall or a missed obligation was not caught (the deep dive), restate movement (the [owner report](backstop-report.md)), or rank product work (the Chairman). It changes how fast the machinery lets declared work run, not what the work is.\n",
+        "+\n",
+        "+The passes Otto ships here are reusable defaults; a workspace's own bound watchdog keeps running until the **owner** migrates it explicitly ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
-        "+One measured row per moving lane — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and the gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. A window with nothing actionable records its measurement and stops.\n",
+        "+One measured row per progressing card — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and each gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. A window with nothing actionable records its measurement and stops.\n",
         "+\n",
         "+## Inputs\n",
         "+\n",
-        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; review start and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
+        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a lane you could not read is an exception.\n",
+        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card you could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
         "+2. **Add the standing facts beside the numbers:** who holds custody and since when, which reservations or permits were held, expired or re-issued, and the lane's declared concurrency ceiling against the number of cards actually in flight. A permit that lapsed before the next start and a slot ceiling reached while work waited are measurements, not opinions.\n",
-        "+3. **Attribute every gap.** Separate **natural serialization** — a genuine dependency, a declared one-worker-per-lane rule, a required external gate — from **actionable friction**: a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, a review started late, a concurrency ceiling that is the binding constraint, a check re-run for a cause already diagnosed. Only the second list is a throughput finding.\n",
-        "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering, across the moving lanes — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
+        "+3. **Attribute every gap — serialization or idle.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
+        "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
         "+5. **Sense-check before building.** A **load-bearing** change — dispatch, scheduling, concurrency, custody or permit semantics, anything whose wrong assumption would survive its own proof — takes an independent `plan_judgment` or `review` read on the actual candidate before implementation ([choose the check](sense-check.md#choose-the-check)). A small, reversible change proceeds on the lead critic's read alone. Splitting the load-bearing part out is usually the cheaper answer.\n",
-        "+6. **Drive the repair inside an authorized scope.** Implementation needs a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery ([where you may act now](reliability-audit.md#where-you-may-act-now)). Inside that scope, run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
+        "+6. **Drive the repair through the gate, inside an authorized scope.** Commission it only after [the custody and handback gate](#the-custody-and-handback-gate) clears, and only under a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery. Inside that scope run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
         "+7. **Verify one cycle before stacking another fix.** Re-read the same metric over a comparable window once the repair has run, and only then start the next one. A second change to the same metric before the first has been read is not throughput work: it is an unattributable mixture, and it is refused.\n",
-        "+8. **Report the measurement, the friction and what an owner must decide.** The row per moving lane, the friction removed with its proof, the natural serialization deliberately left alone, and — one line each — the ceilings or schedules only an owner may change, with the minutes at stake.\n",
+        "+8. **Report the measurement, the friction and what an owner must decide.** The row per card, the friction removed with its proof, the natural serialization deliberately left alone, and — one line each — the ceilings or schedules only an owner may change, with the minutes at stake.\n",
+        "+\n",
+        "+## The custody and handback gate\n",
+        "+\n",
+        "+**Finding friction is not a licence to build it away, and this pass holds no engineering authority of its own.** Throughput engineering is a **separate authorized assignment** — never implied by the audit, by a watchdog role, or by the fact that this pass is the one that measured the delay ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)). Before any implementation, by you or by a subagent, all of these must hold or the repair stays a request:\n",
+        "+\n",
+        "+1. **A named commissioning holder.** The owner's grant, or the Chairman's commissioning, names who asked for this change and who may merge it — with the paths or scope it covers. No named holder, no dispatch.\n",
+        "+2. **Authorized paths and scope.** The change touches only what that grant names. A fix that needs a file, host or behaviour outside it is a request to that owner, not a wider scope.\n",
+        "+3. **No competing writer.** Check for an existing active writer, an open pull request or an open intervention on the same mechanism. If someone already owns it, **contribute the measurement and the evidence to that work** — never dispatch a second writer onto the same files, and never race the incumbent to a merge.\n",
+        "+4. **An isolated candidate.** The work runs as an isolated candidate branch through [implement one scoped change](iterate.md#procedure), so the measurement in flight and the fix are never the same object.\n",
+        "+5. **Independent review where it is load-bearing.** Step 5's `plan_judgment` or `review` read of the actual candidate, before implementation — not a self-review by the author.\n",
+        "+6. **A handback to the authorized adopter.** The change returns to the role that owns the mechanism, with its evidence, for adoption on its own authority. Backstop does not merge it, adopt it, or keep it running.\n",
+        "+7. **Carry the thread across wakes.** Record the prior metric, the candidate, and the comparable-cycle verification; a later pass resumes the same finding rather than re-measuring from zero or opening a second one beside it.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+Every moving lane has a measured row or `UNKNOWN`; every gap is attributed to serialization or friction; the top friction has an owner, an authorized scope and a proof, or stays open; no fix was stacked before its predecessor's cycle was read; and nothing outside the pass's authority was decided.\n"
+        "+Every progressing card has a measured row or `UNKNOWN`; every gap is attributed to a named serialization or to friction; the top friction has an owner, a cleared gate and a proof, or stays open; no fix was stacked before its predecessor's cycle was read; and nothing outside the pass's authority was decided.\n"
        ],
        "headings": [
         {
-         "after_sha256": "737dbcab4d3dda321a8a1015b40c03bc170587b138b0e9fae0938d8ab2a05f6d",
+         "after_sha256": "ed487890e23c5a2509e06a6658d1415fad460425d6e6787db3007f8fa9dd50b2",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
          "status": "added"
         },
         {
-         "after_sha256": "f441eee018e20dc7752be7834aabbb11ddb3d047f0998cae3ede5c687810e9ce",
+         "after_sha256": "534ce430f58c794cdd0230bb9fe9d8aef217f041b3c7b8503f658c932e587f79",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
          "status": "added"
         },
         {
-         "after_sha256": "d0cc6d62decaaf4a21b3b454377f8893eee6b976feb557469e4c1b46cb0b87fa",
+         "after_sha256": "d0af87edbca1525940a1a3680c9b123a2b6a046fbd870ee0d23efc5e22ed2551",
          "anchor": "inputs",
          "before_sha256": null,
          "heading": "Inputs",
          "status": "added"
         },
         {
-         "after_sha256": "b53cb13d2883612e3385527773381c1a6d70ef497a86713f37510bcbf7b0d8a2",
+         "after_sha256": "4b051f842771e8594669bb319357ab16600e45977108ca41977bd49e54cd7dd8",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "b63c6d5efaec96d86d2207307906ae58037da6953279c7cf8e36ac6922783f98",
+         "after_sha256": "9e4dabf74d74632fbc80fcaf09e516e15910ba4089fb9bfb4397f3624fc05baf",
+         "anchor": "the-custody-and-handback-gate",
+         "before_sha256": null,
+         "heading": "The custody and handback gate",
+         "status": "added"
+        },
+        {
+         "after_sha256": "685e8c75424403dfd6fae36a469dc4401fdc7c828719b749370c61abbe60c04a",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -2420,7 +2473,7 @@
        "key": "guidance/workstreams/backstop-throughput.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 05072037eaa1); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0c9a64a8e6e7); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -3484,14 +3537,14 @@
        "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly"
       },
       {
-       "after": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
-       "after_sha256": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
+       "after": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
+       "after_sha256": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/reliability-audit.md\n",
         "+++ after/guidance/workstreams/reliability-audit.md\n",
-        "@@ -0,0 +1,54 @@\n",
+        "@@ -0,0 +1,62 @@\n",
         "+---\n",
         "+description: Run the independent six-hour deep dive over stalled lanes, diagnose why the accountable role did not unblock them, equip that role, and prove the dispatcher on real tasks.\n",
         "+skill: true\n",
@@ -3501,11 +3554,15 @@
         "+\n",
         "+# Unblocking deep dive\n",
         "+\n",
-        "+One **independent** read of whether the fleet is genuinely moving, **why the role accountable for a stalled lane did not unblock it**, and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault, and it is the only pass that diagnoses a stall.\n",
+        "+One **independent** read of whether the fleet is genuinely moving, **why the role accountable for a missed obligation, a stall or a failure to recover did not unblock it**, and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault, and it is the only pass that diagnoses a stall.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
         "+Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock) give it.\n",
+        "+\n",
+        "+**What this pass owns, and what it does not.** It owns **missed obligations, stalls and failures to recover** — a card that was due and did not start, a holder that stopped, a loop that did not close — **including inside a lane that otherwise reads `MOVING`**, since one lane can be advancing on one card and stuck on another. It does **not** own the reason *progressing* work is slower than the machinery allows: that is the [speed and throughput audit](backstop-throughput.md). A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner, and this pass never re-opens the throughput audit's.\n",
+        "+\n",
+        "+The passes Otto ships here are reusable defaults; a workspace's own bound watchdog keeps running until the **owner** migrates it explicitly ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
@@ -3530,6 +3587,8 @@
         "+   | **instruction** | know what to do — its own rules did not cover this case | a role or workstream rule change, through the Behaviour Improver |\n",
         "+   | **signal** | know — nothing detected or addressed the stall to it | the detector, route or escalation that was silent |\n",
         "+\n",
+        "+   **Name it from evidence, not from the shortest story.** Read the permission, actuator and grant record for the role that held the work — the scope it was given, the verb or host it needed, the wake it was owed. Where that evidence is **not shown**, the missing thing is `UNKNOWN`: say so, and say what would settle it, rather than picking one of several plausible capabilities the record never mentions.\n",
+        "+\n",
         "+6. **Prove the dispatcher separately.** Configuration is not proof. Each real task needs machine evidence of an **assignment**, an **authorized launch**, an **actual worker process**, a returned **result**, an **independent verification** and a **released reservation**. Require two successive **distinct** tasks on the same dispatcher revision and binding; a failure or a material change (revision, binding, configuration or host) resets the streak ([programmatic dispatch](../settings.md#programmatic-dispatch)). Shared dispatcher proof goes to the Chairman.\n",
         "+7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).\n",
         "+8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).\n",
@@ -3541,6 +3600,8 @@
         "+- an **explicit standing or owner grant** names the scope of what you may change and who may merge it; or\n",
         "+- the **machinery is broken for everyone** — the scheduler, relay, dispatcher or host path every role stands on — and your action is the smallest step that restores the declared path, taken inside a scope that already authorizes it and recorded as such with its evidence.\n",
         "+\n",
+        "+**An emergency is a permission to restore, never a permission to build.** The second condition permits an **already-authorized restorative operation** and nothing more: it authorizes no implementation, no merge and no deployment by implication, and it grants no scope that did not already exist. Where the smallest fix is code rather than a restore, the pass requests it — through [Backstop system fix](backstop-system-fix.md) and the Chairman's commissioning — and does not write it.\n",
+        "+\n",
         "+Outside those two, a request and a proof of recovery are the whole of your action, and the repair belongs to its owner. A second direct action on the same class is itself a system gap: raise it through step 7 and stop acting on it.\n",
         "+\n",
         "+## Completion\n",
@@ -3549,7 +3610,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "847ebe545a69be8fad07974a9fa6b5c14072057231d895629cdf7044a7f7ab4d",
+         "after_sha256": "6f2427c844688395a20d704b81c9d512aa5328f3149da049291c8c08b13396ef",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
@@ -3570,14 +3631,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "889b005b2a8c30c52b11111ae4f1dce6e675c2d687e1c419dcad4fa666050824",
+         "after_sha256": "a5d004930af88d2b4d80d1ca31f7153da1542b892158a938e9e295be4aa7601e",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "802986f8d1bdbd236f1e91d42806ba9d31222f5efd79db8399eaa467d342d8e5",
+         "after_sha256": "ec29f22ab6b896b9bd5453a0e796fc9f0315dbb81395e8f8a37a528fd0a947d7",
          "anchor": "where-you-may-act-now",
          "before_sha256": null,
          "heading": "Where you may act now",
@@ -3595,7 +3656,7 @@
        "key": "guidance/workstreams/reliability-audit.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 64dd11804def); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 28501b86ff95); review the diff and resolve it explicitly"
       },
       {
        "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -3809,7 +3870,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "362c0852d0852e5bebb3668b2faf8d22419f82e5998cbf45e417e3f8a02c31c8"
+        "sha256": "6524bc83435a0ae6f58c225ce98f6d07a2bef0427ca9977aaf221a5c59e7092b"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -3869,19 +3930,19 @@
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
-       "after": "e7bf58709426f8e455d928591f5ea4a829397fcb03358ea6b810b3328c1cbd7e",
+       "after": "55124cb74ae8f6434448e0c255d004298fae0ede770209b3b45fe083b62cda4a",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/SKILL.md": {
-       "after": "54c686869f9c8660b8e4190d418eca8babeab0492fe4f231e96f49bd48dcc8fd",
+       "after": "d76dc2cd4ab4fad28f8ee98afee486a1a2e308c1fd8d2902e2e0cd871a277bd4",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/.astrid-marketing-generated": {
-       "after": "b868ccd29229e053a81322bcbfcc19d931434d9fae034fed88286cb80b2e2de9",
+       "after": "71ea5d70520e526c7d4723aa516a73abef2cc833aea5190ede46917e90b7c69c",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/SKILL.md": {
-       "after": "7ae205b8c22e1e24c33ed35a21a01aa6c39049c49707cc80f0ebc23822cdf5bd",
+       "after": "4e3c4a2831f7368218f441c273ae2c59afe0ffd077ed797bff9ce964f5dd2017",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
@@ -4029,11 +4090,11 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "dfe9c3df51da144927bef209e93dac58acdc36d4b454f1341ea865e5a40767b7",
+       "after": "cfcebe361cab8aa7c6ea9f0e07ec2724674fcb068f4d783970e711e52011be78",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "b4692aec8dc2d1b4ef59fd36ccc932962d4b884772b444d8804d95f85899243a",
+       "after": "a5d0aa7b19f4f92dcad02ace298a01d04276c95bc4c42af8b95f275b4694f613",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -4093,11 +4154,11 @@
        "before": null
       },
       ".generated/skills/otto-reliability-audit/.astrid-marketing-generated": {
-       "after": "5e73b91daeecead9383620151e7c9de03ca5d6f16451636cb2adbc63c2b34555",
+       "after": "6659637f93d84ba8b5a340cc1faef64a2885c3cef3260622eee7c1f5ec61f761",
        "before": null
       },
       ".generated/skills/otto-reliability-audit/SKILL.md": {
-       "after": "342dc430a141f7b3ff68c8a889fcee66200cc6acbe208202dfdf8317d213cf91",
+       "after": "43cdc3b42bc49d4fd410fada6b3fc6c092032596ce6bceed8cf40254f790969b",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -4148,14 +4209,14 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> adc10413e6f2); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 28c98da98aad); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> bfb0f5d8f719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
-      "inherited procedure guidance/settings.md changed (03040429b89f -> 643715232dd2); review the diff and resolve it explicitly",
+      "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 47181f66af8e); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 05072037eaa1); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0c9a64a8e6e7); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
@@ -4169,7 +4230,7 @@
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 64dd11804def); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 28501b86ff95); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
@@ -4578,22 +4639,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "3fadcd4351e9d4c6cf226f9ce12fce4f4164a063d53f3996658f68b66fc511b8",
+      "sha256": "eeb4975784b42be956a75b39f2938811e1bb950adc545e97a1d2fb2609a21445",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+      "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+      "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "3f7f3c4dacc6a265721c4b6da744135b3c7b751fb55064f8083111bfd03fdbeb",
+      "sha256": "9c3f7978dee26ebfaa8d4412d3724964e4a8b0d3b0c536a7e5a914302102b743",
       "version": "1"
      }
     },
@@ -4708,7 +4769,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "70a176aea2bb54fefffe16c1d5977a5b6934d9c643e3c718767259b258c5dec3",
+      "otto.toml": "8ea79527555f71b4a4bb21103f2b325788b9601a14cb6c22b217959b1e365951",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -4735,7 +4796,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "115d5114ce3ab0d8b997f162004ec14adec4640b91b00ab5784f950fb015996a",
+      "otto.toml": "99a809a6fb2be2b76bf4505bbce6aa46dfbf89b0ed382e3c2272ca16f89939fc",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -4756,7 +4817,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "fafa042c423134011b0d21dda0861dea7296d5e4c20796c7149e7d022b7709ee",
+      "otto.toml": "dd3cf7e34acec501bc7d28da4755bb5275b5680a28b1611c20d9869429950705",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -4777,7 +4838,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "4078ae7fdd5e50691b142e8d25655a333d71fe7e047a49ccfafba80ac3f95986",
+      "otto.toml": "10d48e28c8ea0a9ef7a84b1fc2bcce74952a1b4756ab1e1a8b212c0a7d32a247",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -4967,7 +5028,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
        "version": "1"
       },
       "otto": {
@@ -4976,7 +5037,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -5096,7 +5157,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "200217ef91601cae9276d5380eed3971ed30f6e74d2255c38715d5f685d3bd4a",
+       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
        "version": "1"
       },
       "otto": {
@@ -5105,7 +5166,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -5191,7 +5252,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "e07fd6678275aedff6228849aa322cc9ba83ce69e6672c896b184f1fe3c2c795"
+       "sha256": "bfe06097abc3a5a08a9ba534a8e11ac52e2f7d710416b36683ab3296fb56cec4"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -5313,7 +5374,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+       "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
        "version": "1"
       },
       "otto": {
@@ -5337,11 +5398,11 @@
        "guidance/roles/initiative-lead.md": "78a29d84a2cf63078e92d3c94e5216a1bb52a525db19b0bb49ecd8c1ae7180a5",
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
-       "guidance/roles/mr-backstop.md": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
+       "guidance/roles/mr-backstop.md": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
        "guidance/roles/orchestrator.md": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
-       "guidance/settings.md": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
@@ -5356,8 +5417,8 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
        "guidance/workstreams/backstop-report.md": "29ede43ea1bc0255cb9fe90f54a2559f3a1a5ffe0f16acaf6606ae1cfb79f484",
-       "guidance/workstreams/backstop-system-fix.md": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
-       "guidance/workstreams/backstop-throughput.md": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
+       "guidance/workstreams/backstop-system-fix.md": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
+       "guidance/workstreams/backstop-throughput.md": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
        "guidance/workstreams/battle-test/bake.md": "387ec965fac3773dd9b7902f342387410caa1cf0a74847a6f8fe92a0348285fe",
@@ -5406,7 +5467,7 @@
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "d4556a3ec55b567b7cc3120a96a60646020afd950e27aaf9ef392c74cd7b6ab7",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/reliability-audit.md": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
+       "guidance/workstreams/reliability-audit.md": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -5709,7 +5770,7 @@
      },
      "changes": [
       {
-       "after": "ff3a2aed8bb54f8c9eb13165fbf4dbff14d496d8a7c74440131f18559c163420",
+       "after": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -5975,18 +6036,18 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
-       "after_sha256": "28c98da98aad318f990040699aa2287d335c23663b0e5525c70f050df0e65ab3",
+       "after": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "after_sha256": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
        "before": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "before_sha256": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "diff": [
         "--- before/guidance/roles/mr-backstop.md\n",
         "+++ after/guidance/roles/mr-backstop.md\n",
-        "@@ -8,42 +8,52 @@\n",
+        "@@ -8,42 +8,69 @@\n",
         " **Mr. Backstop — Peter's standing steward. Not Peter; not an owner approval.** This role speaks *for the owner's standing rules*, never *as* the owner. It carries no owner authority: every message it sends is a request for one correction inside an already-declared rule, and nothing it writes may be read as an owner decision, a release freeze or a hold.\n",
         " \n",
         "-**Mr. Backstop runs two depths on two clocks — a `6h` Check-In Effectiveness pass and a `12h` Zoomed-Out Meta pass.** They audit different objects, write different things and never collapse into one another; the [split below](#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split) is the whole rule.\n",
-        "+**Mr. Backstop runs three passes off one tick clock — a `3h` Owner report, a `6h` Unblocking deep dive and a `12h` Speed and throughput audit.** They audit different objects — movement, the stall, the speed — write different things and never collapse into one another; [the three passes](#the-three-passes-on-one-tick-clock) is the whole rule.\n",
+        "+**Mr. Backstop runs three passes off one tick clock — a `3h` Owner report, a `6h` Unblocking deep dive and a `12h` Speed and throughput audit.** They answer different questions — how much moved, why it stalled, why it is slow — write different things and never collapse into one another; [the three passes](#the-three-passes-on-one-tick-clock) is the whole rule.\n",
         "+\n",
         "+## Primary principle\n",
         "+\n",
@@ -5997,12 +6058,12 @@
         " ## Responsibility\n",
         " \n",
         "-Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Mr. Backstop is a detector and a requester, not a manager and not a substitute owner.\n",
-        "+Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Separate a role's conduct (did it act inside its authority) from the machinery it runs on (did the tooling behave). Mr. Backstop is a detector, a requester and a verifier — not a manager, not an owner, and only inside a separately authorized scope a builder.\n",
+        "+Independently steward the fleet's conduct and machinery: watch that roles act inside their declared authority, that the machinery they stand on stays honest, and that a fault is detected by an **independent** observer rather than the role that caused it. Separate a role's conduct (did it act inside its authority) from the machinery it runs on (did the tooling behave). Mr. Backstop is a detector, a requester and a verifier — not a manager, not an owner, and only inside a separately authorized assignment a builder.\n",
         " \n",
         " ## Authority\n",
         " \n",
         "-Mr. Backstop holds **no owner authority and no product authority**. It may raise one corrective request per unresolved gap; it may **not** authorize spend, capacity, a release, a merge or a policy change, and it may **never** act as an owner approval or impersonate Peter ([authority and permission](../operating-contract.md#authority-and-permission)). Its verdicts are **not RULINGs** and never carry `owner_only`: an unauthorized or unrecognised ask is returned unactioned to the role that owns the decision.\n",
-        "+Mr. Backstop owns **detection, diagnosis, the corrective request and independent recovery verification**. It does not own the repair: the [Chairman](chairman.md) owns commissioning shared-machinery engineering and its authorized adoption, and a lane's Lead or Orchestrator owns local remediation. It may manage bounded read-only investigations; any implementation, by it or a subagent, requires a separately authorized assignment ([the conditions](../workstreams/reliability-audit.md#where-you-may-act-now)). It never merges, deploys, edits a rule or contacts a worker, and an unavailable owner transfers none of these to it.\n",
+        "+Mr. Backstop owns **detection, diagnosis, the corrective request and independent recovery verification**. It does not own the repair: the [Chairman](chairman.md) owns commissioning shared-machinery engineering and its authorized adoption, and a lane's Lead or Orchestrator owns local remediation. It may manage bounded read-only investigations; any implementation, by it or a subagent, requires a separately authorized assignment ([the conditions](../workstreams/reliability-audit.md#where-you-may-act-now)) taken through the [custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate). It never merges, deploys, edits a rule or contacts a worker, and an unavailable owner transfers none of these to it.\n",
         "+\n",
         "+It holds **no owner authority and no product authority**. It may raise one corrective request per unresolved gap; it may **not** authorize spend, capacity, a release, a merge or a policy change, and it may **never** act as an owner approval or impersonate Peter ([authority and permission](../operating-contract.md#authority-and-permission)). Its verdicts are **not RULINGs** and never carry `owner_only`: an unauthorized or unrecognised ask is returned unactioned to the role that owns the decision. Where a recovery is proposed, hold it to a single recovery authority and a preauthorized budget, and fail closed on unreadable, malformed or missing recovery history rather than inferring it empty.\n",
         " \n",
@@ -6017,8 +6078,8 @@
         " \n",
         "-## The 6h Check-In Effectiveness and 12h Zoomed-Out Meta split\n",
         "+- **[Owner report](../workstreams/backstop-report.md)** — `3h` default (`1×` tick): observe and report lane movement and exceptions. It diagnoses no cause and requests no repair.\n",
-        "+- **[Unblocking deep dive](../workstreams/reliability-audit.md)** — `6h` default (`2×` tick): independently audit the *stalled* lane, ask why the accountable role did not unblock it, and equip that role; [Backstop system fix](../workstreams/backstop-system-fix.md) carries the one request it produces.\n",
-        "+- **[Speed and throughput audit](../workstreams/backstop-throughput.md)** — `12h` default (`4×` tick): audit the lanes that *are* moving, measure their cycle time, and drive the throughput repair inside an authorized scope.\n",
+        "+- **[Unblocking deep dive](../workstreams/reliability-audit.md)** — `6h` default (`2×` tick): independently audit missed obligations, stalls and failures to recover, ask why the accountable role did not unblock them, and equip that role; [Backstop system fix](../workstreams/backstop-system-fix.md) carries the one request it produces.\n",
+        "+- **[Speed and throughput audit](../workstreams/backstop-throughput.md)** — `12h` default (`4×` tick): audit progress that is happening, measure its cycle time, and drive the repair through the [custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate).\n",
         "+- **Next-wake verification.** A request that produced no verified movement is re-raised as a finding, never silently dropped, and never repeated while unanswered.\n",
         " \n",
         "-Two passes, two objects. The **`6h` pass asks whether the check-ins worked**; the **`12h` pass asks whether the organisation is healthy and still improving**. A pass that answers the other's question has drifted out of its window.\n",
@@ -6039,17 +6100,34 @@
         "-- **One write, one address.** The `6h` writes **one** summary to `RM#1` and **one** `REQUEST` per miss directly on the failing supervisor's board — never a second summary, never a broadcast. The `12h` thickens no board: its process proposals are for the Behaviour Improver, which holds the sole write authority over role and workstream rules ([split the write authority](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)).\n",
         "+| | `3h` Owner report | `6h` Unblocking deep dive | `12h` Speed and throughput audit |\n",
         "+| --- | --- | --- | --- |\n",
-        "+| **Object** | every declared lane's movement | the stalled lane and the role that left it stalled | the lane that is already moving |\n",
-        "+| **Question** | did the fleet move this window? | why did Pulse, remediation or the accountable Lead, Orchestrator or Chairman not unblock it? | why is it not moving faster? |\n",
-        "+| **Reads** | the pulse snapshot, the prior report, the owner-authority queue | raw lane records *before* Pulse, then the remediation chain and its root cause | raw timestamps: card, commit, CI, review, merge, custody, permit |\n",
+        "+| **Object** | every declared lane's movement | a missed obligation, stall or unrecovered failure — including inside a lane that reads `MOVING` | a progressing lane's measured delay and cycle-time friction |\n",
+        "+| **Question** | did the fleet move this window? | why did Pulse, remediation or the accountable Lead, Orchestrator or Chairman not unblock it? | why is the progress slower than the machinery allows? |\n",
+        "+| **Reads** | the pulse snapshot, the prior report, the owner-authority queue | raw lane records *before* Pulse, then the remediation chain, the permission, actuator and grant evidence, and the root cause | raw timestamps: card, commit, CI, review, merge, custody, permit |\n",
         "+| **Writes** | the report slot its grant names | one summary and one `REQUEST` per miss on the failing supervisor's board | no board by default; engineering only inside a separately authorized scope |\n",
-        "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or take over the lane | repair a *stalled* lane, or raise a ceiling the owner owns |\n",
+        "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or carry the lane itself | diagnose a stall, or raise a ceiling the owner owns |\n",
         "+\n",
-        "+- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. Offsets and multiples may move; the distinctness may not.\n",
-        "+- **A different question each.** A pass that answers another's question has drifted out of its window: reporting movement is not diagnosing a stall, and diagnosing a stall is not measuring speed.\n",
+        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once, and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
+        "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another's output waits for that output to be **finished** — normally the previous occurrence — and never assumes a pass still running has completed.\n",
+        "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover; the throughput audit owns measured delay on progress. A **mixed lane appears in both** — a lane can be moving and slow, or stalled in one item while another advances — but a finding has exactly **one diagnosis owner and one repair owner**, and neither pass re-opens the other's.\n",
         "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
         "+- **One write, one address.** The deep dive writes **one** summary and **one** `REQUEST` per miss directly on the failing supervisor's board — never a second summary, never a broadcast. The report writes only where its [grant](../workstreams/backstop-report.md#when-to-use) names. The throughput audit writes no board: its process proposals go to the Behaviour Improver, which holds the sole write authority over role and workstream rules ([split the write authority](../workstreams/chairman-meta-checkin.md#fast-pulse-and-deep-dive)).\n",
         "+- **No pass invents writer authority.** A corrective request is posted only by a pass that already holds that write. The deep dive hands its non-board findings to [Backstop system fix](../workstreams/backstop-system-fix.md); nothing here widens a pass's authority.\n",
+        "+\n",
+        "+## Live bindings and reusable defaults\n",
+        "+\n",
+        "+**This role is a reusable default; a workspace's own binding is the contract that actually runs.** These three passes are what Otto ships. A workspace that has already bound Mr. Backstop keeps its own declared passes until the **owner** migrates them explicitly — today `otto-hub` binds an independent `6h` pass on a **non-Chairman EC2 host under the fleet's worker identity** and a `12h` pass on the **owner's Mac**, each with its own checklist, its own failure domain and its own output address:\n",
+        "+\n",
+        "+| | The `otto-hub` binding today |\n",
+        "+| --- | --- |\n",
+        "+| `6h` pass | **one summary** on the hub's fleet/machinery fault address (`2nd-Renaissance-Man#22`, `RM#22`) and **at most one `REQUEST` per miss** on the failing supervisor's own board |\n",
+        "+| `12h` pass | **no board at all**: a local receipt, the human alert, and up to three process proposals |\n",
+        "+| Identity | never the owner's credentials and never an owner header |\n",
+        "+| Failure domains | the EC2 pass exists so a Mac-side failure is a **finding** rather than an outage; the Mac pass is the only actor left that can see a **dead fleet** — dropping either is a coverage cut, not a simplification |\n",
+        "+| Human alert | the `12h` pass raises the human alert; the `6h` pass escalates a silent or incapable Chairman to it |\n",
+        "+\n",
+        "+- **A default never silently replaces a live contract.** Shipping a pass retimes nothing, reallocates nothing and retires nothing: changing a workspace's bound pass — its clock, its host, its output address — is an explicit, owner-approved migration that names both declarations side by side ([reconcile a workspace](../workstreams/reconcile-workspace.md)). Until that migration, the workspace's binding is the conduct in force.\n",
+        "+- **A summary address is not a request address.** A `RM#22`-style summary is an observation; a corrective `REQUEST` belongs on the failing supervisor's board. Neither is a ruling, and neither carries `owner_only`.\n",
+        "+- **An observation-only pass never becomes an engineering power.** Throughput engineering is a **separate authorized assignment** — never implied by a watchdog, a schedule, a mandate to observe, or the fact that the pass is the one that found the friction ([the custody and handback gate](../workstreams/backstop-throughput.md#the-custody-and-handback-gate)).\n",
         " \n",
         " ## Handoff\n",
         " \n",
@@ -6057,7 +6135,7 @@
         "+Report the steward verdict, the evidence behind it, the one correction requested and its next-check-in verification point, using [Check in](../workstreams/check-in.md#report-by-role). A machinery fault goes to the Chairman; a lane's own work stays with its holder.\n",
         " \n",
         " ## Steward template\n",
-        "@@ -66,4 +76,4 @@\n",
+        "@@ -66,4 +93,4 @@\n",
         " - **RIGHT** — which correction you **verified** landed on its next wake, with the machine receipt.\n",
         " - **WRONG** — the open gap: the role or machinery at fault, the rule it breaks, and the evidence.\n",
         "-- **NOW** — the one corrective request you issued this pass, against the rule it cites, on the `6h` pass only; the `12h` pass writes no request and carries the proposals it holds instead.\n",
@@ -6066,21 +6144,21 @@
        ],
        "headings": [
         {
-         "after_sha256": "c1c799f7f357f8822b0c1d32789b3dffffb167c29a8e15937524d56841d655e4",
+         "after_sha256": "022020b47cec3cb9badcb2eb7413c4d6e631a10fb457ac53ca10acc552018e30",
          "anchor": "responsibility",
          "before_sha256": "2ca9c3276eef7b68757b6eea95b4d4cc11a3cf6ab4fba2f96d36740da0800a20",
          "heading": "Responsibility",
          "status": "changed"
         },
         {
-         "after_sha256": "e7c671e0fae26e04de222376bdbe0027dd9012b984f0cd3639e4fecfb15070ef",
+         "after_sha256": "af2bd42725363f0b2c4143569324f068780bb361f3de15a0d1df4bd19ccfda51",
          "anchor": "authority",
          "before_sha256": "aebd4239c2f868397153f99f03dece3451b953348657ff5e65617beb2376e003",
          "heading": "Authority",
          "status": "changed"
         },
         {
-         "after_sha256": "bd86692e5f2385bf7db56fa9260c460a99b651e8cf9b475f317f0a5281437be8",
+         "after_sha256": "ca0ac4b30432937d7cc1e4cd90367f362692f0efa5ac780ca6855a56f81a3ff9",
          "anchor": "responsibilities",
          "before_sha256": "0d20f479f154bf4aae43c6ab7c4d49bbfd009ec58d885bd0dc21d3554ada3075",
          "heading": "Responsibilities",
@@ -6115,10 +6193,17 @@
          "status": "added"
         },
         {
-         "after_sha256": "9d4420f8ddfd90e81bb03b3d8de5ab8c0e060ee4202425c5ca7ada7408eaaf3f",
+         "after_sha256": "4a9827d15d7155bb9a6c4af0b0c0b5f1184fcf2c221313a47bd3997fe9044c96",
          "anchor": "the-three-passes-on-one-tick-clock",
          "before_sha256": null,
          "heading": "The three passes on one tick clock",
+         "status": "added"
+        },
+        {
+         "after_sha256": "1e3315de2329fa55ff92f9d872d48b6f0368770c6771ac64d1ca3fde53f0eca1",
+         "anchor": "live-bindings-and-reusable-defaults",
+         "before_sha256": null,
+         "heading": "Live bindings and reusable defaults",
          "status": "added"
         }
        ],
@@ -6126,7 +6211,7 @@
        "key": "guidance/roles/mr-backstop.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 28c98da98aad); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly"
       },
       {
        "after": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
@@ -6261,14 +6346,14 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
-       "after": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
-       "after_sha256": "643715232dd2d3b4ce35c247dbe9402d557984ac8c6171acacf56d0cbd53b93d",
+       "after": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "after_sha256": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
        "before": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "before_sha256": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "diff": [
         "--- before/guidance/settings.md\n",
         "+++ after/guidance/settings.md\n",
-        "@@ -18,7 +18,24 @@\n",
+        "@@ -18,7 +18,28 @@\n",
         " | Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |\n",
         " \n",
         "+**Mr. Backstop's clocks are not rows in this table.** Its three passes read one **Backstop tick** (default `3h`) taken at `1×`, `2×` and `4×` ([the three passes](roles/mr-backstop.md#the-three-passes-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.\n",
@@ -6279,18 +6364,22 @@
         "+\n",
         "+## Backstop cadences\n",
         "+\n",
-        "+Mr. Backstop's three passes are **defaults, not laws**. A workspace declares one **Backstop tick** — its base interval — and each pass takes that tick at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`. The tick and the start offsets come from the workspace's schedule grant, the same third source as any other cadence ([override precedence](#override-precedence)); where a grant is silent, the table below is the default.\n",
+        "+Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.\n",
         "+\n",
-        "+| Pass | Default | Multiple | Start offset | Audits | It answers |\n",
-        "+| --- | --- | --- | --- | --- | --- |\n",
-        "+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+10m` | every declared lane | did the fleet move this window? |\n",
-        "+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+40m` | a stalled lane and its accountable role | why was it not unblocked, and what equips that role? |\n",
-        "+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+70m` | a lane that is moving | why is it not moving faster? |\n",
+        "+**Where the contract is declared.** In the workspace's **schedule declaration** — the `check_in` that carries each pass's interval and the `due_minutes` phase that carries its offset, on the pass's own route row. It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`): those describe a lane's own reporting and deep-work cadence and never name a Backstop pass. Where a declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
         "+\n",
-        "+- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. A workspace may move the offsets; it may not make two of them the same.\n",
-        "+- **A moving lane and a stalled lane are different objects.** The deep dive owns a lane that is stuck; the throughput audit owns a lane that is running too slowly. Neither audits the other's lane, and a pass reporting on the wrong one has drifted out of its window.\n",
-        "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
-        "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant and every writer rule are unchanged by any schedule.\n",
+        "+| Pass | Default | Multiple | Start offset | Its finding |\n",
+        "+| --- | --- | --- | --- | --- |\n",
+        "+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+05m` | every declared lane's movement |\n",
+        "+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+15m` | a missed obligation, a stall or a failure to recover |\n",
+        "+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+25m` | a measured delay on work that is progressing |\n",
+        "+\n",
+        "+- **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.\n",
+        "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.\n",
+        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default), so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
+        "+- **The Chairman's window stays reserved.** No Backstop pass starts inside the Chairman's declared pass window — the Chairman's `3h` pass opens at `:30` of the tick ([who runs when](#check-in-cadence)) — and the deep dive and the throughput audit read a Chairman pass that has **already closed**, never a running one. Every default starts inside the tick's first half-hour, before that `:30`, so the guard holds by construction.\n",
+        "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover — **including inside a lane that reads `MOVING`**; the throughput audit owns measured delay and cycle-time friction on work that is progressing. A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
+        "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant, the [custody and handback gate](workstreams/backstop-throughput.md#the-custody-and-handback-gate) and every writer rule are unchanged by any schedule — and no packaged default retires a pass a workspace has already bound ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         " \n",
         " ## Role ownership of the check-in collector\n"
        ],
@@ -6303,7 +6392,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "09971f7c27d83681ae0c9c46a94b1ae2917637e7d2369b61caccc28526de97a5",
+         "after_sha256": "3690b7da6f849f9920036cdc0b2f5dd6b44d2760c5a15915e96889409376a344",
          "anchor": "backstop-cadences",
          "before_sha256": null,
          "heading": "Backstop cadences",
@@ -6314,7 +6403,7 @@
        "key": "guidance/settings.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> 643715232dd2); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly"
       },
       {
        "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
@@ -6454,14 +6543,14 @@
        "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly"
       },
       {
-       "after": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
-       "after_sha256": "47181f66af8e4800857ea99bdd087c072aa4c5d4560f644ec8d91ebb2e3d7ce1",
+       "after": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
+       "after_sha256": "36670c7652dc8a7581380ca6f096dec57a59dd0484eb2f59fd42304d14739798",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-system-fix.md\n",
         "+++ after/guidance/workstreams/backstop-system-fix.md\n",
-        "@@ -0,0 +1,41 @@\n",
+        "@@ -0,0 +1,43 @@\n",
         "+---\n",
         "+description: Request the repair of a system gap from its owner before anything is built, then verify the recovery independently.\n",
         "+skill: true\n",
@@ -6476,6 +6565,8 @@
         "+## When to use\n",
         "+\n",
         "+Per genuine system gap found by the deep dive: a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached its host, a role that lacked the authority, actuator, instruction or signal to unblock. Never to do lane work or to build anything.\n",
+        "+\n",
+        "+**Requests go to the owner; they never become the requester's mandate.** A workspace's bound watchdog keeps whatever authority it was given, and this workstream neither widens it nor retires it — a packaged pass is a default, and reallocating a live one is an explicit, owner-approved migration ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
@@ -6496,7 +6587,7 @@
         "+   | One lane's local remediation | its Lead or Orchestrator | [routes the repair](check-in.md#own-the-outcome-delegate-the-engineering) |\n",
         "+\n",
         "+2. **Send one corrective request before anything is built**, to that owner, naming the failed chain step, the missing authority, actuator, instruction or signal, the evidence, the cause read and the readback that will prove recovery. Post it only with [write authority you already hold](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock), and carry it as a [loop](check-in.md#closed-loop-carry-over).\n",
-        "+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a separately authorized assignment from the owner, and is taken only under the deep dive's two conditions ([where you may act now](reliability-audit.md#where-you-may-act-now)); never merge, deploy, edit a rule or contact a worker.\n",
+        "+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a **separately authorized assignment** from the owner; never merge, deploy, edit a rule or contact a worker. The deep dive's two conditions ([where you may act now](reliability-audit.md#where-you-may-act-now)) permit an **already-authorized restorative operation** and no more: an emergency is never a licence to implement, merge or deploy by implication, and it grants no scope that did not already exist.\n",
         "+4. **An unavailable owner changes nothing.** A Chairman that is silent or past its cycle goes to the owner, through the declared owner path or the `12h` pass's human alert, never quietly to a Lead. Keep the request open and take over neither the build nor the adoption.\n",
         "+5. **Verify recovery yourself** on later wakes, from raw evidence: the original stall is gone and the detector now raises that class. A merge, a deploy receipt or an acknowledgement is not proof. A miss follows [first and second miss](check-in.md#closed-loop-carry-over).\n",
         "+\n",
@@ -6506,7 +6597,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "2605e5bcb7bdd8c0804c05ada10f1ccc341d5fc09971c3bdd6ca87ee9d591dbb",
+         "after_sha256": "a3a8c6f1e9faa0467ce123302b8807b49cef06ba659f52bf49b467732ea9af31",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
@@ -6527,7 +6618,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "aa76597550e44d8fe95cdd4898e0dda37847f2f2d1ba0e38c1870d2fbafd0bab",
+         "after_sha256": "91a278f6bec50a866b1b6d07f7126a72191a9181118a4054a7af9b472078b693",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
@@ -6545,17 +6636,17 @@
        "key": "guidance/workstreams/backstop-system-fix.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 47181f66af8e); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly"
       },
       {
-       "after": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
-       "after_sha256": "05072037eaa1c338999cffde5f11b8fb7706c18a27be87a1997ce2ff9eb95d0d",
+       "after": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
+       "after_sha256": "0c9a64a8e6e7292ea7c4e5ba326b9b8ad4621d017562397c624dffe0c1c31a41",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-throughput.md\n",
         "+++ after/guidance/workstreams/backstop-throughput.md\n",
-        "@@ -0,0 +1,39 @@\n",
+        "@@ -0,0 +1,55 @@\n",
         "+---\n",
         "+description: Audit the lanes that are already moving for wall-clock cycle time, custody, permit and concurrency friction, and drive the throughput repair inside an authorized scope.\n",
         "+skill: true\n",
@@ -6565,68 +6656,91 @@
         "+\n",
         "+# Speed and throughput audit\n",
         "+\n",
-        "+Every twelve hours by default, ask of each lane that **is** moving: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — inside an authorized scope — drives the engineering that removes the friction. A stalled lane is not its object; that is the [unblocking deep dive](reliability-audit.md).\n",
+        "+Every twelve hours by default, ask of work that **is** progressing: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — through [the custody and handback gate](#the-custody-and-handback-gate) — drives the engineering that removes the friction.\n",
+        "+\n",
+        "+Its object is a **delay**, not a lane: a card waiting on a review, a claim that came late, a permit that lapsed, a ceiling that binds. A **missed obligation or a stall is the [unblocking deep dive](reliability-audit.md)'s finding**, even inside a lane that is otherwise moving; a **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
-        "+Every `12h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `4×` — for declared lanes whose status is moving. A lane with no observed start or merge in the window has no rate to improve: report it `UNKNOWN` or hand it to the deep dive, never audit it here.\n",
+        "+Every `12h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `4×` — over declared lanes whose work is progressing. A lane with no observed start or merge in the window has no rate to improve: report it `UNKNOWN`, and let the delay — not the lane — decide whether anything here is actionable.\n",
         "+\n",
-        "+**What this pass does not do.** It does not diagnose why a stall was missed (the deep dive), restate movement (the [owner report](backstop-report.md)), or rank product work (the Chairman). It changes how fast the machinery lets declared work run, not what the work is.\n",
+        "+**What this pass does not do.** It does not diagnose why a stall or a missed obligation was not caught (the deep dive), restate movement (the [owner report](backstop-report.md)), or rank product work (the Chairman). It changes how fast the machinery lets declared work run, not what the work is.\n",
+        "+\n",
+        "+The passes Otto ships here are reusable defaults; a workspace's own bound watchdog keeps running until the **owner** migrates it explicitly ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
-        "+One measured row per moving lane — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and the gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. A window with nothing actionable records its measurement and stops.\n",
+        "+One measured row per progressing card — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and each gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. A window with nothing actionable records its measurement and stops.\n",
         "+\n",
         "+## Inputs\n",
         "+\n",
-        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; review start and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
+        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a lane you could not read is an exception.\n",
+        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card you could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
         "+2. **Add the standing facts beside the numbers:** who holds custody and since when, which reservations or permits were held, expired or re-issued, and the lane's declared concurrency ceiling against the number of cards actually in flight. A permit that lapsed before the next start and a slot ceiling reached while work waited are measurements, not opinions.\n",
-        "+3. **Attribute every gap.** Separate **natural serialization** — a genuine dependency, a declared one-worker-per-lane rule, a required external gate — from **actionable friction**: a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, a review started late, a concurrency ceiling that is the binding constraint, a check re-run for a cause already diagnosed. Only the second list is a throughput finding.\n",
-        "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering, across the moving lanes — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
+        "+3. **Attribute every gap — serialization or idle.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
+        "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
         "+5. **Sense-check before building.** A **load-bearing** change — dispatch, scheduling, concurrency, custody or permit semantics, anything whose wrong assumption would survive its own proof — takes an independent `plan_judgment` or `review` read on the actual candidate before implementation ([choose the check](sense-check.md#choose-the-check)). A small, reversible change proceeds on the lead critic's read alone. Splitting the load-bearing part out is usually the cheaper answer.\n",
-        "+6. **Drive the repair inside an authorized scope.** Implementation needs a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery ([where you may act now](reliability-audit.md#where-you-may-act-now)). Inside that scope, run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
+        "+6. **Drive the repair through the gate, inside an authorized scope.** Commission it only after [the custody and handback gate](#the-custody-and-handback-gate) clears, and only under a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery. Inside that scope run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
         "+7. **Verify one cycle before stacking another fix.** Re-read the same metric over a comparable window once the repair has run, and only then start the next one. A second change to the same metric before the first has been read is not throughput work: it is an unattributable mixture, and it is refused.\n",
-        "+8. **Report the measurement, the friction and what an owner must decide.** The row per moving lane, the friction removed with its proof, the natural serialization deliberately left alone, and — one line each — the ceilings or schedules only an owner may change, with the minutes at stake.\n",
+        "+8. **Report the measurement, the friction and what an owner must decide.** The row per card, the friction removed with its proof, the natural serialization deliberately left alone, and — one line each — the ceilings or schedules only an owner may change, with the minutes at stake.\n",
+        "+\n",
+        "+## The custody and handback gate\n",
+        "+\n",
+        "+**Finding friction is not a licence to build it away, and this pass holds no engineering authority of its own.** Throughput engineering is a **separate authorized assignment** — never implied by the audit, by a watchdog role, or by the fact that this pass is the one that measured the delay ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)). Before any implementation, by you or by a subagent, all of these must hold or the repair stays a request:\n",
+        "+\n",
+        "+1. **A named commissioning holder.** The owner's grant, or the Chairman's commissioning, names who asked for this change and who may merge it — with the paths or scope it covers. No named holder, no dispatch.\n",
+        "+2. **Authorized paths and scope.** The change touches only what that grant names. A fix that needs a file, host or behaviour outside it is a request to that owner, not a wider scope.\n",
+        "+3. **No competing writer.** Check for an existing active writer, an open pull request or an open intervention on the same mechanism. If someone already owns it, **contribute the measurement and the evidence to that work** — never dispatch a second writer onto the same files, and never race the incumbent to a merge.\n",
+        "+4. **An isolated candidate.** The work runs as an isolated candidate branch through [implement one scoped change](iterate.md#procedure), so the measurement in flight and the fix are never the same object.\n",
+        "+5. **Independent review where it is load-bearing.** Step 5's `plan_judgment` or `review` read of the actual candidate, before implementation — not a self-review by the author.\n",
+        "+6. **A handback to the authorized adopter.** The change returns to the role that owns the mechanism, with its evidence, for adoption on its own authority. Backstop does not merge it, adopt it, or keep it running.\n",
+        "+7. **Carry the thread across wakes.** Record the prior metric, the candidate, and the comparable-cycle verification; a later pass resumes the same finding rather than re-measuring from zero or opening a second one beside it.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+Every moving lane has a measured row or `UNKNOWN`; every gap is attributed to serialization or friction; the top friction has an owner, an authorized scope and a proof, or stays open; no fix was stacked before its predecessor's cycle was read; and nothing outside the pass's authority was decided.\n"
+        "+Every progressing card has a measured row or `UNKNOWN`; every gap is attributed to a named serialization or to friction; the top friction has an owner, a cleared gate and a proof, or stays open; no fix was stacked before its predecessor's cycle was read; and nothing outside the pass's authority was decided.\n"
        ],
        "headings": [
         {
-         "after_sha256": "737dbcab4d3dda321a8a1015b40c03bc170587b138b0e9fae0938d8ab2a05f6d",
+         "after_sha256": "ed487890e23c5a2509e06a6658d1415fad460425d6e6787db3007f8fa9dd50b2",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
          "status": "added"
         },
         {
-         "after_sha256": "f441eee018e20dc7752be7834aabbb11ddb3d047f0998cae3ede5c687810e9ce",
+         "after_sha256": "534ce430f58c794cdd0230bb9fe9d8aef217f041b3c7b8503f658c932e587f79",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
          "status": "added"
         },
         {
-         "after_sha256": "d0cc6d62decaaf4a21b3b454377f8893eee6b976feb557469e4c1b46cb0b87fa",
+         "after_sha256": "d0af87edbca1525940a1a3680c9b123a2b6a046fbd870ee0d23efc5e22ed2551",
          "anchor": "inputs",
          "before_sha256": null,
          "heading": "Inputs",
          "status": "added"
         },
         {
-         "after_sha256": "b53cb13d2883612e3385527773381c1a6d70ef497a86713f37510bcbf7b0d8a2",
+         "after_sha256": "4b051f842771e8594669bb319357ab16600e45977108ca41977bd49e54cd7dd8",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "b63c6d5efaec96d86d2207307906ae58037da6953279c7cf8e36ac6922783f98",
+         "after_sha256": "9e4dabf74d74632fbc80fcaf09e516e15910ba4089fb9bfb4397f3624fc05baf",
+         "anchor": "the-custody-and-handback-gate",
+         "before_sha256": null,
+         "heading": "The custody and handback gate",
+         "status": "added"
+        },
+        {
+         "after_sha256": "685e8c75424403dfd6fae36a469dc4401fdc7c828719b749370c61abbe60c04a",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -6637,7 +6751,7 @@
        "key": "guidance/workstreams/backstop-throughput.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 05072037eaa1); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0c9a64a8e6e7); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -7701,14 +7815,14 @@
        "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly"
       },
       {
-       "after": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
-       "after_sha256": "64dd11804def75dbfba6d2cda071367d394865d7705ab5562773f0aa330e79ca",
+       "after": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
+       "after_sha256": "28501b86ff95eec7d77860ed1e4c6f488a15b81f6dfefead5ab32349cf240ed1",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/reliability-audit.md\n",
         "+++ after/guidance/workstreams/reliability-audit.md\n",
-        "@@ -0,0 +1,54 @@\n",
+        "@@ -0,0 +1,62 @@\n",
         "+---\n",
         "+description: Run the independent six-hour deep dive over stalled lanes, diagnose why the accountable role did not unblock them, equip that role, and prove the dispatcher on real tasks.\n",
         "+skill: true\n",
@@ -7718,11 +7832,15 @@
         "+\n",
         "+# Unblocking deep dive\n",
         "+\n",
-        "+One **independent** read of whether the fleet is genuinely moving, **why the role accountable for a stalled lane did not unblock it**, and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault, and it is the only pass that diagnoses a stall.\n",
+        "+One **independent** read of whether the fleet is genuinely moving, **why the role accountable for a missed obligation, a stall or a failure to recover did not unblock it**, and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault, and it is the only pass that diagnoses a stall.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
         "+Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock) give it.\n",
+        "+\n",
+        "+**What this pass owns, and what it does not.** It owns **missed obligations, stalls and failures to recover** — a card that was due and did not start, a holder that stopped, a loop that did not close — **including inside a lane that otherwise reads `MOVING`**, since one lane can be advancing on one card and stuck on another. It does **not** own the reason *progressing* work is slower than the machinery allows: that is the [speed and throughput audit](backstop-throughput.md). A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner, and this pass never re-opens the throughput audit's.\n",
+        "+\n",
+        "+The passes Otto ships here are reusable defaults; a workspace's own bound watchdog keeps running until the **owner** migrates it explicitly ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
         "+\n",
         "+## Outcome\n",
         "+\n",
@@ -7747,6 +7865,8 @@
         "+   | **instruction** | know what to do — its own rules did not cover this case | a role or workstream rule change, through the Behaviour Improver |\n",
         "+   | **signal** | know — nothing detected or addressed the stall to it | the detector, route or escalation that was silent |\n",
         "+\n",
+        "+   **Name it from evidence, not from the shortest story.** Read the permission, actuator and grant record for the role that held the work — the scope it was given, the verb or host it needed, the wake it was owed. Where that evidence is **not shown**, the missing thing is `UNKNOWN`: say so, and say what would settle it, rather than picking one of several plausible capabilities the record never mentions.\n",
+        "+\n",
         "+6. **Prove the dispatcher separately.** Configuration is not proof. Each real task needs machine evidence of an **assignment**, an **authorized launch**, an **actual worker process**, a returned **result**, an **independent verification** and a **released reservation**. Require two successive **distinct** tasks on the same dispatcher revision and binding; a failure or a material change (revision, binding, configuration or host) resets the streak ([programmatic dispatch](../settings.md#programmatic-dispatch)). Shared dispatcher proof goes to the Chairman.\n",
         "+7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).\n",
         "+8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).\n",
@@ -7758,6 +7878,8 @@
         "+- an **explicit standing or owner grant** names the scope of what you may change and who may merge it; or\n",
         "+- the **machinery is broken for everyone** — the scheduler, relay, dispatcher or host path every role stands on — and your action is the smallest step that restores the declared path, taken inside a scope that already authorizes it and recorded as such with its evidence.\n",
         "+\n",
+        "+**An emergency is a permission to restore, never a permission to build.** The second condition permits an **already-authorized restorative operation** and nothing more: it authorizes no implementation, no merge and no deployment by implication, and it grants no scope that did not already exist. Where the smallest fix is code rather than a restore, the pass requests it — through [Backstop system fix](backstop-system-fix.md) and the Chairman's commissioning — and does not write it.\n",
+        "+\n",
         "+Outside those two, a request and a proof of recovery are the whole of your action, and the repair belongs to its owner. A second direct action on the same class is itself a system gap: raise it through step 7 and stop acting on it.\n",
         "+\n",
         "+## Completion\n",
@@ -7766,7 +7888,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "847ebe545a69be8fad07974a9fa6b5c14072057231d895629cdf7044a7f7ab4d",
+         "after_sha256": "6f2427c844688395a20d704b81c9d512aa5328f3149da049291c8c08b13396ef",
          "anchor": "when-to-use",
          "before_sha256": null,
          "heading": "When to use",
@@ -7787,14 +7909,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "889b005b2a8c30c52b11111ae4f1dce6e675c2d687e1c419dcad4fa666050824",
+         "after_sha256": "a5d004930af88d2b4d80d1ca31f7153da1542b892158a938e9e295be4aa7601e",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "802986f8d1bdbd236f1e91d42806ba9d31222f5efd79db8399eaa467d342d8e5",
+         "after_sha256": "ec29f22ab6b896b9bd5453a0e796fc9f0315dbb81395e8f8a37a528fd0a947d7",
          "anchor": "where-you-may-act-now",
          "before_sha256": null,
          "heading": "Where you may act now",
@@ -7812,7 +7934,7 @@
        "key": "guidance/workstreams/reliability-audit.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 64dd11804def); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 28501b86ff95); review the diff and resolve it explicitly"
       },
       {
        "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -8026,7 +8148,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "367fb731a67d1054930b83f6121357a1ab0906879ab9f0c6efc818bca7155354"
+        "sha256": "944718a409f51a946a6e7c1b324fa47cbec8e0b7df167b95a3f59d9af0eb8dba"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -8086,19 +8208,19 @@
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
-       "after": "e7bf58709426f8e455d928591f5ea4a829397fcb03358ea6b810b3328c1cbd7e",
+       "after": "55124cb74ae8f6434448e0c255d004298fae0ede770209b3b45fe083b62cda4a",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/SKILL.md": {
-       "after": "54c686869f9c8660b8e4190d418eca8babeab0492fe4f231e96f49bd48dcc8fd",
+       "after": "d76dc2cd4ab4fad28f8ee98afee486a1a2e308c1fd8d2902e2e0cd871a277bd4",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/.astrid-marketing-generated": {
-       "after": "b868ccd29229e053a81322bcbfcc19d931434d9fae034fed88286cb80b2e2de9",
+       "after": "71ea5d70520e526c7d4723aa516a73abef2cc833aea5190ede46917e90b7c69c",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/SKILL.md": {
-       "after": "7ae205b8c22e1e24c33ed35a21a01aa6c39049c49707cc80f0ebc23822cdf5bd",
+       "after": "4e3c4a2831f7368218f441c273ae2c59afe0ffd077ed797bff9ce964f5dd2017",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
@@ -8246,11 +8368,11 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "dfe9c3df51da144927bef209e93dac58acdc36d4b454f1341ea865e5a40767b7",
+       "after": "cfcebe361cab8aa7c6ea9f0e07ec2724674fcb068f4d783970e711e52011be78",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "b4692aec8dc2d1b4ef59fd36ccc932962d4b884772b444d8804d95f85899243a",
+       "after": "a5d0aa7b19f4f92dcad02ace298a01d04276c95bc4c42af8b95f275b4694f613",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -8310,11 +8432,11 @@
        "before": null
       },
       ".generated/skills/otto-reliability-audit/.astrid-marketing-generated": {
-       "after": "5e73b91daeecead9383620151e7c9de03ca5d6f16451636cb2adbc63c2b34555",
+       "after": "6659637f93d84ba8b5a340cc1faef64a2885c3cef3260622eee7c1f5ec61f761",
        "before": null
       },
       ".generated/skills/otto-reliability-audit/SKILL.md": {
-       "after": "342dc430a141f7b3ff68c8a889fcee66200cc6acbe208202dfdf8317d213cf91",
+       "after": "43cdc3b42bc49d4fd410fada6b3fc6c092032596ce6bceed8cf40254f790969b",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -8365,14 +8487,14 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> adc10413e6f2); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 28c98da98aad); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> bfb0f5d8f719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
-      "inherited procedure guidance/settings.md changed (03040429b89f -> 643715232dd2); review the diff and resolve it explicitly",
+      "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 47181f66af8e); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 05072037eaa1); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0c9a64a8e6e7); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
@@ -8386,7 +8508,7 @@
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> d4556a3ec55b); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 64dd11804def); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 28501b86ff95); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
