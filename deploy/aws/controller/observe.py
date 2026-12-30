@@ -54,6 +54,15 @@ DEFAULT_PREFIX = "workspace/otto-controller"
 STATUS_VERSION = 1
 FLEET_PROJECTION_NAME = "fleet-projection.json"
 FLEET_UPLOADED_NAME = "fleet-owners.uploaded"
+#: ``fleet-owners.json`` is re-uploaded with a fresh ``updated`` stamp this often
+#: while the fleet listing behind it is unchanged. The listing itself runs
+#: half-hourly, and ``otto-host-ops`` refuses an owners document older than 30 min,
+#: so without a refresh a stable fleet would age past that guard between listings.
+FLEET_REFRESH_SECONDS = 300
+#: A listing older than this is never re-stamped: if the half-hourly fleet check
+#: stops succeeding, the owners document is allowed to go stale and host-ops
+#: refuses to move hosts on it.
+FLEET_MAX_LISTING_AGE_SECONDS = 3600
 #: ``publish`` is bounded by the service at 25s: stay inside it.
 PUBLISH_BUDGET_SECONDS = 22.0
 PUT_TIMEOUT_SECONDS = 8.0
@@ -281,22 +290,41 @@ def _read_projection(directory: Path) -> dict | None:
     return document if isinstance(document, dict) and isinstance(document.get("hosts"), dict) else None
 
 
+def _upload_marker(marker: Path) -> tuple[str, int]:
+    """``(listing stamp, upload epoch)`` of the last successful upload, or ``("", 0)``."""
+    try:
+        stamp, _, uploaded = marker.read_text(encoding="utf-8").strip().partition(" ")
+        return stamp, int(uploaded or 0)
+    except (OSError, ValueError):
+        return "", 0
+
+
 def _upload_fleet(directory: Path, put: Callable[[str, bytes, float], None], env: Mapping[str, str],
-                  timeout: float) -> str | None:
-    """Upload the latest projection once per observation; returns its ``updated`` stamp."""
+                  timeout: float, now: datetime | None = None) -> str | None:
+    """Upload the projection when it is new, and re-stamp it every ``FLEET_REFRESH_SECONDS``.
+
+    Returns the listing's ``updated`` stamp. A repeat of the same listing is a
+    refresh: it carries ``updated`` = now (and ``listed_at`` = the real listing
+    time) so a stable fleet's owners document stays inside host-ops' freshness
+    window, but only while the listing itself is younger than
+    ``FLEET_MAX_LISTING_AGE_SECONDS``.
+    """
     projection = _read_projection(directory)
     if projection is None:
         return None
     marker = directory / FLEET_UPLOADED_NAME
-    stamp = str(projection.get("updated"))
-    try:
-        if marker.read_text(encoding="utf-8").strip() == stamp:
-            return stamp
-    except OSError:
-        pass
-    put(_object_key("fleet-owners.json", env), _dump({"updated": projection["updated"],
-                                                      "hosts": projection["hosts"]}), timeout)
-    marker.write_text(stamp, encoding="utf-8")
+    listed = projection["updated"]
+    stamp = str(listed)
+    now_ts = int((now or _now()).timestamp())
+    seen, uploaded_at = _upload_marker(marker)
+    refresh = seen == stamp
+    if refresh and (now_ts - uploaded_at < FLEET_REFRESH_SECONDS
+                    or now_ts - int(listed) > FLEET_MAX_LISTING_AGE_SECONDS):
+        return stamp
+    put(_object_key("fleet-owners.json", env),
+        _dump({"updated": now_ts if refresh else listed, "listed_at": listed,
+               "hosts": projection["hosts"]}), timeout)
+    marker.write_text(f"{stamp} {now_ts}", encoding="utf-8")
     return stamp
 
 
@@ -320,7 +348,7 @@ def publish(payload: Mapping[str, Any], *, directory: str | os.PathLike[str] | N
         return min(PUT_TIMEOUT_SECONDS, remaining)
 
     written = []
-    fleet_stamp = _upload_fleet(base, lambda k, b, _t: put(k, b, timeout()), env, PUT_TIMEOUT_SECONDS)
+    fleet_stamp = _upload_fleet(base, lambda k, b, _t: put(k, b, timeout()), env, PUT_TIMEOUT_SECONDS, now)
     if fleet_stamp is not None:
         written.append("fleet-owners.json")
     put(_object_key("status/liveness.json", env), _dump(liveness), timeout())
@@ -373,7 +401,7 @@ def run_fleet(*, directory: str | os.PathLike[str] | None = None,
         if put is None:
             bucket = _bucket(env)
             put = lambda key, body, timeout: _aws_put(bucket, key, body, timeout)  # noqa: E731
-        _upload_fleet(base, put, env, PUT_TIMEOUT_SECONDS)
+        _upload_fleet(base, put, env, PUT_TIMEOUT_SECONDS, now)
         uploaded = True
     return {"hosts": len(projection["hosts"]), "unconfirmed": projection["unconfirmed"],
             "updated": projection["updated"], "uploaded": uploaded,

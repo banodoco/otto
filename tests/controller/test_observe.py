@@ -417,6 +417,43 @@ class PublishTests(NotifyCase):
         self.assertEqual(put.writes[-1][0].rsplit("/", 1)[-1], "status.json")
 
 
+    def test_a_stable_fleet_is_restamped_on_a_bounded_cadence_and_never_from_a_stale_listing(self):
+        from datetime import timedelta
+        listing = {"instances": [{"name": "h1", "instance_id": "i-1", "state": "running", "owner": "x"}]}
+        observe.run_fleet(directory=self.dir, env={}, now=NOW,
+                          runner=lambda argv, **k: subprocess.CompletedProcess(argv, 0, json.dumps(listing), ""))
+        put = FakePut()
+
+        def publish_at(seconds):
+            observe.publish(evaluation(), directory=self.dir, put=put, env={}, now=NOW + timedelta(seconds=seconds))
+            return [d for k, d in put.writes if k.endswith("fleet-owners.json")]
+
+        self.assertEqual(1, len(publish_at(0)))
+        # Inside the refresh window nothing is re-uploaded, however often publish ticks.
+        for seconds in (30, 60, 299):
+            self.assertEqual(1, len(publish_at(seconds)))
+        owners = publish_at(300)
+        self.assertEqual(2, len(owners))
+        self.assertEqual(int(NOW.timestamp()) + 300, owners[-1]["updated"])
+        self.assertEqual(int(NOW.timestamp()), owners[-1]["listed_at"])
+        self.assertEqual(owners[0]["hosts"], owners[-1]["hosts"])
+        # Across 30 minutes the object is never older than the refresh cadence.
+        for seconds in range(330, 1801, 30):
+            owners = publish_at(seconds)
+            self.assertLessEqual(seconds - (owners[-1]["updated"] - int(NOW.timestamp())), 300)
+        # A listing that stopped being renewed is not re-stamped forever.
+        count = len(publish_at(3600))
+        self.assertEqual(count, len(publish_at(3900)))
+        self.assertEqual(count, len(publish_at(7200)))
+        # A new listing uploads at once, stamped with its own time.
+        later = NOW + timedelta(seconds=7300)
+        observe.run_fleet(directory=self.dir, env={}, now=later,
+                          runner=lambda argv, **k: subprocess.CompletedProcess(argv, 0, json.dumps(listing), ""))
+        owners = publish_at(7300)
+        self.assertEqual(count + 1, len(owners))
+        self.assertEqual(int(later.timestamp()), owners[-1]["updated"])
+
+
 class FleetTests(NotifyCase):
     def test_fleet_runs_list_and_nothing_else(self):
         seen = []
