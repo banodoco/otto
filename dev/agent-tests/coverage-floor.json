@@ -1,12 +1,12 @@
 {
-  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured an initial covered set; `tested_workstreams` is the covered set kept current, and `allowed_untested` is the workstream set permitted to stay uncovered. PK-13a added manage-packs.md and author-pack.md as tested, and PK-13b added adapt-pack.md and rebase-pack.md; the pulse role check-in cases added chairman-meta-checkin.md; the live loop workstream added live-loop.md as untested; PK-21 added reconcile-workspace.md as tested. otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
+  "note": "Agent-test coverage floor for the dev workspace (P1-7). Surface B(b) measured an initial covered set; `tested_workstreams` is the covered set kept current, and `allowed_untested` is the workstream set permitted to stay uncovered. PK-13a added manage-packs.md and author-pack.md as tested, and PK-13b added adapt-pack.md and rebase-pack.md; the pulse role check-in cases added chairman-meta-checkin.md; the live loop workstream added live-loop.md as untested; PK-21 added reconcile-workspace.md as tested; the mr-backstop reliability pass added reliability-audit.md as tested (the case of that id) and backstop-system-fix.md and backstop-report.md as untested (a case cannot name a workstream the pinned package does not yet carry). otto check fails closed when a tested workstream loses its case or a workstream outside `allowed_untested` has none.",
   "workstreams_dir": "guidance/workstreams",
   "cases_dir": "dev/agent-tests/cases",
   "floor": {
-    "measured": "Surface B(b) + PK-13a + PK-13b + the pulse role check-in cases + PK-21",
-    "tested": 19,
-    "total": 43,
-    "ratio": 0.4419
+    "measured": "Surface B(b) + PK-13a + PK-13b + the pulse role check-in cases + PK-21 + the Backstop pass case",
+    "tested": 20,
+    "total": 46,
+    "ratio": 0.435
   },
   "tested_workstreams": [
     "adapt-pack.md",
@@ -25,6 +25,7 @@
     "rebase-pack.md",
     "reconcile-workspace.md",
     "release-lane-delivery.md",
+    "reliability-audit.md",
     "review.md",
     "start-session.md",
     "workspace-setup.md"
@@ -48,6 +49,8 @@
     "owner-unavailable.md",
     "packet-dispatch.md",
     "programme-triage.md",
+    "backstop-report.md",
+    "backstop-system-fix.md",
     "release-qualification.md",
     "sense-check.md",
     "switching-models.md",
