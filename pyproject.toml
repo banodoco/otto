@@ -78,4 +78,5 @@ version = {attr = "otto.__version__"}
 [tool.ruff]
 # deploy/aws/fleet-baseline holds verbatim, unedited snapshots of live AWS
 # artifacts (see its README). They are evidence, not source we author or lint.
-extend-exclude = ["deploy/aws/fleet-baseline/controller/index.py"]
+# deploy/aws/controller/fleet_quota_index.py is that snapshot plus the quota additions and keeps its style.
+extend-exclude = ["deploy/aws/fleet-baseline/controller/index.py", "deploy/aws/controller/fleet_quota_index.py"]
