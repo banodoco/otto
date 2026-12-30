@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "eeb4975784b42be956a75b39f2938811e1bb950adc545e97a1d2fb2609a21445",
+      "sha256": "bd378a9285713589befcef01338348724ab18fcbcdc52a7aeb0f8430fe1bf3d2",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+      "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+      "sha256": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9c3f7978dee26ebfaa8d4412d3724964e4a8b0d3b0c536a7e5a914302102b743",
+      "sha256": "4c440f5bf93fdad4d0704e0b265c059b3b84b3e51ce6e699cec319722a8a70af",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "8ea79527555f71b4a4bb21103f2b325788b9601a14cb6c22b217959b1e365951",
+      "otto.toml": "59f69feec4438986e184ccd959177b728876a24d850453402ca8013ddf5df9a6",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "99a809a6fb2be2b76bf4505bbce6aa46dfbf89b0ed382e3c2272ca16f89939fc",
+      "otto.toml": "94570e1b81d62b5a6755106b451f2a1fc272244f492580e881eca4c1e5ce7a3a",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "dd3cf7e34acec501bc7d28da4755bb5275b5680a28b1611c20d9869429950705",
+      "otto.toml": "73045fbe906c01251b6a513846d92be8093919948f39194dfe2058467f1c62d5",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "10d48e28c8ea0a9ef7a84b1fc2bcce74952a1b4756ab1e1a8b212c0a7d32a247",
+      "otto.toml": "f864f899dcc77ec09d423da71b5700b0a25245fe6c8a0e41102b70f26e7abd97",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+       "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
        "version": "1"
       },
       "otto": {
@@ -759,7 +759,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+       "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
        "version": "1"
       },
       "otto": {
@@ -888,7 +888,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "62b61cd45644ada1db85b30545730b9628765c49aebd8ad50ee2247cc9d692ce"
+       "sha256": "530fd8f9374d0c039fddaeb2b9f6f85282a973254ba17cc6c9ded78563ad3a0c"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+       "sha256": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
        "version": "1"
       },
       "otto": {
@@ -1120,11 +1120,11 @@
        "guidance/roles/initiative-lead.md": "78a29d84a2cf63078e92d3c94e5216a1bb52a525db19b0bb49ecd8c1ae7180a5",
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
-       "guidance/roles/mr-backstop.md": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "guidance/roles/mr-backstop.md": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
        "guidance/roles/orchestrator.md": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
@@ -1492,7 +1492,7 @@
      },
      "changes": [
       {
-       "after": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+       "after": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1758,8 +1758,8 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
-       "after_sha256": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "after": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
+       "after_sha256": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
        "before": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "before_sha256": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "diff": [
@@ -1828,7 +1828,7 @@
         "+| **Writes** | the report slot its grant names | one summary and one `REQUEST` per miss on the failing supervisor's board | no board by default; engineering only inside a separately authorized scope |\n",
         "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or carry the lane itself | diagnose a stall, or raise a ceiling the owner owns |\n",
         "+\n",
-        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once, and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
+        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once — in its **controller schedule declaration**, the multi-hour rows the controller evaluates — and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
         "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another's output waits for that output to be **finished** — normally the previous occurrence — and never assumes a pass still running has completed.\n",
         "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover; the throughput audit owns measured delay on progress. A **mixed lane appears in both** — a lane can be moving and slow, or stalled in one item while another advances — but a finding has exactly **one diagnosis owner and one repair owner**, and neither pass re-opens the other's.\n",
         "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
@@ -1915,7 +1915,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "4a9827d15d7155bb9a6c4af0b0c0b5f1184fcf2c221313a47bd3997fe9044c96",
+         "after_sha256": "71129d357edcecae845f355c4a327de85683e58f7c04693033f35198cd97674f",
          "anchor": "the-three-passes-on-one-tick-clock",
          "before_sha256": null,
          "heading": "The three passes on one tick clock",
@@ -1933,7 +1933,7 @@
        "key": "guidance/roles/mr-backstop.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 4d66d1d629bf); review the diff and resolve it explicitly"
       },
       {
        "after": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
@@ -2068,14 +2068,14 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
-       "after": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
-       "after_sha256": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "after": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
+       "after_sha256": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "before": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "before_sha256": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "diff": [
         "--- before/guidance/settings.md\n",
         "+++ after/guidance/settings.md\n",
-        "@@ -18,7 +18,28 @@\n",
+        "@@ -18,7 +18,30 @@\n",
         " | Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |\n",
         " \n",
         "+**Mr. Backstop's clocks are not rows in this table.** Its three passes read one **Backstop tick** (default `3h`) taken at `1×`, `2×` and `4×` ([the three passes](roles/mr-backstop.md#the-three-passes-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.\n",
@@ -2088,7 +2088,9 @@
         "+\n",
         "+Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.\n",
         "+\n",
-        "+**Where the contract is declared.** In the workspace's **schedule declaration** — the `check_in` that carries each pass's interval and the `due_minutes` phase that carries its offset, on the pass's own route row. It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`): those describe a lane's own reporting and deep-work cadence and never name a Backstop pass. Where a declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
+        "+**Where the contract is declared.** In the workspace's **controller schedule declaration** — its `schedules[]` rows, where a row's `kind` (`interval`, `cron`, `weekly`, `once`) and its `schedule` expression carry the **multi-hour** recurrence, `owner` names who owes the slot, and each pass's offset below is the phase its own row starts at. The controller evaluates those rows, and the host supervisor's tick is generated from them (`systemd` timer or `launchd` `StartInterval`), so a row like `kind = \"interval\"`, `schedule = \"3h\"` — or a cron row such as `15 2,8,14,20 * * *` — is what actually fires a Backstop pass.\n",
+        "+\n",
+        "+It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`), which describe a lane's own reporting and deep-work cadence and never name a Backstop pass; and it is **not** a runtime route row's `check_in`/`due_minutes`, whose model is an **hourly** recurrence — a `3h` or `6h` period has no hourly projection at all and is carried as a declared cadence rather than rounded onto the hourly grid. Where the declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
         "+\n",
         "+| Pass | Default | Multiple | Start offset | Its finding |\n",
         "+| --- | --- | --- | --- | --- |\n",
@@ -2098,7 +2100,7 @@
         "+\n",
         "+- **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.\n",
         "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.\n",
-        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default), so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
+        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default) in that same declaration, so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
         "+- **The Chairman's window stays reserved.** No Backstop pass starts inside the Chairman's declared pass window — the Chairman's `3h` pass opens at `:30` of the tick ([who runs when](#check-in-cadence)) — and the deep dive and the throughput audit read a Chairman pass that has **already closed**, never a running one. Every default starts inside the tick's first half-hour, before that `:30`, so the guard holds by construction.\n",
         "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover — **including inside a lane that reads `MOVING`**; the throughput audit owns measured delay and cycle-time friction on work that is progressing. A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
         "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant, the [custody and handback gate](workstreams/backstop-throughput.md#the-custody-and-handback-gate) and every writer rule are unchanged by any schedule — and no packaged default retires a pass a workspace has already bound ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
@@ -2114,7 +2116,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "3690b7da6f849f9920036cdc0b2f5dd6b44d2760c5a15915e96889409376a344",
+         "after_sha256": "ba3e708dccfc4ef50215bd677d4ef1cdb3f146c61f544c55599c0a79871ecf76",
          "anchor": "backstop-cadences",
          "before_sha256": null,
          "heading": "Backstop cadences",
@@ -2125,7 +2127,7 @@
        "key": "guidance/settings.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> beaa63ecaa08); review the diff and resolve it explicitly"
       },
       {
        "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
@@ -3870,7 +3872,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "6524bc83435a0ae6f58c225ce98f6d07a2bef0427ca9977aaf221a5c59e7092b"
+        "sha256": "9c06cb53d40ef1b8e03aa84f42c91eed4caa8ecd54fbab2c52ac8d074e6feaee"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -4090,11 +4092,11 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "cfcebe361cab8aa7c6ea9f0e07ec2724674fcb068f4d783970e711e52011be78",
+       "after": "333e691dcdd86528b98ab21f3618d9e16cb777a021a25e8131ac7f5b42e5ca5d",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "a5d0aa7b19f4f92dcad02ace298a01d04276c95bc4c42af8b95f275b4694f613",
+       "after": "2f6de1d0edb62f5ceec29dc2c538ce643f5442f64c0e35818e4c1c3bdb608039",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -4209,10 +4211,10 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> adc10413e6f2); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 4d66d1d629bf); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> bfb0f5d8f719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
-      "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly",
+      "inherited procedure guidance/settings.md changed (03040429b89f -> beaa63ecaa08); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly",
@@ -4639,22 +4641,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "eeb4975784b42be956a75b39f2938811e1bb950adc545e97a1d2fb2609a21445",
+      "sha256": "bd378a9285713589befcef01338348724ab18fcbcdc52a7aeb0f8430fe1bf3d2",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+      "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+      "sha256": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "9c3f7978dee26ebfaa8d4412d3724964e4a8b0d3b0c536a7e5a914302102b743",
+      "sha256": "4c440f5bf93fdad4d0704e0b265c059b3b84b3e51ce6e699cec319722a8a70af",
       "version": "1"
      }
     },
@@ -4769,7 +4771,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "8ea79527555f71b4a4bb21103f2b325788b9601a14cb6c22b217959b1e365951",
+      "otto.toml": "59f69feec4438986e184ccd959177b728876a24d850453402ca8013ddf5df9a6",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -4796,7 +4798,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "99a809a6fb2be2b76bf4505bbce6aa46dfbf89b0ed382e3c2272ca16f89939fc",
+      "otto.toml": "94570e1b81d62b5a6755106b451f2a1fc272244f492580e881eca4c1e5ce7a3a",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -4817,7 +4819,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "dd3cf7e34acec501bc7d28da4755bb5275b5680a28b1611c20d9869429950705",
+      "otto.toml": "73045fbe906c01251b6a513846d92be8093919948f39194dfe2058467f1c62d5",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -4838,7 +4840,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "10d48e28c8ea0a9ef7a84b1fc2bcce74952a1b4756ab1e1a8b212c0a7d32a247",
+      "otto.toml": "f864f899dcc77ec09d423da71b5700b0a25245fe6c8a0e41102b70f26e7abd97",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5028,7 +5030,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+       "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
        "version": "1"
       },
       "otto": {
@@ -5037,7 +5039,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -5157,7 +5159,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "eaeb4b4ead1b35ff23d787e9f1c5053337a65074e2cbcaac19266b6a45719ae9",
+       "sha256": "f558b16be84fe1e548cbf513c2fc6fdb9c1362eafb6a38b93c53b73c98db26b7",
        "version": "1"
       },
       "otto": {
@@ -5166,7 +5168,7 @@
       },
       "resources": {
        "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
        "guidance/workstreams/plan.md": "3decdb28e9767ba90481325f7a0a71974645e2f064048f8a8bc0f0da3abf3f3a",
@@ -5252,7 +5254,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "bfe06097abc3a5a08a9ba534a8e11ac52e2f7d710416b36683ab3296fb56cec4"
+       "sha256": "9d7da028d9c58429674b8a50da9efa22f1eba4aa494ea25d26de51a641a5c7bc"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -5374,7 +5376,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+       "sha256": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
        "version": "1"
       },
       "otto": {
@@ -5398,11 +5400,11 @@
        "guidance/roles/initiative-lead.md": "78a29d84a2cf63078e92d3c94e5216a1bb52a525db19b0bb49ecd8c1ae7180a5",
        "guidance/roles/leader.md": "79c5af91dd957efbe3b330e0cc4476a0726b3ea23f31da3a814956ac208aa0b5",
        "guidance/roles/manager.md": "798913ffe774ba8c54a6576afc7147ae549f1de9b21955d98d1bd669ead2b39d",
-       "guidance/roles/mr-backstop.md": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "guidance/roles/mr-backstop.md": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
        "guidance/roles/orchestrator.md": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
        "guidance/roles/qualifier.md": "e897c10613e784aaca01ba240df6c869104ecb5bd8b3fa86375637c0a9ccfe95",
        "guidance/roles/worker.md": "134720e7e545ca80fc1fda7ef724f22bec106807b44665fe12be1e3022f3ed00",
-       "guidance/settings.md": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "guidance/settings.md": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/adapt-pack.md": "50b26093f060816cb203c85c4833aee3dc27ae529583c7b2105dfac455449d59",
        "guidance/workstreams/amend-plan.md": "409e2f40bcaa7e678346b5b74277be1256089f414f54863fa8ebf32450399453",
@@ -5770,7 +5772,7 @@
      },
      "changes": [
       {
-       "after": "4a2022efe82b4c051ee67458fbf84c768bafb828e8d6ee58ff1c8961eeb0d5c7",
+       "after": "b2c79188128260dafc7c70988fb500bc7c000065f2dccac2c80568b67bcf3dd6",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -6036,8 +6038,8 @@
        "summary": "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly"
       },
       {
-       "after": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
-       "after_sha256": "394da49a34e71ce2dcf51ab0c4a26cee9e753b9f4fce7aa9225e02e9a274fdb3",
+       "after": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
+       "after_sha256": "4d66d1d629bff1683b065ecce0d537425a36b4abf8d16d00d36af0de98540fdb",
        "before": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "before_sha256": "42ecd49b6c98f1538b27eee1443751e60786aaf4b99f72184874291d55bc953f",
        "diff": [
@@ -6106,7 +6108,7 @@
         "+| **Writes** | the report slot its grant names | one summary and one `REQUEST` per miss on the failing supervisor's board | no board by default; engineering only inside a separately authorized scope |\n",
         "+| **Never** | diagnose a cause, request a repair or act | merge, deploy, edit a rule, contact a worker, or carry the lane itself | diagnose a stall, or raise a ceiling the owner owns |\n",
         "+\n",
-        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once, and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
+        "+- **One tick, multipliers and offsets.** The workspace declares **one base tick** (default `3h`) once — in its **controller schedule declaration**, the multi-hour rows the controller evaluates — and each pass takes it at a fixed multiple (`1×`, `2×`, `4×`). Each pass's **offset** is its start phase, strictly **inside** the base tick and before the Chairman's declared pass window (which opens at `:30` of the tick) — `+05m`, `+15m`, `+25m` against a default `3h` tick, in general `< the base tick` — so no two pass starts collide and none drifts into the next tick's set. All three are counted from one declared UTC epoch ([the contract](../settings.md#backstop-cadences)).\n",
         "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another's output waits for that output to be **finished** — normally the previous occurrence — and never assumes a pass still running has completed.\n",
         "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover; the throughput audit owns measured delay on progress. A **mixed lane appears in both** — a lane can be moving and slow, or stalled in one item while another advances — but a finding has exactly **one diagnosis owner and one repair owner**, and neither pass re-opens the other's.\n",
         "+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.\n",
@@ -6193,7 +6195,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "4a9827d15d7155bb9a6c4af0b0c0b5f1184fcf2c221313a47bd3997fe9044c96",
+         "after_sha256": "71129d357edcecae845f355c4a327de85683e58f7c04693033f35198cd97674f",
          "anchor": "the-three-passes-on-one-tick-clock",
          "before_sha256": null,
          "heading": "The three passes on one tick clock",
@@ -6211,7 +6213,7 @@
        "key": "guidance/roles/mr-backstop.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 4d66d1d629bf); review the diff and resolve it explicitly"
       },
       {
        "after": "bfb0f5d8f71995f60cfcc72a2801ec2143c675bd0d1a5f1f7d557adedb83a021",
@@ -6346,14 +6348,14 @@
        "summary": "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly"
       },
       {
-       "after": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
-       "after_sha256": "cc91b00bf259aec480bd58c287206ca27fc0ea282ef79f281b2055cd16428152",
+       "after": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
+       "after_sha256": "beaa63ecaa0837f9e2da1f2a0307efd499885810512d2fa98278e9f5d0089fd3",
        "before": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "before_sha256": "03040429b89fe01bfb7c4a3c67c1776ae8b279f28b4bf2171991bc59b3a95bc7",
        "diff": [
         "--- before/guidance/settings.md\n",
         "+++ after/guidance/settings.md\n",
-        "@@ -18,7 +18,28 @@\n",
+        "@@ -18,7 +18,30 @@\n",
         " | Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |\n",
         " \n",
         "+**Mr. Backstop's clocks are not rows in this table.** Its three passes read one **Backstop tick** (default `3h`) taken at `1×`, `2×` and `4×` ([the three passes](roles/mr-backstop.md#the-three-passes-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.\n",
@@ -6366,7 +6368,9 @@
         "+\n",
         "+Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.\n",
         "+\n",
-        "+**Where the contract is declared.** In the workspace's **schedule declaration** — the `check_in` that carries each pass's interval and the `due_minutes` phase that carries its offset, on the pass's own route row. It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`): those describe a lane's own reporting and deep-work cadence and never name a Backstop pass. Where a declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
+        "+**Where the contract is declared.** In the workspace's **controller schedule declaration** — its `schedules[]` rows, where a row's `kind` (`interval`, `cron`, `weekly`, `once`) and its `schedule` expression carry the **multi-hour** recurrence, `owner` names who owes the slot, and each pass's offset below is the phase its own row starts at. The controller evaluates those rows, and the host supervisor's tick is generated from them (`systemd` timer or `launchd` `StartInterval`), so a row like `kind = \"interval\"`, `schedule = \"3h\"` — or a cron row such as `15 2,8,14,20 * * *` — is what actually fires a Backstop pass.\n",
+        "+\n",
+        "+It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`), which describe a lane's own reporting and deep-work cadence and never name a Backstop pass; and it is **not** a runtime route row's `check_in`/`due_minutes`, whose model is an **hourly** recurrence — a `3h` or `6h` period has no hourly projection at all and is carried as a declared cadence rather than rounded onto the hourly grid. Where the declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.\n",
         "+\n",
         "+| Pass | Default | Multiple | Start offset | Its finding |\n",
         "+| --- | --- | --- | --- | --- |\n",
@@ -6376,7 +6380,7 @@
         "+\n",
         "+- **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.\n",
         "+- **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.\n",
-        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default), so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
+        "+- **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default) in that same declaration, so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.\n",
         "+- **The Chairman's window stays reserved.** No Backstop pass starts inside the Chairman's declared pass window — the Chairman's `3h` pass opens at `:30` of the tick ([who runs when](#check-in-cadence)) — and the deep dive and the throughput audit read a Chairman pass that has **already closed**, never a running one. Every default starts inside the tick's first half-hour, before that `:30`, so the guard holds by construction.\n",
         "+- **Findings, not lanes, are the unit.** The deep dive owns missed obligations, stalls and failures to recover — **including inside a lane that reads `MOVING`**; the throughput audit owns measured delay and cycle-time friction on work that is progressing. A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
         "+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant, the [custody and handback gate](workstreams/backstop-throughput.md#the-custody-and-handback-gate) and every writer rule are unchanged by any schedule — and no packaged default retires a pass a workspace has already bound ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).\n",
@@ -6392,7 +6396,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "3690b7da6f849f9920036cdc0b2f5dd6b44d2760c5a15915e96889409376a344",
+         "after_sha256": "ba3e708dccfc4ef50215bd677d4ef1cdb3f146c61f544c55599c0a79871ecf76",
          "anchor": "backstop-cadences",
          "before_sha256": null,
          "heading": "Backstop cadences",
@@ -6403,7 +6407,7 @@
        "key": "guidance/settings.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/settings.md changed (03040429b89f -> beaa63ecaa08); review the diff and resolve it explicitly"
       },
       {
        "after": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
@@ -8148,7 +8152,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "944718a409f51a946a6e7c1b324fa47cbec8e0b7df167b95a3f59d9af0eb8dba"
+        "sha256": "db8ee76b5941b727eb81418f822a4553667a0b3098e7d089f9500e2de2b76fb4"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -8368,11 +8372,11 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/.astrid-marketing-generated": {
-       "after": "cfcebe361cab8aa7c6ea9f0e07ec2724674fcb068f4d783970e711e52011be78",
+       "after": "333e691dcdd86528b98ab21f3618d9e16cb777a021a25e8131ac7f5b42e5ca5d",
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "a5d0aa7b19f4f92dcad02ace298a01d04276c95bc4c42af8b95f275b4694f613",
+       "after": "2f6de1d0edb62f5ceec29dc2c538ce643f5442f64c0e35818e4c1c3bdb608039",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -8487,10 +8491,10 @@
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> adc10413e6f2); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 79c5af91dd95); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
-      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 394da49a34e7); review the diff and resolve it explicitly",
+      "inherited procedure guidance/roles/mr-backstop.md changed (42ecd49b6c98 -> 4d66d1d629bf); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/orchestrator.md changed (0d54c74baba8 -> bfb0f5d8f719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 134720e7e545); review the diff and resolve it explicitly",
-      "inherited procedure guidance/settings.md changed (03040429b89f -> cc91b00bf259); review the diff and resolve it explicitly",
+      "inherited procedure guidance/settings.md changed (03040429b89f -> beaa63ecaa08); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 36670c7652dc); review the diff and resolve it explicitly",
