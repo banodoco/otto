@@ -243,11 +243,16 @@ Resources:
       Content:
         schemaVersion: "2.2"
         description: >-
-          Move one authorised host onto the approved immutable pin. The pin is
-          the document's only parameter, it must be a full 40-hex commit SHA
-          (an SSM parameter constraint as well as the broker's own), and the
-          document prints the head it landed on so the broker can refuse a
-          repin that did not take. No fetch of a branch, no force, no install.
+          Move one authorised host onto the approved immutable pin, or prove it
+          is already there. The pin is the document's only parameter and must be
+          a full 40-hex commit SHA (an SSM parameter constraint as well as the
+          broker's own). It runs on every request, including when the checkout
+          is already at the pin, and it prints what it read live: the checkout
+          head, the head it started from, that the checkout is clean, and the
+          commit the Chairman's own otto runtime resolves to. It refuses a
+          dirty checkout before and after the move, and a runtime that does not
+          resolve to the pin, so the broker can refuse a repin that did not
+          take. No fetch of a branch, no force, no install.
         parameters:
           pin:
             type: String
@@ -267,11 +272,72 @@ Resources:
                   repo=/srv/otto
                   # Every git write runs as ec2-user (never root), so the
                   # checkout keeps its owner and no file is left root-owned.
-                  runuser -u ec2-user -- git -C "$repo" fetch --depth=1 origin "$pin"
-                  runuser -u ec2-user -- git -C "$repo" checkout --quiet --detach "$pin"
-                  head="$(runuser -u ec2-user -- git -C "$repo" rev-parse HEAD)"
+                  as_user() { runuser -u ec2-user -- "$@"; }
+                  # A checkout with any modified, staged or untracked file is
+                  # not the pin, whatever HEAD says: refuse it, never move it.
+                  dirty="$(as_user git -C "$repo" status --porcelain --untracked-files=all)"
+                  [ -z "$dirty" ] || exit 4
+                  previous="$(as_user git -C "$repo" rev-parse HEAD)"
+                  if [ "$previous" != "$pin" ]; then
+                    as_user git -C "$repo" fetch --depth=1 origin "$pin"
+                    as_user git -C "$repo" checkout --quiet --detach "$pin"
+                  fi
+                  head="$(as_user git -C "$repo" rev-parse HEAD)"
                   [ "$head" = "$pin" ] || exit 3
-                  printf '{"pin": "%s", "head": "%s"}\n' "$pin" "$head"
+                  dirty="$(as_user git -C "$repo" status --porcelain --untracked-files=all)"
+                  [ -z "$dirty" ] || exit 4
+                  # The runtime the Chairman actually runs is the interpreter
+                  # its own `otto` command names, found the way its login shell
+                  # finds it. Read what that interpreter imports; a checkout at
+                  # the pin proves nothing about an install somewhere else.
+                  otto_bin="$(runuser -l ec2-user -c 'command -v otto')" || exit 5
+                  interp="$(head -n 1 "$otto_bin")"
+                  case "$interp" in ('#!'*) interp="${interp#'#!'}";; (*) exit 5;; esac
+                  case "$interp" in (""|*[[:space:]]*) exit 5;; esac
+                  as_user env -i HOME=/home/ec2-user PATH=/usr/local/bin:/usr/bin:/bin \
+                    OTTO_REPO="$repo" OTTO_PIN="$pin" OTTO_HEAD="$head" \
+                    OTTO_PREVIOUS="$previous" "$interp" -I -B - <<'PYTHON'
+                  import importlib.metadata as md
+                  import json
+                  import os
+                  import re
+                  import sys
+
+                  REPOSITORY = "https://github.com/banodoco/otto"
+                  SHA = re.compile(r"[0-9a-f]{40}")
+                  repo = os.path.realpath(os.environ["OTTO_REPO"])
+                  head = os.environ["OTTO_HEAD"]
+
+                  import otto
+
+                  module = os.path.realpath(otto.__file__)
+                  if module.startswith(repo + os.sep):
+                      # Run straight from the checkout: it is the pin because
+                      # the checkout's head is, and it is clean.
+                      source, runtime = "checkout", head
+                  else:
+                      # An installed copy must name its own git source: this
+                      # repository, not editable, at one exact commit.
+                      direct = json.loads(
+                          md.distribution("banodoco-otto").read_text("direct_url.json") or "{}")
+                      vcs = direct.get("vcs_info") or {}
+                      if (direct.get("url") not in (REPOSITORY, REPOSITORY + ".git")
+                              or vcs.get("vcs") != "git"
+                              or (direct.get("dir_info") or {}).get("editable")
+                              or not SHA.fullmatch(str(vcs.get("commit_id")))):
+                          sys.exit(5)
+                      source, runtime = "vcs", vcs["commit_id"]
+                  if runtime != os.environ["OTTO_PIN"]:
+                      sys.exit(5)
+                  print(json.dumps({
+                      "pin": os.environ["OTTO_PIN"],
+                      "head": head,
+                      "previous_head": os.environ["OTTO_PREVIOUS"],
+                      "clean": True,
+                      "runtime_pin": runtime,
+                      "runtime_source": source,
+                  }))
+                  PYTHON
 
   # ------------------------------------------------------------- broker role #
 

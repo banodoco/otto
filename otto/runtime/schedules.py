@@ -456,13 +456,15 @@ def _verdict(state: str, *, suppressed: bool, retry: bool, resume_required: bool
 
 
 def lane_schedule_verdict(brief_text: str | None = None, *, recorded=None,
-                          resume: bool = False) -> dict:
+                          resume: bool = False, brief_error: str | None = None) -> dict:
     """One lane's schedule verdict, from one schedule source.
 
     ``brief_text`` is the lane's brief as read — ``None`` when the caller holds
     none — and ``recorded`` is that lane's own last recorded row, the same
     object the supervisor persists and reads back. ``resume`` is a caller's
-    explicit act, and the only thing that clears a pause.
+    explicit act, and the only thing that clears a pause. ``brief_error`` is why
+    a brief the lane declares could not be read at all (no file, no decoding):
+    the caller names the failure and this function answers it.
 
     Returns ``{"state", "suppressed", "retry", "resume_required", "reason"}``:
 
@@ -477,14 +479,20 @@ def lane_schedule_verdict(brief_text: str | None = None, *, recorded=None,
         ``schedule = "none"`` or declaring no block — is a deliberate
         stand-down: suppressed, and neither a pause nor a stall. The brief's
         canonical state wins, so a resume cannot schedule a stood-down lane;
-    (e) a brief that is unreadable is ``unreadable`` and suppressed, the same
-        fail-closed answer :func:`derive_slots` gives;
+    (e) a brief that is unreadable — malformed, or declared but not readable
+        (``brief_error``) — is ``unreadable`` and suppressed, the same
+        fail-closed answer :func:`derive_slots` gives, and a resume never
+        clears it;
     (f) with no brief and no recorded verdict the lane is active, so a reader
         never invents a suppression.
 
     This is a pure function of its arguments: it reads no clock, no host and no
     file, and it never mutates the record it is shown.
     """
+    if brief_error is not None:
+        return _verdict(LANE_UNREADABLE, suppressed=True, retry=False,
+                        resume_required=False,
+                        reason=f"unreadable brief: {brief_error}")
     if brief_text is not None:
         stated = _brief_verdict(brief_text)
         if stated is not None:

@@ -124,7 +124,12 @@ class LanesPassTests(unittest.TestCase):
         self.assertEqual(report["totals"]["failing"], [])
 
     def test_the_declared_brief_is_piped_on_stdin(self):
-        (self.root / "alpha.md").write_text("BRIEF-ALPHA", encoding="utf-8")
+        brief = ("**State:** running\n\n```otto-schedule\n"
+                 'role = "orchestrator"\nrun = "alpha"\nbinding_id = "lane:alpha/orchestrator"\n'
+                 'generation = 1\nsession = "alpha-orchestrator"\ntimezone = "Europe/London"\n'
+                 'due_minutes = [0, 30]\nscope = "lane:alpha"\nresource_policy = "offline-only"\n'
+                 "```\n")
+        (self.root / "alpha.md").write_text(brief, encoding="utf-8")
         self._write_config({"lanes": [{"name": "alpha", "brief": "alpha.md"}]})
         runner = _Runner()
 
@@ -132,7 +137,7 @@ class LanesPassTests(unittest.TestCase):
             "--config", str(self.config), "--control", str(self.control),
             "--workspace", str(self.root), runner=runner)
 
-        self.assertEqual(runner.calls[0]["text"], "BRIEF-ALPHA")
+        self.assertEqual(runner.calls[0]["text"], brief)
 
     def test_one_pass_narrows_to_a_named_lane(self):
         self._write_config({"lanes": [{"name": "alpha"}, {"name": "beta"}]})
