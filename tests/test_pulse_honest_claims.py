@@ -199,6 +199,23 @@ class CustodyAcrossTheWindow(unittest.TestCase):
         # Not even the acknowledging session's own line: closing needs a lineage to check.
         self.assertEqual(self.open_after(c.accepted(), c.stale(4, 'lead', 's-lead-2', '2')), {'lead'})
 
+    def test_a_window_that_starts_after_the_acknowledgement_settles_nothing_and_locks_only_what_it_shows(self):
+        c = self.custody
+        # The handover, the former holder's ledger *and* the acknowledgement are all before
+        # the window, so the successor's re-post is a transfer the read cannot check -- and
+        # the loop's original due time is not recoverable from anything it can see.
+        reposted = post(4, 20, 'lead', loop(self.REF, 'RE_STALLED', 'lead', 'merge@2026-12-11T02:00Z'),
+                        session='s-lead-2', generation='2', reply_to='m-3', seen_through='3')
+        self.assertEqual(self.open_after(reposted, c.stale(5, 'lead', 's-lead-2', '2')), {'lead'})
+        # The due time it carries is the window's own first statement, never a time the read
+        # cannot see; and the loop is reported open rather than falsely settled.
+        carried = _loops([reposted], REPOSITORIES)[0]
+        self.assertEqual(carried['lead', '', self.REF][1][0][1]['original_due'],
+                         '2026-12-11T02:00:00+00:00')
+        (ask,) = asks(carried, end=T0 + timedelta(hours=30))
+        self.assertEqual((ask.owners, ask.deadline, ask.claimant),
+                         (('lead',), '2026-12-11T02:00:00+00:00', CLAIMANT_UNKNOWN))
+
     def test_a_read_that_shows_the_whole_lineage_still_closes_on_the_holders_line(self):
         c = self.custody
         self.assertEqual(self.open_after(c.opened(), c.handover(), c.accepted(),

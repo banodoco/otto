@@ -1,6 +1,6 @@
 # PER-6 — Reliability backstop and joined proof
 
-**Card:** `PER-6` of [`pulse-escalation-and-reliability`](../plan.md) · **Route:** `X` · **Base:** `banodoco/otto` `main@add3ae70c583384b0311695856da6c0705157439` · **Review stop:** `R` (read-only; nothing here merges, deploys or moves a pin).
+**Card:** `PER-6` of [`pulse-escalation-and-reliability`](../plan.md) · **Route:** `X` · **Base:** `banodoco/otto` `main@e8c50eabe398c6b4a6f144a83d7653f7f0b7b234` · **Review stop:** `R` (read-only; nothing here merges, deploys or moves a pin).
 
 **Dispatcher status:** `unproven`
 
@@ -8,16 +8,16 @@ The seven invariants (`OA-1`…`OA-7`) are accepted **as a joined set, here and 
 
 ## 1. Joined revisions
 
-Every row was resolved against its pull request or commit on 30 December 2026. The Otto rows are ancestors of the base above.
+Every row was resolved against its pull request or commit on 30 December 2026. The Otto rows are ancestors of the base above, or the base itself where the row says so.
 
 | Card | Home | Revision | State |
 | --- | --- | --- | --- |
 | PER-1 | `banodoco/otto#1266` | `9500b7ddeb2b44b36771d866cd3de4623fa71e46` | merged; ancestor of base |
-| PER-2 | `~/Documents/personal-relay`, branch `per-2/r-remediated` (supersedes `per-2/reproducible-candidate` `b7e4839517f0bc94b8f324d6a912dcb626450a67` and `per-2-durable-alert-path`) | `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d` | committed, **not** a pull request; a brand-new clean clone passes `1403 / 1403` tests with no failure; **live deploy held** (§2, §6) |
-| PER-3 | `banodoco/otto#1271` | `add3ae70c583384b0311695856da6c0705157439` | merged; **is** the base |
+| PER-2 | `~/Documents/personal-relay`, branch `per-2/r-remediated` (supersedes `per-2/reproducible-candidate` `b7e4839517f0bc94b8f324d6a912dcb626450a67`, `per-2-durable-alert-path` and `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d`) | `4478a126433e40fc34a82b33b57c91925a9aa036` | committed, **not** a pull request; a brand-new clean clone passes `1409 / 1409` tests with no failure; **live deploy held** (§2, §6) |
+| PER-3 | `banodoco/otto#1271` | `add3ae70c583384b0311695856da6c0705157439` | merged; ancestor of base |
 | PER-4a | `banodoco/otto#1270` | `17f6d2b8d1e2844c230a27b60b130fc42a6fbb78` | merged; ancestor of base; **Lambda deploy held** |
-| PER-4b | `banodoco/astrid-dev#6675` | `427c261f48e9b6af6cba038afb2c4c76fde33f9a` | merged (head `6bc6e8743540ed0bfa0ff41bcc082bf04e7c4c8a`, merge commit as shown) |
-| PER-5 | `banodoco/otto#1269` | `6165fe36c87632c3309baecc5e5d09c0ffbbbfcf` | merged; ancestor of base; **`host-ops` deploy held** |
+| PER-4b | `banodoco/astrid-dev#6687`, remediating `#6675` (`427c261f48e9b6af6cba038afb2c4c76fde33f9a`) | `e085d02a46f2ae87a8665382f0a4ed0b17509890` | merged; commit on `astrid-dev` `main` |
+| PER-5 | `banodoco/otto#1277`, remediating `#1269` (`6165fe36c87632c3309baecc5e5d09c0ffbbbfcf`) | `e8c50eabe398c6b4a6f144a83d7653f7f0b7b234` | merged; **is** the base; **`host-ops` deploy held** |
 | Hub#33 | `peteromallet/otto-hub#33` | `c95d2bca703b2b06f1f47478f02aab4a5d2d59dc` | merged |
 | Backstop role and `otto:workstreams/reliability-audit` | `banodoco/otto#1257` | `9e43a918029ff81c54470e36f6e5ffd15e5f800e` | merged; ancestor of base |
 | Owner report table and verdict | `banodoco/otto#1264` | `ba99d60b1c91f74a9d56e0341a64634d3f99d31c` | merged; ancestor of base |
@@ -94,7 +94,7 @@ Only after `R` returns `ACCEPT` and each surface's owner authorizes its deploy:
 
 ## 6. Limits and findings carried to `R`
 
-- **`PER-2` reproducibility — repaired, then re-proved from a clean checkout.** This record first carried `PER-2` as the owner's `388/388` report, and the commit it named (`b886f1809863487f08a0f9e421f99f94b958e693`) was **not** reproducible: it left its prerequisites uncommitted, so a clean clone runs 303 tests with 16 failures and 7 errors. An intermediate repair, `b7e4839517f0bc94b8f324d6a912dcb626450a67`, committed the measured tree, and `R` then returned five relay findings (#8–#12) against it. The remediated candidate is **`dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d`** on `per-2/r-remediated`: a **brand-new clean clone of that SHA with nothing overlaid** passes **`1403 / 1403` tests, 0 failures** (§7), the launch `UserData` is `2,762` bytes (was `28,447`), and `relay/controller_fence.py` is **committed** and in sync with Otto's copy.
+- **`PER-2` reproducibility — repaired, then re-proved from a clean checkout.** This record first carried `PER-2` as the owner's `388/388` report, and the commit it named (`b886f1809863487f08a0f9e421f99f94b958e693`) was **not** reproducible: it left its prerequisites uncommitted, so a clean clone runs 303 tests with 16 failures and 7 errors. An intermediate repair, `b7e4839517f0bc94b8f324d6a912dcb626450a67`, committed the measured tree, and `R` then returned five relay findings (#8–#12) against it, which `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d` remediated. The joined candidate is **`4478a126433e40fc34a82b33b57c91925a9aa036`** on `per-2/r-remediated`, which supersedes `dea4ab83` with three more repairs: the state backup writes the alert outbox **before** the cursor that depends on it, so a newer cursor can never outrun an older outbox in the backup; a sync seeds the shipped schedules **only** into a store confirmed absent, so an existing store — empty or not — is never reseeded; and an **unknown SNS audience fails closed**, so a publish whose subscribers cannot be read is refused instead of reported as a delivery. A **brand-new clean clone of that SHA with nothing overlaid** passes **`1409 / 1409` tests, 0 failures** (§7), the launch `UserData` is `2,762` bytes (was `28,447`), and `relay/controller_fence.py` is **committed** and in sync with Otto's copy.
 - **`PER-2`'s earlier full-suite red is gone, not explained away.** Earlier passes flagged `test_the_shipped_canaries_name_distinct_cursors`, `test_the_roster_folds_the_rows_into_the_documented_ladder`, `test_cli`'s orphan-check pair, `test_the_two_sides_share_a_ref_namespace_and_a_document_shape` (which exercised `relay/controller_fence.py`, then **uncommitted** — that statement is withdrawn: the module is now committed and synced with Otto) and eight `test_progress` cases against the earlier commits. The remediated commit's full discovery has **no failure**.
 - **`PER-2` still has no hosted run.** `~/Documents/personal-relay` configures no git remote, so the remediated SHA has no CI result; the `per-2/r-remediated` branch is kept locally in that repository. `R` should read `PER-2` as machine-verified from a clean checkout and hosted-unverified.
 - **`R` remediation (this record, after `HOLD`).** The verifier now judges every record on its own evidence before it deduplicates (only an exact replay is ignored, so `clean A → failed A → clean B` is `unproven` 1 of 2), requires a named worker distinct from a named witness, and certifies nothing live without a complete deployed identity. A window that starts after a loop's handover keeps the loop open instead of reverting to "any line closes it", and a stale same-role whole-ledger `STATUS` can neither replace nor drop the holder's entry. `host_healthy` is a narrow host observation carried by the dispatcher snapshot Pulse already reads (no extra read) and read by no task judgment. The `PER-4a` verified-rerun supersession rule is frozen in `plan.md`.
@@ -107,14 +107,14 @@ Recorded in the pull request description with the exact head SHA and the full CI
 
 ### `PER-2` fresh-checkout proof
 
-A brand-new clean clone of `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d` (`git clone --branch per-2/r-remediated`, working tree clean, nothing overlaid), reported by the `PER-2` remediation owner:
+A brand-new clean clone of `4478a126433e40fc34a82b33b57c91925a9aa036` (`git clone --branch per-2/r-remediated`, working tree clean, nothing overlaid), reported by the `PER-2` remediation owner:
 
 ```console
 $ git rev-parse HEAD && git status --porcelain | wc -l
-dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d
+4478a126433e40fc34a82b33b57c91925a9aa036
 0
 $ python3 -m unittest discover -s tests
-Ran 1403 tests
+Ran 1409 tests
 
 OK
 ```

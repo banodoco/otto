@@ -68,7 +68,7 @@ A check is superseded **only when every one of these holds**, and otherwise is *
 - **No widening of a named gap.** Until an increment's seam lands, no change in this program may widen a gap the §4A amendment names; each card narrows one.
 - **No subsystem as its own witness.** The dispatcher proof and the reliability pass (`PER-6`) are deliberately separate from the dispatchers they judge.
 - **No rolling deadline, ever.** `PER-3` locks the original `deadline:`; a later edit may not silently restore a missed one.
-- **No folded green.** `PER-4a` folds only a verified same-run/same-attempt check; a distinct workflow, an inherited red and an unproven observation all stay as they are.
+- **No folded green.** `PER-4a` folds a red only against the **same run's strictly newer, current-attempt** job, under the [frozen rule](#frozen-per-4a-rule-verified-same-run-strictly-newer-attempt-supersession); a distinct suite, workflow or run, an **inherited** job and an unproven observation all stay exactly as they were observed.
 
 ## Existing work and decision
 
