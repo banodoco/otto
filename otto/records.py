@@ -8,7 +8,7 @@ from types import MappingProxyType
 from typing import Mapping, TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from .checks import DeclaredTable
+    from .core.declared_table import DeclaredTable
     from .tables import LocatedRow
 from urllib.parse import urlparse
 

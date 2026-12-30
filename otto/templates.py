@@ -2405,3 +2405,19 @@ def render_vision_summary(workspace: Workspace, root: Path) -> str:
         assessment = gap.fields.get("Assessment") or gap.status or "Not assessed"
         output.append(f"- {link(gap)} — {label(assessment)}; " + "; ".join(links))
     return "\n".join(output).rstrip() + "\n"
+
+
+def _register_organisation_services() -> None:
+    """Hand the organisation readers to the workspace reader's declared seam.
+
+    §2 keeps ``workspace`` from importing ``engine``, so ``otto.config`` resolves
+    a declared organisation's bundle, its effective ``[[packs]]`` selection and
+    its stale-pin digest check through the seam in
+    :mod:`otto.core.engine_seams` instead of importing this module.  The
+    composition root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_organisation_services
+    register_organisation_services(organisation_bundle, compose_selections, same_record_schema)
+
+
+_register_organisation_services()
