@@ -89,6 +89,7 @@ from deploy.aws.driver.ec2_fleet_transport import (
 from otto import adherence as adherence_mod
 from otto.bootstrap.composition import compose
 from otto.packs.boards.checkin import CHECK_IN, parse_checkin
+from otto.runtime import allocation as allocation_mod
 from otto.runtime import brief as brief_mod
 from otto.runtime import routing as routing_mod
 from otto.runtime.launch import discover_reference_docs
@@ -801,9 +802,22 @@ class Tick:
             if not q.model:
                 raise Refused("no_routing_file", str(exc)) from exc
         try:
-            binding = routing_mod.resolve_route(
-                q.route, role=q.role, model=q.model, routing=routing,
-                path=q.routing_file, workspace=q.workspace_root)
+            if routing is None:
+                # Only an explicit ``--model`` pin gets here: no routing file means
+                # no overrides or rails to consult, so the pin is the concrete model.
+                binding = routing_mod.resolve_route(
+                    q.route, role=q.role, model=q.model, routing=None,
+                    path=q.routing_file, workspace=q.workspace_root)
+            else:
+                # The shared allocator, so a workspace/project override or credit
+                # window in ``$OTTO_ROUTING_STATE`` decides a scheduled launch exactly
+                # as it decides an interactive one. ``--model`` is its hard pin.
+                binding = allocation_mod.select_route(
+                    q.route, role=q.role, model=q.model, routing=routing,
+                    routing_path=q.routing_file, workspace=q.workspace_root, env=q.env,
+                    target="ec2", now=self.started)["binding"]
+        except allocation_mod.AllocationError as exc:
+            raise Refused("allocation_refused", str(exc)) from exc
         except ValueError as exc:
             raise Refused("unknown_route", str(exc)) from exc
         model = binding["model"]
