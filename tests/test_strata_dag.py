@@ -107,8 +107,17 @@ RULES = {
 
 #: "No sibling-pack backedges ... never a sibling pack except through a declared
 #: capability": ``(importing module, imported module)`` pairs that a declared
-#: capability legalises.  Empty — no pack declares a capability yet.
-DECLARED_CAPABILITY_EDGES: frozenset = frozenset()
+#: capability legalises.  §2's general rule — an import is legal when its target
+#: "is a declared port/capability on a side stratum" — makes the composition
+#: root the one side-stratum capability a runnable pack *script door* may enter:
+#: ``python -m otto.packs.delivery.time_snapshot`` starts from a bare
+#: interpreter, so the module enters ``otto.bootstrap`` (which fills the engine
+#: seams its ``load_workspace`` call reads) before reading the workspace.  It is
+#: the pack's only cross-strata import: every other pack module reads the seams
+#: the root already published.
+DECLARED_CAPABILITY_EDGES: frozenset = frozenset({
+    ("otto.packs.delivery.time_snapshot", "otto.bootstrap"),
+})
 
 
 class Place(NamedTuple):
