@@ -55,8 +55,8 @@
   ],
   "authority": {
     "fence": "A resolved: settles only when its sender's role, from_session and generation together are the holder of record in custody at its post time. The role name alone is never enough.",
-    "gap_owner": "PER-3",
-    "parser_clears_the_ref_today": true,
+    "gap_owner": null,
+    "parser_clears_the_ref_today": false,
     "obligation": {"ref": "acme/app#41:deploy", "holder": "alpha-lead", "session": "gp-sess-lead-2", "generation": 2, "from": "gp-12", "state_after_every_stale_resolved": "open"},
     "stale_resolved": [
       {"message": "gp-14", "kind": "former-holder", "role_matches_holder": false, "settles": false},

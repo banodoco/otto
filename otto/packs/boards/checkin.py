@@ -404,7 +404,9 @@ def parse_intervention(fields: Mapping[str, str], posted_at: datetime, *,
     ``card:<project>/<card>`` (that card starts or lands), all of which must
     come true; ``deadline`` an instant with an offset, after ``posted_at`` and
     within :data:`INTERVENTION_DEADLINE_MAX` of it (``skew`` forgives a reader
-    whose clock differs from the writer's).
+    whose clock differs from the writer's). ``claimant`` names, optionally, the role
+    holding the claim; a record that names none has none, and is never given its
+    sender's name.
     """
     missing = [name for name in INTERVENTION_FIELDS if not fields.get(name, "").strip()]
     if missing:
@@ -440,7 +442,7 @@ def parse_intervention(fields: Mapping[str, str], posted_at: datetime, *,
         hours = int(INTERVENTION_DEADLINE_MAX.total_seconds() // 3600)
         raise ValueError(f"deadline: {text} is more than {hours}h ahead")
     optional = {name: fields.get(name, "").strip().strip("`<>")
-                for name in ("owner", "ref", "receipt", "request", "origin")}
+                for name in ("owner", "claimant", "ref", "receipt", "request", "origin")}
     return {"on": tuple(dict.fromkeys(scopes)), "stall": fields["stall"].strip(),
             "do": fields["do"].strip(), "proofs": tuple(dict.fromkeys(proofs)),
             "deadline": deadline, **optional}

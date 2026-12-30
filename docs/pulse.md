@@ -443,9 +443,19 @@ records already on the board, never from anything the author declares.
 
 **The loop ledger.** A role carries its open loops as `LOOP:` lines in the
 check-in `LAST` label, and the read follows those lines, never the prose beside
-them. `resolved: <repo#N>` clears the loop it names for any sender, checking neither
-custody nor proof, and is the line to write when a `LOOP:` line is dropped because its
-work is done. Clearing is not closure: the
+them. `resolved: <repo#N>` clears the loop it names, and is the line to write when a
+`LOOP:` line is dropped because its work is done. Until custody has moved it clears the
+loop for any sender, checking no proof; once the board shows a confirmed transfer — the
+former holder's handover naming the loop, and the successor's later-generation
+acknowledgement from the session addressed, carrying the loop — only a `resolved:` whose
+sender's role, session and generation are the holder of record clears it, so a former
+holder's line, or a stale session of the holder's own role, is a request to verify and
+nothing more. A loop keeps the due time it first stated (`original_due=`, else its first
+`expect=` time) through every re-post, so an ask is late against that time and a later
+attempt's `expect=` is shown beside it as `attempt_deadline`; the same holds for an
+`INTERVENTION` replacement, whose own `deadline:` never replaces the first attempt's. A
+ledger's `claimant=` and an `INTERVENTION`'s `claimant:` name who holds the claim, and
+read `UNKNOWN` when absent. Clearing is not closure: the
 [closure rule](../guidance/workstreams/check-in.md#own-the-outcome-delegate-the-engineering)
 gives that to the current accountable holder. A `STATUS`
 that carries a new ledger and leaves an open loop out of it is reported as a

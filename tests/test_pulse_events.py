@@ -523,7 +523,7 @@ class Collected(unittest.TestCase):
             return f'LOOP: org/app#{ref} | {state} | owner={owners} | receipt={link} | expect={expect}'
 
         boards = {10: [
-            post(1, 5, ledger(loop(30, 'PENDING', 'otto-lead', 'old-ask@2026-12-10T10:00:00Z'))),
+            post(1, 5, ledger(loop(30, 'PENDING', 'otto-lead', 'old-ask@2026-12-10T13:00:00Z'))),
             post(2, 1, ledger(
                 loop(30, 'VERIFIED_MOVING', 'otto-lead', 'done@2026-12-10T13:00:00Z'),
                 loop(31, 'PENDING', '@boss;otto-lead', 'approve-the-plan@2026-12-10T15:00:00Z'),

@@ -587,7 +587,18 @@ def _ask_text(ask, as_of=None):
     subject = ask.get('subject') or ''
     action = ask.get('action') or ''
     return _clip(f'{_short_ref(ask.get("ref"))}  {subject} \u00b7 {_ask_when(ask, as_of)}'
-                 f'  \u2192  {action}', WIDTH - 2)
+                 f'{_ask_claim(ask, as_of)}  \u2192  {action}', WIDTH - 2)
+
+
+def _ask_claim(ask, as_of) -> str:
+    """Who holds a ledger's claim, ``UNKNOWN`` when it names none, and how long past its
+    original due time it stands where the ask's age would otherwise hide that."""
+    claimant = _named(ask, 'claimant')
+    if not claimant:
+        return ''
+    late = _elapsed(as_of, _named(ask, 'deadline'))
+    past = f' \u00b7 LATE {age_text(late)}' if late and late > 0 and _named(ask, 'age_s') is not None else ''
+    return f' \u00b7 claimant {claimant}{past}'
 
 
 def _ask_when(ask, as_of) -> str:
@@ -2050,14 +2061,20 @@ def _intervention_lines(row, portfolio):
     elif row['state'] == 'WORKED':
         when.append(f"fix landed {age_text(row['fixed_ago_s'])} ago")
     elif due is not None:
-        when.append(f'due in {age_text(due)}' if due >= 0 else f'deadline {age_text(-due)} past')
+        renewed = row.get('attempt_deadline')
+        original = 'original ' if renewed else ''
+        when.append(f'{original}due in {age_text(due)}' if due >= 0
+                    else f'{original}deadline {age_text(-due)} past')
+        if renewed:
+            when.append(f'this attempt due {_stamp(renewed)}')
     proofs = [f"{proof['kind']}:{proof['target']} "
               + {True: 'met', False: 'not met', None: 'unread'}[proof['met']]
               for proof in row['proofs']]
     if row['still']:
         proofs.append(f"still {row['still']}")
     dot = ' \u00b7 '
-    lines = [f"{row['state']:<9}{where}{dot}{row['launcher']} \u2192 {row['owner']}",
+    lines = [f"{row['state']:<9}{where}{dot}{row['launcher']} \u2192 {row['owner']}"
+             f"{dot}claimant {row.get('claimant') or 'UNKNOWN'}",
              f"  when   {dot.join(when)}",
              f"  do     {row['do']}",
              f"  proof  {dot.join(proofs)}",
