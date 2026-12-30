@@ -14,7 +14,7 @@ import sys
 from pathlib import Path
 
 from ..config import load_workspace
-from ..packs.guidance import agent_tests
+from . import providers
 from ..pack_cli import compose_workspace
 from ..templates import ORGANISATION_CATALOGUE, PACKAGE_ROOT
 
@@ -285,7 +285,9 @@ def _parser() -> argparse.ArgumentParser:
     output.add_argument("--format", choices=("text", "xml", "json"), default="text")
     output.add_argument("--json", dest="format", action="store_const", const="json")
     agent_test = commands.add_parser("agent-test", help="run declared agent tests")
-    agent_tests.add_arguments(agent_test)
+    # The verb's flags are the guidance pack's own: reached through its selection,
+    # never imported when this module is.
+    providers.guidance_agent_tests().add_arguments(agent_test)
 
     calibrate = commands.add_parser(
         "calibrate",
@@ -546,13 +548,11 @@ def _parser() -> argparse.ArgumentParser:
 
     board_health = board_commands.add_parser(
         "health", help="board roster and health signals with workspace settings (HB-4, read-only)")
-    from ..packs.boards.health import add_arguments as add_health_arguments
-    add_health_arguments(board_health)
+    providers.boards_health().add_arguments(board_health)
 
     board_outstanding = board_commands.add_parser(
         "outstanding", help="outstanding mail for one assignment (OC-3, read-only)")
-    from ..packs.boards.correspondence import add_arguments as add_outstanding_arguments
-    add_outstanding_arguments(board_outstanding)
+    providers.boards_correspondence().add_arguments(board_outstanding)
 
     comms = commands.add_parser(
         "comms", help="send and read the declared comms lines (CL-2)")

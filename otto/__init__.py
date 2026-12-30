@@ -27,11 +27,34 @@ def _compose_guidance() -> None:
     global _COMPOSED
     if _COMPOSED:
         return
+    from .inventory import require_selected
+    require_selected("guidance")
     _COMPOSED = True
-    # Import for their module-scope ``register_*`` calls; the names are unused.
-    from .packs.guidance import workstreams  # noqa: F401
+    # The skills modules register their readers on import; the pack's own
+    # renderer is handed over by its explicit ``activate``.
+    from .packs.guidance import workstreams
     from .skills import builder  # noqa: F401
     from .skills import documents  # noqa: F401
+    workstreams.activate()
+
+
+#: The packaged ``[transitions].rules`` seam, composed the same way: the
+#: ``packaged:dispatch`` and ``packaged:software`` factories are built from the
+#: ``delivery`` pack, so ``otto.declarations`` reaches them through this
+#: accessor only when a workspace declares or falls back to packaged rules.
+_COMPOSED_PACKAGED_RULES = False
+
+
+def _compose_packaged_rules() -> None:
+    """Hand the delivery-composed rule factories to the declaration reader."""
+    global _COMPOSED_PACKAGED_RULES
+    if _COMPOSED_PACKAGED_RULES:
+        return
+    from .inventory import require_selected
+    require_selected("delivery")
+    _COMPOSED_PACKAGED_RULES = True
+    from .bootstrap import packaged_rules
+    packaged_rules.activate()
 
 
 #: The boards seam, composed the same way: the turn-1 inbox block is rendered for
@@ -51,9 +74,11 @@ def _compose_boards() -> None:
     global _COMPOSED_BOARDS
     if _COMPOSED_BOARDS:
         return
+    from .inventory import require_selected
+    require_selected("boards")
     _COMPOSED_BOARDS = True
-    # Import for its module-scope ``register_*`` call; the name is unused.
-    from .packs.boards import comms_inbox  # noqa: F401
+    from .packs.boards import comms_inbox
+    comms_inbox.activate()
 
 
 #: The runtime seam, composed the same way: ``otto.checks`` (the ``engine``

@@ -1,12 +1,25 @@
 # ``boards`` — the first-party boards pack (P3-4).
 #
 # The typed board message vocabulary, the checked sender, the inbox read and the
-# correspondence lines are the ``boards/`` family co-located here by P3-4. The
-# pack is inert until a workspace names it in its own ``[[packs]]`` selection and
-# nothing in the pack runs on import. No network, no host and no spend. The
-# modules are NOT reached only through the PK-S loader: ``otto/runtime/brief.py``
-# imports ``otto.packs.boards.comms_inbox`` directly, as do other Core modules
-# (the import boundary is a later card's work).
+# correspondence lines are the ``boards/`` family co-located here by P3-4.
+#
+# The boundary as it stands (P3 closing review R, finding 3):
+#   * The pack ships in the wheel and is part of the default PK-S selection
+#     (``otto.inventory.wheel_default``); a workspace's ``[[packs]]`` entry for it
+#     narrows what it contributes but a workspace cannot drop the wheel copy.
+#   * Importing a ``boards`` module registers nothing. The one behaviour handed to
+#     Core -- the turn-1 inbox renderers (``comms_inbox.activate``) -- is
+#     activated by the composition root (``otto._compose_boards``) on first use,
+#     and only for a pack in the effective selection; ``import otto`` and
+#     ``import otto.cli`` import no ``boards`` module.
+#   * The modules are NOT reached only through that door. Core modules
+#     (``otto/wake.py``, ``otto/shared_reads.py``, ``otto/gh.py``,
+#     ``otto/runtime/quick_chat.py``, ``otto/pulse_review_*``) and the
+#     ``otto board``/``otto comms`` handlers in ``otto/cli`` import
+#     ``otto.packs.boards.*`` directly, and the board verbs run for any workspace
+#     that calls them. The brief renderer no longer imports the pack; a
+#     workspace-level import boundary for the rest is a later card's work.
+# No network, no host and no spend on load.
 version = 1
 id = "boards"
 name = "Boards"

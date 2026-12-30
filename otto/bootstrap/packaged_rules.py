@@ -4,7 +4,7 @@
 resolve a workspace's ``[transitions].rules = "packaged:<name>"`` to the
 pack-composed factory that fills the names its own registry omits.  The
 composition root owns the packs, so the two factories live here and are handed
-back to the engine at import through
+back to the engine on activation through
 :func:`otto.declarations.register_packaged_rules`, exactly as
 :mod:`otto.bootstrap.workspace_registry` hands over the workspace check registry.
 """
@@ -132,6 +132,12 @@ def _trusted_lifecycle_state(workspace, snapshot_reader, base):
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
                                    "software": _packaged_software_rules})
 
-# §2: ``engine`` may not import ``bootstrap``, so the pack-composed factories are
-# handed to the engine's declaration reader instead of imported by it.
-register_packaged_rules(PACKAGED_RULES)
+def activate() -> None:
+    """Hand the pack-composed factories to the engine's declaration reader.
+
+    §2: ``engine`` may not import ``bootstrap``, so the factories are handed over
+    rather than imported by it. Importing this module registers nothing;
+    ``otto._compose_packaged_rules`` calls this once the ``delivery`` pack is in
+    the effective PK-S selection.
+    """
+    register_packaged_rules(PACKAGED_RULES)

@@ -66,6 +66,20 @@ def register_packaged_rules(mapping) -> None:
     _PACKAGED_RULES.update(mapping)
 
 
+def _packaged_factories() -> dict:
+    """The packaged factories, activated on first use through the composition root.
+
+    Nothing registers at import: the ``delivery`` provider behind them is
+    imported by ``otto._compose_packaged_rules`` only when a reader resolves a
+    ``packaged:<name>`` declaration, and only if that pack is in the effective
+    PK-S selection.
+    """
+    if not _PACKAGED_RULES:
+        import otto
+        otto._compose_packaged_rules()
+    return _PACKAGED_RULES
+
+
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
@@ -1268,7 +1282,7 @@ def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegist
         dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
     except Exception:
         dispatch = None
-    factory = _PACKAGED_RULES.get("software")
+    factory = _packaged_factories().get("software")
     return RuleRegistry() if factory is None else factory(workspace, composed, dispatch=dispatch)
 
 
@@ -1295,12 +1309,13 @@ def rule_factory(workspace: Workspace) -> Callable:
         raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
     if reg.packaged is None:
         return workspace.export(reg.rules, declaration=("transitions", "rules"))
-    factory = _PACKAGED_RULES.get(reg.packaged)
+    factories = _packaged_factories()
+    factory = factories.get(reg.packaged)
     if factory is None:
         raise workspace.source_map.error(
             ("transitions", "rules"),
             f"unknown packaged rules factory {reg.packaged!r}; expected "
-            + ", ".join(sorted(_PACKAGED_RULES)))
+            + ", ".join(sorted(factories)))
     return factory
 
 

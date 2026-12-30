@@ -672,7 +672,7 @@ def _names(text: str) -> frozenset:
 
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
-cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
+cli -> checks config exits pipelines
     skills.builder skills.installer templates transitions views
 config -> skills
 coordination -> hosts.issue_handoff
