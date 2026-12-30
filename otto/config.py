@@ -2005,8 +2005,7 @@ class WorkspaceReader:
         neither table keeps today's behaviour exactly.
         """
 
-        from .core.board_vocabulary import INTERRUPT_TYPES
-        from .packs.boards.correspondence import LINE_PURPOSES
+        from .core.board_vocabulary import INTERRUPT_TYPES, LINE_PURPOSES
         from .runtime.schedules import WAKE_OWNERS
 
         role_key = ("role",)

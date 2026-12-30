@@ -26,6 +26,7 @@ from pathlib import Path
 
 from .health import FIXTURE_CLASSIFICATION, ask_threads, settings_run_scope
 from .boards import INTERRUPT_TYPES
+from ...core.board_vocabulary import LINE_PURPOSES  # noqa: F401  (re-export)
 from ...ids import SourceLocation
 
 # Reporting lines are read in this order, so a reader sees its obligations
@@ -585,7 +586,9 @@ def run_outstanding_command(args):
 # Nothing here posts or reads the network; the caller supplies the resolved
 # bindings as data, as ``outstanding`` does.
 # --------------------------------------------------------------------------- #
-LINE_PURPOSES = ("report", "ask", "coordinate", "exception", "approve")
+#: ``LINE_PURPOSES`` is the declared line-purpose vocabulary, whose one home is
+#: :mod:`otto.core.board_vocabulary` (P3-F1l); it is re-exported here so
+#: ``otto.packs.boards.correspondence.LINE_PURPOSES`` keeps its name.
 #: Purposes that must reach someone other than the sender; a line resolving one
 #: of these back to the sender is a cycle, not a valid route.
 _ESCALATING = frozenset({"ask", "exception", "approve"})

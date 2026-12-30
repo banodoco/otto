@@ -1208,7 +1208,10 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
-    from .packs.delivery.delivery_navigation import LINKS, block, enabled, marked
+    # The delivery-navigation block helpers are declared views the engine owns
+    # (§2 keeps ``engine`` from importing ``packs``); the delivery pack keeps the
+    # pre-move ``otto.packs.delivery.delivery_navigation`` path as an alias.
+    from .views import LINKS, block, enabled, marked
     if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
         lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)

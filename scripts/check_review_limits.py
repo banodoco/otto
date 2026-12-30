@@ -8,10 +8,10 @@ with a committed cell as the historical record; a candidate cannot reset either.
 The declared stops live in
 scripts/review-stops.toml, a base policy read at the trusted commit, and
 discovery walks dev/projects at both the trusted base and the candidate, so a
-pack cannot leave coverage by moving or by being added. A policy amendment
-needs a separate human-approved PR changing that manifest with the owner's
-recorded decision before a records PR can use it. There is deliberately no
-PR-text override.
+pack cannot leave coverage by moving or by being added. Land a new entry before
+its records. The manifest documents standing approval for standard registrations
+(#1215). This check compares declared limits and recorded verdicts. It never
+uses PR text to grant an exception or to establish reviewer identity.
 """
 import argparse
 from collections import Counter

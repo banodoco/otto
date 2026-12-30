@@ -70,8 +70,9 @@ Document rules:
 * ``dropped`` holds, per ledger author, the open ``LOOP:`` obligations its newer
   ledger left out: a finding for that author, never a gap or an unread count.
 * ``started_known`` is ``False`` when card starts were not observed for every
-  project the document covers, so its summary's ``cards_started`` is a lower bound;
-  ``omitted`` counts the rows :meth:`PulseV2.to_json` dropped, per table.
+  project the document covers, so its summary's ``cards_started`` is a lower bound or,
+  where nothing could observe a start, null; ``omitted`` counts the rows
+  :meth:`PulseV2.to_json` dropped, per table.
 * An ``otto.pulse.portfolio/1`` document (:class:`PortfolioDocument`) is one row per
   workspace read, plus the viewer's asks and the stalls across them.
 * ``workspace`` names the workspace on the document and on every signal row, so a
@@ -87,7 +88,8 @@ Document rules:
 * Every key below is additive to ``otto.pulse/2`` and omitted while empty, so
   absent is "nothing to say or not computed" and never a counted zero: a row's
   ``flow`` (:class:`CardFlow`) and ``bottleneck_ids``; a window's
-  ``merged_direct``; a change row's ``landing``; an open row's :class:`OpenPull`
+  ``merged_direct``, ``cards_started_floor`` and ``cards_ticked_floor``; a change row's
+  ``landing``; an open row's :class:`OpenPull`
   keys; and the document's :data:`OPTIONAL_DOCUMENT_KEYS`.
 * ``bottlenecks`` says what a scope's movement hides. It is its own axis and
   changes no row's ``state``. Each is stored once, in :func:`bottleneck_order`,
@@ -496,6 +498,9 @@ class WindowCounts:
     reached the trunk, and ``merged_direct`` is the part of it pushed without a
     pull request. Cards count distinct checkpoint cards; verdicts count
     checkpoint rows. ``partial`` makes every number a lower bound.
+    ``cards_started_floor`` and ``cards_ticked_floor`` mark that one count a lower
+    bound because a project in the scope is not wholly covered for it; a ``None``
+    count is one nothing could observe.
     """
 
     window: str
@@ -511,6 +516,8 @@ class WindowCounts:
     wakes: int | None
     partial: bool = False
     merged_direct: int = 0
+    cards_started_floor: bool = False
+    cards_ticked_floor: bool = False
 
     def __post_init__(self):
         if not 0 <= self.merged_direct <= self.merged_product:
@@ -556,11 +563,13 @@ _OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read', 'f
                       'bottleneck_ids')
 
 
-def _drop_zero_direct(row):
-    """A serialised row's windows name ``merged_direct`` only where something was pushed."""
+def _drop_unsaid(row):
+    """A serialised row's windows name ``merged_direct`` only where something was pushed,
+    and a card floor only where the count is one."""
     for counts in row.get('windows', ()):
-        if not counts.get('merged_direct'):
-            counts.pop('merged_direct', None)
+        for key in ('merged_direct', 'cards_started_floor', 'cards_ticked_floor'):
+            if not counts.get(key):
+                counts.pop(key, None)
 
 
 @dataclass(frozen=True)
@@ -580,7 +589,8 @@ class PulseEventsBundle:
     closed or queued lanes. ``boards`` is ``(board, its scopes, read)`` for every
     declared board. ``owner_logins`` are the logins that read as ``owner``.
     ``starts_unread`` and ``ticks_unread`` are the projects whose
-    card starts or ticks no source covers. ``interventions`` are judged without
+    card starts or ticks are not wholly covered, so a count over them is at best a
+    floor. ``interventions`` are judged without
     the scopes' states, which the document adds, and ``boards_unread`` counts the
     whole workspace's. ``absent`` is ``(lane, role)`` for each declared
     orchestrator of a lane nothing read shows waking or posting. ``gates_read`` is
@@ -716,7 +726,7 @@ class PulseV2:
             for key in _OPTIONAL_ROW_KEYS:
                 if not row[key]:
                     del row[key]
-            _drop_zero_direct(row)
+            _drop_unsaid(row)
         for key in OPTIONAL_DOCUMENT_KEYS:
             if not document[key]:
                 del document[key]
@@ -864,7 +874,7 @@ class PortfolioDocument:
             if named := row.pop('bottleneck_ids', ()):
                 if kept := [i for i in named if (row['workspace'], i) in listed]:
                     row['bottleneck_ids'] = kept
-            _drop_zero_direct(row)
+            _drop_unsaid(row)
         for row in document['bottlenecks']:
             if not row.get('serial_reason'):
                 row.pop('serial_reason', None)
@@ -3007,6 +3017,11 @@ class UnknownViewer(ValueError):
     """``--for`` named no role this workspace could address."""
 
 
+def _project_names(projects) -> str:
+    """``a, b``: the folder names of ``project:`` scopes, as a gap lists them."""
+    return ', '.join(sorted(project.partition(':')[2] for project in projects))
+
+
 def resolve_viewer(workspace, graph, records, codec, viewer: str) -> str:
     """The role ``viewer`` reads as: a lane id means its orchestrator, a code
     owner's handle means ``owner``; anything no post could address is refused."""
@@ -3518,16 +3533,17 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     gaps.extend(logs.gaps)
     event_states, event_projects, holds = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
-    if starts_unread and not event_projects:
-        gaps.append('task-event refs not on remote: card starts are unread')
-    elif starts_unread:
-        have = ', '.join(sorted(p.partition(':')[2] for p in event_projects)[:5])
+    if starts_unread:
         gaps.append(f'task-event refs not on remote for {len(starts_unread)} projects: '
-                    f'card starts are read for {have} only')
+                    f'card starts are unread for {_project_names(starts_unread)}')
     paths, rows, progress = _task_tables(workspace, graph, records)
-    committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress - event_projects)},
+    # A ``Progress`` column records ticks even where its project also publishes events.
+    committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress)},
                            since, end, points, repository, gaps)
-    ticks_unread = carded - event_projects - committed
+    ticks_unread = carded - committed - (event_projects - progress)
+    if ticks_unread:
+        gaps.append(f'card ticks unread for {len(ticks_unread)} projects: '
+                    f'{_project_names(ticks_unread)}')
     _change_points(changes, known, pulls, points)
     interventions = []
     if answered and board_codec.intervention:
