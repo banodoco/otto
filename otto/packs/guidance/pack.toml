@@ -12,7 +12,7 @@
 #     ``[[packs]]`` entry can narrow what it contributes with ``select``.
 #   * Importing a ``guidance`` module registers nothing. The renderer Core calls
 #     (``workstreams.activate``) is handed over by the composition root
-#     (``otto._compose_guidance``) on first use, and only for a pack in the
+#     (``otto.bootstrap.composition.compose_guidance``) on first use, and only for a pack in the
 #     effective selection; ``import otto`` and ``import otto.cli`` import no
 #     ``guidance`` module -- the ``agent-test`` and ``workstreams`` verbs reach it
 #     through ``otto.bootstrap.providers``.

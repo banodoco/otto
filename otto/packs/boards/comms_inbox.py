@@ -500,9 +500,9 @@ def activate() -> None:
 
     §2 forbids a pack importing a *sibling* pack: the inbox block is rendered
     for ``otto.runtime.brief``, which is the ``runtime`` pack, so the engine
-    carries the seam between the two. Importing this module registers nothing:
+    carries the seam between the two.  Importing this module registers nothing:
     the composition root calls this once the boards pack is in the effective
-    PK-S selection (``otto._compose_boards``).
+    PK-S selection (``otto.bootstrap.composition.compose_boards``).
     """
     from ...views import register_inbox_view
     register_inbox_view(inbox_view, render_inbox)

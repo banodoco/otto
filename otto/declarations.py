@@ -70,13 +70,14 @@ def _packaged_factories() -> dict:
     """The packaged factories, activated on first use through the composition root.
 
     Nothing registers at import: the ``delivery`` provider behind them is
-    imported by ``otto._compose_packaged_rules`` only when a reader resolves a
+    imported by ``otto.bootstrap.packaged_rules.compose`` — reached over the seam
+    in :mod:`otto.core.engine_seams` — only when a reader resolves a
     ``packaged:<name>`` declaration, and only if that pack is in the effective
     PK-S selection.
     """
     if not _PACKAGED_RULES:
-        import otto
-        otto._compose_packaged_rules()
+        from .core.engine_seams import activate
+        activate("packaged_rules")
     return _PACKAGED_RULES
 
 
@@ -2474,7 +2475,7 @@ def _register_rule_factory() -> None:
     §2 keeps ``workspace`` from importing ``engine``, so ``otto.config``
     composes ``packaged:<name>`` and declared ``[transitions].rules`` through
     the seam in :mod:`otto.core.engine_seams` instead of importing this module.
-    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_rule_factory
     register_rule_factory(rule_factory)
@@ -2492,7 +2493,7 @@ def _register_engine_callables() -> None:
     ``engine`` stratum one-directional, so these arrive over the seam in
     :mod:`otto.core.engine_seams` instead of a ``templates → declarations`` /
     ``transitions → declarations`` / ``checks → declarations`` import.  The
-    composition root reconciles it on first use; see ``otto/__init__.py``.
+    composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_declaration_callables
     register_declaration_callables(

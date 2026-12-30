@@ -38,11 +38,14 @@ def register_role_sections(reader) -> None:
 
 def _guidance_readers():
     if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_guidance()
+        # The composition root publishes this activator; run it on first use so a
+        # process that entered through ``otto.bootstrap`` reads the pack's
+        # readers instead of an unfilled seam.
+        from .core.engine_seams import activate
+        activate("guidance")
     if _DOCUMENT_DISCOVERY is None or _ROLE_SECTIONS is None:
-        raise RuntimeError("no guidance readers are registered")
+        raise RuntimeError("no guidance readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return _DOCUMENT_DISCOVERY, _ROLE_SECTIONS
 
 
@@ -62,11 +65,12 @@ def register_inbox_view(view, render) -> None:
 def inbox_renderers():
     """The declared ``(inbox_view, render_inbox)`` pair, composed on first use."""
     if _INBOX_RENDERERS is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_boards()
+        # The composition root publishes this activator; run it on first use.
+        from .core.engine_seams import activate
+        activate("boards")
     if _INBOX_RENDERERS is None:
-        raise RuntimeError("no inbox renderers are registered")
+        raise RuntimeError("no inbox renderers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return _INBOX_RENDERERS
 
 

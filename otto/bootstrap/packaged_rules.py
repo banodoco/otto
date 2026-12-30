@@ -132,12 +132,30 @@ def _trusted_lifecycle_state(workspace, snapshot_reader, base):
 PACKAGED_RULES = MappingProxyType({"dispatch": _packaged_dispatch_rules,
                                    "software": _packaged_software_rules})
 
+
+def compose() -> None:
+    """Activate the factories once ``delivery`` is in the effective PK-S selection.
+
+    The composition root (:mod:`otto.bootstrap`) publishes this as the
+    ``packaged_rules`` activator, so ``otto.declarations`` reaches it over the
+    seam in :mod:`otto.core.engine_seams` on first use.  It lives here rather
+    than in :mod:`otto.bootstrap.composition` because ``composition`` importing
+    this sibling module would close an ``otto.bootstrap`` ↔
+    ``otto.bootstrap.composition`` import cycle.  Refuses by name — importing
+    none of the code below — for a wheel without the pack, or a process that
+    never selected it.
+    """
+    from ..inventory import require_selected
+    require_selected("delivery")
+    activate()
+
+
 def activate() -> None:
     """Hand the pack-composed factories to the engine's declaration reader.
 
     §2: ``engine`` may not import ``bootstrap``, so the factories are handed over
     rather than imported by it. Importing this module registers nothing;
-    ``otto._compose_packaged_rules`` calls this once the ``delivery`` pack is in
-    the effective PK-S selection.
+    ``compose`` above calls this once the ``delivery`` pack is in the effective
+    PK-S selection.
     """
     register_packaged_rules(PACKAGED_RULES)

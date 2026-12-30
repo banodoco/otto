@@ -448,6 +448,7 @@ class InstalledWheelTests(unittest.TestCase):
                 from pathlib import Path
 
                 import otto
+                import otto.bootstrap
                 from otto.config import load_workspace
                 from otto.core.resources import PACKAGE_ROOT, PACKS_ROOT
                 from otto.inventory import compose_workspace

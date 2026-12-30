@@ -54,7 +54,7 @@ PROOF = textwrap.dedent(r'''
     inventory.PACKS_ROOT = thin
     refused = {}
     for label, call in (("selection", lambda: inventory.require_selected("guidance")),
-                        ("compose", otto._compose_guidance),
+                        ("compose", otto.bootstrap.composition.compose_guidance),
                         ("provider", providers.guidance_agent_tests)):
         try:
             call()

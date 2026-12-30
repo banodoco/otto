@@ -1586,7 +1586,7 @@ def _register_allocation_readers() -> None:
     §2 forbids ``engine`` from importing ``packs``: the ``allocation_valid``
     check reads the ``model-allocation.yaml`` sidecar this pack owns, so the
     engine carries the seam between them.  The composition root reconciles it
-    on first use; see ``otto/__init__.py``.
+    on first use; see ``otto.bootstrap.composition``.
     """
     from ..checks import register_allocation_readers
     register_allocation_readers(DEFAULT_FILENAME, load_allocation)

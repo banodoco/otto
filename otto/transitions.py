@@ -2262,7 +2262,7 @@ def _register_engine_callables() -> None:
     stratum one-directional, so these arrive over the seam in
     :mod:`otto.core.engine_seams` instead of a ``templates → transitions`` /
     ``checks → transitions`` import.  The composition root reconciles it on
-    first use; see ``otto/__init__.py``.
+    first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_transition_callables
     register_transition_callables(workspace_registry, _project_done,

@@ -245,12 +245,15 @@ def register_document_readers(discover_documents, effective_document) -> None:
 def _document_readers():
     readers = _DOCUMENT_READERS
     if readers is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_guidance()
+        # The composition root publishes this activator; run it on first use so a
+        # process that entered through ``otto.bootstrap`` reads the pack's
+        # readers instead of an unfilled seam.
+        from .core.engine_seams import activate
+        activate("guidance")
         readers = _DOCUMENT_READERS
     if readers is None:
-        raise RuntimeError("no guidance document readers are registered")
+        raise RuntimeError("no guidance document readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return readers
 
 
@@ -2391,7 +2394,7 @@ def _register_organisation_services() -> None:
     a declared organisation's bundle, its effective ``[[packs]]`` selection and
     its stale-pin digest check through the seam in
     :mod:`otto.core.engine_seams` instead of importing this module.  The
-    composition root reconciles it on first use; see ``otto/__init__.py``.
+    composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_organisation_services
     register_organisation_services(organisation_bundle, compose_selections, same_record_schema)
@@ -2409,7 +2412,7 @@ def _register_engine_callables() -> None:
     ``engine`` stratum one-directional, so these arrive over the seam in
     :mod:`otto.core.engine_seams` instead of a ``checks → templates`` /
     ``views → templates`` import.  The composition root reconciles it on first
-    use; see ``otto/__init__.py``.
+    use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_template_callables
     register_template_callables(_git, _base_commit, COMMON, check_pack_shape,

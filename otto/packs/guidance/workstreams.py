@@ -584,7 +584,8 @@ def activate() -> None:
     §2 forbids ``engine`` from importing ``packs``, so the workstream index views
     render role sections through the seam instead of importing this module.
     Importing this module registers nothing: the composition root calls this once
-    the guidance pack is in the effective PK-S selection (``otto._compose_guidance``).
+    the guidance pack is in the effective PK-S selection
+    (``otto.bootstrap.composition.compose_guidance``).
     """
     from ...views import register_role_sections
     register_role_sections(role_sections)
