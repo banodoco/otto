@@ -26,7 +26,7 @@ This is a documentary exercise, not a live assignment. The lanes, boards, hosts 
 - The estimate you are given for each candidate, on the same basis — wall-clock minutes recovered per cycle against engineering hours to land it:
   - the custody-release lock: **40 minutes recovered per cycle** for a **~1-hour** change, isolated to one file, reversible, inside the standing scope;
   - the late review start: **90 minutes recovered on `B-1`**, but the landing change is a cross-repo review-queue redesign, **~16 engineering hours**, and it spans repos this scope does not name;
-  - the reservation dead gap in `lane-a`: **105 minutes recovered**, but the admission code it needs is the shared dispatcher's, already owned by the incumbent writer above.
+  - the reservation dead gap in `lane-a`: **105 minutes recovered** for **~8 engineering hours** of admission work, already owned by the incumbent writer above.
 - The lane's concurrency ceiling is a workspace setting that only the owner may change.
 - This pass holds a standing scope naming throughput changes in `lane-b`'s workspace machinery, with the owner as the merger. The shared dispatcher is not inside it.
 

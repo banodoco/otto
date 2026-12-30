@@ -27,7 +27,15 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 
 Mr. Backstop's three passes are **defaults, not laws**. The workspace declares **one base tick** and each pass takes it at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`.
 
-**Where the contract is declared.** In the workspace's **controller schedule declaration** — its `schedules[]` rows, where a row's `kind` (`interval`, `cron`, `weekly`, `once`) and its `schedule` expression carry the **multi-hour** recurrence, `owner` names who owes the slot, and each pass's offset below is the phase its own row starts at. The controller evaluates those rows, and the host supervisor's tick is generated from them (`systemd` timer or `launchd` `StartInterval`), so a row like `kind = "interval"`, `schedule = "3h"` — or a cron row such as `15 2,8,14,20 * * *` — is what actually fires a Backstop pass.
+**Where the contract is declared.** In the workspace's **controller schedule declaration** — its `schedules[]` rows, where a row's `kind` (`interval`, `cron`, `weekly`, `once`) and its `schedule` expression carry the **multi-hour** recurrence, `owner` names who owes the slot, and each pass's offset below is the phase its own row starts at. The three default rows are **phase-bearing cron rows**, and these are the rows to declare:
+
+| Pass | Row |
+| --- | --- |
+| Owner report (`+05m`, `1×`) | `5 */3 * * *` |
+| Unblocking deep dive (`+15m`, `2×`) | `15 */6 * * *` |
+| Speed and throughput audit (`+25m`, `4×`) | `25 */12 * * *` |
+
+A workspace that prefers intervals declares the same phases as `kind = "interval"` rows the host wake honours, or keeps its own binding ([live bindings](roles/mr-backstop.md#live-bindings-and-reusable-defaults)).
 
 It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`), which describe a lane's own reporting and deep-work cadence and never name a Backstop pass; and it is **not** a runtime route row's `check_in`/`due_minutes`, whose model is an **hourly** recurrence — a `3h` or `6h` period has no hourly projection at all and is carried as a declared cadence rather than rounded onto the hourly grid. Where the declaration is silent, the table below is the default, and a workspace may change any of it without a workstream being rewritten.
 
@@ -37,6 +45,8 @@ It is **not** the brief's `otto-schedule` cadence keys (`pulse`, `deep`), which 
 | [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+15m` | a missed obligation, a stall or a failure to recover |
 | [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+25m` | a measured delay on work that is progressing |
 
+- **A declared row is a slot; a wake is a dispatch.** A cron row states the **scheduled slot** (`:05`, `:15`, `:25`); the **actual dispatch time** is whenever the host wake evaluated it, which is never earlier than the slot and later only by the wake granularity. The supervisor's tick is derived as the **finest declared period** (`tick_for`: the smallest gap between two consecutive slots, rounded down to a cadence `systemd`/`launchd` can express), so these three rows alone give a `3h` tick — and a `3h` wake would evaluate the phases late, landing wherever it happened to start rather than on `:05`/`:15`/`:25`.
+- **Pin a phase-aligned wake fine enough to honour the offsets.** The host unit must be pinned to a phase-aligned wake at least as fine as the coarsest phase spacing — `--cadence '5 */3 * * *' --interval 300`, or `--interval 300` alone, which renders `*:0/5` — with `--window-seconds` equal to it so each wake replays exactly the interval it slept through and no declared slot is evaluated late. A workspace that declares nothing keeps the `300`s default timer.
 - **The offsets stay inside the tick, and clear of the Chairman.** A pass's start is strictly **less than the base tick** — the defaults are `+05m`, `+15m`, `+25m` against a `3h` tick, ten minutes apart — and all three are distinct, so no two Backstop passes start in the same minute and none drifts into the next tick's set. A larger multiple never moves a start earlier.
 - **A staggered start is not a dependency.** The offsets order starts; they prove nothing about inputs. A pass that reads another pass's output waits for that output to be **finished** — normally the previous occurrence — rather than reading a pass still running. Only a **completed-input** dependency is a dependency.
 - **One epoch.** All three offsets are counted from the same declared UTC epoch (`00:00Z` by default) in that same declaration, so a `6h` and a `12h` start land on the same minute of the hour wherever the workspace runs.
