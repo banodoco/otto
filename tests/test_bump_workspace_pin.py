@@ -708,6 +708,19 @@ class EffectiveComparisonTests(PinBumpCase):
         self.assertIn(f'sha256 = "{proposed.sha256}"',
                       (self.patched() / "otto.toml").read_text(encoding="utf-8"))
 
+    def test_the_effective_selection_probe_enters_the_composition_root(self):
+        # banodoco/astrid-dev#6663: the probe runs in a fresh interpreter of the
+        # target pin and calls ``load_workspace``, whose engine seams are filled
+        # only by ``otto.bootstrap``. Run the probe itself, as the pin would.
+        self.commit_workspace(self.declaration_with_pack(self.old).replace(
+            'name = "hub"', 'name = "hub"\nskill_namespace = "hub-"'))
+        result = subprocess.run(
+            [sys.executable, "-c", bump._EFFECTIVE_CODE, str(self.workspace)],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([entry["pack"] for entry in json.loads(result.stdout)["effects"]],
+                         ["delivery"])
+
     def test_a_new_duty_blocks_even_when_prove_passes(self):
         self.setup_pack_workspace()
         plan = self.run_prepare(FakeGitHub({self.new: green()}),
