@@ -739,11 +739,8 @@ def _names(text: str) -> frozenset:
 
 # BEGIN GENERATED BASELINE
 BASELINE_EDGES = _pairs("""
-cli -> checks config exits pipelines
-    skills.builder skills.installer templates transitions views
-config -> skills
+cli -> config exits templates transitions
 coordination -> hosts.issue_handoff
-gh -> effects
 hosts.fleet_observer -> wake
 hosts.session_index -> usage
 hosts.worker_helpers -> worker_brief
@@ -751,23 +748,18 @@ hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
 runtime.launch -> hosts.base
-runtime.lead_digest -> git
 runtime.quick_chat -> packs.boards.boards packs.boards.comms
 session_logs.archive -> hosts.worker_checkpoint
 session_logs.capture -> hosts.omp_controller
 session_logs.inventory -> hosts hosts.omp_controller
 session_logs.restore -> hosts.session_index hosts.worker_checkpoint
 shared_reads -> packs.boards.boards
-templates -> git
 wake -> hosts.worker_checkpoint hosts.worker_health packs.boards.boards shared_reads
 """)
 BASELINE_LAZY_EDGES = _pairs("""
-calibration.card -> packs.guidance.agent_tests
 calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.corpus calibration.ec2 calibration.judge calibration.ledger calibration.models
     calibration.providers
-calibration.controller -> runtime.allocation
-calibration.models -> runtime.allocation
 cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     hosts.session_index impact
     packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
@@ -775,14 +767,12 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     packs.delivery.consumer_contract packs.delivery.dispatch_types
     packs.delivery.dispatch_views packs.delivery.release_graph permissions runs
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
-    runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
+    runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules
     usage wake
-gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
 packs.boards.correspondence -> hosts.session_index
 packs.delivery.dispatch_ports -> hosts.schedule
-packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
 wake -> packs.boards.comms

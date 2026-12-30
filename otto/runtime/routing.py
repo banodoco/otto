@@ -69,6 +69,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from otto import exits
+from otto.core.model_identity import model_id_of
 
 __all__ = [
     "DEFAULT_FILENAME",
@@ -303,12 +304,6 @@ def provider_of(model: str) -> str:
     """``vendor/team.model-name`` → ``vendor``; a bare id → ``default``."""
     text = str(model)
     return text.split("/", 1)[0] if "/" in text else "default"
-
-
-def model_id_of(model: str) -> str:
-    """``vendor/team.model-name`` → ``team.model-name``; a bare id is unchanged."""
-    text = str(model)
-    return text.split("/", 1)[1] if "/" in text else text
 
 
 def same_provider(old_model: str | None, new_model: str | None) -> bool:

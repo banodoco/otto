@@ -19,6 +19,9 @@ from ...core.dispatch_vocabulary import (  # noqa: F401
     frozen,
     utc,
 )
+# The one framework ``Finding`` projection lives in ``core`` (P3-R1.2), beneath
+# both the ``boards`` health signals and this pack's dispatch diagnostics.
+from ...core.findings import project_finding
 
 
 @dataclass(frozen=True)
@@ -196,16 +199,14 @@ class Finding:
     def to_dict(self):
         """Project through the one ``Finding`` projection (P1-3, terminal at P3-4).
 
-        ``otto.packs.boards.health.project_finding`` is the single home; this module stays
-        free of ``otto.packs.boards.health`` (and its ``boards`` dependency) at import time,
-        so the import is deliberately local. The record stays the dispatch
-        pack's own diagnostic: a code-bearing finding that is not raised is
-        neither ``Outcome`` (whose ``ok``/``code`` invariant forbids it) nor
+        ``otto.core.findings.project_finding`` is the single home, in ``core``
+        beneath both packs. The record stays the dispatch pack's own
+        diagnostic: a code-bearing finding that is not raised is neither
+        ``Outcome`` (whose ``ok``/``code`` invariant forbids it) nor
         ``Refused`` (which nothing here raises), so it reads *through* the one
         P1-0b projection rather than being folded onto the reflection side of
         the channel.
         """
-        from ..boards.health import project_finding
         return project_finding(self)
 
 

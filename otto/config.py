@@ -37,7 +37,9 @@ if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
     from .core.engine_seams import CheckPolicy
 from .core.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
-from .skills import (
+# §2 keeps ``workspace`` from importing ``packs``; the ``[skills]`` schema has
+# its one home in ``core`` (P3-R1.2), beside the ``otto.toml`` grammar.
+from .core.skill_config import (
     SkillConfig, _checkout_relative_path, _legacy_path, _single_name,
     _validate_generated_header,
 )

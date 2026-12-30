@@ -1,4 +1,4 @@
-"""The supervised-review vocabulary: the request and report shapes.
+"""The supervised-review vocabulary: the request, report and run-sheet shapes.
 
 The review round's request and report are pure data — ``dataclasses`` and ``re``
 over the exact reviewed identity — read by the ``engine`` ``checks`` module
@@ -6,11 +6,19 @@ over the exact reviewed identity — read by the ``engine`` ``checks`` module
 pack's review ledger.  Philosophy §2 gives them one home in ``core``, as P3-F1a
 did for the project lifecycle; the pack imports and re-exports them so existing
 importers are unchanged.
+
+``RUN_SECTIONS`` — the sections a supervised round's card carries, in order —
+has the same one home (P3-R1.2): the ``guidance`` pack's agent-test reader and
+the ``calibration`` pack's card builder both read this one tuple rather than
+reaching each other sideways.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 import re
+
+#: The run-sheet sections a supervised review's card carries, in order.
+RUN_SECTIONS = ("Governing finding", "Round 1", "Synthesis", "Changes", "Round 2", "Owner questions", "Next")
 
 
 def _identity(request):

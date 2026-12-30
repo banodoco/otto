@@ -26,7 +26,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..git import git_result
+from ..core.git_result import git_result
 from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
 from ..task_events import (REF_PREFIX, TaskEventError, live_task_states,
