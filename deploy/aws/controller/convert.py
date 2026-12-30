@@ -10,7 +10,7 @@ execute imported shell, does not resolve a legacy path, and does not import
 ``python -m deploy.aws.controller.intake board`` — one board poll (12 rows)
 ``python -m deploy.aws.controller.observe digest|fleet`` — the two interval rows
 
-Three subcommands, all offline and deterministic:
+Four subcommands, all offline and deterministic:
 
 ``plan``
     Read-only map and diff. Nothing is written; every live row is classified,
@@ -20,6 +20,12 @@ Three subcommands, all offline and deterministic:
     the five keys :data:`otto.controller.config.KNOWN_KEYS` allows), the schedule
     document it binds, and the protected ``intake.json`` the intake adapter
     reads (mode ``0600``).
+``env``
+    The unit's ``/etc/otto/controller.env``: the runtime variables every adapter
+    reads (``OTTO_CONTROLLER_ALLOWED_HOSTS`` derived from the converted hosts,
+    the fleet function, release prefix, buckets, fleet bindings and exactly one
+    notify destination). A missing or malformed value is fatal, and
+    ``install.sh`` refuses to install without every one of them.
 ``handoff``
     The frozen cut-line import: ``handoff.json`` with the adopted/held/owed
     record the controller seeds its Git control ref from, plus the journal cursor
@@ -56,6 +62,8 @@ __all__ = [
     "build_handoff",
     "plan_command",
     "render_command",
+    "env_command",
+    "build_env",
     "handoff_command",
     "main",
 ]
@@ -669,8 +677,43 @@ def require_bindings(path: str | os.PathLike[str] | None) -> dict:
     return dict(bindings)
 
 
+#: The exact fields ``otto.runtime.quick_chat.plan_resume`` reads from a trusted
+#: native-session handoff. ``intake.py`` resumes the session only when all three
+#: proofs hold, so the converter carries the record whole or not at all.
+HANDOFF_KEYS = ("session", "native_id", "native_url", "trusted", "predecessor_stopped",
+                "session_compatible")
+
+
+def _continuity(entry: Mapping[str, Any], what: str) -> dict:
+    """How a bound thread's session continues: a trusted ``handoff`` or ``fresh``.
+
+    ``intake.py`` holds an owner request on a bound thread that has neither, so a
+    binding that declares neither is refused here instead of rendering a thread
+    that silently never answers.
+    """
+    handoff, fresh = entry.get("handoff"), entry.get("fresh")
+    if handoff is not None and fresh is not None:
+        raise ConvertRefused(f"{what} declares both 'handoff' and 'fresh'; it continues one way")
+    if handoff is not None:
+        if not isinstance(handoff, Mapping) or set(handoff) != set(HANDOFF_KEYS):
+            raise ConvertRefused(f"{what}: 'handoff' must carry exactly {', '.join(HANDOFF_KEYS)}")
+        text = ("session", "native_id", "native_url")
+        flags = ("trusted", "predecessor_stopped", "session_compatible")
+        if any(not isinstance(handoff[key], str) or not handoff[key] for key in text) \
+                or any(not isinstance(handoff[key], bool) for key in flags):
+            raise ConvertRefused(f"{what}: 'handoff' needs non-empty session ids and boolean flags")
+        if handoff["session"] != handoff["native_id"] or not handoff["native_url"].startswith("file://"):
+            raise ConvertRefused(f"{what}: 'handoff' must name one native session (file:// url)")
+        return {"handoff": {key: handoff[key] for key in HANDOFF_KEYS}}
+    if fresh is True:
+        return {"fresh": True}
+    raise ConvertRefused(
+        f"{what} declares neither a trusted 'handoff' nor \"fresh\": true; the owner's "
+        "requests on it would be held forever")
+
+
 def _binding_ref(entry: Mapping[str, Any], what: str, *, repository: str | None = None,
-                 issue: int | None = None) -> dict:
+                 issue: int | None = None, bound_session: bool = False) -> dict:
     where = repository or str(entry.get("repository") or "")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", where):
         raise ConvertRefused(f"{what} names no repository")
@@ -698,6 +741,8 @@ def _binding_ref(entry: Mapping[str, Any], what: str, *, repository: str | None 
             raise ConvertRefused(f"{what} ({where}#{issue}) is missing {key!r}")
     if bound["wake_owner"] != "controller":
         raise ConvertRefused(f"{what} ({where}#{issue}) must carry wake_owner=controller")
+    if bound_session:
+        bound.update(_continuity(entry, f"{what} ({where}#{issue})"))
     return bound
 
 
@@ -785,9 +830,10 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
                              "job_id": binding.get("job_id"),
                              "command_id": binding.get("command_id")})
 
-    threads = [_binding_ref(entry, "thread") for entry in bindings.get("threads") or []]
+    threads = [_binding_ref(entry, "thread", bound_session=True)
+               for entry in bindings.get("threads") or []]
     adoptions = [_binding_ref(entry, "adoption") for entry in bindings.get("adoptions") or []]
-    inbox = _binding_ref(bindings["inbox"], "inbox")
+    inbox = _binding_ref(bindings["inbox"], "inbox", bound_session=True)
     return {
         "owner_id": int(bindings["owner_id"]),
         "self_id": int(bindings["self_id"]),
@@ -883,6 +929,141 @@ def _render_text(summary: Mapping[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# env: the unit's runtime contract
+
+#: ``OTTO_NOTIFY_DESTINATION`` → the variables that destination cannot run without.
+NOTIFY_DESTINATIONS = ("github", "sns", "discord")
+
+#: A value a systemd ``EnvironmentFile`` reads back unchanged and the adapters can
+#: take as one token: no whitespace, quote, ``$`` or backslash.
+ENV_VALUE = re.compile(r"^[A-Za-z0-9._:/@#,+=-]+$")
+BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+#: ``tick.RELEASE_PREFIX``: the one immutable prefix a wake downloads Step 0 from.
+RELEASE_PREFIX = re.compile(
+    r"^s3://(?P<bucket>[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/workspace/otto-controller/"
+    r"releases/[0-9a-f]{40}$")
+FLEET_FUNCTION = re.compile(r"^(?:arn:aws[a-z-]*:lambda:[a-z0-9-]+:\d{12}:function:)?"
+                            r"[A-Za-z0-9_-]{1,64}$")
+SNS_TOPIC = re.compile(r"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]+$")
+GITHUB_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
+
+
+def build_env(hosts: Sequence[str], *, fleet_function: str | None, release_prefix: str | None,
+              bucket: str | None, fleet_bindings: str | None, notify_destination: str | None,
+              notify_github_repo: str | None = None, notify_github_issue: str | None = None,
+              notify_sns_topic_arn: str | None = None,
+              notify_discord_webhook_file: str | None = None,
+              region: str | None = None) -> dict[str, str]:
+    """The complete ``controller.env`` mapping, or a refusal naming what is missing.
+
+    ``hosts`` are the converted rows' fleet instances: the only hosts the tick
+    adapter may start or stop. Every other value is operator input, validated
+    against the shape the adapter that reads it accepts, so a typo stops the
+    render instead of the first scheduled launch.
+    """
+    wanted = {
+        "--fleet-function": fleet_function, "--release-prefix": release_prefix,
+        "--bucket": bucket, "--fleet-bindings": fleet_bindings,
+        "--notify-destination": notify_destination,
+    }
+    if notify_destination == "github":
+        wanted.update({"--notify-github-repo": notify_github_repo,
+                       "--notify-github-issue": notify_github_issue})
+    elif notify_destination == "sns":
+        wanted["--notify-sns-topic-arn"] = notify_sns_topic_arn
+    elif notify_destination == "discord":
+        wanted["--notify-discord-webhook-file"] = notify_discord_webhook_file
+    missing = sorted(flag for flag, value in wanted.items() if not value)
+    if missing:
+        raise ConvertRefused(f"env needs {', '.join(missing)}")
+    if not hosts:
+        raise ConvertRefused("the conversion names no fleet host to allow")
+    if any(not INSTANCE_ID.match(host) for host in hosts):
+        raise ConvertRefused("a converted host is not an EC2 instance id")
+    if notify_destination not in NOTIFY_DESTINATIONS:
+        raise ConvertRefused(f"--notify-destination must be one of {', '.join(NOTIFY_DESTINATIONS)}")
+    if not FLEET_FUNCTION.match(fleet_function):
+        raise ConvertRefused("--fleet-function is neither a Lambda ARN nor a function name")
+    if not BUCKET.match(bucket):
+        raise ConvertRefused("--bucket is not an S3 bucket name")
+    match = RELEASE_PREFIX.match(release_prefix)
+    if match is None:
+        raise ConvertRefused("--release-prefix must be "
+                             "s3://<bucket>/workspace/otto-controller/releases/<40-hex sha>")
+    if match.group("bucket") != bucket:
+        raise ConvertRefused("--release-prefix names a different bucket than --bucket")
+    if not fleet_bindings.startswith("/"):
+        raise ConvertRefused("--fleet-bindings must be an absolute path")
+    values = {
+        "OTTO_CONTROLLER_ALLOWED_HOSTS": ",".join(sorted(hosts)),
+        "OTTO_AWS_FLEET_FUNCTION": fleet_function,
+        "OMP_RELEASE_PREFIX": release_prefix,
+        # observe.py publishes through OTTO_CONTROLLER_BUCKET; OMP_BUCKET is the
+        # name the fleet's own setup scripts read. One bucket, both names.
+        "OTTO_CONTROLLER_BUCKET": bucket,
+        "OMP_BUCKET": bucket,
+        "OTTO_FLEET_BINDINGS": fleet_bindings,
+        "OTTO_NOTIFY_DESTINATION": notify_destination,
+    }
+    if region:
+        values.update({"OTTO_AWS_REGION": region, "AWS_REGION": region})
+    if notify_destination == "github":
+        if not GITHUB_REPO.match(notify_github_repo or ""):
+            raise ConvertRefused("--notify-github-repo must be owner/name")
+        if not str(notify_github_issue).isdigit() or int(str(notify_github_issue)) < 1:
+            raise ConvertRefused("--notify-github-issue must be a positive integer")
+        values["OTTO_NOTIFY_GITHUB_REPO"] = str(notify_github_repo)
+        values["OTTO_NOTIFY_GITHUB_ISSUE"] = str(int(str(notify_github_issue)))
+    elif notify_destination == "sns":
+        if not SNS_TOPIC.match(notify_sns_topic_arn or ""):
+            raise ConvertRefused("--notify-sns-topic-arn is not an SNS topic ARN")
+        values["OTTO_NOTIFY_SNS_TOPIC_ARN"] = str(notify_sns_topic_arn)
+    else:
+        if not str(notify_discord_webhook_file).startswith("/"):
+            raise ConvertRefused("--notify-discord-webhook-file must be an absolute path "
+                                 "(the webhook itself never lands in this file)")
+        values["OTTO_NOTIFY_DISCORD_WEBHOOK_URL_FILE"] = str(notify_discord_webhook_file)
+    for name, value in values.items():
+        if not ENV_VALUE.match(value):
+            raise ConvertRefused(f"{name} carries a character an EnvironmentFile cannot hold")
+    return values
+
+
+def render_env(values: Mapping[str, str]) -> str:
+    lines = ["# otto-controller runtime environment — written by "
+             "deploy/aws/controller/convert.py env.",
+             "# Read by systemd as root; install.sh sets root:<service group> 0640 and "
+             "refuses to install without every required variable.",
+             *(f"{name}={values[name]}" for name in sorted(values)), ""]
+    return "\n".join(lines)
+
+
+def env_command(args: argparse.Namespace) -> int:
+    bindings = require_bindings(args.bindings) if args.bindings else None
+    conversion = load_conversion(args.source, python=args.python, owners=repo_owners(bindings))
+    values = build_env(
+        conversion.counts["hosts"], fleet_function=args.fleet_function,
+        release_prefix=args.release_prefix, bucket=args.bucket,
+        fleet_bindings=args.fleet_bindings, notify_destination=args.notify_destination,
+        notify_github_repo=args.notify_github_repo, notify_github_issue=args.notify_github_issue,
+        notify_sns_topic_arn=args.notify_sns_topic_arn,
+        notify_discord_webhook_file=args.notify_discord_webhook_file, region=args.region)
+    path = Path(args.out) / "controller.env"
+    if path.exists() and not args.force:
+        current = path.read_text(encoding="utf-8")
+        if current != render_env(values):
+            raise ConvertRefused(f"{path} already exists with different contents; "
+                                 "re-run with --force to replace what the operator set")
+    wrote = atomic_write(path, render_env(values).encode("utf-8"), 0o640)
+    summary = {"env": str(path), "written": wrote, "hosts": conversion.counts["host_count"],
+               "variables": sorted(values)}
+    print(json.dumps(summary, indent=2, sort_keys=True) if args.json else
+          f"env: {path}\nwritten: {wrote}\nhosts allowed: {summary['hosts']}\n"
+          f"variables: {', '.join(summary['variables'])}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # plan: read-only map and diff
 
 
@@ -936,15 +1117,19 @@ def _intents(intents_dir: Path | None) -> list[dict]:
     return records
 
 
+def _intent_slot(record: Mapping[str, Any]) -> str | None:
+    match = re.search(r"@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$",
+                      str(record.get("obligation") or ""))
+    return match.group(1) if match else None
+
+
 def _intent_index(records: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
     """``(host, obligation slot)`` → the intent that may already own that slot."""
     index: dict[tuple[str, str], Mapping[str, Any]] = {}
     for record in records:
-        obligation = str(record.get("obligation") or "")
-        match = re.search(r"@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", obligation)
-        if not match:
-            continue
-        index[(str(record.get("host") or ""), match.group(1))] = record
+        slot = _intent_slot(record)
+        if slot is not None:
+            index[(str(record.get("host") or ""), slot)] = record
     return index
 
 
@@ -974,12 +1159,37 @@ def _owed_slots(row: Mapping[str, Any]) -> list[str]:
 
 def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *,
                   cut_line: str, intents: Sequence[Mapping[str, Any]] = ()) -> dict:
-    """The frozen open items: what is adopted, which hosts are held, what is owed."""
+    """The frozen open items: what is adopted, which hosts are held, what is owed.
+
+    Every job that is genuinely in flight is *adopted* with its submission
+    identity, and the controller releases it when it reaches a terminal state. A
+    host is *held* only for an adopted job whose identity is unknown (no job id or
+    command id), the one case where a re-dispatch could land beside it. An owed
+    slot is debt, not a running job: it never holds a host.
+    """
     by_id = {row.schedule_id: row for row in conversion.rows}
+    by_name = {row.name: row for row in conversion.rows}
     index = _intent_index(intents)
     adopted: list[dict] = []
     owed: list[dict] = []
     held: set[str] = set()
+    claimed: set[tuple[str, str]] = set()
+    adopted_ids: set[str] = set()
+
+    def adopt(schedule_id: str, slot: str, host: str | None, record: Mapping[str, Any]) -> None:
+        job_id = record.get("job_id")
+        adopted_ids.add(schedule_id)
+        adopted.append({
+            "schedule_id": schedule_id,
+            "canonical_utc_slot": slot,
+            "target_instance": host,
+            "job_id": job_id,
+            "command_id": record.get("command_id"),
+            "intent_id": record.get("intent_id") or job_id,
+        })
+        if not job_id or not record.get("command_id"):
+            held.add(host or "")
+
     for row in frozen:
         if not bool(row.get("enabled", True)):
             continue
@@ -991,29 +1201,32 @@ def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *
         state = str(inflight.get("state") or "")
         slot = _slot_of(row)
         if state in ("reserved", "running", "inflight", "dispatched") and slot:
-            record = index.get((converted.host or "", slot), {})
-            job_id = record.get("job_id")
-            adopted.append({
-                "schedule_id": schedule_id,
-                "canonical_utc_slot": slot,
-                "target_instance": converted.host,
-                "job_id": job_id,
-                "command_id": record.get("command_id"),
-                "intent_id": record.get("intent_id") or job_id,
-            })
-            if not job_id or not record.get("command_id"):
-                # An incomplete submission identity cannot be reconciled, so its
-                # target is held until terminal proof rather than re-dispatched
-                # beside it.
-                held.add(converted.host or "")
+            key = (converted.host or "", slot)
+            claimed.add(key)
+            adopt(schedule_id, slot, converted.host, index.get(key, {}))
             continue
         for owed_slot in _owed_slots(row):
             owed.append({"schedule_id": schedule_id, "canonical_utc_slot": owed_slot})
-            if converted.host:
-                held.add(converted.host)
     for record in intents:
-        if record.get("terminal") is None and record.get("job_id") and record.get("host"):
-            held.add(str(record["host"]))
+        if record.get("terminal") is not None or not record.get("job_id") or not record.get("host"):
+            continue
+        slot = _intent_slot(record)
+        host = str(record["host"])
+        if slot is None or (host, slot) in claimed:
+            continue
+        # A live submission the frozen document does not show in flight: adopt it
+        # under the schedule it names, so the controller reconciles it; one that
+        # names no converted row on that host cannot be tracked, and a cutover
+        # that ignored it would dispatch beside a running job.
+        converted = by_id.get(str(record.get("schedule") or "")) or by_name.get(
+            str(record.get("schedule") or ""))
+        if (converted is None or converted.host != host
+                or converted.schedule_id in adopted_ids):
+            raise ConvertRefused(
+                f"intent {record['job_id']} is in flight on {host} but matches no frozen "
+                "in-flight row or converted schedule; reconcile it before the cut line")
+        claimed.add((host, slot))
+        adopt(converted.schedule_id, slot, host, record)
 
     deadlines = _cut_candidates(frozen)
     latest = max(deadlines) if deadlines else cut_line
@@ -1338,7 +1551,8 @@ def _handoff_text(summary: Mapping[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Deterministic personal-relay → Otto cutover converter: plan, render, handoff.")
+        description="Deterministic personal-relay → Otto cutover converter: plan, render, env, "
+                    "handoff.")
     subparsers = parser.add_subparsers(dest="verb", required=True)
 
     def common(sub: argparse.ArgumentParser) -> None:
@@ -1366,6 +1580,27 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--fence-repo", required=True, help="the writable Git CAS remote")
     render.add_argument("--ledger", default="/var/lib/otto-controller/ledger.jsonl")
     render.set_defaults(handler=render_command)
+
+    env = subparsers.add_parser("env", help="write the unit's validated controller.env")
+    common(env)
+    env.add_argument("--bindings", help="private bindings, for the owners map")
+    env.add_argument("--out", default="/etc/otto", help="directory that receives controller.env")
+    env.add_argument("--fleet-function", help="fleet Lambda ARN or name (OTTO_AWS_FLEET_FUNCTION)")
+    env.add_argument("--release-prefix",
+                     help="s3://<bucket>/workspace/otto-controller/releases/<sha> (OMP_RELEASE_PREFIX)")
+    env.add_argument("--bucket", help="the artifact bucket (OTTO_CONTROLLER_BUCKET, OMP_BUCKET)")
+    env.add_argument("--fleet-bindings", help="absolute path of the fleet bindings file")
+    env.add_argument("--notify-destination", choices=NOTIFY_DESTINATIONS,
+                     help="the one alert destination")
+    env.add_argument("--notify-github-repo", help="owner/name of the incident issue's repository")
+    env.add_argument("--notify-github-issue", help="the incident issue number")
+    env.add_argument("--notify-sns-topic-arn", help="the alert topic")
+    env.add_argument("--notify-discord-webhook-file",
+                     help="file holding the Discord webhook URL (never inlined)")
+    env.add_argument("--region", help="AWS region (OTTO_AWS_REGION, AWS_REGION)")
+    env.add_argument("--force", action="store_true",
+                     help="replace a controller.env whose contents differ")
+    env.set_defaults(handler=env_command)
 
     handoff = subparsers.add_parser("handoff", help="freeze open items at the cut line")
     common(handoff)
