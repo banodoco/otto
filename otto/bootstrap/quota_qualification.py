@@ -169,10 +169,12 @@ class ReviewDisposition:
 
     def problems(self, candidate: str | None = None) -> tuple[str, ...]:
         found = []
-        if not isinstance(self.reviewed_candidate, str) or _COMMIT.fullmatch(self.reviewed_candidate) is None:
-            found.append("the reviewed candidate is not a full 40-character commit")
-        elif candidate is not None and not (self.reviewed_candidate.startswith(candidate)
-                                             or candidate.startswith(self.reviewed_candidate)):
+        reviewed = isinstance(self.reviewed_candidate, str) and _COMMIT.fullmatch(self.reviewed_candidate) is not None
+        if not reviewed:
+            found.append("the reviewed candidate is not a full 40-character lowercase commit")
+        if not (isinstance(candidate, str) and _COMMIT.fullmatch(candidate) is not None):
+            found.append("the candidate being qualified is not a full 40-character lowercase commit")
+        elif reviewed and candidate != self.reviewed_candidate:
             found.append(f"the disposition is for {self.reviewed_candidate[:8]}, not the candidate {candidate[:8]}")
         if self.outcome not in REVIEW_CLEARANCES:
             found.append(f"{self.outcome!r} does not clear the HOLD (one of {', '.join(REVIEW_CLEARANCES)})")
@@ -352,7 +354,8 @@ class LiveGateReport:
 def check_live_pilot_gates(gates: LivePilotGates | None = None, *, candidate: str | None = None) -> LiveGateReport:
     """Judge all four gates. Reads only, and never raises: a missing record is a closed gate.
 
-    ``candidate`` is the commit about to be qualified; a review disposition for another commit is closed.
+    ``candidate`` is the commit about to be qualified, as a full 40-character lowercase SHA. The review
+    disposition must name exactly that SHA: an omitted, shortened, extended or other commit leaves it closed.
     """
 
     gates = gates or LivePilotGates()
@@ -416,16 +419,28 @@ class OfflineBoardPublisher:
 
 
 class OfflineWorkSource:
-    """Who claimed which machine's work. ``None`` means no one did."""
+    """Who claimed which project's work on which machine: one claim per ``(allocation_id, project)``.
+
+    A project is named by the project run it was claimed under, or by the task its assignment carries.
+    With a ``project`` the answer is that project's own claim and never a sibling's; without one it is the
+    machine's only claim, or ``None`` when no one claimed it or the claims on it are ambiguous.
+    """
 
     def __init__(self) -> None:
-        self.claims: dict[str, Assignment] = {}
+        self.claims: dict[tuple[str, str], Assignment] = {}
 
-    def claim(self, allocation_id: str, assignment: Assignment) -> None:
-        self.claims[allocation_id] = assignment
+    def claim(self, allocation_id: str, assignment: Assignment, project: str | None = None) -> None:
+        self.claims[(allocation_id, project if project is not None else assignment.task)] = assignment
 
-    def claimed_work(self, allocation_id: str) -> Assignment | None:
-        return self.claims.get(allocation_id)
+    def claimed_work(self, allocation_id: str, project: str | None = None) -> Assignment | None:
+        if project is not None:
+            exact = self.claims.get((allocation_id, project))
+            if exact is not None:
+                return exact
+            named = [a for (allocation, _), a in self.claims.items() if allocation == allocation_id and a.task == project]
+            return named[0] if len(named) == 1 else None
+        on_machine = [a for (allocation, _), a in self.claims.items() if allocation == allocation_id]
+        return on_machine[0] if len(on_machine) == 1 else None
 
 
 class OfflineTaskDriver:
@@ -834,26 +849,43 @@ class OfflineStack:
 
     # ----- wiring -----------------------------------------------------------------------------------------
 
-    def writer_for(self, identity: WriterIdentity) -> FleetQuotaWriter:
+    def writer_for(self, identity: WriterIdentity, config: ProtectedFleetConfig | None = None) -> FleetQuotaWriter:
         return FleetQuotaWriter(
-            config=self.runtime_config, store=FleetQuotaStore(self.store.path), provider=self.guard,
+            config=config or self.runtime_config, store=FleetQuotaStore(self.store.path), provider=self.guard,
             authority=self.authority, writer=identity, clock=self.clock, checkpoint=self.provider.checkpoint)
 
     def _wire(self) -> None:
-        self.fleet = self.writer_for(self.successor)
-        self.recovery = QuotaRecoveryCoordinator(
-            writer=self.fleet, store=FleetQuotaStore(self.store.path), guard=self.guard, authority=self.authority,
+        self.fleet, self.recovery, self.coordinator = self.controller()
+
+    def controller(self, config: ProtectedFleetConfig | None = None
+                   ) -> tuple[FleetQuotaWriter, QuotaRecoveryCoordinator, QuotaLaunchCoordinator]:
+        """A controller of this one store: a writer of the successor generation, and the coordinators over it.
+
+        ``config`` is the document that controller was started with; a second controller keeps whichever one it
+        began with, which is why a pause has to live in the store and not only in the stack's own writers.
+        """
+
+        fleet = self.writer_for(self.successor, config)
+        recovery = QuotaRecoveryCoordinator(
+            writer=fleet, store=FleetQuotaStore(self.store.path), guard=self.guard, authority=self.authority,
             checkpoints=self.checkpoints, drains=self.drains, retirements=self.retirements,
             recoveries=self.recoveries, work=self.work, clock=self.clock, task_driver=self.driver,
             host_of=self.driver.host_of)
-        self.coordinator = QuotaLaunchCoordinator(
-            state=self.state, authority=self.authority, fleet=self.fleet, store=FleetQuotaStore(self.store.path),
+        coordinator = QuotaLaunchCoordinator(
+            state=self.state, authority=self.authority, fleet=fleet, store=FleetQuotaStore(self.store.path),
             transport=self.transport, publisher=self.board, clock=self.clock, workspace_root=self.workspace_root,
-            recovery=self.recovery)
+            recovery=recovery)
+        return fleet, recovery, coordinator
 
-    def pause_new_starts(self) -> ProtectedFleetConfig:
-        """Run every writer under the same approved document, verified for cleanup only. Cleanup keeps working."""
+    def pause_new_starts(self, *, reason: str, actor: str) -> ProtectedFleetConfig:
+        """Pause new starts in the store itself, for every controller, and verify this stack's writers for cleanup only.
 
+        The store's pause binds a controller already running on the original document and one restarted later;
+        the cleanup-only document keeps this stack's own writers from starting anything even if it is lifted.
+        Cleanup keeps working under both.
+        """
+
+        self.store.pause_starts(reason=reason, actor=actor, now=self.clock())
         self.runtime_config = ProtectedFleetConfig.verify(
             self.config.to_bytes(), self.config.digest, now=self.clock(), cleanup_only=True)
         self.paused = True
@@ -1151,7 +1183,7 @@ def _claim_work(stack: OfflineStack, run: str, allocation: FleetAllocation, hold
     """The Lead's task is claimed on the machine, running there, with a complete checkpoint stored off the host."""
 
     assignment = stack.work_for(run, holder)
-    stack.work.claim(allocation.allocation_id, assignment)
+    stack.work.claim(allocation.allocation_id, assignment, project=run)
     stack.driver.bind(allocation, assignment)
     refs = [stack.checkpoints.upload(assignment, 0, b"unpushed patch"),
             stack.checkpoints.upload(assignment, 1, b"evidence", kind="evidence")]
@@ -1461,7 +1493,7 @@ def rehearse_safe_rollback(stack: OfflineStack, *, reason: str, lead_actor: str 
                       len(stack.transport.payloads))
 
     # ----- 1. pause new starts; prove none can begin ----------------------------------------------------------
-    stack.pause_new_starts()
+    stack.pause_new_starts(reason=reason.strip() or "no cause recorded", actor=stack.decision.rollback_owner)
     probe_run = stack.decision.assignments[1]
     stack.assign(probe_run)
     refused = stack.coordinator.start(lead, stack.request(probe_run))

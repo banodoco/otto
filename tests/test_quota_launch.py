@@ -49,9 +49,11 @@ from otto.hosts.fleet_quota_writer import (
     FleetRequest,
     InjectedCrash,
     ProtectedFleetConfig,
+    TransferRequest,
     WriterIdentity,
 )
 from otto.hosts.quota_recovery import (
+    CloseRequest,
     HostMutationGuard,
     HostMutationRefused,
     HostOwnershipClass,
@@ -284,7 +286,7 @@ class Fixture(unittest.TestCase):
         coordinator = QuotaLaunchCoordinator(
             state=state, authority=authority, fleet=fleet, store=FleetQuotaStore(self.store.path),
             transport=self.transport, publisher=self.publisher, clock=self.clock,
-            workspace_root=self.workspace_root, recovery=recoverer if recovery else None)
+            workspace_root=self.workspace_root, recovery=recoverer if recovery else None, work=self.work)
         return SimpleNamespace(state=state, authority=authority, fleet=fleet, coordinator=coordinator,
                                recovery=recoverer, guard=guard)
 
@@ -1489,6 +1491,34 @@ class DonorCustody(Fixture):
                                                       new_holder="bea")
         self.assertEqual((other.committed, other.code), (False, "operation-conflict"))
 
+    def test_a_lane_reappointed_over_a_live_donor_job_is_not_the_donor_returning(self):
+        self.assertTrue(self.move().committed)
+        self.work.claims[self.alloc] = work_for("banodoco/otto#1239-MQ-5", holder="orla")      # live, uncheckpointed
+        # The donor cannot call its own work settled while the work source still shows it running.
+        unsettled = self.ops.coordinator.settle_donor_custody(self.orla, self.alloc)
+        self.assertEqual((unsettled.committed, unsettled.code), (False, "donor-work-unsettled"))
+        # A new orchestrator takes lane A over the job: the donor is fenced, but its work did not leave.
+        appointed = self.ops.coordinator.appoint_lane(self.rita, LANE_A, claimant="omar")
+        self.assertTrue(self.ops.coordinator.claim(appointed.appointment.appointment_id, "omar").redeemed)
+        self.assertFalse(self.ops.coordinator.state.verify(self.orla).allowed)
+        self.assertFalse(self.lead.authority.donor_custody_ended(self.alloc, LANE_A))
+        early = self.lead.coordinator.confirm_donor_returned(self.alloc)
+        self.assertEqual((early.committed, early.code), (False, "disposition-unverified"))
+        self.assertEqual(self.held("lane:studio/A"), 1)
+        # Only once the work source reports the job gone is the fenced donor's slot returned.
+        del self.work.claims[self.alloc]
+        returned = self.lead.coordinator.confirm_donor_returned(self.alloc)
+        self.assertTrue(returned.committed, returned.detail)
+        self.assertEqual(self.held("lane:studio/A"), 0)
+
+    def test_an_authority_with_no_work_source_never_calls_a_fenced_donor_returned(self):
+        self.assertTrue(self.move().committed)
+        blind = self.session()
+        blind.authority.work = None
+        appointed = self.ops.coordinator.appoint_lane(self.rita, LANE_A, claimant="omar")
+        self.assertTrue(self.ops.coordinator.claim(appointed.appointment.appointment_id, "omar").redeemed)
+        self.assertFalse(blind.authority.donor_custody_ended(self.alloc, LANE_A))
+
 
 def asdict_scope(scope):
     return {"portfolio": scope.portfolio, "workspace": scope.workspace, "release": scope.release, "lane": scope.lane}
@@ -1554,6 +1584,32 @@ class HandoverReachesTheRegister(Fixture):
         self.assertEqual((self.provider.purchases, self.provider.charges, self.provider.release_calls), (1, 1, 1))
         self.assertEqual(len(hub.comments_of(self.REPO, self.ISSUE)), 1)
 
+    def test_a_project_started_by_the_lead_in_a_held_lane_shows_the_lane_holder_from_creation(self):
+        publisher, hub = self.publisher_and_hub()
+        who = self.session()
+        one = self.started(who, self.rita, "p1")
+        orla = self.session().coordinator.claim(one.appointment_id, "orla").claim
+        two = self.started(who, self.rita, "p2")
+        alloc = two.allocation.allocation_id
+        self.assertEqual((two.allocation.holder, two.holder["actor"]), ("orla", "orla"))
+        self.assertEqual(self.store.allocation(alloc).holder, "orla")
+        handovers = [event for event in self.store.history(alloc) if event.event == "handover"]
+        self.assertEqual([(e.detail["old_holder"], e.detail["new_holder"], e.detail["holder_epoch"])
+                          for e in handovers], [("rita", "orla", 1)])
+        self.assertTrue(publisher.sync().ok)
+        bodies = [c.body for c in hub.comments_of(self.REPO, self.ISSUE) if "Machine allocation" in c.body]
+        self.assertEqual(len(bodies), 2)
+        self.assertTrue(all("| Current holder | Orchestrator |" in body for body in bodies), bodies)
+        # A retry by the Lead changes nothing, and the holder stays the lane's through retirement.
+        who.coordinator.start(self.rita, self.request("p2"))
+        self.assertEqual(len([e for e in self.store.history(alloc) if e.event == "handover"]), 1)
+        closed = self.session().coordinator.close_project(orla, DemandKey("studio", "p2"))
+        self.assertEqual(closed.status, "closed", closed.detail)
+        self.assertTrue(publisher.sync().ok)
+        finals = [c.body for c in hub.comments_of(self.REPO, self.ISSUE) if "Machine allocation" in c.body]
+        self.assertTrue(any("| Last holder | Orchestrator |" in body for body in finals), finals)
+        self.assertEqual(self.store.allocation(alloc).holder, "orla")
+
     def test_a_displaced_session_cannot_record_itself_as_the_holder(self):
         who = self.session()
         result = self.started(who, self.rita, "p1")
@@ -1572,6 +1628,204 @@ class HandoverReachesTheRegister(Fixture):
         claimed = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar")
         self.assertTrue(claimed.redeemed, claimed.detail)
         return claimed.claim
+
+
+# --------------------------------------------------------------------------- #
+# 17. R2: the role presented, the release covered, one delivery and the right machine
+# --------------------------------------------------------------------------- #
+
+class PresentedRoleGoverns(Fixture):
+    """ines is the Workspace Lead and also a Release Lead of r1; the Release Lead role may not provision."""
+
+    def setUp(self):
+        super().setUp()
+        self.open(draft({"role_allowances": {"lead@workspace": 2, "lead@release": 0}}))
+        self.who = self.session()
+        self.one = self.started(self.who, self.ines, "p1")
+        self.alloc, self.demand = self.one.allocation.allocation_id, DemandKey("studio", "p1")
+        self.assign("p1", LANE_B)                          # accepted into lane B; the charge has not moved
+        self.ines_r1 = self.appoint("lead", "r1", "ines", release="r1", issued_by="ines")
+
+    def transfer(self, token, **role):
+        allocation = self.store.allocation(self.alloc)
+        return self.who.fleet.transfer_allocation(TransferRequest(
+            allocation_id=self.alloc, operation_id="mv-direct", expected_version=allocation.version,
+            donor_scope=LANE_A, target_scope=LANE_B, new_holder="bea", new_cleanup_owner="ines",
+            authorized_by="ines", authority_token=token, **role))
+
+    def test_the_move_is_judged_for_the_appointment_presented_never_the_broader_one_held(self):
+        zero = self.who.coordinator.move_allocation(self.ines_r1, self.demand, LANE_B, operation_id="mv-1",
+                                                    new_holder="bea")
+        self.assertEqual((zero.committed, zero.code), (False, "role-not-allowed"))
+        self.assertEqual(self.store.allocation(self.alloc).scope, LANE_A)
+        self.assertEqual(self.store.allocation(self.alloc).holder, "ines")
+        # The same person presenting the appointment that may provision moves it.
+        moved = self.who.coordinator.move_allocation(self.ines, self.demand, LANE_B, operation_id="mv-2",
+                                                     new_holder="bea")
+        self.assertTrue(moved.committed, moved.detail)
+
+    def test_a_role_the_token_does_not_stand_for_is_refused_by_the_authority_and_the_writer(self):
+        for changes in ({"requester_role": "lead", "requester_level": "workspace"},    # the broader one, borrowed
+                        {"requester_role": "orchestrator", "requester_level": "lane"},
+                        {}):                                                           # silent, with two held
+            with self.subTest(**changes):
+                refused = self.transfer(self.ines_r1.token, **changes)
+                self.assertEqual((refused.committed, refused.code), (False, "not-authorised"))
+        self.assertEqual(self.store.allocation(self.alloc).scope, LANE_A)
+        query = AuthorityQuery("transfer", "ines", self.ines_r1.token, self.demand, LANE_B, self.alloc, LANE_A)
+        self.assertEqual(self.who.authority.check(query).code, "role-required")
+        named = AuthorityQuery("transfer", "ines", self.ines_r1.token, self.demand, LANE_B, self.alloc, LANE_A,
+                               role="lead", role_level="workspace")
+        self.assertEqual(self.who.authority.check(named).code, "role-mismatch")
+        # The workspace appointment, named as what it is, moves it directly through the writer.
+        moved = self.transfer(self.ines.token, requester_role="lead", requester_level="workspace")
+        self.assertTrue(moved.committed, moved.detail)
+
+
+class CrossReleaseCustody(Fixture):
+    """Releases r1 and r2 share lane A's slot. Holding it for one is not holding the other's machines."""
+
+    def setUp(self):
+        super().setUp()
+        self.who = self.session()
+        self.one = self.started(self.who, self.rita, "p1")
+        self.alloc, self.demand = self.one.allocation.allocation_id, DemandKey("studio", "p1")
+
+    def handovers(self):
+        return [event for event in self.store.history(self.alloc) if event.event == "handover"]
+
+    def test_a_replacement_issued_by_another_release_leaves_the_machine_where_it_was(self):
+        before = (self.store.allocation(self.alloc), self.control.ledger.launch(self.demand),
+                  self.who.coordinator.wake_status(self.demand).holder)
+        appointed = self.who.coordinator.appoint_lane(self.rhea, LANE_A2, claimant="omar")
+        self.assertIsNotNone(appointed.appointment, appointed.detail)
+        claimed = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar")
+        self.assertTrue(claimed.redeemed, claimed.detail)
+        self.assertEqual((claimed.allocations, dict(claimed.handovers)), ((), {}))
+        after = (self.store.allocation(self.alloc), self.control.ledger.launch(self.demand),
+                 self.who.coordinator.wake_status(self.demand).holder)
+        self.assertEqual(after, before)
+        self.assertEqual((after[0].holder, after[2]["actor"], self.handovers()), ("rita", "rita", []))
+
+    def test_a_prior_holder_of_the_machines_release_keeps_it_in_fleet_after_a_foreign_claim(self):
+        orla = self.who.coordinator.claim(self.one.appointment_id, "orla")
+        self.assertEqual(orla.handovers, {self.alloc: "recorded"})
+        appointed = self.who.coordinator.appoint_lane(self.rhea, LANE_A2, claimant="omar")
+        claimed = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar")
+        self.assertEqual((claimed.redeemed, claimed.allocations), (True, ()))
+        self.assertEqual((self.store.allocation(self.alloc).holder, len(self.handovers())), ("orla", 1))
+        self.assertEqual([entry["claimant"] for entry in self.control.ledger.launch(self.demand)["claims"]],
+                         ["orla"])
+
+    def test_a_declared_and_vouched_cross_release_authority_does_hand_it_over(self):
+        appointed = self.who.coordinator.appoint_lane(self.ines, LANE_A2, claimant="omar", cross_release=("r1",))
+        claimed = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar")
+        self.assertEqual((claimed.allocations, dict(claimed.handovers)), ((self.alloc,), {self.alloc: "recorded"}))
+        self.assertEqual(self.store.allocation(self.alloc).holder, "omar")
+
+    def test_fleet_itself_refuses_a_handover_the_appointment_does_not_reach(self):
+        appointed = self.who.coordinator.appoint_lane(self.rhea, LANE_A2, claimant="omar")
+        omar = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar").claim
+        with self.assertRaises(FleetQuotaRefused) as caught:
+            self.who.fleet.record_handover(self.alloc, new_holder="omar", authority_token=omar.token,
+                                           appointment_id=omar.appointment_id, holder_epoch=omar.epoch)
+        self.assertEqual(caught.exception.code, "not-authorised")
+        self.assertEqual(self.store.allocation(self.alloc).holder, "rita")
+
+
+class DirectLeadDelivery(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.control.ledger.assign(ProjectAssignment(
+            workspace="studio", project_run="direct", project_slug="direct", scope=RELEASE_R1, state="runnable",
+            direct_lead_allowed=True))
+        self.demand = DemandKey("studio", "direct")
+
+    def replacement(self):
+        """Another Lead redeems r1's Lead slot: rita no longer holds it."""
+
+        return self.appoint("lead", "r1", "ross", release="r1", issued_by="ines")
+
+    def test_a_replacement_lead_retrying_a_lost_reply_reads_the_delivery_back_and_never_resends(self):
+        self.transport.lose_reply = 1
+        first = self.session().coordinator.start(self.rita, self.request("direct", RELEASE_R1))
+        self.assertEqual((first.status, first.code), ("pending", "delivery-failed"))
+        key = self.control.ledger.launch(self.demand)["delivery"]["key"]
+        ross = self.replacement()
+        second = self.session().coordinator.start(ross, self.request("direct", RELEASE_R1))
+        self.assertEqual(second.status, "started", second.detail)
+        self.assertEqual((len(self.transport.payloads), len(self.transport.keys), self.transport.lookups),
+                         (1, 1, 1))
+        record = self.control.ledger.launch(self.demand)
+        self.assertEqual((record["delivery"]["key"], record["delivery"]["state"]), (key, "delivered"))
+        self.assertEqual(self.session().coordinator.start(ross, self.request("direct", RELEASE_R1)).status, "reused")
+        self.assertEqual((self.provider.purchases, len(self.transport.payloads)), (1, 1))
+
+    def test_custody_lost_while_the_delivery_is_read_back_sends_nothing(self):
+        self.transport.failures = 1
+        first = self.session().coordinator.start(self.rita, self.request("direct", RELEASE_R1))
+        self.assertEqual((first.status, first.code), ("pending", "delivery-failed"))
+        sent, ross, real = len(self.transport.keys), [], self.transport.lookup_delivery
+
+        def lookup_then_lose_custody(delivery_key):
+            self.transport.lookup_delivery = real
+            ross.append(self.replacement())
+            return real(delivery_key)
+
+        self.transport.lookup_delivery = lookup_then_lose_custody
+        stale = self.session().coordinator.start(self.rita, self.request("direct", RELEASE_R1))
+        self.assertEqual((stale.status, stale.code), ("refused", "stale-holder"))
+        self.assertEqual((len(self.transport.keys), len(self.transport.payloads)), (sent, 0))
+        resumed = self.session().coordinator.start(ross[0], self.request("direct", RELEASE_R1))
+        self.assertEqual((resumed.status, len(self.transport.payloads), self.provider.purchases), ("started", 1, 1))
+
+
+class ExpiryAndGenerationTwo(Fixture):
+    def test_a_booting_machine_whose_lease_ended_is_never_delivered_to(self):
+        self.provider.initial_state = "pending"             # the host is still booting when it is handed back
+        self.assign("p1")
+        who = self.session()
+        real = who.coordinator._ensure_lane
+
+        def ensure_then_time_passes(*arguments):
+            lane = real(*arguments)
+            self.clock.advance(2 * HOUR + 1)
+            return lane
+
+        who.coordinator._ensure_lane = ensure_then_time_passes
+        result = who.coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((result.status, result.code, result.allocation.state), ("refused", "lease-expired", "booting"))
+        self.assertEqual((len(self.transport.keys), len(self.transport.payloads)), (0, 0))
+        lapsed = who.coordinator._lapsed(replace(result.allocation, lease_expires_at=None), START + 8 * HOUR)
+        self.assertEqual(lapsed[0], "lifetime-over")
+
+    def test_a_machine_released_before_the_launch_closed_is_replaced_by_a_fresh_delivery(self):
+        who = self.session()
+        first = self.started(who, self.rita, "p1")
+        old = first.allocation
+        closed = who.recovery.close_assignment(CloseRequest(
+            allocation_id=old.allocation_id, identity=old.identity, project="p1", actor="rita",
+            authority_token=self.rita.token))
+        self.assertEqual(closed.status, "closed", closed.detail)       # recovery released it; the launch record is open
+        stale = self.control.ledger.launch("studio/p1/primary")
+        self.assertEqual((stale["closed"], stale["delivery"]["state"], stale["allocation_id"]),
+                         (None, "delivered", old.allocation_id))
+
+        again = self.session().coordinator.start(
+            self.rita, self.request("p1", operation_id="op-again", attempt_id="a2", generation=2))
+        self.assertEqual((again.status, again.code), ("started", None), again.detail)
+        self.assertNotEqual(again.allocation.allocation_id, old.allocation_id)
+        record = self.control.ledger.launch("studio/p1/primary")
+        self.assertEqual((record["allocation_id"], record["delivery"]["state"]),
+                         (again.allocation.allocation_id, "delivered"))
+        self.assertNotEqual(record["delivery"]["key"], stale["delivery"]["key"])
+        self.assertEqual((len(self.transport.payloads), len(set(self.transport.keys))), (2, 2))
+        self.assertEqual(self.transport.payloads[1].host_id, again.allocation.provider_host_id)
+        archived = self.control.ledger.read()["archive"]
+        self.assertEqual([entry["allocation_id"] for entry in archived], [old.allocation_id])
+        self.assertEqual(self.session().coordinator.start(
+            self.rita, self.request("p1", operation_id="op-again", attempt_id="a2", generation=2)).status, "reused")
+        self.assertEqual(len(self.transport.payloads), 2)
 
 
 if __name__ == "__main__":

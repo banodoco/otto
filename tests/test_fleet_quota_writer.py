@@ -120,6 +120,18 @@ class ReadingAuthority(FixtureAuthority):
         return self.bindings.get(actor_id)
 
 
+class PresentingAuthority(ReadingAuthority):
+    """Each token stands for one appointment; a claimed role that is not the token's is refused."""
+
+    TOKENS = {"lead-token": ("lead", "release"), "lane-token": ("orchestrator", "lane")}
+
+    def authorizes(self, query):
+        self.queries.append(query)
+        presented = self.TOKENS.get(query.authority_token)
+        return presented is not None and all(claim in (None, fact) for claim, fact in
+                                             zip((query.role, query.role_level), presented))
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -396,11 +408,148 @@ class ReplayAndIdentity(Fixture):
                     change()
                     retry = self.two.reserve_and_launch(self.request("p1"))
                     self.assertEqual(self.provider.provision_calls, 1)
-                    if bought:      # Recording the original machine is always allowed.
-                        self.assertEqual((retry.code, retry.allocation.provider_host_id), (None, "host-1"))
+                    if bought:      # Recording the original machine is always allowed; reusing it late is not.
+                        self.assertEqual(self.store.allocations()[0].provider_host_id, "host-1")
+                        late = code == "lifetime-over"
+                        self.assertEqual((retry.outcome, retry.code),
+                                         ("refused", "lifetime-over") if late else ("existing", None))
                     else:
                         self.assertEqual((retry.code, retry.allocation.state), (code, "uncertain"))
                     self.assertEqual(self.held("lane:studio/A"), 1)
+
+
+class ExpiredMachines(Fixture):
+    def test_a_machine_past_its_time_is_refused_and_stays_charged_until_cleaned_up(self):
+        for ask, elapsed, code in ((ASK, 2 * HOUR, "lease-expired"), (ASK, 8 * HOUR, "lifetime-over"),
+                                   (replace(ASK, lease_seconds=HOUR), HOUR, "lease-expired")):
+            for state in ("pending", "running", "stopped"):
+                with self.subTest(code=code, state=state):
+                    self.setUp()
+                    self.provider.initial_state = state
+                    self.open(draft(a=1))
+                    held = self.launched("p1", ask=ask)
+                    self.clock.advance(ask.lease_seconds - 1)
+                    self.assertEqual(self.two.reserve_and_launch(self.request("p1", ask=ask)).outcome, "existing")
+                    self.clock.advance(elapsed - ask.lease_seconds + 1)
+                    for late in (self.request("p1", ask=ask), self.request("p1", operation="op-b", attempt="b1")):
+                        decision = self.two.reserve_and_launch(late)
+                        self.assertEqual((decision.outcome, decision.code, decision.allocation),
+                                         ("refused", code, None))
+                    self.assertEqual(self.store.allocation(held.allocation_id), held)
+                    self.assertEqual(self.provider.provision_calls, 1)
+                    self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+        self.provider.set_host(held.provider_host_id, state="terminated", storage_gib=0)
+        self.assertTrue(self.one.confirm_released(held.allocation_id, verified_by_provider=True).freed)
+        self.launched("p1", attempt="a2", generation=2)
+
+
+class PausedStarts(Fixture):
+    def pause(self):
+        self.store.pause_starts(reason="rollback of MQ-7", actor="owner", now=self.clock())
+
+    def test_a_pause_binds_running_and_restarted_controllers_and_leaves_cleanup_open(self):
+        self.open()
+        held, other = self.launched("p1"), self.launched("p2")
+        growth = self.one.reserve_disk_growth(held.allocation_id, 10, "good", growth_id="g1")
+        held = self.store.allocation(held.allocation_id)
+        self.assertFalse(self.store.starts_paused())
+        self.pause()
+        self.assertTrue(FleetQuotaStore(self.store.path).starts_paused())
+        restarted = self.controller(config=verified(draft()))
+        before = self.store.allocations()
+        for writer in (self.one, self.two, restarted):
+            decision = writer.reserve_and_launch(self.request("p3"))
+            self.assertEqual((decision.outcome, decision.code), ("refused", "starts-paused"))
+            self.assertIn("rollback of MQ-7", decision.detail)
+            self.assertRefused("starts-paused", writer.reserve_disk_growth, other.allocation_id, 10, "good")
+            self.assertRefused("starts-paused", writer.reserve_disk_growth, held.allocation_id, 10, "good",
+                               growth_id="g1")
+            self.assertRefused("starts-paused", writer.mark_disk_growth_submitted, growth.growth_id)
+            self.assertEqual(writer.transfer_allocation(self.transfer(held)).code, "starts-paused")
+        self.assertEqual(self.store.allocations(), before)
+        self.assertBought(2)
+
+        self.assertEqual(self.one.cancel_disk_growth("g1", "good").state, "cancelled")
+        self.one.stop_host(held.allocation_id, **LEAD)
+        self.assertEqual(self.one.mark_stopped(held.allocation_id).state, "stopped_assigned")
+        for writer, allocation in ((self.two, held), (restarted, other)):
+            writer.release_host(allocation.allocation_id, **LEAD)
+            self.assertTrue(writer.confirm_released(allocation.allocation_id, verified_by_provider=True).freed)
+            self.assertEqual(writer.reconcile_storage(allocation.allocation_id).retained_storage_gib, 0)
+
+    def test_a_pause_between_the_attempt_and_the_call_stops_the_purchase(self):
+        self.open()
+
+        def checkpoint(boundary):
+            if boundary == "fail_after_attempt_before_launch":
+                self.pause()
+        decision = self.controller(checkpoint=checkpoint).reserve_and_launch(self.request("p1"))
+        self.assertEqual((decision.code, decision.allocation.state), ("starts-paused", "uncertain"))
+        self.assertEqual(self.provider.provision_calls, 0)
+
+    def test_a_pause_still_records_a_machine_already_bought(self):
+        self.open()
+        self.provider.inject("fail_after_launch_before_persist")
+        self.one.reserve_and_launch(self.request("p1"))
+        self.pause()
+        self.assertEqual(self.two.reserve_and_launch(self.request("p1")).allocation.state, "active")
+        self.assertBought(1)
+
+    def test_only_an_explicit_resume_ends_a_pause(self):
+        self.open()
+        self.pause()
+        self.store.pause_starts(reason="a later reason", actor="other", now=self.clock())
+        self.config = verified(draft(policy_version=2))
+        self.store.activate(self.config, SUCCESSOR, START)
+        writer = self.controller(writer=SUCCESSOR)
+        decision = writer.reserve_and_launch(self.request("p1"))
+        self.assertEqual(decision.code, "starts-paused")
+        self.assertIn("rollback of MQ-7", decision.detail)
+        self.store.resume_starts()
+        self.assertFalse(self.store.starts_paused())
+        self.assertEqual(writer.reserve_and_launch(self.request("p1")).outcome, "granted")
+        for reason in ("", "two\nlines"):
+            with self.assertRaises(QuotaError):
+                self.store.pause_starts(reason=reason, actor="owner", now=START)
+
+
+class StandaloneStorage(Fixture):
+    def standalone(self, gib=20):
+        return self.provider.provision("someone-elses-token", "medium", HOUR, {"storage_gib": str(gib)})
+
+    def ask(self, gib):
+        return replace(ASK, storage_gib=gib)
+
+    def test_a_machine_outside_the_quota_uses_storage_but_is_never_managed(self):
+        self.open(draft(cost={"max_storage_gib": 50}))
+        outside = self.standalone()
+        refused = self.one.reserve_and_launch(self.request("p1", ask=self.ask(50)))
+        self.assertEqual((refused.outcome, refused.code), ("waiting", "storage-exhausted"))
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1", ask=self.ask(31))).code,
+                         "storage-exhausted")
+        held = self.launched("p1", ask=self.ask(30))
+        self.assertEqual(self.store.allocations(), (held,))
+        self.assertRefused("storage-exhausted", self.one.reserve_disk_growth, held.allocation_id, 1, "good")
+        self.assertIn(outside, self.provider.list_inventory().hosts)
+        self.assertEqual((self.provider.stop_calls, self.provider.release_calls), (0, 0))
+
+    def test_our_own_machines_are_counted_once_held_or_released(self):
+        self.open(draft(cost={"max_storage_gib": 100}))
+        self.provider.surviving_storage_gib = 30
+        held = self.launched("p1")
+        self.launched("p2")
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.launched("p3", ask=self.ask(20))      # 50 held, 30 surviving, 20 new.
+
+    def test_a_standalone_machine_that_appears_after_the_reservation_stops_the_purchase(self):
+        self.open(draft(cost={"max_storage_gib": 50}))
+        self.provider.inject("fail_after_reserve_before_launch")
+        with self.assertRaises(InjectedCrash):
+            self.one.reserve_and_launch(self.request("p1"))
+        self.standalone()
+        self.assertEqual(self.two.reserve_and_launch(self.request("p1")).code, "budget-exceeded")
+        self.assertBought(1)        # The standalone one.
 
 
 class TerminatedGenerations(Fixture):
@@ -512,13 +661,75 @@ class AssignmentsSlotsAndRoles(Fixture):
         full = self.one.reserve_and_launch(self.request("p3", requester="orla"))
         self.assertEqual((full.outcome, full.code, full.limiting_scope),
                          ("waiting", "role-ceiling-reached", "lane:studio/A"))
-        for actor, code in (("wes", "role-zero-allowance"), ("stranger", "unknown-role")):
-            self.assertEqual(self.one.reserve_and_launch(self.request("p3", requester=actor)).code, code)
+        for actor in ("wes", "stranger"):
+            self.assertEqual(self.one.reserve_and_launch(self.request("p3", requester=actor)).code,
+                             "role-not-allowed")
         # Claiming a role the actor does not hold gains nothing.
         self.assertEqual(self.one.reserve_and_launch(
-            self.request("p3", requester="orla", requester_role="lead")).code, "unknown-role")
+            self.request("p3", requester="orla", requester_role="lead")).code, "role-not-allowed")
         self.launched("p3")
         self.assertBought(3)
+
+    def dual(self, allowances, *extra):
+        """``dana`` is release Lead and lane orchestrator, and presents one token at a time."""
+
+        self.authority = PresentingAuthority()
+        for run in ("p1", "p2", "p3"):
+            self.authority.assign(run, LANE_A)
+        self.authority.appoint("dana", ("lead", RELEASE), ("orchestrator", LANE_A), *extra)
+        self.open(draft(a=5, role_allowances=allowances))
+
+    def ask_as(self, run, token, role=None, level=None):
+        decision = self.one.reserve_and_launch(self.request(
+            run, requester="dana", authority_token=token, requester_role=role, requester_level=level))
+        return decision.code or decision.outcome
+
+    def test_a_dual_role_caller_gets_the_allowance_of_the_appointment_it_presents(self):
+        for barred, token, usable in (("lead@release", "lead-token", "lane-token"),
+                                      ("orchestrator@lane", "lane-token", "lead-token")):
+            with self.subTest(barred=barred):
+                self.setUp()
+                allowances = {"lead@release": 5, "orchestrator@lane": 5, barred: 0}
+                self.dual(allowances)
+                own, other = PresentingAuthority.TOKENS[token], PresentingAuthority.TOKENS[usable]
+                self.assertEqual(self.ask_as("p1", token, *own), "role-not-allowed")
+                self.assertEqual(self.ask_as("p1", token, *other), "not-authorised")     # Borrowing is caught.
+                for partial in ((None, None), (own[0], other[1]), (None, own[1])):
+                    self.assertNotEqual(self.ask_as("p1", token, *partial), "granted")
+                self.assertEqual(self.ask_as("p1", token), "role-not-allowed")
+                self.assertEqual((self.store.allocations(), self.provider.provision_calls), ((), 0))
+                self.assertEqual(self.ask_as("p1", usable), "role-not-allowed")          # Not guessed either way.
+                self.assertEqual(self.ask_as("p1", usable, *other), "granted")
+
+    def test_one_role_at_two_levels_must_also_be_named(self):
+        self.dual({"lead@release": 0, "lead@lane": 5}, ("lead", LANE_A))
+        self.assertEqual(self.ask_as("p1", "lead-token", "lead"), "role-not-allowed")
+        self.assertEqual(self.ask_as("p1", "lead-token", "lead", "lane"), "not-authorised")
+        self.assertBought(0)
+
+    def test_an_authority_that_names_no_roles_needs_the_claim_in_full(self):
+        self.authority = FixtureAuthority()
+        self.open(draft(role_allowances={"lead@lane": 1}))
+        for role, level in ((None, None), ("lead", None), (None, "lane"), ("lead", "release")):
+            self.assertEqual(self.one.reserve_and_launch(self.request(
+                "p1", requester_role=role, requester_level=level)).code, "role-not-allowed")
+        self.launched("p1", requester_role="lead", requester_level="lane")
+
+    def test_a_transfer_is_bound_to_the_presented_appointment(self):
+        self.dual({"lead@release": 0, "orchestrator@lane": 5}, ("orchestrator", LANE_B))
+        self.assertEqual(self.ask_as("p1", "lane-token", "orchestrator", "lane"), "granted")
+        held = self.store.allocations()[0]
+        for token, role, level, code in (("lead-token", None, None, "role-not-allowed"),
+                                         ("lead-token", "lead", "release", "role-not-allowed"),
+                                         ("lead-token", "orchestrator", "lane", "not-authorised"),
+                                         ("lane-token", None, None, "role-not-allowed")):
+            result = self.one.transfer_allocation(self.transfer(
+                held, authorized_by="dana", authority_token=token, requester_role=role, requester_level=level))
+            self.assertEqual((result.committed, result.code), (False, code))
+        self.assertEqual(self.store.allocation(held.allocation_id), held)
+        self.assertTrue(self.one.transfer_allocation(self.transfer(
+            held, authorized_by="dana", authority_token="lane-token", requester_role="orchestrator",
+            requester_level="lane")).committed)
 
     def test_two_controllers_race_for_the_last_role_slot(self):
         self.authority.appoint("orla", ("orchestrator", LANE_A))
@@ -701,6 +912,86 @@ class DiskGrowthBudget(Fixture):
         self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 50)
         self.assertEqual(self.grow(self.one, held, 10).target_gib, 60)
         self.assertRefused("unknown-growth", self.one.confirm_disk_growth, "nothing")
+
+    def test_a_growth_with_a_lost_reply_stays_charged_until_it_lands(self):
+        self.open(draft(cost={"max_storage_gib": 110}))
+        held = self.launched("p1")
+        growth = self.grow(self.one, held, 50, growth_id="g1")
+        self.assertEqual(self.one.mark_disk_growth_submitted("g1", now=self.clock()).state, "submitted")
+        # The provider accepted it and the reply was lost: the disk still reads its old size.
+        self.assertRefused("disk-growth-uncertain", self.one.cancel_disk_growth, "g1", "good")
+        self.assertRefused("disk-growth-uncertain", self.two.mark_disk_growth_submitted, "g1")
+        self.assertRefused("disposition-unverified", self.one.confirm_disk_growth, "g1")
+        self.assertEqual(self.grow(self.two, held, 50, growth_id="g1"), replace(growth, state="submitted"))
+        self.assertRefused("growth-pending", self.grow, self.two, held, 5)
+        rival = self.request("p2", LANE_B, ask=replace(ASK, storage_gib=50))
+        self.assertEqual(self.two.reserve_and_launch(rival).code, "storage-exhausted")
+        self.provider.set_host(held.provider_host_id, storage_gib=100)      # It lands.
+        self.assertEqual(self.one.confirm_disk_growth("g1").state, "confirmed")
+        self.assertEqual(self.two.reserve_and_launch(rival).code, "storage-exhausted")
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 100)
+        self.assertEqual(self.events(held)[-3:],
+                         ["disk_growth_reserved", "disk_growth_submitted", "disk_growth_confirmed"])
+
+    def test_a_positive_rejection_refunds_a_submitted_growth(self):
+        self.open()
+        held = self.launched("p1")
+        self.grow(self.one, held, 50, growth_id="g1")
+        self.one.mark_disk_growth_submitted("g1")
+        self.assertRefused("not-authorised", self.one.cancel_disk_growth, "g1", "forged",
+                           provider_confirmed_not_applied=True)
+        self.provider.storage_verified = False
+        self.assertRefused("disposition-unverified", self.one.cancel_disk_growth, "g1", "good",
+                           provider_confirmed_not_applied=True)
+        self.provider.storage_verified = True
+        self.assertEqual(self.one.cancel_disk_growth("g1", "good", provider_confirmed_not_applied=True).state,
+                         "cancelled")
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 50)
+
+    def test_an_unsent_growth_is_judged_again_before_it_is_sent(self):
+        cases = {
+            "storage-exhausted": lambda: draft(policy_version=2, cost={"max_storage_gib": 99}),
+            "config-expired": lambda: self.clock.advance(1000 * HOUR),
+            "inventory-incomplete": lambda: setattr(self.provider, "inventory_complete", False),
+            "starts-paused": lambda: self.store.pause_starts(reason="stop", actor="owner", now=START),
+        }
+        for code, change in cases.items():
+            with self.subTest(code):
+                self.setUp()
+                self.open()
+                held = self.launched("p1")
+                self.grow(self.one, held, 50, growth_id="g1")
+                tighter, writer = change(), self.two
+                if tighter is not None:
+                    self.config = verified(tighter)
+                    self.store.activate(self.config, WRITER, START)
+                    self.assertRefused("config-digest-mismatch", self.grow, self.two, held, 50, growth_id="g1")
+                    writer = self.controller()
+                self.assertRefused(code, self.grow, writer, held, 50, growth_id="g1")
+                self.assertRefused(code, writer.mark_disk_growth_submitted, "g1")
+                self.assertEqual(self.store.disk_growth("g1").state, "reserved")
+                self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 100)
+
+    def test_a_growth_in_flight_at_release_stays_charged_while_the_disk_survives(self):
+        for lands in (True, False):
+            with self.subTest(lands=lands):
+                self.setUp()
+                self.open()
+                self.provider.surviving_storage_gib = 50
+                held = self.launched("p1")
+                self.grow(self.one, held, 50, growth_id="g1")
+                self.one.mark_disk_growth_submitted("g1")
+                self.one.release_host(held.allocation_id, **LEAD)
+                released = self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+                self.assertEqual((released.freed, released.allocation.retained_storage_gib), (True, 100))
+                self.assertEqual(self.one.reconcile_storage(held.allocation_id).retained_storage_gib, 100)
+                if lands:
+                    self.provider.set_host(held.provider_host_id, storage_gib=100)
+                    self.assertEqual(self.one.confirm_disk_growth("g1").state, "confirmed")
+                    self.assertEqual(self.store.allocation(held.allocation_id).retained_storage_gib, 100)
+                self.provider.set_host(held.provider_host_id, storage_gib=0)
+                self.assertEqual(self.one.reconcile_storage(held.allocation_id).retained_storage_gib, 0)
+                self.assertEqual(self.store.disk_growth("g1").state, "confirmed" if lands else "closed")
 
     def test_a_release_closes_an_unsettled_growth(self):
         self.open()

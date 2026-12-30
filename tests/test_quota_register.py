@@ -1083,6 +1083,47 @@ class SharedLaneAcrossReleases(Register):
         self.assertFalse(redact_handoff(HandoffRecord("H6", "p", "ready", 1), AudiencePolicy()).restricted)
 
 
+class RetiredPrivateRelease(Register):
+    """A private release that left the current ceilings still limits what an earlier handoff may reveal."""
+
+    PRIVATE = ("release:studio/r-secret",)
+    HIDDEN = ("secret-project", "secret-run", "secret-operator", "secret-repo", "r-secret", "studio/A",
+              "p1/primary")
+
+    def test_a_handoff_on_a_lane_once_shared_with_a_removed_private_release_stays_withheld(self):
+        self.audience.links["MQ-0Z"] = ("https://github.com/acme/secret-repo/issues/1",)
+        public = self.launch("p1", LANE_A)
+        self.assertNotIn("release:studio/r-secret", self.config.ceilings)
+        records = (HandoffRecord("MQ-0Z", "secret-project", "waiting on secret-operator", 1, run_ref="secret-run",
+                                 accountable_scope="lane:studio/A",
+                                 links=("https://github.com/acme/secret-repo/issues/2",)),)
+        report = self.publisher.sync(records)
+        self.assertTrue(report.ok)
+
+        text = self.hub.dump()
+        for hidden in self.HIDDEN:
+            self.assertNotIn(hidden, text)
+        self.assertNoLeak()
+        handoff = [c.body for c in self.ours() if "Earlier handoff" in c.body][0]
+        self.assertIn("withheld from this audience", handoff)
+        self.assertNotIn("| Link |", handoff)
+        self.assertRegex(self.comment_for(public).body, r"\| Accountable scope \| restricted:[0-9a-f]{8} \|")
+        summary = self.issue_body()
+        self.assertIn("| release:studio/r1 |", summary, "the public release alone is still shown")
+        self.assertIn("| restricted:", summary, "the lane's summary row is withheld")
+
+    def test_ancestry_recorded_by_any_handoff_withholds_the_lane_for_every_other_handoff(self):
+        self.launch("p1", LANE_A)
+        records = (HandoffRecord("MQ-0Y", "secret-project", "ready", 1, run_ref="secret-run",
+                                 accountable_scope="lane:studio/B", ancestors=("release:studio/r-secret",)),
+                   HandoffRecord("MQ-0X", "secret-project", "ready", 1, run_ref="secret-run",
+                                 accountable_scope="lane:studio/A"))
+        self.publisher.sync(records)
+        text = self.hub.dump()
+        for hidden in self.HIDDEN:
+            self.assertNotIn(hidden, text)
+
+
 class AuthorizedWriter(Register):
     def test_a_hub_authenticated_as_someone_else_is_refused_with_no_hub_write(self):
         self.dest = destination(authorized_writer="quota-publisher")

@@ -110,6 +110,18 @@ class Provider(FaultInjectingCountingProvider):
             self.set_host(host_id, storage_gib=gib)
 
 
+class WithoutGrowth:
+    """A provider that cannot grow a disk, whatever the gate allows."""
+
+    def __init__(self, inner):
+        self._inner = inner
+
+    def __getattr__(self, name):
+        if name == "grow_disk":
+            raise AttributeError(name)
+        return getattr(self._inner, name)
+
+
 class FixtureAuthority:
     """Accepts one token, and knows which actor holds each lane's appointment."""
 
@@ -127,13 +139,19 @@ class FixtureAuthority:
 
 
 class Work:
-    """Who claimed which machine's work."""
+    """Who claimed which project's work on which machine: one claim per ``(allocation_id, project)``."""
 
     def __init__(self):
         self.claims = {}
 
-    def claimed_work(self, allocation_id):
-        return self.claims.get(allocation_id)
+    def claim(self, allocation_id, assignment):
+        self.claims[(allocation_id, assignment.task)] = assignment
+
+    def claimed_work(self, allocation_id, project=None):
+        if project is not None:
+            return self.claims.get((allocation_id, project))
+        return next((claimed for (allocation, _), claimed in reversed(list(self.claims.items()))
+                     if allocation == allocation_id), None)
 
 
 class Ec2StyleDriver:
@@ -250,7 +268,7 @@ class Fixture(unittest.TestCase):
     def claim(self, allocation, assignment, *, checkpointed=True, bind=True):
         """A holder claims the machine's work; its job runs on the host."""
 
-        self.work.claims[allocation.allocation_id] = assignment
+        self.work.claim(allocation.allocation_id, assignment)
         if checkpointed:
             self.checkpoint(assignment)
         if bind:
@@ -259,7 +277,7 @@ class Fixture(unittest.TestCase):
 
     def close(self, allocation, project="MQ-5/p1", **changes):
         settings = dict(allocation_id=allocation.allocation_id, identity=allocation.identity, project=project,
-                        actor="lead", authority_token="good", assignment=self.work.claims.get(allocation.allocation_id))
+                        actor="lead", authority_token="good", assignment=self.work.claimed_work(allocation.allocation_id, project))
         return self.coord.close_assignment(CloseRequest(**{**settings, **changes}))
 
     def current(self, allocation):
@@ -350,7 +368,7 @@ class CrashAfterBootBeforeClaim(Fixture):
 
     def test_a_machine_whose_work_was_claimed_is_never_released(self):
         allocation = self.launched("p1")
-        self.work.claims[allocation.allocation_id] = work()
+        self.work.claim(allocation.allocation_id, work())
         result = self.coord.settle_unclaimed(allocation.allocation_id, actor="lead", authority_token="good")
         self.assertEqual((result.status, result.freed), ("claimed", False))
         self.assertEffects(stops=0, releases=0)
@@ -419,6 +437,28 @@ class InterruptedDrain(Fixture):
         self.assertEffects(stops=0, releases=0)
         self.assertEqual(self.current(other).state, "active")
 
+    def test_a_forced_loss_close_without_a_job_still_waits_for_its_authority_and_deadline(self):
+        other = self.launched("p2")
+        self.claim(other, work("w-p2", task="MQ-5/p2"), checkpointed=False)
+        terms = dict(reason=Reason.CANCELLATION, loss_reason="the checkpoint host was lost", with_job=False)
+        early = self.close(other, "MQ-5/p2", authority="launch-terms", deadline=START + HOUR, **terms)
+        self.assertEqual((early.status, early.code, early.freed), ("drain-held", "deadline-not-reached", False))
+        unauthorised = self.close(other, "MQ-5/p2", deadline=START + HOUR, **terms)
+        self.assertEqual((unauthorised.status, unauthorised.code), ("drain-held", "no-authority"))
+        undated = self.close(other, "MQ-5/p2", authority="launch-terms", **terms)
+        self.assertEqual((undated.status, undated.code), ("drain-held", "no-authority"))
+        self.assertEffects(stops=0, releases=0)
+        self.assertEqual(self.driver.stop_calls, [])
+        self.assertEqual(self.drains.store.intent(Identity("op-p2", "a1", 1).key()), None)
+        self.assertEqual(self.current(other).state, "active")
+        with closing(sqlite3.connect(self.book.path)) as db:
+            self.assertEqual(db.execute("SELECT COUNT(*) FROM disposals").fetchone()[0], 0)
+
+        self.clock.advance(HOUR)
+        done = self.close(other, "MQ-5/p2", authority="launch-terms", deadline=START + HOUR, **terms)
+        self.assertEqual((done.status, done.freed), ("closed", True))
+        self.assertEffects(stops=0, releases=1)
+
     def test_pending_effects_hold_an_ordinary_drain(self):
         result = self.close(self.allocation, pending_effects=("delivery-1",))
         self.assertEqual((result.status, result.freed), ("drain-held", False))
@@ -486,7 +526,7 @@ class ReopenAndAntiRevival(Fixture):
         self.assertEffects(stops=1, releases=1, purchases=1)
 
         # A fresh operation, attempt and generation reopens the project on a new allocation.
-        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2))
+        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2, holder="orch-a2"))
         self.assertEqual(reopened.status, "reopened")
         self.assertNotEqual(reopened.decision.allocation.allocation_id, first.allocation_id)
         self.assertEffects(stops=1, releases=1, purchases=2)
@@ -509,12 +549,65 @@ class ReopenAndAntiRevival(Fixture):
         self.assertEqual(late.exception.code, LATE_RESULT)
         self.assertEqual(self.coord.record_result(event, attempt="a2", result_id="result-1")["results"], ["result-1"])
 
+    def lose_predecessor(self, run="p1", *, checkpointed):
+        """A machine whose work was claimed is released by the Fleet writer, with or without a stored checkpoint."""
+
+        first = self.launched(run)
+        self.claim(first, work(), checkpointed=checkpointed)
+        self.coord.adopt(first)
+        self.guard.authorize_disposal(first.provider_host_id, authorized_by="lead", evidence_kind="forced-loss",
+                                      evidence_ref="the machine was lost")
+        self.book.finish_close(first.allocation_id, "MQ-5/p1", START)
+        self.writer.release_host(first.allocation_id, actor="lead", authority_token="good")
+        self.assertTrue(self.writer.confirm_released(first.allocation_id, verified_by_provider=True).freed)
+        return first
+
+    def recover(self, first, reopened, **changes):
+        return self.coord.recover_work(
+            previous=work(), successor=changes.pop("successor", work("a2", holder="orch-a2", generation=2)),
+            predecessor_allocation_id=first.allocation_id, reopened=reopened, observed_at=START, **changes)
+
+    def test_unfinished_work_with_no_stored_checkpoint_is_held_not_replaced(self):
+        first = self.lose_predecessor(checkpointed=False)
+        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2,
+                                                  holder="orch-a2"))
+        self.assertEqual(reopened.status, "reopened")
+        held = self.recover(first, reopened)
+        self.assertEqual((held.decision.outcome, held.decision.reason), ("hold", "checkpoint-missing"))
+        self.assertIsNone(held.entry)
+        self.assertEqual(self.recoveries.entries(), ())
+        # The checkpoint arrives: the same call now replaces, from the exact revision the store holds.
+        self.checkpoint(work())
+        resumed = self.recover(first, reopened)
+        self.assertEqual((resumed.decision.outcome, resumed.decision.restored["next_step"]), ("replace", "finish MQ-5"))
+        self.assertEqual(len(self.recoveries.entries()), 1)
+
+    def test_a_successor_admission_is_verified_against_the_reopened_fleet_allocation(self):
+        first = self.lose_predecessor(checkpointed=True)
+        # The writer admitted attempt a2 for holder orch-a; the caller claims it is orch-a2's.
+        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2))
+        self.assertEqual(reopened.status, "reopened")
+        wrong_holder = self.recover(first, reopened)
+        self.assertEqual((wrong_holder.decision.outcome, wrong_holder.decision.reason),
+                         ("hold", "no-fresh-admission"))
+        wrong_attempt = self.recover(first, reopened, successor=work("a3", holder="orch-a", generation=2))
+        self.assertEqual(wrong_attempt.decision.reason, "no-fresh-admission")
+        stale = self.recover(first, reopened, successor=work("a2", holder="orch-a", generation=3))
+        self.assertEqual((stale.decision.outcome, stale.decision.reason), ("hold", "stale-successor"))
+        self.assertEqual(self.recoveries.entries(), ())
+        ok = self.recover(first, reopened, successor=work("a2", holder="orch-a", generation=2))
+        self.assertEqual((ok.decision.outcome, ok.decision.generation), ("replace", 2))
+        self.assertEqual(len(self.recoveries.entries()), 1)
+        # A reopen that granted nothing is no admission, whatever the caller says.
+        refused = self.coord.reopen(self.request("p1", operation="op-p1", attempt="a1", generation=1))
+        self.assertEqual(self.recover(first, refused).decision.reason, "no-fresh-admission")
+
     def test_recovery_holds_until_the_predecessors_machine_is_verifiably_released(self):
         first = self.launched("p1")
         self.claim(first, work())
         stopped = self.close(first, disposition=Disposition.STOP)
         self.assertEqual(stopped.status, "stopped")
-        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2))
+        reopened = self.coord.reopen(self.request("p1", operation="op-p1b", attempt="a2", generation=2, holder="orch-a2"))
         self.assertEqual(reopened.code, "predecessor-not-released")
         recovered = self.coord.recover_work(
             previous=work(), successor=work("a2", holder="orch-a2", generation=2),
@@ -933,7 +1026,8 @@ class BudgetedDiskGrowth(Fixture):
         self.assertEqual(self.provider.grow_calls, 1)
         self.assertEqual(self.provider.reconcile_storage(self.host).gib, 100)
         self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)
-        self.assertEqual(self.events(self.allocation)[-2:], ["disk_growth_reserved", "disk_growth_confirmed"])
+        self.assertEqual(self.events(self.allocation)[-3:],
+                         ["disk_growth_reserved", "disk_growth_submitted", "disk_growth_confirmed"])
         replay = self.grow(50, growth_id="g1")
         self.assertEqual((replay.status, self.provider.grow_calls), ("grown", 1))
 
@@ -957,13 +1051,13 @@ class BudgetedDiskGrowth(Fixture):
         self.coord.adopt(self.allocation)
         made_up = DiskGrowth("made-up", self.allocation.allocation_id, 10, 60, "reserved")
         with self.assertRaises(HostMutationRefused) as forged:
-            self.guard.grow_disk(self.host, made_up, store=self.store)
+            self.guard.grow_disk(self.host, made_up, store=self.store, submit=self.writer.mark_disk_growth_submitted)
         self.assertEqual(forged.exception.code, "growth-unbudgeted")
         done = self.grow(50, growth_id="g1")
         self.assertEqual(done.status, "grown")
         for growth, host in ((done.growth, self.host), (replace(done.growth, state="reserved"), self.host)):
             with self.assertRaises(HostMutationRefused) as settled:       # confirmed in the store, or never so
-                self.guard.grow_disk(host, growth, store=self.store)
+                self.guard.grow_disk(host, growth, store=self.store, submit=self.writer.mark_disk_growth_submitted)
             self.assertEqual(settled.exception.code, "growth-unbudgeted")
         self.assertEqual(self.provider.grow_calls, 1)
 
@@ -973,7 +1067,8 @@ class BudgetedDiskGrowth(Fixture):
         self.coord.adopt(other)
         pending = self.writer.reserve_disk_growth(mine.allocation_id, 10, "good", actor="lead", growth_id="g1")
         with self.assertRaises(HostMutationRefused) as wrong:
-            self.guard.grow_disk(other.provider_host_id, pending, store=self.store)
+            self.guard.grow_disk(other.provider_host_id, pending, store=self.store,
+                                     submit=self.writer.mark_disk_growth_submitted)
         self.assertEqual(wrong.exception.code, "growth-unbudgeted")
         self.assertEqual(self.provider.grow_calls, 0)
 
@@ -987,20 +1082,46 @@ class BudgetedDiskGrowth(Fixture):
         self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)
         self.assertEqual(self.provider.reconcile_storage(self.host).gib, 100)
 
-    def test_a_failed_provider_call_returns_the_charge_and_a_later_growth_works(self):
-        self.provider.grow_error = DriverError("quota exceeded at the provider")
-        failed = self.grow(50, growth_id="g1")
-        self.assertEqual((failed.status, failed.code, failed.growth.state), ("cancelled", "provider-failed", "cancelled"))
+    def test_a_growth_refused_before_submission_returns_the_charge_and_a_later_growth_works(self):
+        original = self.guard._provider
+        self.guard._provider = WithoutGrowth(original)
+        try:
+            refused = self.grow(50, growth_id="g1")
+        finally:
+            self.guard._provider = original
+        self.assertEqual((refused.status, refused.code, refused.growth.state),
+                         ("cancelled", "mutation-unsupported", "cancelled"))
+        self.assertEqual(self.provider.grow_calls, 0)
         self.assertEqual(self.current(self.allocation).storage_gib_reserved, 50)
-        self.provider.grow_error = None
         self.assertEqual(self.grow(50, growth_id="g2").status, "grown")
+        self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)
+
+    def test_an_accepted_growth_whose_reply_is_lost_stays_charged_until_a_retry_settles_it(self):
+        # The provider accepts an asynchronous growth, then the reply is lost: the disk has not grown yet.
+        self.provider.grow_lands = False
+        self.provider.grow_error = DriverError("reply lost")
+        lost = self.grow(50, growth_id="g1")
+        self.assertEqual((lost.status, lost.code, lost.growth.state), ("pending", "disk-growth-uncertain", "submitted"))
+        self.assertIn("lead:", lost.escalation)
+        self.assertIn("disk-growth-uncertain", lost.escalation)
+        self.assertEqual(self.provider.grow_calls, 1)
+        self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)       # never refunded
+        self.assertEqual(self.events(self.allocation)[-1], "disk_growth_submitted")
+        competing = self.grow(10)
+        self.assertEqual((competing.status, competing.code), ("refused", "growth-pending"))
+        # The growth lands late; the retry reads it back instead of growing a second time.
+        self.provider.grow_error = None
+        self.provider.set_host(self.host, storage_gib=100)
+        settled = self.grow(50, growth_id="g1")
+        self.assertEqual((settled.status, settled.growth.state), ("grown", "confirmed"))
+        self.assertEqual(self.provider.grow_calls, 1)
         self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)
 
     def test_a_growth_the_provider_has_not_shown_stays_charged_until_a_retry_confirms_it(self):
         self.provider.grow_lands = False
         pending = self.grow(50, growth_id="g1")
         self.assertEqual((pending.status, pending.code, pending.growth.state),
-                         ("pending", "disposition-unverified", "reserved"))
+                         ("pending", "disposition-unverified", "submitted"))
         self.assertIn("lead:", pending.escalation)
         self.assertEqual(self.current(self.allocation).storage_gib_reserved, 100)
         racing = self.grow(10)
@@ -1102,6 +1223,30 @@ class AuthenticatedClose(Fixture):
         self.assertEqual(self.provider.describe_by_token(shared.provider_token).state, "running")
         self.assertEqual(self.driver.stop_calls, ["op-p1"])       # only the machine with nothing else on it
 
+    def test_a_siblings_checkpoint_is_never_the_evidence_for_the_interrupted_one(self):
+        shared = self.launched("p5")
+        self.claim(shared, work("w-x", task="MQ-5/x"), checkpointed=False)
+        self.assertEqual(self.close(shared, "MQ-5/x").code, "no-verified-checkpoint")
+        self.claim(shared, work("w-y", task="MQ-5/y"))
+        self.assertEqual(self.close(shared, "MQ-5/y").code, "siblings-remain")
+
+        # Y has gone and left its own checkpoint; X, still draining, has none: it stays held.
+        retry = self.close(shared, "MQ-5/x")
+        self.assertEqual((retry.status, retry.code, retry.freed), ("drain-held", "no-verified-checkpoint", False))
+        self.assertEffects(stops=0, releases=0)
+        self.assertEqual(self.driver.stop_calls, [])
+        self.assertEqual(self.coord.assignments(shared.allocation_id), {"MQ-5/x": "draining", "MQ-5/y": "closed"})
+
+        # A checkpoint stored under X's attempt for another holder is not X's checkpoint either.
+        self.checkpoint(work("w-x", holder="orch-other", task="MQ-5/x"))
+        self.assertEqual(self.close(shared, "MQ-5/x").code, "no-verified-checkpoint")
+        self.assertEffects(stops=0, releases=0)
+
+        self.checkpoint(work("w-x", task="MQ-5/x"))
+        done = self.close(shared, "MQ-5/x")
+        self.assertEqual((done.status, done.freed), ("closed", True))
+        self.assertEffects(stops=1, releases=1)
+
     def test_the_interrupted_sibling_retries_and_the_machine_goes_once_drained(self):
         shared = self.launched("p5")
         self.claim(shared, work("w-x", task="MQ-5/x"), checkpointed=False)
@@ -1139,7 +1284,7 @@ class FleetTerminationBookAndExpiredClaims(Fixture):
         self.provider.inject("fail_after_launch_before_persist")
         crashed = self.writer.reserve_and_launch(self.request("u")).allocation
         self.assertEqual(crashed.state, "uncertain")
-        self.work.claims[crashed.allocation_id] = work("w-u", task="MQ-5/u")       # a holder claimed it, uncheckpointed
+        self.work.claim(crashed.allocation_id, work("w-u", task="MQ-5/u"))       # a holder claimed it, uncheckpointed
         purchases = self.provider.purchases
 
         self.clock.advance(HOUR)             # inside the lease: the claim keeps the watcher off it
