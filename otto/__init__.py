@@ -78,3 +78,31 @@ def _compose_runtime() -> None:
     # Import for their module-scope ``register_*`` calls; the names are unused.
     from .runtime import allocation  # noqa: F401
     from .runtime import routing  # noqa: F401
+
+
+#: The engine seam, composed the same way: ``otto.config`` (the ``workspace``
+#: declaration reader) composes engine-owned callables -- ``checks``'s
+#: ``CheckPolicy`` and ``_DeclaredBatchProvider``, ``declarations``'s
+#: ``rule_factory`` and ``templates``'s organisation trio -- so §2 routes them
+#: through the engine's declared seam in ``otto/core/engine_seams.py`` instead
+#: of an illegal ``workspace -> engine`` import.  Composed lazily, for the same
+#: reason as above: ``import otto`` itself loads no engine module.
+_COMPOSED_ENGINE_SEAMS = False
+
+
+def _compose_engine_seams() -> None:
+    """Hand the engine's callables to the workspace reader's declared seam.
+
+    Called on first use by ``core.engine_seams.__getattr__``, so a process that
+    imports only ``otto.config`` (or calls ``load_workspace``) still builds its
+    ``CheckPolicy`` values, its declared-batch provider, its packaged rule
+    factory and its organisation bundle instead of raising ``RuntimeError``.
+    """
+    global _COMPOSED_ENGINE_SEAMS
+    if _COMPOSED_ENGINE_SEAMS:
+        return
+    _COMPOSED_ENGINE_SEAMS = True
+    # Import for their module-scope ``register_*`` calls; the names are unused.
+    from . import checks  # noqa: F401
+    from . import declarations  # noqa: F401
+    from . import templates  # noqa: F401

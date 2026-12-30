@@ -20,10 +20,21 @@ import sys
 import tomllib
 from uuid import uuid4
 from types import MappingProxyType, ModuleType
-from typing import Callable, Iterable, Mapping, Union
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Union
 
 from .core.board_codec import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
-from .checks import CheckPolicy
+# The structural grammar (``F``, ``Shape``, ``GRAMMAR_WILDCARD``) and its one
+# walker, ``check``, have their one home in ``core`` (P3-F1n): this reader walks
+# ``otto.toml`` against grammars it builds from them and §2 keeps ``workspace``
+# from importing ``engine``.
+from .core.declaration_grammar import GRAMMAR_WILDCARD, F, Shape, check
+# The engine-owned callables this reader composes -- ``CheckPolicy`` and
+# ``_DeclaredBatchProvider`` (``checks``), ``rule_factory`` (``declarations``)
+# and the organisation trio (``templates``) -- arrive over the declared seam in
+# ``otto/core/engine_seams.py`` rather than an illegal ``workspace -> engine``
+# import.  ``CheckPolicy`` names one in a deferred annotation only.
+if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
+    from .core.engine_seams import CheckPolicy
 from .core.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
@@ -763,7 +774,6 @@ class WorkspaceReader:
 
     def walk(self, value, grammar, key: KeyPath):
         """Run the one structural walker; raise the first refusal it reports."""
-        from .declarations import check
         value, errors = check(value, grammar, key=key, source=self.source,
                               label=self.label)
         if errors:
@@ -771,25 +781,20 @@ class WorkspaceReader:
         return value
 
     def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
-        from .declarations import F, GRAMMAR_WILDCARD, Shape
         fields = tuple(allowed) if allowed is not None else ((GRAMMAR_WILDCARD, F("value")),)
         return self.walk(value, Shape(fields, tuple(required)), key)
 
     def tables(self, value, key: KeyPath) -> list[dict]:
-        from .declarations import F, GRAMMAR_WILDCARD, Shape
         self.walk(value, F("array", items=Shape(((GRAMMAR_WILDCARD, F("value")),))), key)
         return value
 
     def string(self, value, key: KeyPath, *, nonempty: bool = True) -> str:
-        from .declarations import F
         return self.walk(value, F("str", nonempty=nonempty), key)
 
     def strings(self, value, key: KeyPath, *, nonempty: bool = True) -> tuple[str, ...]:
-        from .declarations import F
         return self.walk(value, F("array", nonempty=nonempty), key)
 
     def boolean(self, value, key: KeyPath) -> bool:
-        from .declarations import F
         return self.walk(value, F("bool"), key)
 
     def path(self, value, key: KeyPath, *, output=False, allow_dot=True) -> Path:
@@ -1153,7 +1158,7 @@ class WorkspaceReader:
         return Pin(commit, tag)
 
     def organisation(self, raw, bundle):
-        from .templates import compose_selections, organisation_bundle, same_record_schema
+        from .core.engine_seams import compose_selections, organisation_bundle, same_record_schema
 
         key = ("organisation",)
         fields = ("name", "version", "sha256")
@@ -1247,7 +1252,7 @@ class WorkspaceReader:
 
     def upstream_document(self, relative: str, key: KeyPath, name: str) -> None:
         """Prove a packaged guidance document exists without a catalogue entry."""
-        from .templates import PACKAGE_ROOT
+        from .core.resources import PACKAGE_ROOT
 
         candidate = PACKAGE_ROOT / "guidance" / f"{relative}.md"
         if candidate.is_symlink() or not candidate.is_file():
@@ -1472,6 +1477,8 @@ class WorkspaceReader:
 
     def check_policies(self) -> Mapping[str, CheckPolicy]:
         """Read optional per-check policy, independently of adapter registration."""
+        from .core.engine_seams import CheckPolicy
+
         section = ("check_policies",)
         raw = self.table(self.data.get("check_policies", {}), section)
         result = {}
@@ -2341,7 +2348,7 @@ class WorkspaceReader:
         if adapters and adapters.tables is not None:
             # One provider per loaded workspace, including the workspace passed
             # to trusted factories and their renderers. No opt-in, no cache.
-            from .checks import _DeclaredBatchProvider
+            from .core.engine_seams import _DeclaredBatchProvider
             provider = _DeclaredBatchProvider(result)
             object.__setattr__(result, "_declared_provider", provider)
             provider.load_declarations()
@@ -2353,7 +2360,7 @@ class WorkspaceReader:
             if config.transitions.register:
                 result.export(config.transitions.register, declaration=("transitions", "register"))
             if config.transitions.rules or config.transitions.packaged:
-                from .declarations import rule_factory
+                from .core.engine_seams import rule_factory
                 rule_factory(result)
         return result
 
