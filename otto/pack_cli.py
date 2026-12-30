@@ -38,10 +38,12 @@ review) and routes the due obligations to one owner each
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -1659,9 +1661,12 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     this module never imports either back into a core-path cycle. ``expect`` is
     the reviewed preview token: a plan made against any other state is refused
     *without writing*, because the tree it described is not the tree in front
-    of us. The commit itself is ``commit_boundary.apply``'s, so the revision is
-    checked atomically at commit, competing writers serialize on the one
-    ledger, and a replayed ``ChangeSet`` reconciles instead of re-applying.
+    of us. The whole probe-and-commit section runs under the workspace commit
+    lock (:func:`_commit_lock`), so two competing writers serialize instead of
+    one reserving a fresh revision against a plan the other already changed; the
+    commit itself is ``commit_boundary.apply``'s, so the revision is checked
+    atomically at commit and a replayed ``ChangeSet`` reconciles instead of
+    re-applying.
     """
     root = Path(root)
     if transaction.refusals:
@@ -1671,6 +1676,49 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
             "stale-preview",
             f"the workspace changed since that preview (reviewed {expect[:12]}, "
             f"now {transaction.preview[:12]}); review it again and apply the new plan")
+    with _commit_lock(root):
+        return _commit_pack_transaction(
+            root, workspace, transaction, commit_boundary=commit_boundary,
+            journal=journal, expected_revision=expected_revision)
+
+
+@contextmanager
+def _commit_lock(root: Path):
+    """Hold one exclusive lock over a workspace's probe-and-commit section.
+
+    ``run_pack_transaction`` derives its plan from the live tree
+    (``PackTransaction.pending``) and then reserves a ledger revision. With no
+    lock the two steps interleave: a competing ``packs remove --apply`` can
+    probe a tree the winner has not yet changed, reserve a *fresh* revision, and
+    only then discover the winner's writes through its per-step currency probe
+    (``FileStep.stale``), leaving a stranded ``pending`` fence that shadows the
+    winner's ``applied`` commit and reads back as "no commit at all". Holding
+    the lock across the probe, the reservation and the writes makes the loser
+    re-probe a finished tree, so it re-derives an empty plan and returns a clean
+    no-op instead of a phantom failure.
+
+    The lock is the workspace's own ``.otto`` directory: ``flock`` needs no lock
+    file, so acquiring it never disturbs the tracked bytes a snapshot compares.
+    """
+    namespace = Path(root) / RESERVED_NAMESPACE
+    namespace.mkdir(parents=True, exist_ok=True)
+    descriptor = os.open(namespace, os.O_RDONLY)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        yield
+    finally:
+        fcntl.flock(descriptor, fcntl.LOCK_UN)
+        os.close(descriptor)
+
+
+def _commit_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
+                             commit_boundary, journal, expected_revision) -> tuple[int, dict]:
+    """Probe the live tree, then commit the plan once, under the one ledger.
+
+    The body of :func:`run_pack_transaction`, run while holding
+    :func:`_commit_lock`, so the probe and the reservation cannot interleave
+    with a competing writer.
+    """
     pending = transaction.pending(root)
     if not pending:
         return 0, _payload(transaction, "no-op", committed=[],
