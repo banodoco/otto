@@ -21,7 +21,6 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Organisation templates](projects/organisation-templates/plan.md)
 - [Otto Hub Chat](projects/otto-hub-chat/plan.md)
 - [Decision and commit boundary](projects/p2-decision-and-commit-boundary/plan.md)
-- [Strata, CLI and pack composition](projects/p3-strata-cli-and-pack-composition/plan.md)
 - [Headless runtime and relay boundary](projects/p4-headless-runtime-and-relay-boundary/plan.md)
 - [Fast Pulse and shared GitHub reads](projects/pulse-read-performance/plan.md)
 - [Pulse recovery and verified outcomes](projects/pulse-recovery/plan.md)

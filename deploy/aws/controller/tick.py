@@ -1,0 +1,1218 @@
+"""``python -m deploy.aws.controller.tick`` — one scheduled wake on one fleet host.
+
+A thin adapter between the Otto controller and the existing AWS fleet driver. It
+holds no scheduler, no second fleet client and no copy of any other system's
+code: it resolves the route (:mod:`otto.runtime.routing`), renders the canonical
+brief (:mod:`otto.runtime.brief`), drives the fleet through
+:class:`deploy.aws.driver.ec2_fleet_transport.Ec2FleetTransport`, and records the
+outcome in :mod:`otto.adherence`'s append-only store.
+
+One invocation is one durable wake, in this order:
+
+1. verify the shipped bundle on disk (the Step 0 prelude's pinned digest, the
+   overlay's pin file, and the prelude's own ``G=`` line agreeing with it);
+2. take the per-host lock and resolve any **earlier persisted intent** on that
+   host — this wake's own (recovery) and everyone else's (a blocker);
+3. check the host's status, start it **only if it is an allowed scheduled
+   target**, and wait until it is ready;
+4. persist the intent — including the job id and the exact request — **before**
+   submitting, then submit with the fleet workspace ``home`` (an astrid wake
+   enters its checkout through Step 0, never through the fleet workspace);
+5. poll to a terminal state, read the host's own evidence, record adherence, and
+   apply the stay-warm policy.
+
+The request is idempotent on its job id: the fleet answers a byte-identical
+resubmission with the original command, so a restart re-attaches to the same job
+instead of launching a second. A refusal the fleet gives *before* it reserves the
+job id proves nothing was sent; anything else (a timeout, a lost reply,
+``Unconfirmed submission``) may have launched, keeps the intent and is reported
+``unknown`` — never silently resubmitted as new work.
+
+Contract with the controller
+----------------------------
+
+Environment (flags win where both exist): ``OTTO_SLOT_OB`` (the slot
+obligation the wake answers), ``OTTO_CONTROLLER_INTENT_ID`` (the idempotency
+key), ``OTTO_CONTROLLER_JOB_ID`` (the 32-hex fleet job id; derived from the
+intent id when absent), ``OTTO_CONTROLLER_TIMEOUT_SECONDS`` (the total wall
+budget), ``OTTO_CONTROLLER_ADOPT_ONLY=1`` (never submit; poll the named job to a
+terminal state) and ``OTTO_CONTROLLER_COMMAND_ID`` (the fleet command to adopt
+when no local intent knows it).
+
+Exactly one redacted JSON receipt is printed on stdout; every log line goes to
+stderr. ``status`` and the exit code:
+
+==========  ====  ==========================================================
+status      exit  meaning
+==========  ====  ==========================================================
+ok          0     the job reached a terminal state and passed (or a dry run)
+failed      3     the job ran and did not pass (``outcome: red``)
+failed      4     refused before anything was sent (``outcome: refused``)
+unknown     1     a submission may exist, or the poll gave up: re-run with the
+                  same intent id, never as new work
+deferred    75    PROVEN non-launch (host busy, another job in flight, fleet
+                  refused before reserving the id, host not ready): retry later
+==========  ====  ==========================================================
+
+A usage error exits ``2`` with ``outcome: usage``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+import re
+import sys
+import tempfile
+import time
+import traceback
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any, Callable, Mapping, Sequence
+
+from deploy.aws.driver.ec2_cli import DRAIN_MARGIN_SECONDS, TERMINAL_STATES
+from deploy.aws.driver.ec2_fleet_transport import (
+    INSTANCE_ID_PATTERN,
+    JOB_ID_PATTERN,
+    MAX_MINUTES,
+    MIN_MINUTES,
+    PROMPT_LIMIT_BYTES,
+    TOOL_MODES,
+    Ec2FleetConfig,
+    Ec2FleetTransport,
+    FleetError,
+    FleetRefused,
+    ValidationError,
+)
+from otto import adherence as adherence_mod
+from otto.bootstrap.composition import compose
+from otto.packs.boards.checkin import CHECK_IN, parse_checkin
+from otto.runtime import brief as brief_mod
+from otto.runtime import routing as routing_mod
+from otto.runtime.launch import discover_reference_docs
+
+VERSION = 1
+
+# --------------------------------------------------------------------------- #
+# the shipped bundle: Step 0's two files, pinned
+# --------------------------------------------------------------------------- #
+BUNDLE_DIR = Path(__file__).resolve().parent
+PRELUDE_FILE = "tick-prelude.sh"
+OVERLAY_FILE = "gh-overlay.sh"
+OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
+
+#: sha256 of ``tick-prelude.sh``: the exact bytes a wake is allowed to run.
+#: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
+#: :func:`verify_bundle` re-checks it before every launch, so the pin and the
+#: script it names can never drift apart.
+TICK_PRELUDE_SHA256 = "882b1970208367c6ed1637e198a37d292d1f628d1d2c0aa51322d3c9397ea565"
+
+#: The immutable release prefix both Step 0 files are downloaded from:
+#: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
+#: ``latest`` or ``main`` object can never match.
+RELEASE_PREFIX_ENV = "OMP_RELEASE_PREFIX"
+RELEASE_PREFIX = re.compile(
+    r"\As3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/workspace/otto-controller/releases/[0-9a-f]{40}\Z")
+
+#: What Step 0 prints when the host could not obtain verified copies of both
+#: files: the wake is not blocked, it reports machinery instead.
+PRELUDE_FAULT_MARKER = "prelude-missing-or-drifted-report-a-TOOL-FAULT"
+
+#: The two structured disk markers the gate prints (read back from job output).
+DISK_HYGIENE_REQUIRED = "DISK_HYGIENE_REQUIRED"
+DISK_HYGIENE_CRITICAL = "DISK_HYGIENE_CRITICAL"
+
+PRELUDE_MODE_ASTRID = "astrid"
+PRELUDE_MODE_REPO = "repo"
+ASTRID_WORKSPACES = ("astrid", "astrid-dev")
+
+#: Every wake launches under the fleet workspace ``home``. An EC2 ``omp-job``
+#: launched with ``workspace=astrid`` blocks on a readiness marker the bootstrap
+#: does not write; ``home`` starts at once and Step 0 enters the astrid checkout.
+FLEET_WORKSPACE = "home"
+
+# --------------------------------------------------------------------------- #
+# limits and vocabulary
+# --------------------------------------------------------------------------- #
+DEFAULT_MINUTES = 60
+DEFAULT_TOOLS = "on"
+DEFAULT_READY_TIMEOUT = 900.0
+DEFAULT_POLL_INTERVAL = 15.0
+#: Slack past a job's own budget before an unconfirmed intent stops blocking its host.
+JOB_TIMEOUT_SLACK = 600.0
+#: How long a terminal intent is kept so a restart that lost its receipt finds it.
+INTENT_RETENTION = timedelta(hours=24)
+#: Consecutive poll failures that end the poll (the job keeps running).
+POLL_ERROR_LIMIT = 3
+#: How much job output is read and hashed per wake.
+EVIDENCE_LIMIT = 6000
+#: Retries of a start/stop the host is still settling.
+TRANSITION_RETRIES = 4
+TRANSITION_SLEEP = 20.0
+TRANSITION_MARKER = "Wait for the current state transition"
+
+#: Fleet answers that prove *nothing was sent*: each is raised before the fleet
+#: reserves the job id. Anything else may have launched.
+DEFINITIVE_REFUSALS = (
+    "Fleet busy", "SSM not online", "Instance must be running",
+    "Instance not visible", TRANSITION_MARKER,
+)
+
+STATUS_OK, STATUS_FAILED, STATUS_UNKNOWN, STATUS_DEFERRED = "ok", "failed", "unknown", "deferred"
+EXIT_OK, EXIT_UNKNOWN, EXIT_USAGE, EXIT_RED, EXIT_REFUSED, EXIT_DEFERRED = 0, 1, 2, 3, 4, 75
+
+STOP_POLICY_WARM = "keep-warm"
+STOP_POLICY_AFTER_TICK = "stop-after-tick"
+
+_ROLE = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
+_TARGET = re.compile(r"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+#[0-9]+\Z")
+_NAME = re.compile(r"\A[A-Za-z0-9][A-Za-z0-9._-]{0,63}\Z")
+_COMMAND_ID = re.compile(r"\A[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\Z")
+_JOB_ID_IN_TEXT = re.compile(r"\b[0-9a-f]{32}\b")
+_ACTIVE_WORKERS = re.compile(r"OTTO_ACTIVE_WORKERS\s*=\s*(\d+)")
+_LOCAL_WORKER = re.compile(
+    r"\b(?:deepseek|glm)-[0-9][0-9A-Za-z_.:-]*|\bdispatcher_pid\b|\"detached\"\s*:\s*true",
+    re.IGNORECASE)
+_SETUP_STATE = re.compile(
+    r"tick-prelude: astrid-setup-state status=(\S+) stage=(\S*) exit=(\S*) rev=(\S*)")
+_READBACK = re.compile(r"tick-prelude: readback (.+)")
+_SECRET = re.compile(
+    r"(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_./+=-]{12,}"
+    r"|(?i:bearer\s+)[A-Za-z0-9_./+=-]{8,}|X-Amz-[A-Za-z-]+=[^&\s]+")
+_CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+EVENT_WAKE_PREFIX = "Event wake: read & answer"
+EVENT_WAKE_MAX_IDS = 8
+DEEP_DIVE_NOTE = "DEEP DIVE, not a pulse: hunt the window for REAL stalls; open one `LOOP:` each."
+DISK_HYGIENE_RULE = (
+    "**Disk.** `DISK_HYGIENE_REQUIRED`→clear finished/merged worktrees (live warm); "
+    "`DISK_HYGIENE_CRITICAL`→emergency cleanup only, no new feature work: clean "
+    "merged worktrees, re-measure `df -h /`, then 1 `TOOL-FAULT` if still full.")
+
+
+class Refused(Exception):
+    """Nothing was sent: a configuration, bundle or brief problem, not a retryable wait."""
+
+    def __init__(self, reason: str, detail: str = "") -> None:
+        super().__init__(f"{reason}: {detail}" if detail else reason)
+        self.reason = reason
+        self.detail = detail
+
+
+class UsageError(Exception):
+    """A malformed command line."""
+
+
+# --------------------------------------------------------------------------- #
+# small helpers
+# --------------------------------------------------------------------------- #
+def utc_stamp(moment: datetime | None = None) -> str:
+    return (moment or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def parse_stamp(text: Any) -> datetime | None:
+    try:
+        return datetime.strptime(str(text), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    except ValueError:
+        return None
+
+
+def sha256_hex(data: str | bytes) -> str:
+    return hashlib.sha256(data.encode("utf-8") if isinstance(data, str) else data).hexdigest()
+
+
+def redact(value: Any, limit: int = 240) -> str:
+    """One bounded, single-line, secret-free rendering of free text for a receipt."""
+    text = _CONTROL.sub(" ", str(value))
+    text = _SECRET.sub("[redacted]", " ".join(text.split()))
+    return text[:limit]
+
+
+def derive_job_id(intent_id: str) -> str:
+    """The deterministic 32-hex fleet job id for one intent: known before any launch."""
+    return sha256_hex(intent_id)[:32]
+
+
+def prelude_mode(workspace: str | None) -> str:
+    """The Step 0 argument list for a workspace: ``astrid`` or ``repo [name]``."""
+    name = str(workspace or "").strip()
+    if name.lower() in ASTRID_WORKSPACES:
+        return PRELUDE_MODE_ASTRID
+    if name and name != FLEET_WORKSPACE and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", name):
+        return f"{PRELUDE_MODE_REPO} {name}"
+    return PRELUDE_MODE_REPO
+
+
+def event_wake_note(target: str, comment_ids: Sequence[int]) -> str:
+    number = str(target).rsplit("#", 1)[-1]
+    ids = sorted({int(item) for item in comment_ids if item})
+    if not ids:
+        return ""
+    listed = ", ".join(str(item) for item in ids[:EVENT_WAKE_MAX_IDS])
+    if len(ids) > EVENT_WAKE_MAX_IDS:
+        listed = f"{listed} (+{len(ids) - EVENT_WAKE_MAX_IDS} more)"
+    verb, reply = ("comment", "it") if len(ids) == 1 else ("comments", "each")
+    return f"{EVENT_WAKE_PREFIX} #{number} {verb} {listed} first (reply_to {reply})."
+
+
+# --------------------------------------------------------------------------- #
+# the bundle on disk
+# --------------------------------------------------------------------------- #
+def verify_bundle(directory: Path | str = BUNDLE_DIR) -> dict[str, str]:
+    """Prove the shipped Step 0 files are the pinned ones; raise :class:`Refused` if not.
+
+    The prelude must hash to :data:`TICK_PRELUDE_SHA256`; the overlay must hash to
+    the digest its pin file records; and the prelude's own bare ``G=`` line must
+    name that same overlay digest, because that line is what a worker host checks
+    before it runs the overlay. A missing file, a drifted file or a disagreement
+    between the three is a refusal: nothing is launched against a bundle the
+    controller does not recognise.
+    """
+    root = Path(directory)
+    digests: dict[str, str] = {}
+    for name in (PRELUDE_FILE, OVERLAY_FILE, OVERLAY_PIN_FILE):
+        try:
+            data = (root / name).read_bytes()
+        except OSError as exc:
+            raise Refused("bundle_missing", f"{name}: {type(exc).__name__}") from exc
+        digests[name] = sha256_hex(data)
+        if name == OVERLAY_PIN_FILE:
+            fields = data.decode("utf-8", "replace").split()
+            digests["pinned_overlay"] = fields[0] if fields else ""
+        if name == PRELUDE_FILE:
+            prelude_text = data.decode("utf-8", "replace")
+    if digests[PRELUDE_FILE] != TICK_PRELUDE_SHA256:
+        raise Refused("bundle_drift", f"{PRELUDE_FILE} does not match its pin")
+    if digests[OVERLAY_FILE] != digests["pinned_overlay"]:
+        raise Refused("bundle_drift", f"{OVERLAY_FILE} does not match {OVERLAY_PIN_FILE}")
+    if f"\nG={digests[OVERLAY_FILE]}\n" not in prelude_text:
+        raise Refused("bundle_drift", f"{PRELUDE_FILE} pins a different {OVERLAY_FILE}")
+    return {"prelude_sha256": digests[PRELUDE_FILE], "overlay_sha256": digests[OVERLAY_FILE]}
+
+
+def step0_lines(*, workspace: str | None, release_prefix: str) -> list[str]:
+    """Step 0: download BOTH files from the one release prefix, verify, then run.
+
+    ``tick-prelude.sh`` is checked against :data:`TICK_PRELUDE_SHA256` and
+    ``gh-overlay.sh`` against the prelude's own ``G=`` line, in a private
+    ``mktemp -d``; nothing is executed unless both digests verify, and a failed
+    fetch or a mismatch prints :data:`PRELUDE_FAULT_MARKER` instead. The gate's
+    stdout is captured first (so its exit status survives) and then ``eval``'d,
+    because the pinned interpreter, the checkout's cwd and its credential all
+    have to land in *this* shell.
+    """
+    if not RELEASE_PREFIX.fullmatch(release_prefix):
+        raise Refused("bad_release_prefix", "expected s3://<bucket>/workspace/otto-controller/releases/<40-hex>")
+    return [
+        "**0. Pre-admission gate.**",
+        (f"R={release_prefix};S={TICK_PRELUDE_SHA256};h()(sha256sum $1|cut -c-64);"
+         "v(){ [[ $(h $P/tick-prelude.sh) = $S ]]&&grep -qx G=$(h $P/gh-overlay.sh) $P/tick-prelude.sh;};"
+         "{ P=$(mktemp -d)&&chmod 700 $P&&aws s3 cp --quiet $R/tick-prelude.sh $P/"
+         "&&aws s3 cp --quiet $R/gh-overlay.sh $P/;} >&2;"
+         f'if v;then E=$(bash $P/tick-prelude.sh {prelude_mode(workspace)});r=$?;eval "$E";(exit $r);'
+         f"else echo {PRELUDE_FAULT_MARKER};fi"),
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# the wake prompt
+# --------------------------------------------------------------------------- #
+def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | None,
+                       lane: str | None, slot: str, model: str, route: str | None,
+                       brief_sha256: str, reference_docs: Sequence[str],
+                       event_comment_ids: Sequence[int], deep: bool, minutes: int,
+                       fault_board: str, release_prefix: str,
+                       limit: int = PROMPT_LIMIT_BYTES) -> str:
+    """The pointer-first wake prompt, never truncated: it fits ``limit`` or refuses.
+
+    The canonical four-layer brief is rendered separately
+    (:func:`otto.runtime.brief.render_brief`) and its digest is named here; the
+    prompt itself carries only the pointers — the role's documents, the envelope
+    ids and the four post-launch actions — so it fits the fleet's byte cap with
+    zero elision.
+    """
+    lane_text = lane or f"{workspace or 'home'}-default"
+    docs = ", ".join(reference_docs) if reference_docs else "your role's own documents"
+    header = [
+        f"# Wake: {role} on {target}",
+        f"lane={lane_text} host={host} workspace={workspace or FLEET_WORKSPACE} slot={slot}",
+        f"model={model} route={route or '--model'} brief={brief_sha256[:12]}",
+        f"Read first: {docs}",
+    ]
+    notes = [note for note in (event_wake_note(target, event_comment_ids),
+                               DEEP_DIVE_NOTE if deep else "") if note]
+    contract = [
+        "## Post-launch actions",
+        *step0_lines(workspace=workspace, release_prefix=release_prefix),
+        "**1. Turn-1 CLAIM/STATUS.**",
+        f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
+        "**2. Check-in.** First line of your final comment on "
+        f"{target}, exactly: check-in: <ok|idle|blocked|failed> | slot={slot} | did=<n> | "
+        "blocked=<n> | ack=<ids|none> | next=<UTC|none>",
+        f"**3. Execution.** Read the documents above first, run your role's own wake "
+        f"procedure for this target, stop within {minutes} minutes and push before you stop.",
+        f"**4. Faults.** Machinery or tool failure: one `TOOL-FAULT` comment on {fault_board}; "
+        "spend, scope or publication: ask the owner; never absorb a shared-tool bug.",
+    ]
+    refusal = ""
+    for tail in ([DISK_HYGIENE_RULE], []):
+        prompt = "\n".join([*notes, *header, *tail, "", *contract]) + "\n"
+        size = len(prompt.encode("utf-8"))
+        if size <= limit:
+            return prompt
+        refusal = f"wake prompt is {size} bytes, over the {limit}-byte cap"
+    raise Refused("prompt_too_large", refusal)
+
+
+# --------------------------------------------------------------------------- #
+# durable per-host state: intents and the host lock
+# --------------------------------------------------------------------------- #
+class IntentStore:
+    """What a wake is about to launch, or has launched and not yet settled.
+
+    One JSON document per host, rewritten atomically (tempfile, ``fsync``,
+    ``os.replace``). A record is written **before** the fleet is asked for
+    anything, carrying the job id and the exact request, so a killed tick never
+    loses the identity of a job it may have started, and a resubmission is
+    byte-identical.
+    """
+
+    def __init__(self, state_dir: Path, host: str) -> None:
+        self.path = Path(state_dir) / "intents" / f"host-{host}.json"
+
+    def read(self) -> list[dict]:
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except FileNotFoundError:
+            return []
+        except (OSError, ValueError) as exc:
+            # An unreadable store may be hiding a job that is still running.
+            raise Refused("intent_store_unreadable", type(exc).__name__) from exc
+        records = data.get("intents") if isinstance(data, dict) else None
+        if not isinstance(records, list):
+            raise Refused("intent_store_unreadable", "unexpected document")
+        return [dict(item) for item in records if isinstance(item, dict)]
+
+    def _write(self, records: list[dict]) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        handle, temporary = tempfile.mkstemp(dir=self.path.parent, prefix=".intent-")
+        try:
+            with os.fdopen(handle, "w", encoding="utf-8") as stream:
+                json.dump({"version": 1, "intents": records}, stream, sort_keys=True)
+                stream.flush()
+                os.fsync(stream.fileno())
+            os.chmod(temporary, 0o600)
+            os.replace(temporary, self.path)
+        except BaseException:
+            try:
+                os.unlink(temporary)
+            except OSError:
+                pass
+            raise
+        directory = os.open(self.path.parent, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    def put(self, record: Mapping[str, Any]) -> None:
+        kept = [item for item in self.read() if item.get("intent_id") != record["intent_id"]]
+        self._write([*kept, dict(record)])
+
+    def drop(self, intent_id: str) -> None:
+        self._write([item for item in self.read() if item.get("intent_id") != intent_id])
+
+
+class HostLock:
+    """A non-blocking ``flock`` per host: a wake that cannot take it defers."""
+
+    def __init__(self, state_dir: Path, host: str) -> None:
+        self.path = Path(state_dir) / "locks" / f"host-{host}.lock"
+        self._fd: int | None = None
+
+    def acquire(self) -> bool:
+        self.path.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+        fd = os.open(self.path, os.O_CREAT | os.O_RDWR, 0o600)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError:
+            os.close(fd)
+            return False
+        self._fd = fd
+        return True
+
+    def release(self) -> None:
+        if self._fd is not None:
+            try:
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+            finally:
+                os.close(self._fd)
+                self._fd = None
+
+
+# --------------------------------------------------------------------------- #
+# the host's evidence and the verdict
+# --------------------------------------------------------------------------- #
+def collect_evidence(fleet, job_id: str, terminal: Mapping[str, Any]) -> tuple[str, str]:
+    """``(evidence, worker_text)``: the job's own output, newest-last, bounded.
+
+    Both come only from what the worker produced — the job's captured output and
+    the fleet's ``assistant``/``status`` messages — never from the prompt the
+    controller sent, so the wake's own instructions can never read as a receipt.
+    """
+    parts: list[str] = []
+    for key in ("stdout", "output"):
+        value = terminal.get(key)
+        if isinstance(value, str) and value:
+            parts.append(value)
+    try:
+        reply = fleet.messages(job_id)
+    except Exception:  # noqa: BLE001 - a message-stream failure costs evidence, never the verdict
+        reply = {}
+    for message in (reply.get("messages") if isinstance(reply, Mapping) else None) or []:
+        if isinstance(message, Mapping) and message.get("role") in ("assistant", "status") \
+                and isinstance(message.get("text"), str):
+            parts.append(message["text"])
+    text = "\n".join(parts)
+    return text[-EVIDENCE_LIMIT:], text
+
+
+def find_checkin(text: str, slot: str | None) -> dict | None:
+    """The last ``check-in:`` line in the worker's own text that answers ``slot``."""
+    found = None
+    for match in CHECK_IN.finditer(text or ""):
+        parsed = parse_checkin(match.group(0))
+        if parsed and (not slot or parsed["slot"] == slot):
+            found = parsed
+    return found
+
+
+def host_evidence(evidence: str) -> dict[str, Any]:
+    """What the gate told us about the host, from the job output, as bounded facts."""
+    facts: dict[str, Any] = {}
+    setup = _SETUP_STATE.findall(evidence)
+    if setup:
+        status, stage, exit_code, rev = setup[-1]
+        facts["setup_state"] = {"status": status, "stage": stage, "exit": exit_code, "rev": rev}
+    if DISK_HYGIENE_CRITICAL in evidence:
+        facts["disk_hygiene"] = "critical"
+    elif DISK_HYGIENE_REQUIRED in evidence:
+        facts["disk_hygiene"] = "required"
+    if PRELUDE_FAULT_MARKER in evidence:
+        facts["prelude_fault"] = True
+    readback = _READBACK.findall(evidence)
+    if readback:
+        facts["readback"] = {key: value for key, _, value in
+                             (item.partition("=") for item in readback[-1].split()) if key}
+    return facts
+
+
+def evaluate_adherence(*, terminal: Mapping[str, Any] | None, check_in: dict | None,
+                       owes_check_in: bool, evidence: str, job_id: str,
+                       require_dispatch: bool) -> dict[str, Any]:
+    """GREEN only on machine evidence: the job reached terminal and passed.
+
+    How the wake reported — its check-in line present, absent or ``blocked`` — and
+    whether it left dispatch evidence are **recorded, never gating**: only a
+    non-zero exit, a non-success terminal state or a timeout is RED.
+    """
+    passed = bool(terminal and terminal.get("passed"))
+    ids = sorted({found for found in _JOB_ID_IN_TEXT.findall(evidence) if found != job_id})
+    local = sorted({match.group(0) for match in _LOCAL_WORKER.finditer(evidence)})
+    state = str((check_in or {}).get("state") or "").lower() or None
+    blocked = state == "blocked" or bool((check_in or {}).get("blocked"))
+    complete = state is not None
+    exit_code = (terminal or {}).get("exit_code")
+    verdict = "GREEN" if passed else "RED"
+    red_reason = None
+    if not passed:
+        if terminal is None or exit_code == 124:
+            red_reason = "timeout"
+        elif not complete:
+            red_reason = "no_terminal_receipt"
+        elif state == "failed":
+            red_reason = "checkin_failed"
+        elif blocked:
+            red_reason = "blocked"
+        else:
+            red_reason = "no_material_progress"
+    active = _ACTIVE_WORKERS.findall(evidence)
+    return {
+        "verdict": verdict, "red_reason": red_reason,
+        "dispatcher_invoked": terminal is not None, "material_progress": passed,
+        "correlated_job_ids": ids, "local_worker_ids": local,
+        "dispatched": bool(ids or local), "require_dispatch": bool(require_dispatch),
+        "checkin_state": state, "reporting_complete": complete, "owes_check_in": bool(owes_check_in),
+        "missing_receipt": bool(owes_check_in and not complete), "blocked": blocked,
+        "active_workers": int(active[-1]) if active else 0,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# fleet calls
+# --------------------------------------------------------------------------- #
+def _definitive(error: BaseException) -> bool:
+    text = str(getattr(error, "message", None) or error)
+    return isinstance(error, FleetRefused) and any(mark in text for mark in DEFINITIVE_REFUSALS)
+
+
+def _with_transition_retry(call: Callable[[], Any], sleep: Callable[[float], None]):
+    """Retry a start/stop the host is still settling; any other error propagates."""
+    for attempt in range(TRANSITION_RETRIES + 1):
+        try:
+            return call()
+        except FleetRefused as exc:
+            if TRANSITION_MARKER not in exc.message or attempt >= TRANSITION_RETRIES:
+                raise
+            sleep(TRANSITION_SLEEP)
+
+
+# --------------------------------------------------------------------------- #
+# the request
+# --------------------------------------------------------------------------- #
+class Request:
+    """Everything one invocation was asked to do, validated."""
+
+    def __init__(self, args: argparse.Namespace, env: Mapping[str, str]) -> None:
+        self.env = env
+        self.host = str(args.host or "").strip()
+        self.role = str(args.role or "").strip().lower()
+        self.target = str(args.target or "").strip()
+        self.workspace = str(args.workspace or "").strip() or None
+        self.lane = str(args.lane or "").strip() or None
+        self.route = args.route
+        self.model = str(args.model or "").strip() or None
+        self.deep = bool(args.deep)
+        self.dry_run = bool(args.dry_run)
+        self.stop_after_tick = bool(args.stop_after_tick)
+        self.require_dispatch = not args.allow_no_dispatch
+        self.tools = args.tools
+        self.event_comment_ids = sorted({int(item) for item in args.event_comment_id})
+        self.adopt_only = bool(args.adopt_only or env.get("OTTO_CONTROLLER_ADOPT_ONLY") == "1")
+        self.slot = str(args.slot or env.get("OTTO_SLOT_OB") or "").strip() or None
+        self.intent_id = str(env.get("OTTO_CONTROLLER_INTENT_ID") or "").strip()
+        self.state_dir = Path(args.state_dir or env.get("OTTO_CONTROLLER_STATE_DIR")
+                              or Path.home() / ".otto" / "controller" / "tick").expanduser()
+        self.routing_file = args.routing_file
+        self.workspace_root = Path(args.workspace_root).expanduser() if args.workspace_root else None
+        self.release_prefix = str(args.release_prefix or env.get(RELEASE_PREFIX_ENV) or "").strip()
+        self.fault_board = str(args.fault_board or env.get("OTTO_CONTROLLER_FAULT_BOARD")
+                               or self.target).strip()
+        self.allowed_hosts = frozenset(
+            item.strip() for raw in [*args.allowed_host, env.get("OTTO_CONTROLLER_ALLOWED_HOSTS", "")]
+            for item in raw.split(",") if item.strip())
+        self.command_id = str(args.command_id or env.get("OTTO_CONTROLLER_COMMAND_ID") or "").strip() or None
+        self.poll_interval = float(args.poll_interval)
+        self.ready_timeout = float(args.ready_timeout)
+        self.explicit_minutes = args.minutes
+        timeout = args.timeout_seconds
+        if timeout is None and env.get("OTTO_CONTROLLER_TIMEOUT_SECONDS"):
+            try:
+                timeout = float(env["OTTO_CONTROLLER_TIMEOUT_SECONDS"])
+            except ValueError as exc:
+                raise UsageError("OTTO_CONTROLLER_TIMEOUT_SECONDS must be a number") from exc
+        self.timeout_seconds = timeout
+        self.manual = not self.intent_id
+        raw_job = str(env.get("OTTO_CONTROLLER_JOB_ID") or "").strip()
+        if raw_job and not JOB_ID_PATTERN.fullmatch(raw_job):
+            raise UsageError("OTTO_CONTROLLER_JOB_ID must be 32 lowercase hex characters")
+        self.job_id_given = raw_job or None
+
+    def validate(self) -> None:
+        if not INSTANCE_ID_PATTERN.fullmatch(self.host):
+            raise UsageError(f"--host must be an EC2 instance id (got {self.host!r})")
+        if not _TARGET.fullmatch(self.target):
+            raise UsageError("--target must look like owner/repo#N")
+        if not self.adopt_only and not _ROLE.fullmatch(self.role):
+            raise UsageError("--role must be a lowercase role name")
+        if self.workspace and not _NAME.fullmatch(self.workspace):
+            raise UsageError("--workspace must be a plain workspace name")
+        if self.lane and not _NAME.fullmatch(self.lane):
+            raise UsageError("--lane must be a plain lane name")
+        if self.tools not in TOOL_MODES:
+            raise UsageError("--tools must be 'on' or 'off'")
+        if self.timeout_seconds is not None and self.timeout_seconds <= 0:
+            raise UsageError("the timeout must be positive")
+        if self.explicit_minutes is not None and not MIN_MINUTES <= self.explicit_minutes <= MAX_MINUTES:
+            raise UsageError(f"--minutes must be {MIN_MINUTES}-{MAX_MINUTES}")
+        if self.command_id and not _COMMAND_ID.fullmatch(self.command_id):
+            raise UsageError("--command-id must be an SSM command id")
+        if self.adopt_only and not (self.job_id_given or self.intent_id):
+            raise UsageError("adopt-only needs OTTO_CONTROLLER_JOB_ID or OTTO_CONTROLLER_INTENT_ID")
+
+
+def build_parser() -> argparse.ArgumentParser:
+    class _Parser(argparse.ArgumentParser):
+        def error(self, message: str):  # noqa: D401 - argparse hook
+            raise UsageError(message)
+
+    parser = _Parser(prog="python -m deploy.aws.controller.tick", description=(
+        "Run one scheduled wake on one fleet host and print one JSON receipt."))
+    parser.add_argument("--host", required=True, help="EC2 instance id of the target host")
+    parser.add_argument("--role", default="", help="the role this wake runs as")
+    parser.add_argument("--target", required=True, help="board the wake answers: owner/repo#N")
+    parser.add_argument("--workspace", help="wake workspace: astrid[-dev] enters its checkout; "
+                        "any other name selects repo mode")
+    parser.add_argument("--lane")
+    parser.add_argument("--route", help="routing-document route name")
+    parser.add_argument("--model", help="exact model id; wins over --route")
+    parser.add_argument("--routing-file", help="model-routing.yaml to resolve against")
+    parser.add_argument("--workspace-root", help="workspace root for reference documents")
+    parser.add_argument("--slot", help="slot obligation (default: $OTTO_SLOT_OB)")
+    parser.add_argument("--event-comment-id", type=int, action="append", default=[],
+                        help="a triggering comment id to read and answer first (repeatable)")
+    parser.add_argument("--deep", action="store_true", help="deep-dive clock")
+    parser.add_argument("--allow-no-dispatch", action="store_true",
+                        help="a read/ruling wake: dispatch evidence is not required")
+    parser.add_argument("--minutes", type=int, help="fleet job window; default derived from the budget")
+    parser.add_argument("--timeout-seconds", type=float,
+                        help="total wall budget (default: $OTTO_CONTROLLER_TIMEOUT_SECONDS)")
+    parser.add_argument("--ready-timeout", type=float, default=DEFAULT_READY_TIMEOUT)
+    parser.add_argument("--poll-interval", type=float, default=DEFAULT_POLL_INTERVAL)
+    parser.add_argument("--tools", default=DEFAULT_TOOLS)
+    parser.add_argument("--state-dir")
+    parser.add_argument("--release-prefix", help=f"immutable release prefix (default: ${RELEASE_PREFIX_ENV})")
+    parser.add_argument("--allowed-host", action="append", default=[],
+                        help="host this controller may start/stop (repeatable; also "
+                        "$OTTO_CONTROLLER_ALLOWED_HOSTS, comma separated)")
+    parser.add_argument("--fault-board", help="where a TOOL-FAULT is posted (default: the target)")
+    parser.add_argument("--stop-after-tick", action="store_true",
+                        help="stop the host once the job is terminal with no detached worker")
+    parser.add_argument("--dry-run", action="store_true", help="render and plan; make no AWS call")
+    parser.add_argument("--adopt-only", action="store_true",
+                        help="never submit: poll the named job to a terminal state")
+    parser.add_argument("--command-id", help="fleet command id of the job to adopt")
+    return parser
+
+
+# --------------------------------------------------------------------------- #
+# the tick
+# --------------------------------------------------------------------------- #
+class Tick:
+    """One wake's execution. Collaborators are injected so no AWS or clock is needed to test it."""
+
+    def __init__(self, request: Request, *, fleet=None, sleep=time.sleep,
+                 monotonic=time.monotonic, now: Callable[[], datetime] | None = None,
+                 log: Callable[[str], None] | None = None) -> None:
+        self.q = request
+        self.fleet = fleet
+        self.sleep = sleep
+        self.monotonic = monotonic
+        self.now = now or (lambda: datetime.now(timezone.utc))
+        self.log = log or (lambda line: print(line, file=sys.stderr, flush=True))
+        self.started = self.now()
+        self.started_at = utc_stamp(self.started)
+        self.t0 = monotonic()
+        self.intent_id = request.intent_id or sha256_hex(
+            f"manual:{request.host}:{request.role}:{request.target}:{self.started_at}:{os.getpid()}")
+        self.job_id = request.job_id_given or derive_job_id(self.intent_id)
+        self.receipt: dict[str, Any] = {
+            "version": VERSION, "status": STATUS_FAILED, "outcome": "", "reason": "",
+            "launched": False, "adopted": False, "dry_run": request.dry_run,
+            "intent_id": self.intent_id, "slot_ob": request.slot, "job_id": self.job_id,
+            "command_id": None, "host": request.host, "role": request.role,
+            "target": request.target, "lane": request.lane, "workspace": request.workspace,
+            "fleet_workspace": FLEET_WORKSPACE, "event_comment_ids": request.event_comment_ids,
+            "deep": request.deep, "at": self.started_at, "reasons": [],
+        }
+        self.store = IntentStore(request.state_dir, request.host)
+
+    # -- budgets ---------------------------------------------------------
+    def elapsed(self) -> float:
+        return self.monotonic() - self.t0
+
+    def budget(self) -> float:
+        q = self.q
+        if q.timeout_seconds is not None:
+            return float(q.timeout_seconds)
+        minutes = q.explicit_minutes or DEFAULT_MINUTES
+        return minutes * 60.0 + JOB_TIMEOUT_SLACK
+
+    def job_minutes(self) -> int:
+        """The fleet window: explicit, else what is left of the budget after setup."""
+        if self.q.explicit_minutes:
+            return int(self.q.explicit_minutes)
+        if self.q.timeout_seconds is None:
+            return DEFAULT_MINUTES
+        remaining = self.budget() - self.elapsed() - DRAIN_MARGIN_SECONDS
+        return max(MIN_MINUTES, min(MAX_MINUTES, int(remaining // 60)))
+
+    # -- receipt helpers -------------------------------------------------
+    def finish(self, status: str, outcome: str, reason: str = "", *, launched: bool | None = None) -> dict:
+        r = self.receipt
+        r.update(status=status, outcome=outcome, reason=reason or r["reason"])
+        if launched is not None:
+            r["launched"] = launched
+        r["duration_s"] = round(self.elapsed(), 2)
+        r["ok"] = status == STATUS_OK
+        return r
+
+    def note(self, reason: str, detail: str = "") -> None:
+        self.receipt["reasons"].append(redact(f"{reason}: {detail}" if detail else reason))
+
+    def deferred(self, reason: str, detail: str = "") -> dict:
+        self.note(reason, detail)
+        return self.finish(STATUS_DEFERRED, "deferred", reason, launched=False)
+
+    def refused(self, reason: str, detail: str = "") -> dict:
+        self.note(reason, detail)
+        return self.finish(STATUS_FAILED, "refused", reason, launched=False)
+
+    def unknown(self, reason: str, detail: str = "") -> dict:
+        self.note(reason, detail)
+        return self.finish(STATUS_UNKNOWN, "in-flight", reason)
+
+    # -- entry -----------------------------------------------------------
+    def run(self) -> dict:
+        q = self.q
+        try:
+            if q.adopt_only:
+                return self._adopt_only()
+            return self._run()
+        except Refused as exc:
+            return self.refused(exc.reason, exc.detail)
+        except Exception as exc:  # noqa: BLE001 - the controller always gets a receipt
+            detail = f"{type(exc).__name__}: {exc}"
+            self.log("tick: internal error\n" + traceback.format_exc().rstrip())
+            # A crash after the intent was persisted may have left a submission
+            # behind, so it is unknown; before that, nothing could have been sent.
+            if self.receipt["launched"] or self._intent_persisted():
+                return self.unknown("internal_error", detail)
+            return self.refused("internal_error", detail)
+
+    def _intent_persisted(self) -> bool:
+        try:
+            return any(r.get("intent_id") == self.intent_id for r in self.store.read())
+        except Exception:  # noqa: BLE001 - an unreadable store may be hiding one
+            return True
+
+    # -- planning --------------------------------------------------------
+    def _plan(self, existing: Mapping[str, Any] | None) -> dict[str, Any]:
+        """The exact request for this wake: stored byte-for-byte on a recovery."""
+        if existing and existing.get("submit"):
+            self.receipt.update(model=existing.get("model"), route=existing.get("route"),
+                                brief_sha256=existing.get("brief_sha256"),
+                                prompt_sha256=existing.get("prompt_sha256"),
+                                routing_sha256=existing.get("routing_sha256"))
+            return dict(existing["submit"]) | {"_stored": True, "_meta": dict(existing)}
+        q = self.q
+        verify_bundle()
+        if not q.release_prefix:
+            raise Refused("no_release_prefix", f"set --release-prefix or ${RELEASE_PREFIX_ENV}")
+        compose()
+        routing = None
+        try:
+            routing = routing_mod.load_routing(path=q.routing_file, workspace=q.workspace_root)
+        except FileNotFoundError as exc:
+            if not q.model:
+                raise Refused("no_routing_file", str(exc)) from exc
+        try:
+            binding = routing_mod.resolve_route(
+                q.route, role=q.role, model=q.model, routing=routing,
+                path=q.routing_file, workspace=q.workspace_root)
+        except ValueError as exc:
+            raise Refused("unknown_route", str(exc)) from exc
+        model = binding["model"]
+        docs: tuple[str, ...] = ()
+        if q.workspace_root is not None:
+            docs = discover_reference_docs(q.workspace_root, lane=q.lane)
+        slot = q.slot or f"{q.role}@{self.started_at}"
+        try:
+            rendered = brief_mod.render_brief(
+                role=q.role, model=model, lane=q.lane, board=q.target, run_id=slot,
+                routing=routing, workspace=q.workspace_root, reference_docs=docs)
+        except Exception as exc:  # noqa: BLE001 - a brief that cannot render is a refusal
+            raise Refused("brief_failed", f"{type(exc).__name__}: {exc}") from exc
+        if not rendered.get("ok"):
+            raise Refused("brief_refused", "; ".join(rendered.get("reasons") or ["unknown"]))
+        minutes = self.job_minutes()
+        prompt = render_wake_prompt(
+            role=q.role, target=q.target, host=q.host, workspace=q.workspace, lane=q.lane,
+            slot=slot, model=model, route=None if q.model else binding.get("role"),
+            brief_sha256=rendered["brief_sha256"], reference_docs=docs,
+            event_comment_ids=q.event_comment_ids, deep=q.deep, minutes=minutes,
+            fault_board=q.fault_board, release_prefix=q.release_prefix)
+        meta = {
+            "model": model, "route": None if q.model else binding.get("role"),
+            "routing_sha256": (routing or {}).get("sha256"),
+            "brief_sha256": rendered["brief_sha256"], "prompt_sha256": sha256_hex(prompt),
+            "prompt_bytes": len(prompt.encode("utf-8")), "slot": slot,
+            "markers": list(rendered["layers"]), "brief_bytes": len(rendered["brief"].encode("utf-8")),
+        }
+        self.receipt.update({k: meta[k] for k in
+                             ("model", "route", "routing_sha256", "brief_sha256",
+                              "prompt_sha256", "prompt_bytes")})
+        return {"prompt": prompt, "model": model, "minutes": minutes, "workspace": FLEET_WORKSPACE,
+                "tools": q.tools, "_stored": False, "_meta": meta}
+
+    # -- the locked wake ---------------------------------------------------
+    def _run(self) -> dict:
+        q = self.q
+        own = next((r for r in self.store.read() if r.get("intent_id") == self.intent_id), None) \
+            if self.store.path.exists() else None
+        if own is not None:
+            self.job_id = own["job_id"]
+            self.receipt["job_id"] = self.job_id
+        plan = self._plan(own)
+        self.receipt["minutes"] = plan["minutes"]
+        self.receipt["timeout_seconds"] = self.budget()
+        if q.dry_run:
+            self.receipt["would_run"] = {
+                "host": q.host, "minutes": plan["minutes"], "tools": plan["tools"],
+                "workspace": plan["workspace"], "prelude_mode": prelude_mode(q.workspace),
+                "stop_policy": STOP_POLICY_AFTER_TICK if q.stop_after_tick else STOP_POLICY_WARM,
+                "release_prefix": q.release_prefix, "prompt_bytes": self.receipt["prompt_bytes"],
+            }
+            return self.finish(STATUS_OK, "dry-run", "dry_run", launched=False)
+        if not q.allowed_hosts:
+            return self.refused("no_allowed_hosts", "name the hosts this controller may start")
+        if q.host not in q.allowed_hosts:
+            return self.refused("host_not_allowed", q.host)
+        fleet = self.fleet
+        if fleet is None:
+            try:
+                fleet = self.fleet = Ec2FleetTransport(Ec2FleetConfig.from_env(q.env), env=dict(q.env))
+            except FleetError as exc:
+                return self.refused("fleet_config", exc.message)
+        lock = HostLock(q.state_dir, q.host)
+        if not lock.acquire():
+            return self.deferred("host_locked", str(lock.path))
+        try:
+            return self._locked(plan, own)
+        finally:
+            lock.release()
+
+    def _expiry(self, minutes: int) -> str:
+        seconds = max(self.budget(), minutes * 60.0) + JOB_TIMEOUT_SLACK
+        return utc_stamp(self.started + timedelta(seconds=seconds))
+
+    def _blocker(self) -> dict | None:
+        """Another obligation's job that may still be running on this host."""
+        blocker = None
+        moment = self.started + timedelta(seconds=self.elapsed())
+        for record in self.store.read():
+            if record.get("intent_id") == self.intent_id:
+                continue
+            expiry = parse_stamp(record.get("expires_at"))
+            if record.get("state") == "terminal":
+                if expiry is None or moment >= expiry + INTENT_RETENTION:
+                    self.store.drop(record["intent_id"])
+                continue
+            if record.get("command_id"):
+                try:
+                    polled = self.fleet.poll_result(record["job_id"], self.q.host, record["command_id"])
+                except Exception:  # noqa: BLE001 - an unreadable job is a job still in the way
+                    polled = None
+                if polled is not None and polled.get("status") in TERMINAL_STATES:
+                    record["state"] = "terminal"
+                    record["terminal"] = self._terminal_summary(polled)
+                    self.store.put(record)
+                    continue
+            if expiry is None or moment >= expiry:
+                self.store.drop(record["intent_id"])
+                continue
+            blocker = record
+        return blocker
+
+    def _locked(self, plan: dict, own: dict | None) -> dict:
+        q = self.q
+        record = own
+        submitted = bool(record and record.get("command_id"))
+        if not submitted:
+            blocker = self._blocker()
+            if blocker is not None:
+                return self.deferred(
+                    "job_in_flight", f"job {blocker['job_id']} may still run until {blocker.get('expires_at')}")
+            err = self._bring_up()
+            if err is not None:
+                return err
+            if record is None:
+                record = {
+                    "intent_id": self.intent_id, "job_id": self.job_id, "host": q.host,
+                    "slot_ob": q.slot, "state": "submitting", "command_id": None,
+                    "started_at": self.started_at, "expires_at": self._expiry(plan["minutes"]),
+                    "submit": {key: plan[key] for key in ("prompt", "model", "minutes", "workspace", "tools")},
+                    "terminal": None, "adherence_recorded": False,
+                    **{key: plan["_meta"].get(key) for key in
+                       ("model", "route", "routing_sha256", "brief_sha256", "prompt_sha256",
+                        "prompt_bytes", "slot", "markers", "brief_bytes")},
+                }
+                # The job id and the exact request are durable BEFORE the fleet hears of it.
+                self.store.put(record)
+                first = True
+            else:
+                first = False
+            outcome = self._submit(record, first)
+            if outcome is not None:
+                return outcome
+        else:
+            self.receipt["adopted"] = True
+            self.receipt["command_id"] = record["command_id"]
+        return self._poll_and_settle(record)
+
+    # -- bring-up ----------------------------------------------------------
+    def _bring_up(self) -> dict | None:
+        """Status, start (allowed targets only), ready: every failure here proves no launch."""
+        q, fleet = self.q, self.fleet
+        try:
+            reply = _with_transition_retry(lambda: fleet.status(q.host), self.sleep)
+        except Exception as exc:  # noqa: BLE001
+            return self.deferred("status_failed", f"{type(exc).__name__}: {getattr(exc, 'message', exc)}")
+        instance = reply.get("instance") if isinstance(reply, Mapping) else None
+        state = str((instance or {}).get("state") or "").lower()
+        self.receipt["host_state"] = state or None
+        if state != "running":
+            try:
+                _with_transition_retry(lambda: fleet.start_host(q.host), self.sleep)
+            except Exception as exc:  # noqa: BLE001
+                return self.deferred("start_failed", f"{type(exc).__name__}: {getattr(exc, 'message', exc)}")
+        ready_budget = min(q.ready_timeout, self.budget() / 4.0)
+        deadline = self.monotonic() + ready_budget
+        while True:
+            try:
+                answer = fleet.ready(q.host)
+                if isinstance(answer, Mapping) and answer.get("ready") is True:
+                    return None
+            except Exception:  # noqa: BLE001 - a transient ready failure is just "not yet"
+                pass
+            if self.monotonic() >= deadline:
+                return self.deferred("not_ready", f"host not ready within {ready_budget:g}s")
+            self.sleep(min(5.0, max(0.1, deadline - self.monotonic())))
+
+    # -- submit ------------------------------------------------------------
+    def _submit(self, record: dict, first: bool) -> dict | None:
+        q, fleet = self.q, self.fleet
+        submit = record["submit"]
+        try:
+            job = fleet.submit_job(instance_id=q.host, job_id=record["job_id"], **submit)
+        except ValidationError as exc:
+            # Raised client-side, before any request left this machine.
+            self.store.drop(record["intent_id"])
+            return self.refused("request_invalid", exc.message)
+        except Exception as exc:  # noqa: BLE001 - classified below, never swallowed
+            detail = f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"
+            moment = self.started + timedelta(seconds=self.elapsed())
+            expired = (parse_stamp(record.get("expires_at")) or moment) <= moment
+            if first and _definitive(exc):
+                # A refusal of the first send proves no job exists.
+                self.store.drop(record["intent_id"])
+                return self.deferred("submit_refused", detail)
+            if not first and expired:
+                self.store.drop(record["intent_id"])
+                return self.deferred("submit_expired", detail)
+            return self.unknown("submission_unconfirmed", detail)
+        command_id = job.get("command_id")
+        if command_id is None:
+            return self.unknown("no_command_id", "the fleet accepted the job without a command id")
+        record["command_id"] = str(command_id)
+        record["state"] = "submitted"
+        self.store.put(record)
+        self.receipt.update(command_id=record["command_id"], launched=True)
+        self.log(f"tick: submitted job={record['job_id']} command={record['command_id']}")
+        return None
+
+    # -- poll --------------------------------------------------------------
+    def _terminal_summary(self, polled: Mapping[str, Any]) -> dict:
+        status = polled.get("status")
+        exit_code = polled.get("exit_code")
+        return {"status": status, "exit_code": exit_code,
+                "passed": status == "Success" and exit_code == 0}
+
+    def _poll(self, job_id: str, command_id: str, deadline: float) -> tuple[dict | None, str, dict]:
+        """``(terminal, why, last)``: poll until a terminal state, errors or the deadline."""
+        errors = 0
+        polls = 0
+        last: dict = {}
+        while True:
+            polls += 1
+            try:
+                polled = self.fleet.poll_result(job_id, self.q.host, command_id)
+                errors = 0
+                last = dict(polled)
+                if polled.get("status") in TERMINAL_STATES:
+                    last["polls"] = polls
+                    return dict(polled), "", last
+            except Exception as exc:  # noqa: BLE001
+                errors += 1
+                if errors >= POLL_ERROR_LIMIT:
+                    self.note("poll_failed", f"{errors}x {type(exc).__name__}: {getattr(exc, 'message', exc)}")
+                    return None, "poll_failed", {"polls": polls}
+            if self.monotonic() >= deadline:
+                return None, "deadline", {"polls": polls, **{k: last.get(k) for k in ("status",)}}
+            self.sleep(self.q.poll_interval)
+
+    def _poll_and_settle(self, record: dict) -> dict:
+        command_id = record["command_id"]
+        terminal = record.get("terminal")
+        polls = 0
+        why = ""
+        if terminal is None:
+            deadline = self.t0 + self.budget()
+            polled, why, last = self._poll(record["job_id"], command_id, deadline)
+            polls = last.get("polls", 0)
+            if polled is None:
+                return self.unknown(why, f"job {record['job_id']} has no terminal result yet")
+            terminal = self._terminal_summary(polled)
+            record["state"] = "terminal"
+            record["terminal"] = terminal
+            self.store.put(record)
+            evidence, worker_text = collect_evidence(self.fleet, record["job_id"], polled)
+        else:
+            evidence, worker_text = collect_evidence(self.fleet, record["job_id"], {})
+        self.receipt["terminal"] = {**terminal, "polls": polls}
+        return self._settle(record, terminal, evidence, worker_text)
+
+    def _settle(self, record: dict, terminal: dict, evidence: str, worker_text: str) -> dict:
+        q = self.q
+        slot = record.get("slot") or record.get("slot_ob") or q.slot
+        check_in = find_checkin(worker_text, slot) if terminal.get("passed") else None
+        adherence = evaluate_adherence(
+            terminal=terminal, check_in=check_in,
+            owes_check_in=bool(record.get("slot_ob") or q.slot), evidence=evidence,
+            job_id=record["job_id"], require_dispatch=q.require_dispatch)
+        facts = host_evidence(evidence)
+        keep_warm = not q.stop_after_tick
+        policy = STOP_POLICY_WARM if keep_warm else STOP_POLICY_AFTER_TICK
+        adherence["stop_policy"] = policy
+        self.receipt.update(adherence=adherence, host_evidence=facts or None,
+                            check_in=check_in, evidence={"sha256": sha256_hex(evidence),
+                                                         "bytes": len(evidence.encode("utf-8"))})
+        if facts.get("setup_state", {}).get("status") == "failed":
+            self.note("host_setup_failed", json.dumps(facts["setup_state"], sort_keys=True))
+        if facts.get("disk_hygiene") == "critical":
+            self.note("disk_hygiene_critical", "the gate refused new work")
+        if facts.get("prelude_fault"):
+            self.note("prelude_fault", PRELUDE_FAULT_MARKER)
+        self._record_adherence(record, terminal, adherence, evidence)
+        self.receipt["stopped"] = self._stop(adherence, keep_warm)
+        if adherence["verdict"] == "GREEN":
+            return self.finish(STATUS_OK, "green", "green", launched=True)
+        self.note("red", adherence["red_reason"] or "")
+        return self.finish(STATUS_FAILED, "red", adherence["red_reason"] or "red", launched=True)
+
+    def _stop(self, adherence: Mapping[str, Any], keep_warm: bool) -> dict:
+        """The host's own fate. The default is warm: only an explicit opt-in ever stops it."""
+        q = self.q
+        if keep_warm:
+            return {"ok": True, "kept_warm": True}
+        if adherence["active_workers"]:
+            return {"ok": False, "deferred": "active_workers", "active_workers": adherence["active_workers"]}
+        if q.host not in q.allowed_hosts:
+            return {"ok": False, "refused": "host_not_allowed"}
+        try:
+            _with_transition_retry(lambda: self.fleet.stop_host(q.host), self.sleep)
+        except Exception as exc:  # noqa: BLE001 - a stop failure never changes the job's verdict
+            return {"ok": False, "error": redact(f"{type(exc).__name__}: {getattr(exc, 'message', exc)}")}
+        return {"ok": True}
+
+    def _record_adherence(self, record: dict, terminal: Mapping[str, Any],
+                          adherence: Mapping[str, Any], evidence: str) -> None:
+        """One executed-window record in :mod:`otto.adherence`, written at most once per intent."""
+        if record.get("adherence_recorded") or not record.get("submit"):
+            return
+        q = self.q
+        window = str(record.get("slot_ob") or record["intent_id"])
+        detail = json.dumps({
+            "job_id": record["job_id"], "host": q.host, "verdict": adherence["verdict"],
+            "red_reason": adherence["red_reason"], "job_status": terminal.get("status"),
+            "exit_code": terminal.get("exit_code"), "checkin_state": adherence["checkin_state"],
+            "reporting_complete": adherence["reporting_complete"],
+            "active_workers": adherence["active_workers"], "stop_policy": adherence["stop_policy"],
+            "sent_prompt_sha256": record.get("prompt_sha256"), "evidence_sha256": sha256_hex(evidence),
+            "duration_s": round(self.elapsed(), 2),
+        }, sort_keys=True)
+        outcome = "ran" if terminal.get("passed") else "failed"
+        tick = adherence_mod.build_tick(
+            q.lane or f"{q.role}@{q.target}", window, outcome, at=self.started_at,
+            model_id=record.get("model"), prompt_sha256=record.get("brief_sha256"),
+            prompt_bytes=record.get("brief_bytes"), markers=record.get("markers"), detail=detail)
+        adherence_mod.append_tick(q.state_dir, tick)
+        record["adherence_recorded"] = True
+        self.store.put(record)
+        if not tick.ok:
+            self.note("adherence_invalid", ",".join(tick.reasons))
+
+    # -- adopt only ----------------------------------------------------------
+    def _adopt_only(self) -> dict:
+        q = self.q
+        self.receipt["adopted"] = True
+        if not q.dry_run and self.fleet is None:
+            try:
+                self.fleet = Ec2FleetTransport(Ec2FleetConfig.from_env(q.env), env=dict(q.env))
+            except FleetError as exc:
+                return self.refused("fleet_config", exc.message)
+        record = next((r for r in self.store.read()
+                       if r.get("job_id") == self.job_id or r.get("intent_id") == q.intent_id), None) \
+            if self.store.path.exists() else None
+        if record is not None:
+            self.job_id = record["job_id"]
+            self.receipt["job_id"] = self.job_id
+        command_id = (record or {}).get("command_id") or q.command_id
+        if not command_id:
+            return self.unknown("adopt_unreachable", "no command id for this job: pass --command-id")
+        self.receipt["command_id"] = command_id
+        self.receipt["launched"] = False
+        record = record or {"intent_id": self.intent_id, "job_id": self.job_id, "command_id": command_id,
+                            "slot_ob": q.slot}
+        record["command_id"] = command_id
+        if record.get("terminal") is None:
+            deadline = self.t0 + self.budget()
+            polled, why, last = self._poll(self.job_id, command_id, deadline)
+            if polled is None:
+                return self.unknown(why, f"job {self.job_id} has no terminal result yet")
+            record["terminal"] = self._terminal_summary(polled)
+            record["state"] = "terminal"
+            if record.get("submit"):
+                self.store.put(record)
+            evidence, worker_text = collect_evidence(self.fleet, self.job_id, polled)
+        else:
+            evidence, worker_text = collect_evidence(self.fleet, self.job_id, {})
+        self.receipt["terminal"] = dict(record["terminal"])
+        result = self._settle(record, record["terminal"], evidence, worker_text)
+        result["launched"] = False
+        return result
+
+
+# --------------------------------------------------------------------------- #
+# entry point
+# --------------------------------------------------------------------------- #
+def exit_code_for(receipt: Mapping[str, Any]) -> int:
+    status, outcome = receipt.get("status"), receipt.get("outcome")
+    if status == STATUS_OK:
+        return EXIT_OK
+    if status == STATUS_DEFERRED:
+        return EXIT_DEFERRED
+    if status == STATUS_UNKNOWN:
+        return EXIT_UNKNOWN
+    if outcome == "usage":
+        return EXIT_USAGE
+    return EXIT_RED if outcome == "red" else EXIT_REFUSED
+
+
+def main(argv: Sequence[str] | None = None, *, env: Mapping[str, str] | None = None, fleet=None,
+         sleep=time.sleep, monotonic=time.monotonic, now=None, out=None, log=None) -> int:
+    """Run one wake, print its receipt, return the exit code (see the module docstring)."""
+    environ = dict(os.environ if env is None else env)
+    stream = out if out is not None else sys.stdout
+    try:
+        args = build_parser().parse_args(list(argv) if argv is not None else None)
+        request = Request(args, environ)
+        request.validate()
+    except UsageError as exc:
+        receipt = {"version": VERSION, "status": STATUS_FAILED, "outcome": "usage", "reason": "usage",
+                   "launched": False, "reasons": [redact(str(exc))], "ok": False}
+        stream.write(json.dumps(receipt, sort_keys=True) + "\n")
+        stream.flush()
+        return EXIT_USAGE
+    tick = Tick(request, fleet=fleet, sleep=sleep, monotonic=monotonic, now=now, log=log)
+    receipt = tick.run()
+    stream.write(json.dumps(receipt, sort_keys=True, default=str) + "\n")
+    stream.flush()
+    return exit_code_for(receipt)
+
+
+if __name__ == "__main__":  # pragma: no cover
+    raise SystemExit(main())

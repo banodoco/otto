@@ -74,6 +74,11 @@ class CadenceDerivationTest(unittest.TestCase):
         self.assertIsNone(schedule_period_seconds(
             _spec(id="a", kind="interval", schedule="1m", enabled=False)))
 
+    def test_staggered_board_polls_require_minute_resolution(self):
+        specs = [_spec(id=f"poll-{offset}", kind="cron", schedule=f"{offset}-59/5 * * * *")
+                 for offset in range(5)]
+        self.assertEqual(60, tick_for(specs).seconds)
+
     def test_the_finest_declaration_wins(self):
         tick = tick_for([
             _spec(id="hourly", kind="cron", schedule="0 * * * *"),
