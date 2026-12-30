@@ -21,6 +21,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest import mock
 from pathlib import Path
 
@@ -927,6 +928,84 @@ class InputTests(TickCase):
         self.assertNotIn("ghp_", text)
         self.assertNotIn("AKIA", text)
         self.assertNotIn("\\u001b", text)
+
+
+# --------------------------------------------------------------------------- #
+class SharedAllocatorTests(TickCase):
+    """A scheduled launch resolves its model through the shared allocator.
+
+    The real ``dev/model-routing.yaml`` and ``dev/model-allocation.yaml`` are copied
+    into the throw-away directory, and one isolated ``$OTTO_ROUTING_STATE`` file is
+    handed to both the allocator and the controller; nothing reads the operator's own
+    state and the fake fleet is never called.
+    """
+
+    NEON = "gcp/google/gemini-4-neon"
+    OPUS = "aws/us.anthropic.claude-opus-5-6"
+    SET_AT = datetime(2026, 12, 30, 17, 14, tzinfo=timezone.utc)
+
+    def setUp(self) -> None:
+        super().setUp()
+        for name in ("model-routing.yaml", "model-allocation.yaml"):
+            shutil.copy(_REPO_ROOT / "dev" / name, self.tmp / name)
+        self.state_file = self.tmp / "routing-state.json"
+        self.offline_env = {"OTTO_ROUTING_STATE": str(self.state_file)}
+
+    def scope(self) -> str:
+        """The state scope the routing file owns: both paths read overrides from it."""
+        from otto.runtime import allocation, routing
+        return allocation.scope_key(routing.load_routing(path=self.routing))
+
+    def allocator_model(self, moment: datetime) -> str:
+        from otto.runtime import allocation
+        decision = allocation.select_route(
+            role="lead", target="ec2", routing_path=self.routing, env=self.offline_env,
+            state_path=self.state_file, now=moment)
+        return decision["binding"]["model"]
+
+    def controller_model(self, fleet: FakeFleet, moment: datetime) -> str:
+        out = io.StringIO()
+        code = tick.main(self.args("--dry-run"), env=self.env(**self.offline_env), fleet=fleet,
+                         sleep=self.clock.sleep, monotonic=self.clock.monotonic,
+                         now=lambda: moment, out=out, log=self.logs.append)
+        receipt = json.loads(out.getvalue())
+        self.assertEqual((code, receipt["outcome"]), (0, "dry-run"), receipt)
+        return receipt["model"]
+
+    def test_a_workspace_override_steers_the_controller_and_expires_with_the_allocator(self):
+        from otto.runtime import allocation
+        fleet = self.fleet()
+
+        before = self.SET_AT - timedelta(minutes=1)
+        self.assertEqual(self.allocator_model(before), self.NEON)
+        self.assertEqual(self.controller_model(fleet, before), self.NEON)
+
+        allocation.set_override("lead", "opus", duration=timedelta(minutes=30),
+                                reason="Lead override", scope=self.scope(), state_path=self.state_file,
+                                env=self.offline_env, now=self.SET_AT)
+        inside = self.SET_AT + timedelta(minutes=29)
+        self.assertEqual(self.allocator_model(inside), self.OPUS)
+        self.assertEqual(self.controller_model(fleet, inside), self.OPUS)
+
+        after = self.SET_AT + timedelta(minutes=30)
+        self.assertEqual(self.allocator_model(after), self.NEON)
+        self.assertEqual(self.controller_model(fleet, after), self.NEON)
+
+        self.assertEqual(fleet.calls, [], "the regression makes no fleet call")
+
+    def test_an_explicit_model_pin_still_beats_an_active_override(self):
+        from otto.runtime import allocation
+        allocation.set_override("lead", "opus", duration=timedelta(minutes=30),
+                                scope=self.scope(), state_path=self.state_file,
+                                env=self.offline_env, now=self.SET_AT)
+        out = io.StringIO()
+        code = tick.main(self.args("--dry-run", "--model", "vendor/exact-model"),
+                         env=self.env(**self.offline_env), fleet=self.fleet(),
+                         sleep=self.clock.sleep, monotonic=self.clock.monotonic,
+                         now=lambda: self.SET_AT + timedelta(minutes=1), out=out,
+                         log=self.logs.append)
+        receipt = json.loads(out.getvalue())
+        self.assertEqual((code, receipt["model"], receipt["route"]), (0, "vendor/exact-model", None))
 
 
 # --------------------------------------------------------------------------- #
