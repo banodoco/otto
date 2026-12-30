@@ -14,6 +14,16 @@ emitter's (no ``sys.stdout.write`` beside it), and the delegated command modules
 ``out`` instead of printing — they are the ``application`` stratum, so the CLI
 injects the one emitter rather than letting them import it.
 
+R1.6 finished the same contract inside the package: ``broker``, ``docs`` and
+``transitions`` take the canonical codes as an injected ``exits`` port (so no
+status is a bare literal anywhere under ``otto/``), and this module's own
+refusals write through ``emitter.err`` by passing it to ``exits.refuse``.  The
+status and output contract for the CLI is the table in
+``dev/projects/p3-strata-cli-and-pack-composition/evidence/p3-r1-6-status-output-contract.md``;
+``tests/test_cli_exit_codes.py``'s ``PinnedInvocationTests`` replay every pinned
+invocation through the library, console and module doors and compare status,
+streams and file effects.
+
 P3-F2 moved the heavier nouns' decisions and effects into library use cases that
 never import this package: repository setup (``otto.engine.repo_setup``), the
 setup/upgrade/new use cases, the check registry, task views/queue/admission, board
@@ -334,7 +344,7 @@ def _transitions_inspect(args) -> int:
     from .. import declarations
 
     return transitions_handler.run(args, out=emitter.out, err=emitter.err,
-                                   declarations=declarations)
+                                   declarations=declarations, exits=exits)
 
 
 def _supported(func, **candidates):
@@ -884,14 +894,15 @@ def _docs_command(args) -> int:
     from .. import declarations
 
     return docs_handler.run(args, out=emitter.out, err=emitter.err,
-                            declarations=declarations)
+                            declarations=declarations, exits=exits)
 
 
 def _broker_command(args) -> int:
     """`otto broker`: verify a server-side custody decision offline (C12-2)."""
     from ..packs.delivery import broker
 
-    return broker_handler.run(args, out=emitter.out, err=emitter.err, broker=broker)
+    return broker_handler.run(args, out=emitter.out, err=emitter.err, broker=broker,
+                              exits=exits)
 
 
 def _gh(args) -> int:
@@ -2381,9 +2392,10 @@ def main(argv: list[str] | None = None) -> int:
         emitter.out(f"otto {__version__}")
         return exits.OK
     if args.command is None:
-        exits.refuse("a command is required", parser=parser)
+        exits.refuse("a command is required", parser=parser, write=emitter.err)
     if args.command == "check" and bool(args.base) != bool(args.event or args.body_file):
-        exits.refuse("--base and one of --event or --body-file must be supplied together", parser=parser)
+        exits.refuse("--base and one of --event or --body-file must be supplied together",
+                     parser=parser, write=emitter.err)
     try:
         if args.command == "plan":
             from ..plan_cli import run as run_plan
