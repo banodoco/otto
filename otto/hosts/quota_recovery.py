@@ -1208,8 +1208,9 @@ class QuotaRecoveryCoordinator:
         """Plan and record the one recovery that moves unfinished work to the successor.
 
         Evidence comes from the stores, never from the caller: the previous
-        holder has exited only if its machine was verifiably released, and the
-        successor is admitted only if the writer granted it a fresh allocation.
+        holder has exited only if its machine was verifiably released, the
+        successor is admitted only if the writer granted it a fresh allocation,
+        and the resumed checkpoint is the revision the store actually holds.
         """
 
         stamp = datetime.fromtimestamp(observed_at, timezone.utc).isoformat()
@@ -1225,11 +1226,23 @@ class QuotaRecoveryCoordinator:
                 admitted, successor.holder, successor.attempt_id,
                 allocation.identity.generation if allocation else None,
                 allocation.identity.operation_id if allocation else None),
-            checkpoints=self._checkpoints))
+            checkpoints=self._checkpoints, checkpoint_digest=self._stored_checkpoint(previous)))
         entry = None
         if decision.outcome in (RecoveryOutcomeKind.RESUME, RecoveryOutcomeKind.REPLACE):
             entry = self._recoveries.accept(decision)
         return RecoveryResult(decision, entry)
+
+    def _stored_checkpoint(self, previous: Assignment) -> str | None:
+        """The revision of the checkpoint off-host, or ``None`` when none is stored.
+
+        The planner hands a checkpoint to a *different* attempt only against the
+        exact revision it was told about, so the digest is read from the store
+        here rather than asserted by the caller.  With nothing stored the answer
+        stays ``None``: the planner then holds with a gap instead of resuming.
+        """
+
+        restored = self._checkpoints.restore(previous.attempt_id)
+        return restored.manifest_digest if restored.found else None
 
     def record_result(self, event_id: str, *, attempt: str, result_id: str) -> Mapping[str, Any]:
         """Record a recovered attempt's result. A superseded attempt's is refused."""
