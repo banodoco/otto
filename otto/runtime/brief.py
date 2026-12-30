@@ -67,7 +67,6 @@ from .context import (
     resolve_check_in_policy,
 )
 
-from ..packs.boards.comms_inbox import inbox_view, render_inbox
 from ..task_events import (DEFAULT_REMOTE, REF_PREFIX, TaskEventUnavailableError, TaskState,
                            is_complete, live_task_states, overlay_brief_rows, releases,
                            workspace_remote)
@@ -168,12 +167,28 @@ def _derived_ladder(name: str) -> Mapping[str, str]:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-def __getattr__(name: str) -> Mapping[str, str]:
+#: The turn-1 inbox renderers this module reaches through the engine's declared
+#: seam (:mod:`otto.views`). §2 forbids a pack importing a *sibling* pack, and
+#: this module is the ``runtime`` pack, so the ``boards`` pack hands the pair
+#: over at import and ``otto/__init__.py`` composes the seam on first use.
+_INBOX_EXPORTS = frozenset({"inbox_view", "render_inbox"})
+
+
+def _inbox_renderers():
+    """The declared ``(inbox_view, render_inbox)`` pair, composed on first use."""
+    from ..views import inbox_renderers
+    return inbox_renderers()
+
+
+def __getattr__(name: str) -> Any:
     """Resolve a declared-ladder name on first access, never at import."""
     if name in _DERIVED_LADDER:
         value = _derived_ladder(name)
         globals()[name] = value
         return value
+    if name in _INBOX_EXPORTS:
+        view, render = _inbox_renderers()
+        return view if name == "inbox_view" else render
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
@@ -1926,6 +1941,7 @@ def render_brief(
     rulings = _parse_lead_rulings(lead_comments, header_parser=header_parser)
 
     inbox_url = inbox_board_url or board or ""
+    inbox_view, render_inbox = _inbox_renderers()
     if inbox_messages is not None and inbox_store is not None:
         # The live path: build the rows from the board read through the one
         # projection (``inbox_view`` -> ``project_inbox``), so a resolved ask is

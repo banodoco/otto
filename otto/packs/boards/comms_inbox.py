@@ -493,3 +493,18 @@ def discover_intake(selectors, issues, *, repositories) -> list[DiscoveredIssue]
                 discovered.append(facts)
                 break
     return discovered
+
+
+def _register_inbox_view() -> None:
+    """Hand the turn-1 inbox renderers to :mod:`otto.views` at import.
+
+    §2 forbids a pack importing a *sibling* pack: the inbox block is rendered
+    for ``otto.runtime.brief``, which is the ``runtime`` pack, so the engine
+    carries the seam between the two.  The composition root reconciles it on
+    first use; see ``otto/__init__.py``.
+    """
+    from ...views import register_inbox_view
+    register_inbox_view(inbox_view, render_inbox)
+
+
+_register_inbox_view()

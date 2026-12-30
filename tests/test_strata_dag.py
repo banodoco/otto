@@ -684,7 +684,6 @@ hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
 records -> checks
-runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
 runtime.quick_chat -> packs.boards.boards packs.boards.comms
@@ -713,8 +712,7 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
     usage wake
-config -> declarations packs.boards.correspondence runtime.schedules templates
-effects -> packs.boards.boards
+config -> declarations runtime.schedules templates
 gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
@@ -728,13 +726,17 @@ wake -> packs.boards.comms
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence builtins checks config conformance declarations effects managed_models
-packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health pipelines records relationships runtime runtime.allocation runtime.brief
-runtime.lanes runtime.launch runtime.supervisor templates transitions views
+adherence builtins checks config conformance declarations effects managed_models pipelines
+records relationships runtime runtime.allocation runtime.brief runtime.lanes runtime.launch
+runtime.supervisor templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
+#: Peeling a pack *out* of the core path needs no entry here when what is left
+#: is acyclic: P3-F1l removed every core-path import of ``otto.packs.boards.*``
+#: (``config``/``effects``/``runtime.brief``), and the boards pack that remained
+#: (``boards`` ← ``comms``/``comms_inbox``/``correspondence``/``health``) has no
+#: cycle at all, so it is several singletons and not an SCC.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
