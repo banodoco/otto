@@ -36,9 +36,13 @@ A library caller that never runs the CLI must enter it first.
 ### Where it bit inside the wheel
 
 * **`otto/packs/delivery/time_snapshot.py`** — the module door at `:188`
-  (`main()` → `load_workspace(args.root)`) is reached by
+  (`main()` → `load_workspace(args.root)`) was reached by
   `python -m otto.packs.delivery.time_snapshot …` in a bare interpreter, so the
-  door crashed cold. The Lead's ruling named this file. **Fixed here.**
+  door crashed cold. The Lead's ruling
+  `otto-lead-decision-175-1280-p3r1-8-bootstrap-door-20261230T1112Z`
+  ([`banodoco/otto#175`, comment 8218982310](https://github.com/banodoco/otto/issues/175#issuecomment-8218982310))
+  names this file and rules that the fix is to **relocate the runnable door into
+  `otto/bootstrap/`**, leaving the pack module a pure library. **Fixed here.**
 * **`scripts/bump_workspace_pin.py`** — the `_EFFECTIVE_CODE` `-I -c` child
   probe (`:431-460`) imports `otto.config.load_workspace` without entering the
   root. Already fixed on `main` by
@@ -50,46 +54,39 @@ A library caller that never runs the CLI must enter it first.
   read the installed catalogue and never touch the seams. So the ruling's
   "update both probes" reduces, on this base, to the one probe already fixed.
 
-### Fix (`otto/packs/delivery/time_snapshot.py:13-16`)
+### Fix (`otto/bootstrap/time_snapshot.py`, new)
+
+The runnable door moves out of the pack into the composition root's own package.
+There its entry into `otto.bootstrap` is **same-stratum** — a legal
+`bootstrap -> packs` delegation — not the upward pack → bootstrap edge the pack
+would have needed:
 
 ```python
-try:
-    import otto.bootstrap  # noqa: F401  (the composition root wires the seams load_workspace reads)
-except ImportError:  # a pin that predates it has no seams to wire
-    pass
+"""The runnable ``time_snapshot`` door (otto.time.v1). …"""
+from __future__ import annotations
+
+import otto.bootstrap  # noqa: F401  (compose the engine seams ``load_workspace`` reads)
+
+from otto.packs.delivery.time_snapshot import main
+
+if __name__ == "__main__":
+    main()
 ```
 
-The `try/except ImportError` is the ruling's backward-compatible shape: a pin
-that predates `otto.bootstrap` keeps working, and a pin that has it composes
-before the workspace read. Nothing is wired into `otto/__init__.py` or
-`otto.config` (§2 preserved).
+`otto/packs/delivery/time_snapshot.py` is restored to `origin/main` and stays a
+**pure pack library** — `main()` still runs `load_workspace(args.root)`, but the
+module imports only the seams the root already publishes, never `otto.bootstrap`
+itself. Nothing is wired into `otto/__init__.py` or `otto.config` (§2 preserved).
 
-### Why `tests/test_strata_dag.py` moves, and why no assertion is loosened
+### `tests/test_strata_dag.py` is unchanged
 
-A pack importing `bootstrap` is rejected by the §2 allowlist:
-`RULES[PACKS].may_not_import` lists `bootstrap`, so the guarded import above
-would be a **new illegal edge**. `legal()` checks `DECLARED_CAPABILITY_EDGES`
-first, and §2's general rule reads *"An import A → B is legal only when B is
-strictly below A on the layered core path, **or is a declared port/capability on
-a side stratum**"*. The composition root **is** a side stratum, so the runnable
-pack *script door* entering it is exactly the declared capability the test's own
-hook exists for. The declaration is therefore made there and nowhere else:
-
-```python
-DECLARED_CAPABILITY_EDGES: frozenset = frozenset({
-    ("otto.packs.delivery.time_snapshot", "otto.bootstrap"),
-})
-```
-
-Only this pair is legalised; `RULES` is untouched, no baseline entry is added,
-and every assertion is unchanged — `test_rule_table_is_total_and_consistent`,
-`test_allowlist_has_no_new_violation_and_baseline_only_ratchets_down`,
-`test_lazy_imports_cannot_hide_an_upward_edge`,
-`test_baseline_entries_are_well_formed` and the rest still run and pass
-(`Ran 18 tests … OK`). The alternative, if `R1.2` prefers it, is to relocate the
-runnable door into `otto/bootstrap/` (where the import is same-stratum) and keep
-the pack module as a pure library; the declared-capability edge is the smaller
-change and keeps the module's own path working.
+Keeping the door inside the `otto.bootstrap` package is exactly what makes the
+pack → bootstrap edge disappear: the door's import of `otto.bootstrap` is now
+same-stratum, so no declared-capability edge is needed and `RULES`'s allowed
+pack → bootstrap prohibition is never exercised. `DECLARED_CAPABILITY_EDGES`
+stays `frozenset()` — identical to `origin/main` — so
+`tests/test_strata_dag.py` shows **zero diff** against `origin/main`. No baseline
+entry is added, and every assertion runs and passes (`Ran 18 tests … OK`).
 
 ### Commands and results
 
@@ -104,7 +101,7 @@ root = pathlib.Path('/tmp/devcopy')
 if root.exists(): shutil.rmtree(root)
 shutil.copytree(pathlib.Path('dev'), root, ignore=shutil.ignore_patterns('.generated','__pycache__'))
 prepare_candidate_dev(root)"
-python3 -m otto.packs.delivery.time_snapshot --root /tmp/devcopy \
+python3 -m otto.bootstrap.time_snapshot --root /tmp/devcopy \
     --workspace otto-dev --revision HEAD --as-of 2026-12-30
 ```
 
@@ -121,14 +118,21 @@ That is the `allow_catalogue_skew` refusal, not the seam bug — the committed
 selection belongs to the installed fallback, which is why the test uses
 `tests/dev_candidate.py`.
 
-Anti-tautology: deleting lines 13-16 and re-running the new test fails with the
-exact seam error, so the test is bound to the fix, not to the fixture:
+Anti-tautology: the pack module is now a pure library, so running *it* directly
+under `-I` in the same stand-in interpreter fails with the exact seam error — the
+door, not the pack, is what composes:
 
 ```
 RuntimeError: engine seam 'compose_selections' is not registered; call
 otto.bootstrap.composition.compose() first
-FAILED (failures=1)
 ```
+
+The door lives inside the `otto.bootstrap` package, so importing it enters the
+composition root both through the package `__init__` (`compose()`) and the
+explicit `import otto.bootstrap` line. Deleting that line alone no longer fails —
+`python -I -m otto.bootstrap.time_snapshot` still imports `otto.bootstrap` — so
+the pack probe above is the anti-tautology that stays load-bearing at the new
+location.
 
 Test: `tests/test_time_snapshot.py` → `class ColdStart` (`:142`). It stands in
 for an installed wheel without building one — a `venv --without-pip` plus a
@@ -272,6 +276,6 @@ receipt reads the tree, not a stale snapshot.
   that head, not of `main`.
 * The `2nd-Renaissance-Man` receipt is `deferred` on a 403; it is not a
   judgement about that consumer's readiness.
-* The `DECLARED_CAPABILITY_EDGES` entry legalises exactly one pair; if `R1.2`
-  would rather relocate the door to `otto/bootstrap/`, that entry is what it
-  would remove in the same change.
+* The runnable door was relocated to `otto/bootstrap/` per the Lead's ruling, so
+  no `DECLARED_CAPABILITY_EDGES` entry is needed and `tests/test_strata_dag.py`
+  is unchanged from `origin/main`.

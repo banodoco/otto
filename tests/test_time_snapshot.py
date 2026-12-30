@@ -162,12 +162,13 @@ class ColdStart(unittest.TestCase):
     def test_the_entrypoint_cold_starts_in_a_fresh_interpreter(self):
         # banodoco/astrid-dev#6663: running the door in a fresh interpreter hit
         # ``RuntimeError: engine seam 'compose_selections' is not registered``.
-        # The fix imports ``otto.bootstrap`` first; this runs the door itself, so
-        # dropping the composition root fails here rather than in a consumer.
+        # The door at ``otto.bootstrap.time_snapshot`` enters ``otto.bootstrap``
+        # first; this runs the door itself, so dropping the composition root
+        # fails here rather than in a consumer.
         workspace = candidate_dev(self)
         python = self.installed_interpreter(REPO_ROOT)
         result = subprocess.run(
-            [str(python), "-I", "-m", "otto.packs.delivery.time_snapshot",
+            [str(python), "-I", "-m", "otto.bootstrap.time_snapshot",
              "--root", str(workspace), "--workspace", "otto-dev",
              "--revision", "HEAD", "--as-of", "2026-12-30"],
             capture_output=True, text=True, cwd=REPO_ROOT)

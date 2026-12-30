@@ -10,10 +10,6 @@ import json
 from collections import Counter
 from pathlib import Path
 
-try:
-    import otto.bootstrap  # noqa: F401  (the composition root wires the seams load_workspace reads)
-except ImportError:  # a pin that predates it has no seams to wire
-    pass
 from otto.config import load_workspace
 from otto.core.calendar_text import day, period_bounds
 from otto.ids import LocatedError
