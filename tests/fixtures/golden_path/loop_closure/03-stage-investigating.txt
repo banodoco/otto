@@ -1,0 +1,11 @@
+run: gp-loop-1
+message_id: gp-03
+from: alpha-fix-manager
+to: alpha-orchestrator
+type: STATUS
+reply_to: gp-02
+
+check-in: ok | slot=job:fm-1 | did=1 | blocked=0 | ack=none | next=2026-12-30T10:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000002
+stage: investigating
+hypothesis: the alpha deploy pin names a retired base; repair level: scoped bugfix

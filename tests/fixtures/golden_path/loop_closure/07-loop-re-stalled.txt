@@ -1,0 +1,15 @@
+run: gp-loop-1
+message_id: gp-07
+from: alpha-orchestrator
+to: all
+type: STATUS
+reply_to: none
+
+check-in: blocked | slot=alpha-orchestrator@2026-12-30T14:00Z | did=1 | blocked=1 | ack=none | next=2026-12-30T15:00Z
+gate: acme/app#44 unmerged after the first attempt's 14:00Z deadline
+RIGHT: replaced the record with a different repair, https://github.com/acme/app/issues/7#issuecomment-9000006
+WRONG: the first attempt missed its 14:00Z deadline; its candidate validated but did not recover the deploy; owner alpha-orchestrator
+NOW: redeploying from the last green pin | expect acme/app#44 merged by 20:00Z
+LAST: 9000001 | flat | the same stall; original due 14:00Z is unchanged
+LOOP: acme/app#41:deploy | RE_STALLED | owner=alpha-orchestrator | receipt=https://github.com/acme/app/issues/7#issuecomment-9000006 | expect=acme/app#44 merged@2026-12-30T20:00Z | original_due=2026-12-30T14:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000006

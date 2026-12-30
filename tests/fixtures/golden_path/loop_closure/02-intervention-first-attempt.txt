@@ -1,0 +1,15 @@
+run: gp-loop-1
+message_id: gp-02
+from: alpha-orchestrator
+to: all
+type: INTERVENTION
+reply_to: none
+
+on: lane:alpha
+stall: silent
+do: assign Fix Manager FM-1 to repair the silent alpha deploy
+expect: pr:acme/app#44
+deadline: 2026-12-30T14:00Z
+owner: alpha-orchestrator
+ref: acme/app#41
+receipt: https://github.com/acme/app/actions/runs/5001

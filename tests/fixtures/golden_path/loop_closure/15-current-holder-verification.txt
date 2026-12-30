@@ -1,0 +1,16 @@
+run: gp-loop-1
+message_id: gp-15
+from: alpha-lead
+to: all
+type: STATUS
+reply_to: none
+generation: 2
+
+check-in: blocked | slot=alpha-lead@2026-12-30T21:30Z | did=1 | blocked=1 | ack=none | next=2026-12-30T22:30Z
+gate: acme/app#44 is still open at 21:25Z, so the expect artifact is not there
+RIGHT: checked the expect artifact myself at 21:25Z: acme/app#44 is open and the dispatch pass receipt at https://github.com/acme/app/actions/runs/5003 shows lane alpha still silent
+WRONG: the former holder's resolved: at https://github.com/acme/app/issues/7#issuecomment-9000014 settled nothing; owner alpha-lead; cause is the shared base pin
+NOW: carried the loop again with the original due time | expect acme/app#44 merged by 02:00Z
+LAST: 9000012 | flat | the stale resolved: did not recover the deploy
+LOOP: acme/app#41:deploy | PENDING | owner=alpha-lead | receipt=https://github.com/acme/app/issues/7#issuecomment-9000013 | expect=acme/app#44 merged@2026-12-31T02:00Z | original_due=2026-12-30T14:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000013

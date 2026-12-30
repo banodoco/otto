@@ -1,0 +1,10 @@
+run: gp-loop-1
+message_id: gp-11
+from: alpha-orchestrator
+to: alpha-lead
+type: STATUS
+reply_to: gp-09
+generation: 1
+
+check-in: ok | slot=alpha-orchestrator@2026-12-30T20:40Z | did=1 | blocked=0 | ack=none | next=none
+Handover of acme/app#41:deploy to alpha-lead. Last head of acme/app#44 is 1a2b3c4; the record is https://github.com/acme/app/issues/7#issuecomment-9000006; the old holder has stopped writing and released the assignment, and says it holds no unpushed state.

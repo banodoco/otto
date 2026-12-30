@@ -1,0 +1,11 @@
+run: gp-loop-1
+message_id: gp-05
+from: alpha-fix-manager
+to: alpha-orchestrator
+type: STATUS
+reply_to: gp-02
+
+check-in: ok | slot=job:fm-1 | did=1 | blocked=0 | ack=none | next=2026-12-30T13:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000002
+stage: validated
+proof: the targeted deploy test passed on acme/app#44 at head 1a2b3c4; this is not recovery
