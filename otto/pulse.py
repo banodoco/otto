@@ -52,7 +52,7 @@ from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_policies
 from .pulse_accountability import AccountabilityRecord
 from .pulse_concerns import reconcile
-from .pulse_expected import expected_dispatch_visibility, reduce_expected_dispatches
+from .pulse_expected import expected_dispatch_visibility, host_healthy, reduce_expected_dispatches
 from .pulse_expected_source import read_expected_dispatches
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
                            STALE_REVIEW, STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS,
@@ -1541,6 +1541,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             else 'unknown'
     document = PulseV2(
         expected_dispatches=expected, expected_dispatch_coverage=expected_coverage,
+        host_healthy=host_healthy(expected_dispatches, end=end),
         accountability=accountability, accountability_evidence=evidence, concerns=concerns,
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,

@@ -13,7 +13,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
-from .pulse_expected import DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot
+from .pulse_expected import DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot, HostObservation
 
 DIRECTORY = "OTTO_PULSE_EXPECTED_DIR"
 MAX_BYTES = 8 * 1024 * 1024
@@ -90,6 +90,8 @@ def latest(db, root, verifier, end):
         tuple(DispatchEvidence(**{**event, "observed_at": timestamp(event["observed_at"])})
               for event in data["evidence"]),
         frozenset({verifier}),
+        HostObservation(**{**data["host"], "observed_at": timestamp(data["host"]["observed_at"])})
+        if data.get("host") is not None else None,
     )
 
 

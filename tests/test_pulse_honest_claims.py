@@ -14,7 +14,7 @@ from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.pulse_events import CLAIMANT_UNKNOWN, _Declared, _loop_asks, _loops, _Post
 from otto.pulse_render import render_interventions
 from test_pulse_events import END, ago, stamp
-from test_pulse_interventions import Case, Github, intervention, url
+from test_pulse_interventions import Case, Github, intervention, linked, url
 
 BOARD = 'org/app#10'
 REPOSITORIES = ['org/app']
@@ -168,6 +168,160 @@ class Custody(unittest.TestCase):
         stranger = self.handover(session='s-x')._replace(role='stranger')
         carried = self.ledger(self.opened(), stranger, self.accepted(), self.stale(4, 'orch', 's-orch', '1'))
         self.assertFalse([key for key in carried if key[2] == self.REF])
+
+
+class CustodyAcrossTheWindow(unittest.TestCase):
+    """A read that starts mid-lineage keeps the loop open; it never reverts to "any line closes"."""
+    REF = Custody.REF
+    custody = Custody()
+
+    def open_after(self, *posts):
+        carried = _loops(list(posts), REPOSITORIES)[0]
+        return {key[0] for key in carried if key[2] == self.REF}
+
+    def test_a_window_that_starts_at_the_acknowledgement_keeps_the_loop_open(self):
+        c = self.custody
+        # Neither the handover nor the former holder's ledger is in the window.
+        for stale in (c.stale(4, 'orch', 's-orch', '1'), c.stale(4, 'lead', 's-lead-1', '1')):
+            self.assertEqual(self.open_after(c.accepted(), stale), {'lead'})
+        # The acknowledgement still locks the due time its own ledger carries.
+        carried = _loops([c.accepted()], REPOSITORIES)[0]
+        self.assertEqual(carried['lead', '', self.REF][1][0][1]['original_due'],
+                         '2026-12-10T08:00:00+00:00')
+
+    def test_a_window_that_starts_at_the_handover_keeps_the_loop_open(self):
+        c = self.custody
+        self.assertEqual(self.open_after(c.handover(), c.accepted(), c.stale(4, 'orch', 's-orch', '1')),
+                         {'lead'})
+
+    def test_a_loop_whose_lineage_the_window_cannot_show_is_not_closed_by_anyone_in_it(self):
+        c = self.custody
+        # Not even the acknowledging session's own line: closing needs a lineage to check.
+        self.assertEqual(self.open_after(c.accepted(), c.stale(4, 'lead', 's-lead-2', '2')), {'lead'})
+
+    def test_a_read_that_shows_the_whole_lineage_still_closes_on_the_holders_line(self):
+        c = self.custody
+        self.assertEqual(self.open_after(c.opened(), c.handover(), c.accepted(),
+                                         c.stale(4, 'lead', 's-lead-2', '2')), set())
+
+    def test_an_acknowledgement_of_a_handover_the_window_does_show_is_still_refused_as_before(self):
+        c = self.custody
+        # The window shows the handover and the loop's carrier, and the answer does not match.
+        for kept in ({'session': 's-impostor'}, {'generation': '1'}, {'seen_through': '1'}):
+            self.assertEqual(self.open_after(c.opened(), c.handover(), c.accepted(**kept),
+                                             c.stale(4, 'orch', 's-orch', '1')), set(), kept)
+
+    def holder_ledger(self, number, hours, session, generation, *lines, role='lead'):
+        return post(number, hours, role, '\n'.join(lines), session=session, generation=generation)
+
+    def confirmed(self):
+        c = self.custody
+        return [c.opened(), c.handover(), c.accepted()]
+
+    def entry(self, *later):
+        carried, _, dropped = _loops(self.confirmed() + list(later), REPOSITORIES)
+        return carried.get(('lead', '', self.REF)), dropped
+
+    def test_a_stale_same_role_ledger_cannot_replace_the_holders_entry(self):
+        for session, generation in (('s-lead-1', '1'), ('s-lead-2', '1'), ('s-lead-1', '2'), ('', '')):
+            stale = self.holder_ledger(
+                4, 3, session, generation,
+                loop(self.REF, 'VERIFIED_MOVING', 'lead', 'merge@2026-12-12T06:00Z'))
+            held, _ = self.entry(stale)
+            self.assertEqual(held[0].comment_id, 3, (session, generation))
+            self.assertEqual(held[1][0][0], 'PENDING', (session, generation))
+
+    def test_a_stale_same_role_whole_ledger_cannot_drop_the_holders_entry_by_omission(self):
+        stale = self.holder_ledger(
+            4, 3, 's-lead-1', '1', loop('org/app#43:y', 'PENDING', 'lead', 'merge@2026-12-10T06:00Z'))
+        held, dropped = self.entry(stale)
+        self.assertEqual(held[0].comment_id, 3)
+        self.assertNotIn(('lead', '', self.REF), dropped)
+        # The same ledger from the holder is the whole ledger: the omitted loop is dropped.
+        holder = self.holder_ledger(
+            4, 3, 's-lead-2', '2', loop('org/app#43:y', 'PENDING', 'lead', 'merge@2026-12-10T06:00Z'))
+        held, dropped = self.entry(holder)
+        self.assertIsNone(held)
+        self.assertIn(('lead', '', self.REF), dropped)
+
+    def test_the_holders_own_newer_ledger_still_replaces_its_entry(self):
+        newer = self.holder_ledger(
+            4, 3, 's-lead-2', '2', loop(self.REF, 'RE_STALLED', 'lead', 'merge@2026-12-12T06:00Z'))
+        held, _ = self.entry(newer)
+        self.assertEqual((held[0].comment_id, held[1][0][0]), (4, 'RE_STALLED'))
+
+
+class CustodyThroughTheCollector(Case):
+    """The collector, reading a board whose tail starts after the handover."""
+    REF = 'org/app#41:deploy'
+
+    @staticmethod
+    def envelope(sender, session, generation, body, *, message_id, reply_to='none', to='all',
+                 to_session='all', seen_through=''):
+        head = ['run: loop-1', f'message_id: {message_id}', f'from: {sender}',
+                f'from_session: {session}', f'to: {to}', f'to_session: {to_session}',
+                'type: STATUS', f'reply_to: {reply_to}', 'activity: idle',
+                f'generation: {generation}']
+        if seen_through:
+            head.append(f'seen_through: {seen_through}')
+        return '\n'.join(head) + '\n\n' + body
+
+    def ledger(self, owner, state='PENDING'):
+        return (f'LOOP: {self.REF} | {state} | owner={owner} | receipt=https://example.test/r | '
+                'expect=org/app#44 merged@2026-12-09T06:00Z | original_due=2026-12-09T06:00Z')
+
+    def board(self, *tail):
+        """250+ comments: the handover is comment 200, the last page starts at comment 201."""
+        noise = [linked(n, 100, self.envelope('noise', 's-n', 1, 'nothing', message_id=f'n-{n}'))
+                 for n in range(1, 199)]
+        opened = linked(199, 30, self.envelope('orch', 's-orch', 1, self.ledger('orch'),
+                                               message_id='open'))
+        handover = linked(200, 29, self.envelope(
+            'orch', 's-orch', 1, f'Handover of {self.REF} to lead.', message_id='handover',
+            to='lead', to_session='s-lead-2'))
+        acknowledged = linked(201, 20, self.envelope(
+            'lead', 's-lead-2', 2, self.ledger('lead'), message_id='ack', reply_to='handover',
+            seen_through=200))
+        quiet = [linked(n, 19, self.envelope('noise', 's-n', 1, 'nothing', message_id=f'n-{n}'))
+                 for n in range(202, 252)]
+        return {10: [*noise, opened, handover, acknowledged, *quiet, *tail]}
+
+    def asks(self, *tail):
+        events = self.collect(Github(self.board(*tail)))
+        return [ask for ask in events.asks if ask.id == self.REF]
+
+    def test_the_board_is_cut_after_the_handover(self):
+        reader = Github(self.board())
+        self.collect(reader)
+        pages = [path for path in reader.paths if 'page=' in path and 'since=' not in path]
+        self.assertEqual([path.rpartition('page=')[2] for path in pages], ['3'])
+
+    def test_a_former_holders_resolved_cannot_close_a_loop_whose_handover_is_before_the_window(self):
+        stale = linked(252, 5, self.envelope('orch', 's-orch', 1, f'resolved: {self.REF}',
+                                             message_id='stale-orch'))
+        same_role = linked(253, 4, self.envelope('lead', 's-lead-1', 1, f'resolved: {self.REF}',
+                                                 message_id='stale-lead'))
+        for tail in ((), (stale,), (stale, same_role)):
+            (ask,) = self.asks(*tail)
+            self.assertEqual((ask.owners, ask.deadline), (('lead',), '2026-12-09T06:00:00+00:00'),
+                             len(tail))
+
+    def test_a_stale_same_role_status_cannot_replace_or_drop_the_holders_ledger(self):
+        mixed = linked(252, 5, self.envelope(
+            'lead', 's-lead-1', 1,
+            self.ledger('lead', 'VERIFIED_MOVING') + '\n'
+            + 'LOOP: org/app#43:y | PENDING | owner=lead | receipt=https://example.test/r | '
+              'expect=org/app#45 merged@2026-12-09T07:00Z\n' + f'resolved: {self.REF}',
+            message_id='stale-status'))
+        omitting = linked(253, 4, self.envelope(
+            'lead', 's-lead-1', 1,
+            'LOOP: org/app#43:y | PENDING | owner=lead | receipt=https://example.test/r | '
+            'expect=org/app#45 merged@2026-12-09T07:00Z', message_id='stale-omit'))
+        events = self.collect(Github(self.board(mixed, omitting)))
+        held = {ask.id: ask for ask in events.asks}
+        self.assertEqual(held[self.REF].owners, ('lead',))
+        self.assertEqual(held[self.REF].deadline, '2026-12-09T06:00:00+00:00')
+        self.assertNotIn(self.REF, [ref for row in events.dropped for ref in row.refs])
 
 
 class OnceThroughThePulse(Case):

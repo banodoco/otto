@@ -714,6 +714,10 @@ class PulseV2:
     concerns: tuple[Concern, ...] = ()
     expected_dispatches: tuple[ExpectedDispatchFinding, ...] = ()
     expected_dispatch_coverage: str | None = None
+    #: Whether the dispatcher's host was observed reachable and running at ``generated_at``;
+    #: ``None`` (and absent from the JSON) when none was observed. A host observation
+    #: only: no task, ask or intervention state reads it.
+    host_healthy: bool | None = None
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -751,6 +755,8 @@ class PulseV2:
         for key in OPTIONAL_DOCUMENT_KEYS:
             if not document[key]:
                 del document[key]
+        if document['host_healthy'] is None:
+            del document['host_healthy']
         return document
 
     def to_json(self, *, full: bool = False) -> str:
@@ -2333,7 +2339,12 @@ def _stated_due(fields: dict) -> str:
         return _deadline(fields.get('expect', ''))[1] or ''
 
 
-def _confirms_handover(post: _Post, ref: str, entries, by_id, custody, carriers) -> bool:
+def _custody_of(post: _Post) -> tuple:
+    """The ``(role, session, generation)`` a post's envelope states for its sender."""
+    return post.role, post.session, int(post.generation) if post.generation.isdigit() else None
+
+
+def _handover_verdict(post: _Post, ref: str, entries, by_id, custody, carriers) -> bool | None:
     """Whether ``post`` is the successor's acknowledgement that takes loop ``ref`` over.
 
     Custody has moved only once both sides say so on the board. The former holder
@@ -2343,11 +2354,25 @@ def _confirms_handover(post: _Post, ref: str, entries, by_id, custody, carriers)
     already shows carrying the loop, or the holder of record the last transfer made.
     The labels are never authority, so this decides only what no longer settles the
     loop: a transfer nobody confirms leaves the loop as it was.
+
+    ``None`` is an acknowledgement the read cannot judge: it answers a handover the
+    window does not show (it read through a comment the window lacks), or the window
+    shows the handover but not the former holder carrying the loop. The transfer may
+    well have happened before the window; that is not the same as no transfer.
     """
     if not (post.session and post.generation.isdigit() and post.seen_through.isdigit()):
         return False
+    owners = {name.strip().lstrip('@') for _, fields in entries
+              for name in re.split(r'[;+]', fields.get('owner', ''))}
+    if post.role not in owners:
+        return False
+    held = custody.get(ref)
     handover = by_id.get((post.board, post.reply_to.strip()))
-    if (handover is None or handover.at >= post.at or not handover.comment_id
+    if handover is None:
+        return (None if held is None and int(post.generation) > 1
+                and post.reply_to.strip().casefold() not in ('', 'none', '-')
+                and (post.board, post.seen_through) not in by_id else False)
+    if (handover.at >= post.at or not handover.comment_id
             or not handover.generation.isdigit() or not handover.to_session
             or (handover.role, handover.session) == (post.role, post.session)):
         return False
@@ -2356,14 +2381,16 @@ def _confirms_handover(post: _Post, ref: str, entries, by_id, custody, carriers)
             or int(post.seen_through) < int(handover.comment_id)
             or '#' + ref.partition('#')[2].casefold() not in handover.body.casefold()):
         return False
-    held = custody.get(ref)
     if held is None:
-        former = handover.role in carriers[ref]
-    else:
-        former = held == (handover.role, handover.session, int(handover.generation))
-    owners = {name.strip().lstrip('@') for _, fields in entries
-              for name in re.split(r'[;+]', fields.get('owner', ''))}
-    return former and post.role in owners
+        return handover.role in carriers[ref] if carriers[ref] else None
+    return held == (handover.role, handover.session, int(handover.generation))
+
+
+def _displaced(post: _Post, ref: str, custody) -> bool:
+    """Whether ``post`` speaks for ``ref`` under the role of its holder of record, but not
+    as the holder: a stale session or generation of the same role is no one's ledger."""
+    held = custody.get(ref)
+    return held is not None and held[0] == post.role and held != _custody_of(post)
 
 
 def _loops(posts, repositories, floor: datetime | None = None):
@@ -2383,13 +2410,21 @@ def _loops(posts, repositories, floor: datetime | None = None):
       value as ``original_due``: a re-post can neither move nor drop it. Resolving the
       loop frees the ref, so a later loop on it starts afresh.
     * Custody moves only through a handover the successor acknowledges
-      (:func:`_confirms_handover`). A ``resolved:`` line then closes its ref for every
+      (:func:`_handover_verdict`). A ``resolved:`` line then closes its ref for every
       ledger only when its sender's role, session and generation are the holder of
       record; before any confirmed transfer, any sender's line closes it as it always
-      did. A refused line is a request to verify, never a closure.
+      did. A refused line is a request to verify, never a closure. A ledger of the
+      holder's own role from another session or generation (:func:`_displaced`) neither
+      replaces the holder's entry nor drops it by leaving it out, whole-ledger
+      ``STATUS`` or not.
+    * An acknowledgement the window cannot verify (its handover or the former holder's
+      ledger lies before the window) still names the loop's holder, but nothing is
+      known to have been closed by whoever it was: the loop stays open, never closed
+      by the line of a role whose standing the window cannot show.
     """
     carried, named, dropped = {}, {}, {}
     locked, custody, carriers, by_id = {}, {}, defaultdict(set), {}
+    unverified: set[str] = set()
     for post in posts:
         for ident in (post.message_id, str(post.comment_id or ''), post.url):
             if ident:
@@ -2409,8 +2444,11 @@ def _loops(posts, repositories, floor: datetime | None = None):
             elif match := _RESOLVED.match(line):
                 resolved.add(_canonical_ref(_resolved_ref(match[1]), repository, repositories))
         for ref, entries in mentioned.items():
-            if _confirms_handover(post, ref, entries, by_id, custody, carriers):
-                custody[ref] = (post.role, post.session, int(post.generation))
+            verdict = _handover_verdict(post, ref, entries, by_id, custody, carriers)
+            if verdict is not False:
+                custody[ref] = _custody_of(post)
+                if verdict is None:
+                    unverified.add(ref)
             carriers[ref].add(post.role)
             for index, (state, fields) in enumerate(entries):
                 if ref not in locked and (due := _stated_due(fields)):
@@ -2418,11 +2456,15 @@ def _loops(posts, repositories, floor: datetime | None = None):
                 if ref in locked:
                     entries[index] = state, {**fields, 'original_due': locked[ref]}
         settled = {ref for ref in resolved
-                   if ref not in custody or custody[ref] == (
-                       post.role, post.session, int(post.generation) if post.generation.isdigit() else None)}
+                   if ref not in custody or ref not in unverified and custody[ref] == _custody_of(post)}
         for ref in settled:
             for table in (locked, custody, carriers):
                 table.pop(ref, None)
+        # A same-role post that is not the holder never speaks for a held loop.
+        ledger = bool(mentioned)
+        stale = {ref for ref in custody if _displaced(post, ref, custody)}
+        for ref in stale.intersection(mentioned):
+            del mentioned[ref]
         if floor is not None and post.at < floor:
             continue
         if settled:
@@ -2431,12 +2473,12 @@ def _loops(posts, repositories, floor: datetime | None = None):
                     del table[key]
         if 'LOOP:' in post.body and (mentioned or settled):
             named[post.board, post.run, post.role] = tuple({*mentioned, *settled})
-        if not mentioned:
+        if not ledger:
             continue
         sender = post.role or post.board
         if post.type == 'STATUS':
             for key in [key for key in carried if key[:2] == (sender, post.run)
-                        and key[2] not in mentioned]:
+                        and key[2] not in mentioned and key[2] not in stale]:
                 entries = carried.pop(key)[1]
                 if any(state in _OPEN_LOOPS for state, _ in entries):
                     dropped[key] = (post, entries)

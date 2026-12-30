@@ -18,15 +18,21 @@ A task is one record::
 witness). Tasks are judged in time order against these rules:
 
 * a task with a **missing** link (no evidence reference) is ``incomplete``, and one whose
-  link did not hold (``ok`` is not true, or the witness is its own worker) is ``failed``;
+  link did not hold (``ok`` is not true, the worker is not named, or the witness is empty or
+  is the worker itself) is ``failed``;
   either resets the streak -- an unverified result or an unreleased reservation is never a
   clean task;
-* a task that repeats an earlier task's id, assignment or result is a ``duplicate``: the same
-  task counted twice is one task, and it neither extends nor resets the streak;
+* only an **exact replay** (the identical record, field for field) of an earlier task is a
+  ``duplicate``: the same task counted twice is one task, and it neither extends nor resets
+  the streak. Everything else is judged on its own evidence *before* any deduplication, so a
+  failure or an incomplete record reuses nothing: ``clean A -> failed A -> clean B`` resets the
+  streak and reads ``unproven``. A record that holds but reuses an earlier, different record's
+  id, assignment or result is ``conflicting`` evidence and also resets the streak;
 * a clean task on a **different** dispatcher identity (revision, binding, configuration or
   host) than the running streak ``rebased`` it: the streak restarts at that one task;
-* the verdict is ``proven`` only when the trailing streak reaches :data:`REQUIRED` and, when
-  the deployed identity is given, is on exactly that identity.
+* the verdict is ``proven`` only when the trailing streak reaches :data:`REQUIRED` and is on
+  exactly the deployed identity, which must itself be complete (all of :data:`IDENTITY`
+  stated): a ledger that does not say what is deployed certifies nothing live.
 
 ``python3 scripts/dispatcher_proof.py LEDGER.json`` prints the verdict and exits ``0`` only
 when it is ``proven``. The ledger is ``{"current": <identity or null>, "tasks": [...]}``.
@@ -84,35 +90,46 @@ def _defect(task: dict, identity: tuple):
     broken = [name for name in LINKS if links[name].get("ok") is not True]
     if broken:
         return "failed", f"{', '.join(broken)} did not hold"
+    worker = _text(task.get("worker"))
     witness = _text(links["independent_verification"].get("witness"))
-    if not witness or witness == _text(task.get("worker")):
+    if not worker:
+        return "failed", "no worker identity, so independent_verification cannot be independent"
+    if not witness or witness == worker:
         return "failed", "independent_verification is not independent of the worker"
     return None
 
 
-def verify(tasks, current=None) -> dict:
-    """The dispatcher verdict over ``tasks``; ``current`` is the deployed identity, if known."""
+def verify(tasks, current) -> dict:
+    """The dispatcher verdict over ``tasks`` against ``current``, the deployed identity."""
     ordered = sorted((task for task in tasks), key=_moment)
     streak: list[str] = []
     streak_identity = None
+    replays: set[str] = set()
     seen: set[str] = set()
     judged = []
     for task in ordered:
+        replay = json.dumps(task, sort_keys=True, separators=(",", ":"), default=str)
+        record = {"task": task.get("task")}
+        if replay in replays:
+            judged.append({**record, "status": "duplicate",
+                           "detail": "an exact replay of an earlier task record"})
+            continue
+        replays.add(replay)
         identity = _identity(task.get("dispatcher"))
         links = task.get("links") if isinstance(task.get("links"), dict) else {}
         keys = {f"task:{_text(task.get('task'))}"} | {
             f"{name}:{_text(links[name].get('ref'))}" for name in TASK_KEYS
             if isinstance(links.get(name), dict) and _text(links[name].get("ref"))}
         keys.discard("task:")
-        record = {"task": task.get("task")}
-        if keys & seen:
-            judged.append({**record, "status": "duplicate",
-                           "detail": "repeats an earlier task's id, assignment or result"})
-            continue
+        conflicts = bool(keys & seen)
         seen |= keys
         defect = _defect(task, identity)
         if defect:
             status, detail = defect
+            streak, streak_identity = [], None
+        elif conflicts:
+            status, detail = ("conflicting",
+                              "reuses an earlier, different record's task id, assignment or result")
             streak, streak_identity = [], None
         elif streak_identity is not None and identity != streak_identity:
             status, detail = "rebased", "dispatcher revision, binding, configuration or host changed"
@@ -125,8 +142,10 @@ def verify(tasks, current=None) -> dict:
     reason = None
     if len(streak) < REQUIRED:
         reason = f"{len(streak)} of {REQUIRED} consecutive distinct clean tasks"
-    elif current is not None and _identity(current) != streak_identity:
-        reason = "the streak is not on the deployed dispatcher revision and binding"
+    elif not all(_identity(current)):
+        reason = "the deployed dispatcher identity is not fully stated (" + ", ".join(IDENTITY) + ")"
+    elif _identity(current) != streak_identity:
+        reason = "the streak is not on the deployed dispatcher identity"
     verdict = {
         "verdict": "proven" if reason is None else "unproven",
         "streak": len(streak),

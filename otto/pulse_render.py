@@ -1266,6 +1266,9 @@ def _summary_block(doc, *, merged=True):
     faults = _faults_text(doc)
     if faults:
         lines.append(_field('Tool faults', faults))
+    if (healthy := doc.get('host_healthy')) is not None:
+        lines.append(_field('Host', 'reachable and running (a host observation, not recovered work)'
+                            if healthy else 'not observed reachable and running'))
     return lines
 
 

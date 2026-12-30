@@ -198,12 +198,15 @@ class JoinedCandidate(unittest.TestCase):
         self.assertEqual((result.decision, result.outcome), ("go", "ACT+FLAG"))
 
 
+DEPLOYED = {"revision": "r1", "binding": "b1", "configuration": "c1", "host": "h1"}
+
+
 def task(name, *, at, revision="r1", binding="b1", worker="worker-1", **overrides):
     """One clean task: all six links present and holding, verified by someone else."""
     links = {link: {"ref": f"{name}/{link}", "ok": True} for link in dispatcher_proof.LINKS}
     links["independent_verification"]["witness"] = "ci-and-lead"
     record = {"task": name, "at": at, "worker": worker,
-              "dispatcher": {"revision": revision, "binding": binding}, "links": links}
+              "dispatcher": {**DEPLOYED, "revision": revision, "binding": binding}, "links": links}
     for key, value in overrides.items():
         record[key] = value
     return record
@@ -224,7 +227,7 @@ C = task("C", at="2026-12-31T12:00:00Z")
 
 
 class DispatcherProof(unittest.TestCase):
-    def verdict(self, *tasks, current=None):
+    def verdict(self, *tasks, current=DEPLOYED):
         return dispatcher_proof.verify(list(tasks), current)
 
     def assertUnproven(self, result, streak):
@@ -246,12 +249,34 @@ class DispatcherProof(unittest.TestCase):
     def test_the_same_task_twice_is_one_task(self):
         again = copy.deepcopy(A)
         self.assertUnproven(self.verdict(A, again), 1)
-        # A different id that reuses the first task's assignment or result is the same task too.
-        for link in ("assignment", "result"):
-            clone = task("A2", at="2026-12-31T11:00:00Z")
-            clone["links"][link]["ref"] = A["links"][link]["ref"]
-            self.assertUnproven(self.verdict(A, clone), 1)
         self.assertEqual(self.verdict(A, A, B)["verdict"], "proven")
+        # Only an exact replay is ignored, wherever it lands in time.
+        later = copy.deepcopy(A)
+        self.assertEqual(self.verdict(A, B, later)["verdict"], "proven")
+
+    def test_a_clean_task_then_a_failed_rerun_of_it_then_another_clean_task_is_unproven(self):
+        failed_a = broken(task("A", at="2026-12-31T10:30:00Z"), "result", ok=False)
+        result = self.verdict(A, failed_a, B)
+        self.assertUnproven(result, 1)
+        self.assertEqual([entry["status"] for entry in result["tasks"]],
+                         ["qualified", "failed", "qualified"])
+        # An incomplete re-record of the same id resets it too; only a later pair rebuilds it.
+        thin = broken(task("A", at="2026-12-31T10:30:00Z"), "worker_process", drop=True)
+        self.assertUnproven(self.verdict(A, thin, B), 1)
+        self.assertEqual(self.verdict(A, failed_a, B, C)["verdict"], "proven")
+
+    def test_conflicting_evidence_for_the_same_task_resets_the_streak(self):
+        # A different record reusing the first task's id, assignment or result is not a replay.
+        reused = [task("A", at="2026-12-31T10:30:00Z")]
+        for link in ("assignment", "result"):
+            clone = task("A2", at="2026-12-31T10:30:00Z")
+            clone["links"][link]["ref"] = A["links"][link]["ref"]
+            reused.append(clone)
+        for conflicting in reused:
+            result = self.verdict(A, conflicting)
+            self.assertUnproven(result, 0)
+            self.assertEqual(result["tasks"][-1]["status"], "conflicting")
+            self.assertUnproven(self.verdict(A, conflicting, B), 1)
 
     def test_a_missing_link_is_incomplete_and_never_counts(self):
         for link in dispatcher_proof.LINKS:
@@ -272,6 +297,18 @@ class DispatcherProof(unittest.TestCase):
         self_checked = broken(B, "independent_verification", witness="worker-1")
         self.assertUnproven(self.verdict(A, self_checked), 0)
         self.assertUnproven(self.verdict(A, broken(B, "independent_verification", witness="")), 0)
+
+    def test_a_task_with_no_worker_identity_fails_the_independence_check(self):
+        for worker in ("", "   ", None):
+            nameless = copy.deepcopy(B)
+            nameless["worker"] = worker
+            result = self.verdict(A, nameless)
+            self.assertUnproven(result, 0)
+            self.assertEqual(result["tasks"][-1]["status"], "failed", worker)
+            self.assertIn("worker", result["tasks"][-1]["detail"])
+        dropped = copy.deepcopy(B)
+        del dropped["worker"]
+        self.assertUnproven(self.verdict(A, dropped), 0)
 
     def test_a_failure_resets_the_streak(self):
         failed = broken(B, "result", ok=False)
@@ -298,16 +335,24 @@ class DispatcherProof(unittest.TestCase):
             # The streak restarts on the new identity and can be proven there.
             again = task("C", at="2026-12-31T12:00:00Z")
             again["dispatcher"][field] = "changed"
-            self.assertEqual(self.verdict(A, moved, again)["verdict"], "proven", field)
+            redeployed = {**DEPLOYED, field: "changed"}
+            self.assertEqual(self.verdict(A, moved, again, current=redeployed)["verdict"],
+                             "proven", field)
 
     def test_the_streak_must_be_on_the_deployed_identity(self):
-        deployed = {"revision": "r1", "binding": "b1"}
-        self.assertEqual(self.verdict(A, B, current=deployed)["verdict"], "proven")
-        for field in ("revision", "binding"):
-            other = {**deployed, field: "elsewhere"}
+        self.assertEqual(self.verdict(A, B, current=DEPLOYED)["verdict"], "proven")
+        for field in dispatcher_proof.IDENTITY:
+            other = {**DEPLOYED, field: "elsewhere"}
             result = self.verdict(A, B, current=other)
             self.assertUnproven(result, 2)
             self.assertIn("deployed", result["reason"])
+
+    def test_a_missing_or_partial_deployed_identity_certifies_nothing(self):
+        for current in (None, {}, {"revision": "r1", "binding": "b1"},
+                        *({**DEPLOYED, field: " "} for field in dispatcher_proof.IDENTITY)):
+            result = self.verdict(A, B, current=current)
+            self.assertUnproven(result, 2)
+            self.assertIn("not fully stated", result["reason"])
 
     def test_an_unreadable_time_is_refused_rather_than_ordered_by_guess(self):
         for text in ("", "yesterday", "2026-12-31T10:00:00"):
@@ -319,7 +364,7 @@ class DispatcherProof(unittest.TestCase):
         with tempfile.TemporaryDirectory() as scratch:
             path = Path(scratch) / "ledger.json"
             for tasks, code in (([A], 1), ([A, B], 0)):
-                path.write_text(json.dumps({"current": None, "tasks": tasks}))
+                path.write_text(json.dumps({"current": DEPLOYED, "tasks": tasks}))
                 with patch("builtins.print"):
                     self.assertEqual(dispatcher_proof.main([str(path)]), code)
         with redirect_stderr(io.StringIO()):
