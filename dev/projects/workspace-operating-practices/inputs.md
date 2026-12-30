@@ -4,6 +4,8 @@
 
 ## Planning evidence
 
+**WOP-1, 30 December 2026.** The [contract](contract.md) freezes names, rules and fixtures. The [baseline](evidence/wop-1/baseline.md) records the manifest, prior bytes, checks, projects and roster at Otto `8f679e0d`. It supersedes the counts below where they differ. Two findings change later work. The Hub `c31f5fa7…` bytes are recoverable, but the installed upgrade path cannot read that revision. A pack's required capabilities are checked only at `otto packs add`, and not at all by the engine Otto Dev has pinned.
+
 **Start decision, 30 December 2026.** The [owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) supersedes the setup hold below. Otto Lead may queue and deploy this lane, reuse or reprovision verified idle capacity or provision a new AWS machine under the [standing fleet limits](https://github.com/banodoco/otto/issues/174#issuecomment-8206695931). Confirm ownership and leases, preserve recoverable work and track cleanup. The review policy, execution checks and receiver decisions remain separate.
 
 **Setup decision, 29 December 2026.** The owner requested a dedicated [Workspace practices lane](../../releases/organisations/briefs/workspace-practices.md) and explicitly withheld launch. Use [#1237](https://github.com/banodoco/otto/issues/1237) for lane and project coordination. The [reviewed plan](https://github.com/banodoco/otto/pull/1231) and all 21 task identities carry forward. The earlier Templates launch grants no authority here.
@@ -118,6 +120,7 @@ The five development activities, deep nesting, workspace sections, opt-in lists 
 
 ## Source identities
 
+- WOP-1 refreshed the publisher at Otto main [8f679e0d](https://github.com/banodoco/otto/commit/8f679e0d7f1b). See the [digests at each revision](evidence/wop-1/baseline.md#template-digests-and-prior-bytes). Both consumer pins below are unchanged in the records this run could read.
 - Otto main [12e11267](https://github.com/banodoco/otto/commit/12e11267ebca8d1cc0b731fdde57e5d11c42889a) was the earlier inventory's planning base. [Otto Dev](../../otto.toml) uses `fb38a210786d5c8293cb13bed00c1dfb4333950e`, `software` v1 digest `9a3ef9ef69ff61194eccbbf429bf1bfdc0967df08bea791285601b7420851b8b`. Target the compatible product change to Otto main, then a separate consumer change.
 - Astrid Dev [7ab24193](https://github.com/banodoco/astrid-dev/blob/7ab24193e600a06e14460b01dc32693849e4e706/otto.toml) uses `05ebd45eb2e822d5b8368d4fb05974a5aa821e56`, `software` v1 digest `8bff9df239352986afcc711bad9b8b1ac35b7503dd74168283e0d4c2b2b0e1ea`. Check the exact digest from the declaration before replay. Its receiver targets Astrid Dev main separately.
 - [Original records](https://github.com/banodoco/otto/pull/1017) at `9c97555d` and their earlier base are historical evidence. Refresh publisher identities at WOP-1 and confirm each receiver's own baseline before its adoption and again for closing. Preserve concurrent changes, verified previous resources and all active limits. Keep independent release and task state. The [current roster](migration.md#workspace-adoption-roster) supplements the historical development measurements.

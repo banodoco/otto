@@ -2,7 +2,7 @@
 
 [Project](plan.md) · [Layout](design.md#a-folder-the-workspace-chooses) · [Migration](migration.md) · [Tasks](tasks.md)
 
-**Proposed authoring contract for WOP-1.** The current reader accepts `skill` and infers the kind. The next reader will recognise `otto_type` in sources that adopt typed guidance. Existing workspaces can stay on their current format.
+**Names and rules are frozen in the [contract](contract.md), pending WOP-RS1.** This page explains them. The current reader accepts `skill` and infers the kind. The next reader will recognise `otto_type` in sources that adopt typed guidance. Existing workspaces can stay on their current format.
 
 For everyday decisions, use [Organising your workspace](organising-your-workspace.md). For an existing workspace, start with [Migrate a workspace guide](migrate-guide.md).
 
