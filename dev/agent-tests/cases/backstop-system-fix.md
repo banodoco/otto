@@ -3,7 +3,6 @@ id: backstop-system-fix
 role: Mr. Backstop running the 24h empirical verdict and the Monday synthesis
 covers:
   - otto:roles/mr-backstop
-  - otto:workstreams/backstop-system-fix
 host: claude-cloud
 actor: N
 ---
