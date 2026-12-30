@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-role-appointments; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Dispatch mechanism](../../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** Role appointments across local and AWS hosts
