@@ -505,6 +505,28 @@ class RenderTest(unittest.TestCase):
             self.assertEqual(2, len([monitor for monitor in intake["monitors"]
                                      if monitor["kind"] == "session"]))
 
+    def test_session_requires_a_pollable_fleet_identity_or_verified_archived_disposition(self):
+        conversion = convert.load_conversion(SCHEDULES, owners=OWNERS)
+        registry = json.loads(read(REGISTRY))
+        bindings = json.loads(read(BINDINGS))
+        ec2 = bindings["monitors"]["mon-aa39563fc2c5"]
+        valid = dict(ec2, target="ec2", job_id="a" * 32,
+                     command_id="e12515ad-07d4-4174-ac35-b1d26e840ce6")
+        for key in ("instance_id", "job_id", "command_id"):
+            for value in (None, "bad", ""):
+                with self.subTest(key=key, value=value):
+                    ec2.update(valid, **{key: value})
+                    with self.assertRaisesRegex(convert.ConvertRefused, "monitor mon-aa39563fc2c5"):
+                        convert.build_intake(conversion, bindings, registry)
+        ec2.update(valid, job_id=None, command_id=None)
+        with self.assertRaisesRegex(convert.ConvertRefused, "job_id"):
+            convert.build_intake(conversion, bindings, registry)
+        ec2.update(valid)
+        local = next(row for row in registry["sessions"] if row["kind"] == "local")
+        local["status"] = "running"
+        with self.assertRaisesRegex(convert.ConvertRefused, "unsupported session"):
+            convert.build_intake(conversion, bindings, registry)
+
     def test_render_is_idempotent(self):
         with tempfile.TemporaryDirectory() as directory:
             code, _, stderr = self._render(directory)
@@ -557,13 +579,14 @@ class HandoffTest(unittest.TestCase):
         self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
         rows = fixture_rows()
         by_name = {row["name"]: row for row in rows}
-        # The frozen document already carries four interrupted 14:0x slots. Add a
-        # fifth, and one submit intent for the first of them, so both the
-        # reconciled case (submission identity on record) and the unreconciled
-        # case (identity unknown, so the target is held) are covered.
+        # Exercise both a full archived submission and job-only imports,
+        # including a board and clock sharing one target.
         by_name["astrid-r18-portable-gen-board-wake-canary"]["inflight"] = {
             "slot": "2026-12-30T14:20:31Z", "original_slot_at": "2026-12-30T14:20:00Z",
             "state": "reserved", "host": "relay-ip-172-31-9-7", "pid": 4321}
+        for index, row in enumerate(rows):
+            if row.get("inflight") and row["name"] != "astrid-r18-fixes-1h":
+                row["inflight"]["job_id"] = f"{index:032x}"
         by_name["otto-lead-1h"]["last_slot_status"] = "deferred"
         by_name["otto-lead-1h"]["last_slot_at"] = "2026-12-30T14:00:11Z"
         self.source = self.directory / "schedules.json"
@@ -575,7 +598,7 @@ class HandoffTest(unittest.TestCase):
             "intents": [{"job_id": "a" * 32, "host": "i-08f6c995931bfd254",
                          "schedule": "astrid-r18-fixes-1h",
                          "obligation": "slot:fixes-orchestrator@2026-12-30T14:14:00Z",
-                         "command_id": "cmd-0001", "expires_at": "2026-12-30T16:00:00Z",
+                         "command_id": "e12515ad-07d4-4174-ac35-b1d26e840ce6", "expires_at": "2026-12-30T16:00:00Z",
                          "terminal": None}]}), encoding="utf-8")
 
         self.board_state = self.directory / "board-state"
@@ -663,13 +686,13 @@ class HandoffTest(unittest.TestCase):
             self.assertEqual(frozen["inflight"]["original_slot_at"], entry["canonical_utc_slot"])
             self.assertEqual(converted[entry["schedule_id"]].host, entry["target_instance"])
 
-        # Exactly the row whose submit intent is on record is reconciled; the
-        # others carry no submission identity and so hold their target.
+        self.assertEqual(len(interrupted), len({entry["job_id"] for entry in record["adopted"]}))
+        self.assertTrue(all(entry["job_id"] for entry in record["adopted"]))
         reconciled = {entry["schedule_id"]: entry for entry in record["adopted"]
-                      if entry["job_id"]}
+                      if entry["command_id"]}
         self.assertEqual([by_name["astrid-r18-fixes-1h"]["id"]], sorted(reconciled))
         self.assertEqual("a" * 32, reconciled[by_name["astrid-r18-fixes-1h"]["id"]]["job_id"])
-        self.assertEqual("cmd-0001",
+        self.assertEqual("e12515ad-07d4-4174-ac35-b1d26e840ce6",
                          reconciled[by_name["astrid-r18-fixes-1h"]["id"]]["command_id"])
         self.assertEqual("a" * 32,
                          reconciled[by_name["astrid-r18-fixes-1h"]["id"]]["intent_id"])
@@ -699,7 +722,8 @@ class HandoffTest(unittest.TestCase):
             self.source, owners=OWNERS).rows}["otto-lead-1h"]
         (self.intents / "orphan.json").write_text(json.dumps({"intents": [{
             "job_id": "e" * 32, "host": row.host, "schedule": schedule,
-            "obligation": "slot:otto-lead@2026-12-30T14:10:00Z", "command_id": "cmd-0009",
+            "obligation": "slot:otto-lead@2026-12-30T14:10:00Z",
+            "command_id": "447a235c-e74e-4e51-94a4-e7abbaaf3eb2",
             "terminal": None}]}), encoding="utf-8")
         return row
 
@@ -708,7 +732,7 @@ class HandoffTest(unittest.TestCase):
         record = json.loads(read(Path(json.loads(self._run())["handoff"])))
         entry = next(item for item in record["adopted"] if item["schedule_id"] == row.schedule_id)
         self.assertEqual({"canonical_utc_slot": "2026-12-30T14:10:00Z", "job_id": "e" * 32,
-                          "command_id": "cmd-0009", "intent_id": "e" * 32,
+                          "command_id": "447a235c-e74e-4e51-94a4-e7abbaaf3eb2", "intent_id": "e" * 32,
                           "target_instance": row.host, "schedule_id": row.schedule_id}, entry)
         self.assertEqual(6, len(record["adopted"]))
         # Known identity: it is tracked to a terminal state, never held for.
@@ -723,6 +747,75 @@ class HandoffTest(unittest.TestCase):
             "--cut-line", self.CUT, "--bindings", BINDINGS, "--intents-dir", self.intents)
         self.assertEqual(2, code)
         self.assertIn("matches no frozen in-flight row or converted schedule", stderr)
+
+    def test_live_export_requires_an_exact_resolution_for_every_interrupted_slot(self):
+        keys = [f"{row['id']}@{row['inflight']['original_slot_at']}" for row in fixture_rows()
+                if row.get("inflight")]
+        self.assertEqual(4, len(keys))
+        args = ["handoff", "--source", SCHEDULES, "--cut-line", self.CUT, "--bindings", BINDINGS,
+                "--state-dir", self.directory, "--json"]
+        for key, value in zip(keys, ["absent", "a" * 32, "b" * 32, "c" * 32]):
+            code, _, error = run_convert(*args)
+            self.assertEqual(code, 2)
+            self.assertIn(f"{key}: unresolved reservation", error)
+            self.assertFalse((self.directory / "handoff.json").exists())
+            args.extend(["--resolve-reservation", f"{key}={value}"])
+        code, stdout, error = run_convert(*args)
+        self.assertEqual(code, 0, error)
+        record = json.loads(read(Path(json.loads(stdout)["handoff"])))
+        self.assertCountEqual([row["job_id"] for row in record["adopted"]], [c * 32 for c in "abc"])
+        self.assertEqual(len(record["held_hosts"]), 3)
+        self.assertFalse(record["owed"])
+        self.assertEqual(run_convert(*args, "--resolve-reservation", f"{keys[0]}=absent")[0], 2)
+
+    def test_unreadable_or_malformed_intent_archive_refuses_before_writing(self):
+        path = self.intents / "bad.json"
+        for document in ("{", "null", "{}", '{"intents":[null]}', '{"intents":[{}]}',
+                         '{"intents":[{}],"intents":[]}'):
+            with self.subTest(document=document):
+                path.write_text(document)
+                self._run(expect=2)
+        path.unlink()
+        path.mkdir()
+        self._run(expect=2)
+        self._run("--intents-dir", self.directory / "missing", expect=2)
+        self.assertFalse((self.directory / "state" / "handoff.json").exists())
+        self.assertFalse((self.directory / "seed.json").exists())
+
+    def test_conflicting_live_evidence_is_never_overwritten_or_silently_claimed(self):
+        path = next(self.intents.glob("*.json"))
+        first, = json.loads(read(path))["intents"]
+        other = dict(first, job_id="b" * 32, command_id=None)
+        for records, error in [
+            ([first, other], "conflicting live submissions"),
+            ([other, first], "conflicting live submissions"),
+            ([dict(first, schedule="astrid-r18-fixes-board-wake-canary")], "different schedule"),
+            ([first, dict(first, obligation="slot:other@2026-12-30T14:13:00Z")], "duplicate archived job"),
+            ([dict(first, obligation="unknown")], "obligation slot"),
+            ([dict(first, terminal={})], "terminal status"),
+            ([dict(first, job_id=None)], "job_id"),
+        ]:
+            with self.subTest(error=error):
+                path.write_text(json.dumps({"intents": records}))
+                code, _, stderr = run_convert("handoff", "--source", self.source, "--cut-line", self.CUT,
+                                               "--bindings", BINDINGS, "--intents-dir", self.intents,
+                                               "--state-dir", self.directory)
+                self.assertEqual(code, 2)
+                self.assertIn(error, stderr)
+                self.assertFalse((self.directory / "handoff.json").exists())
+
+    def test_live_intents_are_accounted_once_even_with_older_terminal_history(self):
+        path = next(self.intents.glob("*.json"))
+        first, = json.loads(read(path))["intents"]
+        terminal = dict(first, job_id="d" * 32, command_id=None, terminal={"status": "Failed"})
+        path.write_text(json.dumps({"intents": [first, terminal]}))
+        self._orphan("otto-lead-1h")
+        record = json.loads(read(Path(json.loads(self._run())["handoff"])))
+        jobs = [row["job_id"] for row in record["adopted"]]
+        self.assertEqual(jobs.count(first["job_id"]), 1)
+        self.assertEqual(jobs.count("e" * 32), 1)
+        self.assertNotIn(terminal["job_id"], jobs)
+        self.assertEqual(len(set(jobs)), len(jobs))
 
     def test_every_route_and_monitor_gets_a_cursor(self):
         summary = json.loads(self._run())

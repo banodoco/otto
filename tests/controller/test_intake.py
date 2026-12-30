@@ -228,7 +228,7 @@ class BoardTest(IntakeCase):
         self.assertTrue(self.run_board()[1]['woke'])
         self.restart()
         self.now += 400
-        self.assertFalse(self.run_board()[1]['woke'])
+        self.assertFalse(self.run_board(env={})[1]['woke'])
         self.assertEqual([[110]], self.launches)
         self.assertEqual(self.journal.read().cursors[EVENT], 112)
 
@@ -267,10 +267,10 @@ class BoardTest(IntakeCase):
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [5])
         self.restart()
         self.now += 60
-        self.run_board()
+        self.run_board(env=dict(ENV, OTTO_CONTROLLER_INTENT_ID='1' * 32, OTTO_CONTROLLER_JOB_ID='2' * 32))
         self.gh.add(8, 6, envelope(6))
         self.now += 179
-        self.assertEqual(self.run_board()[0], 75)
+        self.assertEqual(self.run_board(env={})[0], 75)
         self.now += 1
         self.run_board(3, env=dict(ENV, OTTO_CONTROLLER_INTENT_ID='e' * 32, OTTO_CONTROLLER_JOB_ID='f' * 32))
         self.assertEqual(self.launches, [[5], [5], [6]])
@@ -434,6 +434,55 @@ Path(sys.argv[-1]).write_text(json.dumps(reply))
         self.now += 60
         self.assertEqual(self.service.replay(1), [])
         self.assertFalse((self.root / 'calls').exists())
+
+    def test_restart_after_journal_deferral_before_fence_outcome(self):
+        fence = self.store.fence_for('wake')
+        with patch.object(fence, 'record_outcome', side_effect=GitCasRefused('crash')):
+            with self.assertRaisesRegex(GitCasRefused, 'crash'):
+                self.run_pass('busy')
+        job = self.state['active']['wake']['job_id']
+        state = self.journal.read()
+        self.assertEqual(state.progress[digest(EVENT, 'terminal', job)], 75)
+        self.assertEqual([w.phase for w in state.pending.values()], ['queued'])
+        self.assertIsNone(self.fence.receipt)
+        self._recover_without_launch()
+
+    def test_restart_before_journal_claim_seals_out_a_late_writer_after_lease_expiry(self):
+        with patch.object(self.service.runner.launcher, '_run', side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                self.run_pass('lost')
+        self.assertFalse(self.journal.read().pending)
+        self.assertIsNone(self.fence.receipt)
+        self.now += 7200
+        self._recover_without_launch()
+
+    def _recover_without_launch(self):
+        old = self.state['active']['wake']
+        self.service.close()
+        self.start()
+        self.assertEqual(self.run_pass('green')['returncode'], 75)
+        self.assertEqual(self.fence.state, DEFERRED_NO_LAUNCH)
+        self.assertEqual(self.fence.no_launch_evidence['intent_id'], old['intent_id'])
+        self.assertEqual(self.state['active'], {})
+        self.assertEqual(self.state['schedules']['wake']['owed'], self.slot)
+        self.assertFalse(self.state['held_hosts'])
+        env = dict(ENV, OTTO_CONTROLLER_INTENT_ID=old['intent_id'], OTTO_CONTROLLER_JOB_ID=old['job_id'])
+        with self.assertRaisesRegex(ValueError, 'already settled'):
+            intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
+                         launch=lambda *args: self.fail('late original submitted'))
+        self.now += 60
+        result = self.run_pass('lost')
+        self.assertNotEqual(result['job_id'], old['job_id'])
+        self.assertEqual(result['status'], 'unknown')
+        self.now += 60
+        self.assertEqual(self.run_pass('unconfirmed')['status'], 'unknown')
+        self.assertEqual(self.state['active']['wake']['job_id'], result['job_id'])
+        self.now += 60
+        self.assertTrue(self.run_pass('green')['adopted'])
+        self.assertEqual(self.state['active'], {})
+        self.assertEqual(self.fence.state, COMPLETED)
+        self.assertFalse(self.journal.read().pending)
+        self.assertEqual([c for c in self.calls if c[0] == 'run'], [['run', result['job_id'], None]])
 
     def test_deferral_rearms_then_ambiguous_submission_recovers_without_second_run(self):
         self.assertEqual(self.run_pass('busy')['returncode'], 75)
@@ -731,6 +780,66 @@ class Outbox:
 
     def enqueue(self, key, kind, source, **payload):
         self.rows.setdefault(key, (kind, source, payload))
+
+
+class RenderedSessionTest(IntakeCase):
+    def test_archived_registry_and_active_fleet_observations_reach_confirmed_delivery(self):
+        convert = import_module('.controller.convert', _aws.__name__)
+        notify = import_module('.controller.notify', _aws.__name__)
+        fixtures = Path(__file__).parent / 'fixtures' / 'cutover'
+        registry = json.loads((fixtures / 'registry-live.json').read_text())
+        bindings = json.loads((fixtures / 'bindings.json').read_text())
+        conversion = convert.load_conversion(fixtures / 'schedules-live.json', owners=bindings['owners'])
+        self.journal.initialize(convert.journal_cursors(conversion, bindings, registry=registry))
+        cfg = convert.build_intake(conversion, bindings, registry)
+        self.assertEqual(len(cfg['monitors']), 12)
+        calls, sent = [], []
+
+        def invoke(request):
+            payload = json.loads(request.payload)
+            calls.append(payload)
+            return {'status': 'TimedOut'} if payload['action'] == 'result' else {'files': []}
+
+        class Destination(notify.Transport):
+            def send(self, alert):
+                sent.append(alert)
+                return notify.SendResult(notify.CONFIRMED, remote_id=str(len(sent)))
+
+        class EmptyBoards:
+            def get_issue(self, repo, number):
+                return {'comments': 0}
+
+            def get_comments_page(self, repo, number, page):
+                return []
+
+        fleet = intake.Ec2FleetTransport(intake.Ec2FleetConfig('fixture'), invoker=invoke)
+        destination = Destination()
+
+        def sweep_and_confirm(expected):
+            result = intake.monitor(self.journal, EmptyBoards(), cfg, fleet, notify)
+            self.assertEqual(result['flags'], len(expected))
+            pending = self.journal.read().pending
+            self.assertCountEqual([w.kind for w in pending.values()], expected)
+            receipts = notify.drain(transport=destination)['delivered']
+            self.assertCountEqual([r['id'] for r in receipts], pending)
+            self.assertEqual(intake.monitor(self.journal, EmptyBoards(), cfg, fleet, notify)['flags'], 0)
+            self.assertFalse(self.journal.read().pending)
+            self.assertTrue(pending.keys() <= self.journal.read().done.keys())
+
+        with patch.dict(os.environ, OTTO_CONTROLLER_STATE_DIR=str(self.root)):
+            sweep_and_confirm(['complete', 'crash'])
+            self.assertFalse(calls)
+            self.assertCountEqual([a['body'].split()[-1] for a in sent],
+                                  [s['session_id'] for s in registry['sessions']])
+            ec2 = next(s for s in registry['sessions'] if s['kind'] == 'ec2')
+            ec2.update(status='running', job_id=JOB, command_id=COMMAND)
+            binding = bindings['monitors']['mon-aa39563fc2c5']
+            binding.update(target='ec2', job_id=JOB, command_id=COMMAND)
+            cfg = convert.build_intake(conversion, bindings, registry)
+            sweep_and_confirm(['timeout'])
+            self.assertEqual(calls, [dict(action='result', instance_id=ec2['instance_id'], job_id=JOB,
+                                          command_id=COMMAND), dict(action='outputs', job_id=JOB)])
+            self.assertIn(JOB, sent[-1]['body'])
 
 
 class MonitorTest(IntakeCase):

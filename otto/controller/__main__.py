@@ -29,7 +29,7 @@ from .runner import (
     load_schedules,
     pulse_command,
 )
-from .service import serve
+from .service import _resolution, serve
 from .shadow import ShadowLedger
 
 
@@ -52,9 +52,11 @@ def build_parser() -> argparse.ArgumentParser:
                            help="run up to N live schedule passes from the same frozen handoff")
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--reconcile-command-id", metavar="JOB_ID=COMMAND_ID",
-                          help="--mode live --once: poll only this unresolved job with a verified command ID")
+                          help="--mode live --once: poll only this job; for an unidentified import use "
+                               "SCHEDULE_ID@UTC=JOB_ID:COMMAND_ID or intent:ID=JOB_ID:COMMAND_ID")
     recovery.add_argument("--confirm-absent", metavar="JOB_ID",
-                          help="--mode live --once: attest independently verified absence; spend, never retry")
+                          help="--mode live --once: attest independently verified absence; spend, never retry. "
+                               "For an unidentified import use SCHEDULE_ID@UTC or intent:ID")
     parser.add_argument("--schedules", default=_env_default("OTTO_CONTROLLER_SCHEDULES"),
                         help="JSON schedule document to evaluate")
     parser.add_argument("--repo", default=_env_default("OTTO_CONTROLLER_FENCE_REPO"),
@@ -139,16 +141,15 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     resolution = None
     if args.reconcile_command_id is not None or args.confirm_absent is not None:
-        import re
-        job, _, command = (args.reconcile_command_id or args.confirm_absent or "").partition("=")
         if (mode != "live" or not args.once or args.schedule_id or args.replay_since or args.window_seconds
-                or args.reconcile or not re.fullmatch("[0-9a-f]{32}", job)
-                or (args.confirm_absent is not None and job != args.confirm_absent)
-                or (args.reconcile_command_id is not None and not re.fullmatch(
-                    r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", command))):
-            print("recovery requires --mode live --once and an exact job identity", file=sys.stderr)
+                or args.reconcile):
+            print("recovery requires --mode live --once and an exact identity", file=sys.stderr)
             return 2
-        resolution = {"job_id": job, "command_id": command}
+        try:
+            resolution = _resolution(args.reconcile_command_id, args.confirm_absent)
+        except ControllerRefused as exc:
+            print(f"invalid recovery: {exc}", file=sys.stderr)
+            return 2
     if args.serve and (mode != "live" or not holder or not workspace or args.replay_since
                        or args.window_seconds or args.reconcile or args.schedule_id or args.pulse_cmd):
         print("--serve requires live mode, holder, workspace and the full pinned schedule; "

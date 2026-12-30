@@ -19,11 +19,12 @@ from otto.controller.fence import (AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, Git
                                    ScheduleSlotKey, ScheduleStore)
 from otto.controller.runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _iso, job_id_for,
                                     pulse_command)
-from otto.controller.service import ControllerService
+from otto.controller.service import ControllerService, _resolution
 
 NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
 SLOT = _iso(NOW)
 FROZEN = _iso(NOW - timedelta(seconds=30))
+COMMAND = "e12515ad-07d4-4174-ac35-b1d26e840ce6"
 
 
 def handoff(**changes):
@@ -187,13 +188,13 @@ class ServiceTest(unittest.TestCase):
             return SimpleNamespace(pid=12, communicate=lambda timeout: (result, ""), returncode=0)
 
         adopted = dict(schedule_id="s", canonical_utc_slot=FROZEN, target_instance="h",
-                       job_id=job_id, command_id="cmd", intent_id="old")
+                       job_id=job_id, command_id=COMMAND, intent_id="old")
         service = self.service([clock_row("s", "h", schedule=FROZEN), clock_row("new", "other")],
                                seed=handoff(adopted=[adopted]), popen=popen, cap=1)
         service.tick()
         self.finish(service)
         self.assertEqual(SLOT, self.state["schedules"]["new"]["owed"])
-        self.assertEqual([("1", job_id, "cmd")], [(e["OTTO_CONTROLLER_ADOPT_ONLY"],
+        self.assertEqual([("1", job_id, COMMAND)], [(e["OTTO_CONTROLLER_ADOPT_ONLY"],
                           e["OTTO_CONTROLLER_JOB_ID"], e["OTTO_CONTROLLER_COMMAND_ID"]) for e in seen])
         self.assertIsNone(self.fences["s"].reservation("s", FROZEN))
 
@@ -209,7 +210,7 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(seed["held_hosts"], [target])
         seed["adopted"].append(dict(schedule_id="other", target_instance=target,
                                     canonical_utc_slot=FROZEN, intent_id="b" * 32,
-                                    command_id="cmd", job_id="b" * 32))
+                                    command_id=COMMAND, job_id="b" * 32))
         calls = []
 
         def poll(argv, env, **kwargs):
@@ -285,18 +286,79 @@ class ServiceTest(unittest.TestCase):
             self.assertEqual({"old"}, set(self.state["active"]))
             self.clock.advance(60)
 
-    def test_unidentified_handoff_job_is_held_without_freeing_capacity(self):
+    def test_unidentified_handoff_is_refused_before_control_transfer(self):
         adopted = dict(schedule_id="old", canonical_utc_slot=FROZEN, target_instance="h",
                        job_id=None, command_id=None, intent_id=None)
         service = self.service([clock_row("old", "h", schedule=FROZEN), board("a", "h"),
                                 clock_row("new", "other")], seed=handoff(adopted=[adopted]), cap=1)
-        service.tick()
-        self.finish(service)
-        report = service.tick()
-        self.assertEqual(["h"], report["held_hosts"])
-        self.assertEqual(2, report["backlog"]["owed"])
-        self.assertEqual(1, report["backlog"]["pending_notify"])
+        with self.assertRaisesRegex(ControllerRefused, "resolve reservation"):
+            service.tick()
+        self.assertIsNone(self.control.sha)
         self.assertFalse(self.launched)
+
+    def test_four_legacy_imports_stay_exclusive_until_verified_then_restore_every_slot(self):
+        fixtures = Path(__file__).parent / "fixtures" / "cutover"
+        convert = runpy.run_path(str(Path(__file__).resolve().parents[2] / "deploy/aws/controller/convert.py"))
+        owners = json.loads((fixtures / "bindings.json").read_text())["owners"]
+        source = fixtures / "schedules-live.json"
+        conversion = convert["load_conversion"](source, owners=owners)
+        frozen = json.loads(source.read_text())["tasks"]
+        slots = {r["id"]: r["inflight"]["original_slot_at"] for r in frozen if r.get("inflight")}
+        self.assertEqual(len(slots), 4)
+        cut = "2026-12-30T14:30:00Z"
+        self.clock.now = datetime.fromisoformat(cut)
+        rows = [row.document() for row in conversion.rows if row.schedule_id in slots]
+        rows.extend(clock_row(f"new{i}", row["host"], schedule=cut) for i, row in enumerate(rows[:4]))
+        polls = []
+
+        def poll(argv, env, **kwargs):
+            job = env["OTTO_CONTROLLER_JOB_ID"]
+            polls.append((env.get("OTTO_CONTROLLER_ADOPT_ONLY"), job, env["OTTO_CONTROLLER_COMMAND_ID"]))
+            result = dict(status="ok", job_id="f" * 32 if len(polls) == 1 else job,
+                          adopted=True, launched=False)
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (json.dumps(result), ""), returncode=0)
+
+        seed = handoff(frozen_at=cut)
+        service = self.service(rows, seed=seed, popen=poll)
+        # Reconstruct the old control ref, not a new identity-less handoff.
+        _, state = service._read(self.clock())
+        for row in rows[:4]:
+            sid, host = row["id"], row["host"]
+            intent = job_id_for(f"{sid}@{slots[sid]}")
+            state["active"][sid] = dict(slot=slots[sid], target=host, intent_id=intent,
+                                         job_id=None, command_id=None, imported=True)
+            state["held_hosts"].append(host)
+        for row in rows[4:]:
+            state["schedules"][row["id"]]["owed"] = cut
+        service._commit(None, state, self.clock(), [])
+        self.assertEqual([r["reason"] for r in service.replay(1)], ["unidentified_job"] * 4)
+        self.assertEqual(len(self.state["active"]), 4)
+        self.assertFalse(polls)
+        sid, *rest = slots
+        with self.assertRaises(ControllerRefused):
+            service.replay(1, resolution=_resolution(None, f"{sid}@{cut}"))
+        command = _resolution(f"{sid}@{slots[sid]}={'a' * 32}:{COMMAND}", None)
+        self.assertEqual(service.replay(1, resolution=command)[0]["status"], "unknown")
+        self.assertEqual(len(self.state["held_hosts"]), 4)
+        self.assertIsNone(self.state["active"][sid]["job_id"])
+        self.assertEqual(service.replay(1, resolution=command)[0]["status"], "ok")
+        self.assertEqual(self.state["schedules"][sid]["launch"]["job_id"], "a" * 32)
+        self.assertEqual(len(self.state["held_hosts"]), 3)
+        for index, sid in enumerate(rest):
+            selector = f"{sid}@{slots[sid]}" if index else "intent:" + self.state["active"][sid]["intent_id"]
+            resolution = _resolution(None, selector)
+            result, = service.replay(1, resolution=resolution)
+            self.assertEqual(result["reason"], "operator_confirmed_absent")
+            self.assertEqual(self.state["schedules"][sid]["absence"]["canonical_utc_slot"], slots[sid])
+            with self.assertRaises(ControllerRefused):
+                service.replay(1, resolution=resolution)
+        self.assertEqual(polls, [("1", "a" * 32, COMMAND)] * 2)
+        self.assertFalse(self.state["held_hosts"])
+        self.assertFalse(self.state["active"])
+        service.close()
+        resumed = self.service(rows, seed=seed)
+        resumed.replay(1)
+        self.assertCountEqual(self.launched, [f"new{i}@{cut}" for i in range(4)])
 
     def test_reserved_job_after_restart_is_polled_never_resubmitted(self):
         rows = [clock_row("s", "h"), board("wake", "h")]

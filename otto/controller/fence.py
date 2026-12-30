@@ -593,6 +593,35 @@ class GitCasScheduleFence:
         return self._advance(key, holder, generation, state, receipt=receipt,
                              no_launch_evidence=no_launch_evidence, require_intent=intent_id)
 
+    def reconcile_board_deferral(self, reservation: SlotReservation, holder: str, generation: int,
+                                  receipt: Mapping[str, Any]) -> None:
+        """Attach the journal's non-launch proof, even after the original lease expired.
+
+        Validate the current writer and the exact older reservation in one CAS.
+        Never treat a takeover, a missing receipt or a failed poll as evidence.
+        """
+        if (reservation.state not in (RESERVED, AMBIGUOUS)
+                or receipt.get("outcome") != DEFERRED_NO_LAUNCH
+                or receipt.get("intent_id") != reservation.intent_id
+                or receipt.get("returncode") != 75 or receipt.get("woke") is not False
+                or receipt.get("adopted") is not False):
+            raise ReservationRefused("missing board non-launch proof")
+
+        def mutate(sha, document):
+            self._validate_holder(document, holder, generation)
+            slots = self._slots_of(document)
+            name = reservation.key.name
+            if slots.get(name) != reservation:
+                raise ReservationRefused("board reservation changed during recovery")
+            now = _iso(self._now())
+            evidence = {"intent_id": reservation.intent_id, "returncode": 75, "at": now}
+            slots[name] = replace(reservation, state=DEFERRED_NO_LAUNCH, receipt=dict(receipt),
+                                  no_launch_evidence=evidence, updated_at=now)
+            return self._render(document, ownership=self._ownership_of(document),
+                                slots=slots, updated_at=now)
+
+        self._write(mutate)
+
     def mark_ambiguous(self, key: ScheduleSlotKey, holder: str, generation: int,
                        receipt: Mapping[str, Any] | None = None) -> SlotReservation:
         """Record an unknown launch outcome. The slot is spent and needs a human."""
