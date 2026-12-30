@@ -153,17 +153,34 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
     if recovering:
         # A journal CAS may have beaten the service's receipt write. Recovery
         # only ever touches that batch, not a later ask on the same board.
-        job = env['OTTO_CONTROLLER_JOB_ID']
-        state = journal.read()
-        outcome = state.progress.get(digest(stream, 'terminal', job))
-        if outcome is not None:
-            return outcome, {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
-                             'outcome': 'absent' if outcome == TICK_REFUSED else 'reconciled'}
-        batch = [w for w in state.pending.values() if w.stream == stream and w.kind == 'wake'
-                 and w.phase == 'invoking' and w.job_id == job]
-        require(batch and all(w.intent_id == env['OTTO_CONTROLLER_INTENT_ID'] for w in batch),
-                'no recoverable job evidence')
-        return _run_batch(journal, stream, args, batch, True, launch, clock)
+        job, intent = env['OTTO_CONTROLLER_JOB_ID'], env['OTTO_CONTROLLER_INTENT_ID']
+        terminal = digest(stream, 'terminal', job)
+
+        def recover(state):
+            require(stream in state.cursors and job and intent, 'missing recovery identity')
+            outcome = state.progress.get(terminal)
+            if outcome is not None:
+                return outcome, []
+            batch = [w for w in state.pending.values() if w.kind == 'wake' and
+                     (w.job_id == job or w.intent_id == intent or
+                      (w.stream == stream and w.phase == 'invoking'))]
+            if batch:
+                require(all(w.stream == stream and w.phase == 'invoking' and
+                            w.job_id == job and w.intent_id == intent for w in batch),
+                        'conflicting job evidence')
+                return None, batch
+            # Every tick must win the claim CAS first. Seal this job in the
+            # same CAS that observes no claim, fencing out a late original.
+            require(not env.get('OTTO_CONTROLLER_COMMAND_ID'), 'unmatched command')
+            state.progress[terminal] = 75
+            return 75, []
+
+        outcome, batch = journal.update(recover)
+        if batch:
+            return _run_batch(journal, stream, args, batch, True, launch, clock)
+        return outcome, {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
+                         'intent_id': intent, 'outcome': {75: 'deferred_no_launch',
+                         TICK_REFUSED: 'absent'}.get(outcome, 'reconciled')}
     trusted = {name for name in route.trusted if name.lower() != self_login.lower()}
     read = board_reader.read_board(
         reader, repository=route.repository, root_issue=route.issue, run=route.run,
@@ -191,6 +208,9 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
     now = int(clock())
 
     def admit(state):
+        job = env.get('OTTO_CONTROLLER_JOB_ID')
+        if job and digest(stream, 'terminal', job) in state.progress:
+            raise ValueError('board job already settled')
         for cid, item in asks.items():
             if cid > state.cursors[stream]:
                 state.offer(Work(stream, 'wake', cid, item.digest))
@@ -537,7 +557,14 @@ def _board_flags(reader, cfg, target, state):
 
 
 def _session_flags(fleet, target, state):
-    stream, job = target['id'], target['job_id']
+    stream = target['id']
+    if target.get('target') == 'archived':
+        session = target['session_id']
+        if digest(stream, session) in state.progress:
+            return []
+        kind = {'done': 'complete', 'failed': 'crash'}[target['status']]
+        return [Work(stream, kind, 0, digest(session, target['status']))]
+    job = target['job_id']
     if digest(stream, job) in state.progress:
         return []
     observation = fleet.poll_result(job, target['instance_id'], target['command_id'])
@@ -568,6 +595,8 @@ def _deliver(journal, notify, monitors):
             if target['kind'] == 'board':
                 url = f"https://github.com/{target['repository']}/issues/{target['issue']}"
                 pointers.append(f'{work.stream} {url}#issuecomment-{work.comment_id}')
+            elif target.get('target') == 'archived':
+                pointers.append(f"{work.stream} archived session {target['session_id']}")
             else:
                 pointers.append(f'{work.stream} job {work.job_id}')
         notify.enqueue(op, kind, group[0].stream, title=f'Otto monitor: {kind}',
@@ -621,8 +650,9 @@ def monitor(journal, reader, cfg, fleet, notify, *, store=None, clock=time.time)
             current.progress[digest(stream, 'previous')] = state.cursors[stream]
             current.advance(stream, end)
         for work in flags:
-            if work.job_id:
-                current.progress[digest(work.stream, work.job_id)] = 1
+            if work.kind in ('complete', 'crash', 'timeout'):
+                identity = work.job_id or monitors[work.stream]['session_id']
+                current.progress[digest(work.stream, identity)] = 1
 
     journal.update(advance)
     if failures:

@@ -93,6 +93,8 @@ CONFIG_KEYS = ("holder", "workspace", "fence_repo", "schedules", "ledger")
 BOARD_REF = re.compile(r"^(?:(?P<owner>[A-Za-z0-9][A-Za-z0-9._-]*)/)?"
                        r"(?P<repo>[A-Za-z0-9][A-Za-z0-9._-]*)#(?P<issue>[1-9][0-9]*)$")
 INSTANCE_ID = re.compile(r"^i-[0-9a-f]{17}$")
+JOB_ID = re.compile(r"[0-9a-f]{32}")
+COMMAND_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ROLE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 WORKSPACE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DURATION = re.compile(r"^(?P<amount>[0-9]+)(?P<unit>[smhd])$")
@@ -147,8 +149,14 @@ class ConvertRefused(Exception):
 
 
 def read_json(path: str | os.PathLike[str]) -> Any:
+    def unique_fields(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ConvertRefused(f"{path} carries duplicate JSON fields")
+        return record
+
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except OSError as exc:
         raise ConvertRefused(f"cannot read {path}: {exc}") from exc
     except ValueError as exc:
@@ -181,6 +189,10 @@ def parse_instant(text: Any, what: str) -> str:
     """Validate ``YYYY-MM-DDTHH:MM:SSZ`` and return it unchanged."""
     if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", text):
         raise ConvertRefused(f"{what} must be a canonical UTC instant, not {text!r}")
+    try:
+        datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ConvertRefused(f"{what} is not a real UTC instant: {text!r}") from exc
     return text
 
 
@@ -746,6 +758,41 @@ def _binding_ref(entry: Mapping[str, Any], what: str, *, repository: str | None 
     return bound
 
 
+def _fleet_identity(record: Mapping[str, Any], what: str, *, require_command=False) -> None:
+    job, command = record.get("job_id"), record.get("command_id")
+    if not isinstance(job, str) or not JOB_ID.fullmatch(job):
+        raise ConvertRefused(f"{what}: missing or invalid fleet job_id")
+    if require_command or command is not None:
+        if not isinstance(command, str) or not COMMAND_ID.fullmatch(command):
+            raise ConvertRefused(f"{what}: missing or invalid SSM command_id")
+
+
+def _session_monitor(entry: Mapping, binding: Mapping, sessions: Mapping, monitor_id: str) -> dict:
+    what = f"monitor {monitor_id}"
+    session_id = entry.get("session_id")
+    session = sessions.get(session_id, {})
+    instance = binding.get("instance_id")
+    target = binding.get("target", entry.get("target"))
+    if not isinstance(instance, str) or (instance != "local" and not INSTANCE_ID.fullmatch(instance)):
+        raise ConvertRefused(f"{what}: missing or invalid instance_id")
+    if session:
+        kind = "local" if instance == "local" else "ec2"
+        if (session.get("kind") != kind or (session.get("instance_id") or session.get("host")) != instance
+                or any(session.get(k) is not None and session[k] != binding.get(k)
+                       for k in ("job_id", "command_id"))):
+            raise ConvertRefused(f"{what}: binding conflicts with archived session")
+    # The frozen registry includes finished sessions that never obtained a
+    # fleet job. Observe that final status once; never poll a legacy path.
+    if (target in (None, "archived") and session.get("status") in ("done", "failed")
+            and binding.get("job_id") is None and binding.get("command_id") is None):
+        return {"target": "archived", "session_id": session_id, "status": session["status"]}
+    if instance == "local" or target not in (None, "ec2"):
+        raise ConvertRefused(f"{what}: unsupported session; verify terminal disposition before transfer")
+    _fleet_identity(binding, what, require_command=True)
+    return {"target": "ec2", "instance_id": instance,
+            "job_id": binding["job_id"], "command_id": binding["command_id"]}
+
+
 def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
                  registry: Mapping[str, Any] | None = None) -> dict:
     """The protected ``intake.json`` beside ``controller.toml``.
@@ -784,14 +831,23 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
         })
 
     monitor_bindings = bindings.get("monitors") or {}
+    sessions = {}
+    for session in (registry or {}).get("sessions") or []:
+        sid = session.get("session_id") or session.get("id")
+        if (not isinstance(sid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", sid)
+                or sid in sessions or session.get("id", sid) != sid):
+            raise ConvertRefused("invalid or duplicate archived session id")
+        sessions[sid] = session
     monitors: list[dict] = []
+    monitor_ids = set()
     rows = (registry or {}).get("monitors")
     if rows is not None and not isinstance(rows, list):
         raise ConvertRefused("the archived registry does not carry a monitor list")
     for entry in rows or []:
         monitor_id = str(entry.get("id") or entry.get("monitor_id") or "")
-        if not monitor_id:
-            raise ConvertRefused("an archived monitor carries no id")
+        if not monitor_id or monitor_id in monitor_ids:
+            raise ConvertRefused("missing or duplicate archived monitor id")
+        monitor_ids.add(monitor_id)
         binding = monitor_bindings.get(monitor_id)
         if binding is None:
             raise ConvertRefused(f"no monitor binding for {monitor_id} "
@@ -818,17 +874,10 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
             monitors.append({**common, "repository": reference.split("#")[0],
                              "issue": int(match.group("issue")),
                              "repo_id": binding.get("repo_id")})
+        elif kind == "session":
+            monitors.append({**common, **_session_monitor(entry, binding, sessions, monitor_id)})
         else:
-            # A session monitor is either a fleet job on one host or a session on
-            # the controller itself; ``local`` is the controller host, which is
-            # never named in the frozen document.
-            instance = str(binding.get("instance_id") or entry.get("instance_id") or "")
-            if instance != "local" and not INSTANCE_ID.match(instance):
-                raise ConvertRefused(f"monitor {monitor_id}: {instance!r} is neither an "
-                                     f"instance id nor 'local'")
-            monitors.append({**common, "instance_id": instance,
-                             "job_id": binding.get("job_id"),
-                             "command_id": binding.get("command_id")})
+            raise ConvertRefused(f"monitor {monitor_id}: unsupported kind {kind!r}")
 
     threads = [_binding_ref(entry, "thread", bound_session=True)
                for entry in bindings.get("threads") or []]
@@ -1099,38 +1148,73 @@ def plan_command(args: argparse.Namespace) -> int:
 # handoff: the frozen cut line
 
 
-def _intents(intents_dir: Path | None) -> list[dict]:
-    """Every submit intent on record, oldest file first."""
-    if intents_dir is None or not intents_dir.is_dir():
-        return []
-    records: list[dict] = []
-    for path in sorted(intents_dir.glob("*.json")):
-        if path.name.endswith(".lock"):
+def _intents(directory: Path, *, optional: bool) -> list[dict]:
+    """A missing default archive is optional; unreadable evidence never is."""
+    try:
+        paths = sorted(directory.iterdir())
+    except OSError as exc:
+        if optional and isinstance(exc, FileNotFoundError):
+            return []
+        raise ConvertRefused(f"cannot read intent directory {directory}: {exc}") from exc
+    records = []
+    for path in paths:
+        if path.suffix != ".json":
             continue
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for record in (document or {}).get("intents") or []:
-            if isinstance(record, Mapping):
-                records.append({**record, "intent_file": path.name})
+        document = read_json(path)
+        rows = document.get("intents") if isinstance(document, Mapping) else None
+        if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+            raise ConvertRefused(f"{path} carries no valid intent list")
+        records.extend(rows)
     return records
 
 
-def _intent_slot(record: Mapping[str, Any]) -> str | None:
-    match = re.search(r"@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$",
-                      str(record.get("obligation") or ""))
-    return match.group(1) if match else None
-
-
-def _intent_index(records: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """``(host, obligation slot)`` → the intent that may already own that slot."""
-    index: dict[tuple[str, str], Mapping[str, Any]] = {}
+def _live_intents(records: Sequence[Mapping], schedules: Sequence[ConvertedRow], cut_line: str) -> dict:
+    """Bind every live submission to exactly one schedule and one host/slot."""
+    index = {}
+    jobs = set()
     for record in records:
-        slot = _intent_slot(record)
-        if slot is not None:
-            index[(str(record.get("host") or ""), slot)] = record
+        _fleet_identity(record, "archived intent")
+        job = record["job_id"]
+        if job in jobs:
+            raise ConvertRefused(f"duplicate archived job {job}")
+        jobs.add(job)
+        terminal = record.get("terminal")
+        if terminal is not None:
+            if not isinstance(terminal, Mapping) or terminal.get("status") not in (
+                    "Success", "Failed", "Cancelled", "TimedOut", "Undeliverable", "Terminated", "Absent"):
+                raise ConvertRefused(f"intent {job} has no verified terminal status")
+            continue
+        host = record.get("host")
+        matches = [row for row in schedules if record.get("schedule") in (row.schedule_id, row.name)]
+        if len(matches) != 1 or not host or matches[0].host != host:
+            raise ConvertRefused(f"intent {job} matches no frozen in-flight row or converted schedule "
+                                 "unambiguously on its host")
+        obligation = record.get("obligation")
+        if not isinstance(obligation, str) or "@" not in obligation:
+            raise ConvertRefused(f"intent {job} has no obligation slot")
+        slot = parse_instant(obligation.rsplit("@", 1)[1], f"intent {job} slot")
+        if slot > cut_line:
+            raise ConvertRefused(f"intent {job} is after the cut line")
+        if (host, slot) in index:
+            raise ConvertRefused(f"conflicting live submissions on {host} at {slot}")
+        index[host, slot] = (matches[0].schedule_id, record)
     return index
+
+
+def _resolutions(values: Sequence[str]) -> dict:
+    result = {}
+    for value in values:
+        key, _, identity = value.partition("=")
+        if key in result:
+            raise ConvertRefused(f"duplicate resolution for {key}")
+        if identity == "absent":
+            result[key] = None
+        else:
+            job, sep, command = identity.partition(":")
+            record = {"job_id": job, "command_id": command if sep else None}
+            _fleet_identity(record, f"resolution for {key}")
+            result[key] = record
+    return result
 
 
 def _slot_of(row: Mapping[str, Any]) -> str | None:
@@ -1143,11 +1227,7 @@ def _slot_of(row: Mapping[str, Any]) -> str | None:
 
 
 def _owed_slots(row: Mapping[str, Any]) -> list[str]:
-    """Slots this row still owes: an unlaunched deferred attempt, or an interrupted one."""
-    inflight = row.get("inflight") or {}
-    if str(inflight.get("state") or "") in ("reserved", "running", "inflight", "dispatched"):
-        slot = _slot_of(row)
-        return [slot] if slot else []
+    """An unlaunched deferred attempt, not an interrupted submission."""
     deferred = (str(row.get("last_slot_status") or "").lower() == "deferred"
                 or str(row.get("last_status") or "").lower() == "deferred")
     if not deferred:
@@ -1158,75 +1238,79 @@ def _owed_slots(row: Mapping[str, Any]) -> list[str]:
 
 
 def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *,
-                  cut_line: str, intents: Sequence[Mapping[str, Any]] = ()) -> dict:
-    """The frozen open items: what is adopted, which hosts are held, what is owed.
-
-    Every job that is genuinely in flight is *adopted* with its submission
-    identity, and the controller releases it when it reaches a terminal state. A
-    host is *held* only for an adopted job whose identity is unknown (no job id or
-    command id), the one case where a re-dispatch could land beside it. An owed
-    slot is debt, not a running job: it never holds a host.
-    """
+                  cut_line: str, intents: Sequence[Mapping[str, Any]] = (),
+                  resolutions: Sequence[str] = ()) -> dict:
+    """Only pollable imports transfer. Spend explicitly verified absences, never replay them."""
     by_id = {row.schedule_id: row for row in conversion.rows}
-    by_name = {row.name: row for row in conversion.rows}
-    index = _intent_index(intents)
+    live = _live_intents(intents, conversion.rows, cut_line)
+    resolved = _resolutions(resolutions)
     adopted: list[dict] = []
     owed: list[dict] = []
     held: set[str] = set()
     claimed: set[tuple[str, str]] = set()
-    adopted_ids: set[str] = set()
+    adopted_ids, jobs, commands, intent_ids = set(), set(), set(), set()
 
-    def adopt(schedule_id: str, slot: str, host: str | None, record: Mapping[str, Any]) -> None:
-        job_id = record.get("job_id")
-        adopted_ids.add(schedule_id)
-        adopted.append({
-            "schedule_id": schedule_id,
-            "canonical_utc_slot": slot,
-            "target_instance": host,
-            "job_id": job_id,
-            "command_id": record.get("command_id"),
-            "intent_id": record.get("intent_id") or job_id,
-        })
-        if not job_id or not record.get("command_id"):
-            held.add(host or "")
+    def adopt(sid: str, slot: str, host: str, record: Mapping) -> None:
+        _fleet_identity(record, f"{sid}@{slot}")
+        job, command = record["job_id"], record.get("command_id")
+        intent = record.get("intent_id") or job
+        if (sid in adopted_ids or job in jobs or (command and command in commands)
+                or not isinstance(intent, str) or not intent.strip() or intent in intent_ids):
+            raise ConvertRefused(f"conflicting submission identity for {sid}@{slot}")
+        adopted_ids.add(sid)
+        jobs.add(job)
+        commands.add(command)
+        intent_ids.add(intent)
+        adopted.append({"schedule_id": sid, "canonical_utc_slot": slot, "target_instance": host,
+                        "job_id": job, "command_id": command, "intent_id": intent})
+        if not command:
+            held.add(host)
 
     for row in frozen:
-        if not bool(row.get("enabled", True)):
-            continue
-        schedule_id = str(row.get("id") or row.get("name") or "")
-        converted = by_id.get(schedule_id)
-        if converted is None:
-            raise ConvertRefused(f"frozen row {schedule_id!r} is not in the converted document")
+        sid = str(row.get("id") or row.get("name") or "")
         inflight = row.get("inflight") or {}
-        state = str(inflight.get("state") or "")
-        slot = _slot_of(row)
-        if state in ("reserved", "running", "inflight", "dispatched") and slot:
-            key = (converted.host or "", slot)
-            claimed.add(key)
-            adopt(schedule_id, slot, converted.host, index.get(key, {}))
+        active = inflight.get("state") in ("reserved", "running", "inflight", "dispatched")
+        if not row.get("enabled", True) and not active:
             continue
-        for owed_slot in _owed_slots(row):
-            owed.append({"schedule_id": schedule_id, "canonical_utc_slot": owed_slot})
-    for record in intents:
-        if record.get("terminal") is not None or not record.get("job_id") or not record.get("host"):
+        converted = by_id.get(sid)
+        if converted is None:
+            raise ConvertRefused(f"frozen row {sid!r} is not in the converted document")
+        if not active:
+            for slot in _owed_slots(row):
+                owed.append({"schedule_id": sid, "canonical_utc_slot": slot})
             continue
-        slot = _intent_slot(record)
-        host = str(record["host"])
-        if slot is None or (host, slot) in claimed:
-            continue
-        # A live submission the frozen document does not show in flight: adopt it
-        # under the schedule it names, so the controller reconciles it; one that
-        # names no converted row on that host cannot be tracked, and a cutover
-        # that ignored it would dispatch beside a running job.
-        converted = by_id.get(str(record.get("schedule") or "")) or by_name.get(
-            str(record.get("schedule") or ""))
-        if (converted is None or converted.host != host
-                or converted.schedule_id in adopted_ids):
-            raise ConvertRefused(
-                f"intent {record['job_id']} is in flight on {host} but matches no frozen "
-                "in-flight row or converted schedule; reconcile it before the cut line")
+        host, slot = converted.host, _slot_of(row)
+        if not host or not slot or slot > cut_line or (host, slot) in claimed:
+            raise ConvertRefused(f"{sid}: missing, future or conflicting in-flight host/slot")
         claimed.add((host, slot))
-        adopt(converted.schedule_id, slot, host, record)
+        key = f"{sid}@{slot}"
+        if (host, slot) in live:
+            owner, record = live.pop((host, slot))
+            if owner != sid:
+                raise ConvertRefused(f"{key}: intent belongs to a different schedule")
+        elif key in resolved:
+            record = resolved.pop(key)
+            if record is None:
+                if inflight.get("job_id") or inflight.get("command_id"):
+                    raise ConvertRefused(f"{key}: absence conflicts with submission evidence")
+                continue
+        elif inflight.get("job_id"):
+            record = inflight
+        else:
+            raise ConvertRefused(f"{key}: unresolved reservation; verify --resolve-reservation")
+        identity = {}
+        for field in ("job_id", "command_id", "intent_id"):
+            if inflight.get(field) and record.get(field) and inflight[field] != record[field]:
+                raise ConvertRefused(f"{key}: conflicting {field}")
+            identity[field] = record.get(field) or inflight.get(field)
+        adopt(sid, slot, host, identity)
+    if resolved:
+        raise ConvertRefused(f"unmatched or already resolved reservation: {next(iter(resolved))}")
+    for (host, slot), (sid, record) in live.items():
+        adopt(sid, slot, host, record)
+    occupied = {(job["schedule_id"], job["canonical_utc_slot"]) for job in adopted}
+    if any((item["schedule_id"], item["canonical_utc_slot"]) in occupied for item in owed):
+        raise ConvertRefused("a live submission also appears as deferred debt")
 
     deadlines = _cut_candidates(frozen)
     latest = max(deadlines) if deadlines else cut_line
@@ -1467,10 +1551,16 @@ def handoff_command(args: argparse.Namespace) -> int:
     owners = repo_owners(bindings)
     conversion = load_conversion(source, python=args.python, owners=owners)
     frozen_rows = schedule_rows(json.loads(source.read_text(encoding="utf-8")), str(source))
-    intents = _intents(Path(args.intents_dir) if args.intents_dir else source.parent / "intents")
+    intents = _intents(Path(args.intents_dir) if args.intents_dir else source.parent / "intents",
+                       optional=args.intents_dir is None)
     cut_line = parse_instant(args.cut_line, "--cut-line") if args.cut_line else iso_now()
-    handoff = build_handoff(conversion, frozen_rows, cut_line=cut_line, intents=intents)
+    handoff = build_handoff(conversion, frozen_rows, cut_line=cut_line, intents=intents,
+                            resolutions=args.resolve_reservation)
     registry = read_json(args.registry) if args.registry else None
+    if registry is not None:
+        if bindings is None:
+            raise ConvertRefused("a registry handoff requires --bindings")
+        build_intake(conversion, bindings, registry)
     daemon_state = read_json(args.daemon_state) if args.daemon_state else None
     cursors = journal_cursors(conversion, bindings, registry=registry, daemon_state=daemon_state,
                               board_state_dir=args.board_state_dir)
@@ -1613,6 +1703,9 @@ def build_parser() -> argparse.ArgumentParser:
     handoff.add_argument("--daemon-state", help="the archived daemon_state.json")
     handoff.add_argument("--board-state-dir", help="the archived board-wake cursor directory")
     handoff.add_argument("--intents-dir", help="the archived intents/ directory")
+    handoff.add_argument("--resolve-reservation", action="append", default=[], metavar="SCHEDULE_ID@UTC=JOB_ID",
+                         help="verified JOB_ID[:COMMAND_ID] or 'absent' after independently proving "
+                              "non-submission for this exact frozen reservation (repeatable)")
     handoff.add_argument("--open-asks",
                          help="comment-backed open asks (with body digests) exported from the archive")
     handoff.add_argument("--ledger",

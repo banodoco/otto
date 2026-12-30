@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -30,6 +31,51 @@ CONTROL_REF = "refs/otto/coordination/controller"
 TICK_SECONDS = 30
 RETRY_SECONDS = 60
 COOLDOWN_SECONDS = 180
+_JOB_ID = re.compile(r"[0-9a-f]{32}")
+_COMMAND_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+
+
+def _resolution(reconcile: str | None, absent: str | None) -> dict:
+    """Parse a job identity or an explicit selector for a legacy unidentified import."""
+    key, sep, value = (reconcile if reconcile is not None else absent or "").partition("=")
+    if bool(sep) != (reconcile is not None):
+        raise ControllerRefused("invalid recovery argument")
+    selector = None
+    if _JOB_ID.fullmatch(key):
+        job, command = key, value
+    else:
+        if not (key.startswith("intent:") and key[7:]):
+            sid, _, slot = key.rpartition("@")
+            if not sid or canonical_utc_slot(slot) != slot:
+                raise ControllerRefused("invalid reservation selector")
+        selector = key
+        job, _, command = value.partition(":")
+        if reconcile is not None and not _JOB_ID.fullmatch(job):
+            raise ControllerRefused("reservation reconciliation needs JOB_ID:COMMAND_ID")
+    if reconcile is not None and not _COMMAND_ID.fullmatch(command):
+        raise ControllerRefused("invalid command identity")
+    return {"selector": selector, "job_id": job, "command_id": command}
+
+
+def _resolve_active(active: dict, resolution: dict) -> str:
+    selector = resolution.get("selector")
+    job_id = resolution["job_id"]
+    if selector:
+        matches = [sid for sid, job in active.items() if job.get("imported") and not job["job_id"]
+                   and selector in (f"{sid}@{job['slot']}", f"intent:{job['intent_id']}")]
+        if len(matches) == 1:
+            command = active[matches[0]].get("command_id")
+            if (command and command != resolution["command_id"]) or any(
+                    job_id and (job["job_id"] == job_id or job.get("command_id") == resolution["command_id"])
+                    for sid, job in active.items() if sid != matches[0]):
+                raise ControllerRefused("conflicting reservation identity")
+    else:
+        matches = [sid for sid, job in active.items()
+                   if job_id and job["job_id"] == job_id and not job.get("command_id")
+                   and job.get("reason") in ("lookup_unsupported", "lookup_failed", "submission_unconfirmed")]
+    if len(matches) != 1:
+        raise ControllerRefused("no unique unresolved job for reconciliation")
+    return matches[0]
 
 
 def _adapter(module: str, action: str, payload: dict, timeout: int, env: dict) -> dict:
@@ -67,24 +113,31 @@ def _seed(handoff: dict, specs: dict[str, ScheduleSpec]) -> dict:
         "version": 1, "frozen_at": frozen, "held_hosts": list(handoff["held_hosts"]),
         "active": {}, "pending": {}, "delivered": {}, "clocks": {}, "cooldown": {},
         "schedules": {sid: {"last_classified_utc": frozen} for sid in specs}}
-    job_ids = set()
+    job_ids, intent_ids, commands = set(), set(), set()
     for item in handoff["adopted"]:
         sid, target = item["schedule_id"], item["target_instance"]
         if not target or target != specs[sid].target:
             raise ControllerRefused("adopted target mismatch")
-        if sid in state["active"] or (item["job_id"] and item["job_id"] in job_ids):
+        job, command = item.get("job_id"), item.get("command_id")
+        if not isinstance(job, str) or not _JOB_ID.fullmatch(job):
+            raise ControllerRefused(f"{sid}: resolve reservation before handoff")
+        if command is not None and (not isinstance(command, str) or not _COMMAND_ID.fullmatch(command)):
+            raise ControllerRefused(f"{sid}: invalid adopted command")
+        intent = item.get("intent_id") or job
+        if (sid in state["active"] or job in job_ids or intent in intent_ids
+                or (command and command in commands)):
             raise ControllerRefused("conflicting adopted jobs")
-        job_ids.add(item["job_id"])
+        job_ids.add(job)
+        intent_ids.add(intent)
+        commands.add(command)
         key = ScheduleSlotKey.from_dict(item)
         if key.canonical_utc_slot > frozen:
             raise ControllerRefused("adopted slot is after the cut line")
-        if not item["job_id"] or not item["command_id"]:
-            if target not in state["held_hosts"]:
-                state["held_hosts"].append(target)
+        if not command and target not in state["held_hosts"]:
+            state["held_hosts"].append(target)
         state["active"][sid] = {
-            "slot": key.canonical_utc_slot, "target": target,
-            "job_id": item["job_id"], "command_id": item["command_id"],
-            "intent_id": item["intent_id"] or job_id_for(key.name), "imported": True}
+            "slot": key.canonical_utc_slot, "target": target, "job_id": job,
+            "command_id": command, "intent_id": intent, "imported": True}
     for item in handoff["owed"]:
         sid, slot = item["schedule_id"], canonical_utc_slot(item["canonical_utc_slot"])
         if slot > frozen or state["active"].get(sid, {}).get("slot") == slot:
@@ -185,10 +238,12 @@ class ControllerService:
                 state["held_hosts"].remove(target)
             if receipt.get("outcome") == "absent":
                 row["absence"] = {"job_id": job["job_id"], "at": row["last_run_at"],
+                                  "canonical_utc_slot": job["slot"], "intent_id": intent,
                                   "reason": receipt["reason"]}
             if target and (receipt.get("woke") or receipt.get("adopted")):
                 launch = {"schedule_id": sid, "canonical_utc_slot": job["slot"],
-                          "job_id": job["job_id"], "status": status, "at": row["last_run_at"]}
+                          "job_id": receipt.get("job_id") or job["job_id"],
+                          "status": status, "at": row["last_run_at"]}
                 row["launch"] = launch
                 state["cooldown"][target] = _iso(now + timedelta(seconds=COOLDOWN_SECONDS))
                 if self.specs[sid].adapter == "tick" and status == "ok":
@@ -280,9 +335,18 @@ class ControllerService:
         spec = self.specs[sid]
         key = ScheduleSlotKey(sid, job["slot"])
         intent = job["intent_id"]
+        if resolution and resolution.get("selector"):
+            # No job identity exists in the old control ref. Do not invent
+            # one, or persist a command hint unless the poll proves terminal.
+            if not resolution["command_id"]:
+                result = dict(key.to_dict(), status="failed", returncode=4, outcome="absent",
+                              reason="operator_confirmed_absent", job_id=None, intent_id=intent)
+                _notification(result, spec.raw.get("notify_on"))
+                return intent, result
+            job = {**job, "job_id": resolution["job_id"]}
         if existing and existing.state in (COMPLETED, FAILED) and (
-                not job.get("imported") or not job["job_id"] or existing.intent_id == intent
-                or (existing.receipt or {}).get("job_id") == job["job_id"]):
+                not job.get("imported") or (job["job_id"] and (
+                    existing.intent_id == intent or (existing.receipt or {}).get("job_id") == job["job_id"]))):
             return intent, {**(existing.receipt or {}),
                             "status": "ok" if existing.state == COMPLETED else "failed"}
         if job.get("imported") or (existing and existing.state != DEFERRED_NO_LAUNCH):
@@ -308,6 +372,15 @@ class ControllerService:
                         env["OTTO_CONTROLLER_CONFIRMED_ABSENT"] = job["job_id"]
                 result = self.runner.launcher(adapter, key, intent, extra_env=env)
                 reason = result.get("reason", "unconfirmed")
+                if (not job.get("imported") and spec.adapter == "intake"
+                        and result.get("outcome") == DEFERRED_NO_LAUNCH):
+                    result.pop("receipt_path", None)
+                    fence = self.runner.fence_for(sid)
+                    owner = fence.ownership()
+                    if owner.expired(self.runner._clock()):
+                        owner = fence.take_over(self.runner.holder, expected_generation=owner.generation)
+                    fence.reconcile_board_deferral(existing, self.runner.holder, owner.generation, result)
+                    return intent, result
                 if ((result.get("adopted") and result["status"] in ("ok", "failed"))
                         or result.get("outcome") == "absent"):
                     result.update(key.to_dict())
@@ -357,6 +430,9 @@ class ControllerService:
         held = set(state["held_hosts"])
         held.update(j["target"] for j in active.values() if j.get("retry_at") and j["target"])
         for sid, job in active.items():
+            if job.get("imported") and not job["job_id"]:
+                errors.append(f"{sid}@{job['slot']}: unidentified import; verify "
+                              "--reconcile-command-id or --confirm-absent")
             if job.get("reason") == "lookup_unsupported":
                 errors.append(f"{sid}: fleet result lookup unsupported for job {job['job_id']}; "
                               "upgrade fleet or verify --reconcile-command-id / --confirm-absent")
@@ -400,14 +476,8 @@ class ControllerService:
         done = self._collect(state, now)
         errors = self._collect_hooks(state, now) if maintain else []
         if resolution:
-            # Operator recovery cannot admit any job, including an unrelated
-            # debt. Require a single previously unresolved, command-less job.
-            matches = [sid for sid, job in state["active"].items()
-                       if job["job_id"] == resolution["job_id"] and not job.get("command_id")
-                       and job.get("reason") in ("lookup_unsupported", "lookup_failed", "submission_unconfirmed")]
-            if len(matches) != 1:
-                raise ControllerRefused("no unique unresolved job for reconciliation")
-            selected, admitted = set(matches), set()
+            # Operator recovery cannot admit any job, including unrelated debt.
+            selected, admitted = {_resolve_active(state["active"], resolution)}, set()
         else:
             admitted = self._admit(state, now, selected, since)
         # Read all candidate fences before advancing *any* watermark. These

@@ -805,7 +805,11 @@ class ShellLauncher:
                 # A failed poll/config refusal is not a failed remote job.
                 confirmed = (adapter.get("job_id") == job_id and reported == status and woke is False
                              and ((returncode in (0, 3) and adapter.get("adopted") is True)
-                                  or (returncode == 4 and adapter.get("outcome") == "absent")))
+                                  or (returncode == 4 and adapter.get("outcome") == "absent")
+                                  or (spec.adapter == "intake" and returncode == DEFERRED_EXIT_CODE
+                                      and adapter.get("intent_id") == intent_id
+                                      and adapter.get("adopted") is False
+                                      and adapter.get("outcome") == DEFERRED_NO_LAUNCH)))
             elif spec.adapter == "tick":
                 confirmed = reported == status and adapter.get("job_id") in (None, job_id)
             else:
@@ -837,6 +841,8 @@ class ShellLauncher:
             "timeout_s": timeout,
             "timed_out": timed_out,
         }
+        if returncode == DEFERRED_EXIT_CODE and adapter.get("outcome") == DEFERRED_NO_LAUNCH:
+            receipt["outcome"] = DEFERRED_NO_LAUNCH
         if adapter.get("outcome") in ("refused", "absent") and returncode == 4:
             receipt["outcome"] = adapter["outcome"]
         if adapter.get("reason") in ("lookup_unsupported", "lookup_failed", "submission_unconfirmed",
