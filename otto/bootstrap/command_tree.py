@@ -214,6 +214,9 @@ def _parser() -> argparse.ArgumentParser:
                      help="workspace mode: select an organisation template (default: none); "
                           "project mode: select a discovered project template (default: standard). "
                           "Shipped organisations: " + ", ".join(ORGANISATION_CATALOGUE))
+    new.add_argument("--pack-source", type=Path, metavar="DIR",
+                     help="carry an existing workspace's [[packs]] selection and its vendored pack "
+                          "bytes into the fresh workspace, so a local or vendored Git template creates it")
     new.add_argument("--without-vision", action="store_true", help="omit the structured vision scaffold")
     new.add_argument("--repo-root", type=Path, help="existing Git repository root for a fresh nested workspace")
     new.add_argument("--pin-commit", help="exact Otto commit for a new workspace declaration")
