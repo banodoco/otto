@@ -659,6 +659,8 @@ class _Outcome:
     last_change: datetime
     verified_at: datetime | None = None
     fact_changes: tuple[datetime, ...] = ()
+    #: When the last recovery was verified: a duty issued after it belongs to this occurrence.
+    since: datetime | None = None
 
 
 def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
@@ -677,6 +679,7 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
             rows.append(row)
     occurrence = '1'
     verified_at = None
+    since = None
     retained = ()
     state = 'unknown'
     last_change = first_seen
@@ -736,9 +739,9 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
             state = 'still-failing'
             if verified_at:
                 occurrence = _digest((occurrence, _iso(verified_at)))
-                first_seen, verified_at = at, None
+                first_seen, since, verified_at = at, verified_at, None
     return _Outcome(occurrence, state, retained, first_seen, last_change, verified_at,
-                    tuple(fact_changes))
+                    tuple(fact_changes), since)
 
 
 def _hold_window(spec, holds, answers, outcome, now):
@@ -981,13 +984,18 @@ def _effective_specs(specs, now):
         current = {spec for spec in history if instant(spec.issued_at) == latest}
         choices = {(spec.assignment, spec.authority, spec.instruction) for spec in current}
         selected = min(current, key=_record_key)
-        if selected.condition in (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION):
-            original = min((_time(row.deadline) for row in history if _time(row.deadline)),
-                           default=None)
-            if original:
-                selected = replace(selected, deadline=_iso(original))
         effective[ident] = selected, tuple(history), len(choices) > 1
     return effective
+
+
+def _occurrence_deadline(spec, history, outcome):
+    """The first deadline of the current occurrence: a re-post keeps it, a recurrence earns its own."""
+    if spec.condition not in (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION):
+        return spec
+    original = min((_time(row.deadline) for row in history if _time(row.deadline)
+                    and (not outcome.since or instant(row.issued_at) > outcome.since)),
+                   default=None)
+    return replace(spec, deadline=_iso(original)) if original else spec
 
 
 def _is_superseded(spec, effective):
@@ -1047,8 +1055,9 @@ def reconcile_reviews(specs: Iterable[ReviewSpec], evidence: Iterable[ReviewEvid
     superseded = {ident for ident, (spec, _, _) in effective.items()
                   if _is_superseded(spec, effective)}
     results = []
-    for ident, (spec, _, disputed) in effective.items():
+    for ident, (spec, earlier, disputed) in effective.items():
         outcome = outcomes[ident]
+        spec = _occurrence_deadline(spec, earlier, outcome)
         answers = tuple(sorted((answer for answer in answers_by_id[ident]
                                 if answer.occurrence == outcome.occurrence),
                                key=lambda answer: (instant(answer.at), _record_key(answer))))

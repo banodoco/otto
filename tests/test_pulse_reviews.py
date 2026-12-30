@@ -245,6 +245,28 @@ class PulseReviewTests(unittest.TestCase):
                                          custody=[gates(revision, 19)])
             self.assertEqual((finding.state, finding.due), (state, at(8)))
 
+    def test_a_recurrence_after_verified_recovery_earns_its_own_first_deadline(self):
+        first = spec(condition='attempt-outcome', dispatch=True, deadline=at(8))
+        repost = replace(first, issued_at=at(6), deadline=at(30))
+        recurrence = replace(first, issued_at=at(26), deadline=at(60))
+        failed = proof(first, 4, 'provider:terminal', False)
+        recovered = proof(first, 12, 'provider:progress', True)
+        again = proof(first, 30, 'provider:terminal-again', False)
+        # Before any recovery a re-post keeps the original due time.
+        finding, = reconcile_reviews([first, repost], [failed], now=at(20),
+                                     custody=[gates(repost, 19)])
+        self.assertEqual((finding.state, finding.due), ('still-failing', at(8)))
+        # A recovery verified at 12 closes that occurrence; the failure seen again at 30 is a
+        # new one that starts from the deadline issued for it, not the closed one's.
+        finding, = reconcile_reviews([first, repost, recurrence], [failed, recovered, again],
+                                     now=at(35), custody=[gates(recurrence, 34)])
+        self.assertEqual((finding.state, finding.due), ('still-failing', at(60)))
+        # With no duty issued after the recovery, the latest one stands; the closed
+        # occurrence's earliest deadline is not carried into the new one.
+        finding, = reconcile_reviews([first, repost], [failed, recovered, again], now=at(35),
+                                     custody=[gates(repost, 34)])
+        self.assertEqual((finding.state, finding.due), ('still-failing', at(30)))
+
     def test_follow_rechecks_only_count_new_eligible_misses_and_never_hide_changed_evidence(self):
         subject = spec()
         missing = proof(subject, 1, 'provider:missing', False)

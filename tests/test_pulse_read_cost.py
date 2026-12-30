@@ -84,6 +84,29 @@ class CostTests(GhTestCase):
         self.assertEqual(_board_comments(port, BOARD, CUTOFF), (expected, None))
         self.assertEqual(len(calls), previous)
 
+    def test_a_failed_speculative_page_keeps_the_pages_already_read(self):
+        def paged(total, failing):
+            calls = []
+
+            def read(path):
+                page = int(path.rpartition('page=')[2])
+                calls.append(page)
+                if page == failing:
+                    raise OSError('page unavailable')
+                return [{'id': (page - 1) * 100 + i} for i in range(min(100, total - (page - 1) * 100))]
+            return read, calls
+
+        # 250 comments end on page 3: page 4 is speculative and its failure is not a gap.
+        read, calls = paged(250, failing=4)
+        rows, gap = _board_comments(read, BOARD, CUTOFF)
+        self.assertEqual((len(rows), gap), (250, None))
+        self.assertEqual(sorted(calls), [1, 2, 3, 4])
+        # 350 comments need page 4: its failure keeps the 300 rows before it and says so.
+        read, _ = paged(350, failing=4)
+        rows, gap = _board_comments(read, BOARD, CUTOFF)
+        self.assertEqual([row['id'] for row in rows], list(range(300)))
+        self.assertIn('unread: page unavailable', gap)
+
     def test_missing_tail_is_reported_as_unread(self):
         class MissingTail:
             def __call__(self, path):

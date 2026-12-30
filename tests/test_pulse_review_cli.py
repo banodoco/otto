@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -54,6 +55,26 @@ board = "acme/team#12"
 """
 
 
+PLANT = "expected-dispatch:acme/garden:plant"
+
+
+def operator_dispatch_provider(workspace, *, run, assignment, cutoff):
+    """A host-installed provider: one registered duty with independent current custody."""
+    from otto.pulse_review_dispatch import DispatchReviewSource
+    from otto.pulse_reviews import ReviewCustody, ReviewSpec
+
+    spec = ReviewSpec("workspace:" + workspace.config.name, run, "expected-dispatch", PLANT,
+                      "task:garden/plant", "review:expected-dispatch", "holder", "fixture:authority",
+                      "2026-12-29T19:00:00Z", deadline="2026-12-29T20:00:00Z", role="holder",
+                      dispatch=True, future_work=True)
+    custody = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                            spec.assignment, "2026-12-29T20:20:00Z", "fixture:custody",
+                            authorized=True, complete=True, ready=False, held=False,
+                            lease_conflict=False, attempt="", revision="inventory-v1")
+    return [DispatchReviewSource(spec, custody=custody,
+                                 custody_valid_until=datetime.now(timezone.utc) + timedelta(hours=1))]
+
+
 class ManagedReviewTests(unittest.TestCase):
     def setUp(self):
         path = tempfile.TemporaryDirectory()
@@ -68,6 +89,7 @@ class ManagedReviewTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.routes = _routes(self.workspace)
         self.posts = []
+        self.dispatches = ()
         self.now = lambda: datetime.now(timezone.utc)
         self.concerns = [Concern("ownership:project:one", "project:one", "No lane",
                                  "Restore placement", "holder", ("one/plan.md",))]
@@ -82,7 +104,9 @@ class ManagedReviewTests(unittest.TestCase):
         name = "workspace:sample"
         row = ChildRow(scope or name, "lane" if scope else "workspace", None, "GATED", (), 0, 0, None)
         return PulseV2(scope or name, self.now().isoformat(), ("24h",), row,
-                       concerns=tuple(self.concerns), workspace=name, viewer=viewer)
+                       concerns=tuple(self.concerns), workspace=name, viewer=viewer,
+                       expected_dispatches=self.dispatches,
+                       expected_dispatch_coverage="complete" if self.dispatches else None)
 
     def invoke(self, *args, error=False):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -907,6 +931,40 @@ future_work = true
         self.assertEqual(decoded["receipt"]["prior"][0]["binding"]["slot"], "S1")
         self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
         self.assertEqual(len(self.posts), 1)
+
+    def test_a_fresh_supervisor_reads_the_dispatch_frontier_through_the_host_provider(self):
+        from otto.pulse_expected import ExpectedDispatchFinding
+        issued = datetime(2026, 12, 29, 19, 0, tzinfo=timezone.utc)
+        due = datetime(2026, 12, 29, 20, 0, tzinfo=timezone.utc)
+        rows = (ExpectedDispatchFinding(
+            "plant", "task:garden/plant", "r1", "acme/garden", "holder", "", issued, due,
+            "open", "No worker is assigned", "Arrange a worker and verify the start and progress",
+            ("fixture:inventory",), True),
+            ExpectedDispatchFinding(
+                "water", "task:garden/water", "r1", "acme/garden", "holder", "attempt-7", issued,
+                due + timedelta(hours=1), "running", "Verified start is awaiting verified progress",
+                "Verify progress on the current attempt", ("fixture:start",), False))
+        self.dispatches = rows
+        reviews = ("pulse", "--for", "supervisor", "--reviews", "pending", "--json")
+        targets = lambda view: {row["spec"]["target"]: row for row in view["rows"]}
+        # Without a host provider the duty is read from the document alone: no authority.
+        bare = json.loads(self.invoke(*reviews))
+        self.assertFalse(targets(bare)[PLANT]["spec"]["dispatch"])
+        with patch("otto.cli._read_dispatch", operator_dispatch_provider):
+            first = json.loads(self.invoke(*reviews))
+            second = json.loads(self.invoke(*reviews))
+            with patch("otto.bootstrap.pulse.read_pulse", side_effect=lambda *a, **k: self.read(
+                    *a, review_reader=lambda posts, boards: None, **k)):
+                plain = self.invoke("pulse", "--for", "supervisor")
+        duty = targets(first)[PLANT]
+        self.assertEqual((duty["spec"]["dispatch"], duty["spec"]["authority"], duty["due"]),
+                         (True, "fixture:authority", "2026-12-29T20:00:00+00:00"))
+        # A fresh read of the same unrecovered duty keeps its original deadline and custody.
+        again = targets(second)[PLANT]
+        self.assertEqual((again["spec"], again["due"], again["state"]),
+                         (duty["spec"], duty["due"], duty["state"]))
+        self.assertRegex(plain, r"frontier\s+2 eligible · 1 accepted · 1 verified starts")
+        self.assertRegex(plain, r"oldest\s+garden/plant · expected by 29 Dec 20:00Z · proof fixture:inventory")
 
     def test_fallback_sender_diagnostic_needs_a_valid_envelope_and_separate_marker(self):
         from otto.packs.boards.checkin import render_checkin

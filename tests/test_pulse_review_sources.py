@@ -673,5 +673,41 @@ class DispatchCollectorTest(TestCase):
         self.assertFalse(custody)
         self.assertIn('gap:missing-or-stale-dispatch-custody', {e.source for e in evidence})
 
+    def test_a_rerun_keeps_the_same_duty_when_a_delivered_copy_shares_its_id(self):
+        from otto.pulse_review_dispatch import DispatchReviewSource
+        from otto.pulse_reviews import ReviewCustody, review_specs
+
+        self.document = {'workspace': 'workspace:garden', 'scope': 'workspace:garden',
+                         'generated_at': self.now, 'concerns': [], 'expected_dispatches': [{
+                             'run': self.run, 'expectation_id': 'spring-planting',
+                             'scope': 'task:garden/plant', 'repo': 'acme/garden',
+                             'issued_at': '2026-12-29T19:00:00Z',
+                             'due_at': '2026-12-29T20:00:00Z',
+                             'dispatcher': 'dispatcher', 'open': True, 'state': 'open',
+                             'binding': '', 'refs': ['fixture:inventory']}]}
+        original, = review_specs(self.document, run=self.run, assignments=self.assignments)
+        spec = replace(original, authority='fixture:authority', dispatch=True)
+        item = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                             spec.assignment, '2026-12-29T20:20:00Z', 'fixture:custody',
+                             authorized=True, complete=True, ready=False, held=False,
+                             lease_conflict=False, attempt='', revision='inventory-v1')
+        source = DispatchReviewSource(spec, custody=item,
+                                      custody_valid_until=instant('2026-12-29T20:25:00Z'))
+        first = self.collect([source])
+        # The first managed pass delivered the authorized spec; today's read also derives the
+        # ordinary one from the document, so two specs share the ID.
+        delivered = {'binding': {'workspace': spec.workspace, 'run': spec.run},
+                     'receipt': {'at': '2026-12-29T20:21:00Z', 'items': [{
+                         'spec': asdict(first[0][0]), 'id': spec.id, 'revision': 'r1',
+                         'occurrence': '1'}]}}
+        second = collect_sources(self.workspace, self.document, run=self.run,
+                                 assignments=self.assignments, records=[delivered], posts=[],
+                                 responses=[], dispatch_rows=[source])
+        self.assertEqual(len(second[0]), 1)
+        self.assertEqual((second[0][0].deadline, second[0][0].authority, second[0][0].dispatch),
+                         (original.deadline, 'fixture:authority', True))
+        self.assertEqual(second[3], (item,))
+        self.assertNotIn('gap:ambiguous-dispatch-provider', {e.source for e in second[1]})
+
     def test_missing_provider_preserves_existing_empty_contract(self):
         self.assertEqual(self.collect(None), ((), (), (), ()))

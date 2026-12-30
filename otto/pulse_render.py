@@ -782,6 +782,29 @@ def _concern_lines(row, full):
     return [part for line in lines for part in _wrap_detail(line)]
 
 
+def _dispatch_frontier_lines(rows):
+    """The eligible frontier and what became of it, joined from the same rows.
+
+    Every row is eligible work before any capacity or transport shortlist. A verified start
+    is independent evidence of one; an acceptance is a bound attempt. The oldest actionable
+    row is the open one that has waited longest, with the proof the reader can check first.
+    """
+    if not rows:
+        return []
+    started = sum(row['state'] in ('running', 'recovered') for row in rows)
+    accepted = sum(bool(row.get('binding')) for row in rows)
+    lines = [_field('  frontier', f'{len(rows)} eligible · {accepted} accepted · {started} verified starts')]
+    actionable = [row for row in rows if row['open']]
+    if actionable:
+        oldest = min(actionable, key=lambda row: (_instant(row['due_at']) or datetime.max.replace(
+            tzinfo=timezone.utc), row['scope']))
+        proof = next(iter(oldest.get('refs') or ()), '') or 'none yet'
+        lines.extend(_wrap_detail(_field(
+            '  oldest', f"{oldest['scope'].removeprefix('task:')} · expected by "
+            f"{_stamp(oldest['due_at'])} · proof {proof}")))
+    return lines
+
+
 def _expected_dispatch_lines(doc, full):
     coverage = doc.get('expected_dispatch_coverage')
     rows = doc.get('expected_dispatches') or ()
@@ -801,6 +824,7 @@ def _expected_dispatch_lines(doc, full):
     if len(relevant) > len(shown):
         counts.append(f'{len(relevant) - len(shown)} more with --full')
     lines = [_field('EXPECTED DISPATCH', ' · '.join(counts))]
+    lines.extend(_dispatch_frontier_lines(rows))
     for row in shown:
         scope = row['scope'].removeprefix('task:')
         lines.extend(_wrap_detail(f"  {scope} · {row['state']} · {row['reason']}"))

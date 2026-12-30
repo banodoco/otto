@@ -1861,14 +1861,16 @@ def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
             comments.extend(fetch(1))
             if len(comments) < COMMENT_PAGE:
                 return comments, None
-        # A busy board runs to several pages: ask for the next few at once.
+        # A busy board runs to several pages: ask for the next few at once. Every page of
+        # a batch is requested, so the pages read (and their cost) never depend on thread
+        # timing, but they are consumed in order: rows already read survive a later
+        # page that fails or that a short page made unnecessary.
         with ThreadPoolExecutor(max_workers=BOARD_PAGE_BATCH) as pool:
             for first in range(2, COMMENT_PAGE_CAP + 1, BOARD_PAGE_BATCH):
-                # Finish the whole batch before reading it: abandoning an unstarted page
-                # on a short one would make the pages read, and so their cost, a race.
-                batch = list(pool.map(fetch, range(first, min(first + BOARD_PAGE_BATCH,
-                                                              COMMENT_PAGE_CAP + 1))))
-                for rows in batch:
+                batch = [pool.submit(fetch, page) for page in
+                         range(first, min(first + BOARD_PAGE_BATCH, COMMENT_PAGE_CAP + 1))]
+                for pending in batch:
+                    rows = pending.result()
                     comments.extend(rows)
                     if len(rows) < COMMENT_PAGE:
                         return comments, None

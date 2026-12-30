@@ -82,6 +82,10 @@ from ..bootstrap.comms import _comms_records  # noqa: F401
 from ..bootstrap.pulse import _PULSE_SCHEMA_VERSION, board_codec as _board_codec  # noqa: F401
 from ..bootstrap.pulse import _report_malformed_findings  # noqa: F401
 from ..bootstrap.pulse import read_pulse as _read_pulse  # noqa: F401
+
+#: The host's dispatch review provider (``reader(workspace, run=, assignment=, cutoff=)``); a
+#: host that supplies one points this at it, as a test points ``_read_pulse``.
+_read_dispatch = None
 from . import broker as broker_handler
 from . import contract as contract_handler
 from . import docs as docs_handler
@@ -424,7 +428,7 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "usage":
             return ports.usage().run_usage_command(args)
         if args.command == "pulse":
-            return pulse_dispatch.run(args, read=_read_pulse)
+            return pulse_dispatch.run(args, read=_read_pulse, read_dispatch=_read_dispatch)
         if args.command == "task-events":
             from ..task_events_cli import run as run_task_events
             workspace = (load_workspace(args.root, validate_registrations=False)

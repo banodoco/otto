@@ -348,6 +348,18 @@ unverified, even on a host with a local send receipt. Re-reading the same
 comment does not spend the receipt. The conformance tests simulate this
 lookup on two readers. The stock CLI has no enrolled broker lookup yet.
 
+A host integrating the review reader can also supply a dispatch review
+provider in code, as `read_dispatch` on `otto.bootstrap.pulse.run` (the CLI
+binds it to `otto.cli._read_dispatch`). The workspace cannot select one.
+`--reviews` and `--managed` call it with the workspace, run, assignment and
+cutoff. It returns registered duties with independent custody, `None` when its
+coverage is unavailable, or nothing for a verified empty inventory. Without a
+provider a duty read from the document carries no authority. The stock CLI
+installs none.
+The plain read shows the eligible frontier before any capacity or transport
+shortlist, how many of those have an accepted attempt and a verified start,
+and the oldest open one with the first proof to check.
+
 A board post from a shared bot alone cannot establish who reviewed a finding.
 Pulse labels the response count as reported until the exact checked send can
 be matched to independent custody. Silent check-ins leave only a local receipt.

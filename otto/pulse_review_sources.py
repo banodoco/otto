@@ -592,16 +592,18 @@ def _dispatch_reviews(rows, *, workspace, run, assignments, cutoff, existing, do
                 or not _time(spec.deadline) or _time(spec.deadline) < _time(spec.issued_at)):
             continue
         if spec.condition == EXPECTED_DISPATCH_CONDITION:
-            matches = [item for item in existing if item.id == spec.id]
-            if len(matches) != 1:
+            # A previously delivered authorized spec and today's ordinary one share an ID
+            # across reads. Only a copy of the same duty (same custody and deadline) can
+            # stand for it; the authorized copy is the authority, and ties break on content.
+            matches = [item for item in existing if item.id == spec.id and
+                       (item.workspace, item.run, item.scope, item.target, item.outcome, item.role,
+                        item.assignment, _time(item.issued_at), _time(item.deadline)) ==
+                       (spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, spec.role,
+                        spec.assignment, _time(spec.issued_at), _time(spec.deadline))]
+            if not matches:
                 continue
-            original = matches[0]
-            if ((spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, spec.role,
-                 spec.assignment, spec.issued_at, spec.deadline) !=
-                (original.workspace, original.run, original.scope, original.target,
-                 original.outcome, original.role, original.assignment, original.issued_at,
-                 original.deadline)):
-                continue
+            original = min(matches, key=lambda item: (not (item.dispatch and item.authority),
+                                                      item.authority, item.instruction, item.action))
             spec = replace(original, authority=spec.authority, dispatch=True)
         if not spec.assignment or assignments.get(spec.role) != spec.assignment:
             spec = replace(spec, assignment='', authority='')
