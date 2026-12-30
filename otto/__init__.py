@@ -54,3 +54,27 @@ def _compose_boards() -> None:
     _COMPOSED_BOARDS = True
     # Import for its module-scope ``register_*`` call; the name is unused.
     from .packs.boards import comms_inbox  # noqa: F401
+
+
+#: The runtime seam, composed the same way: ``otto.checks`` (the ``engine``
+#: stratum) runs the ``model_routing`` and ``allocation_valid`` checks, whose
+#: ``model-routing.yaml`` / ``model-allocation.yaml`` readers live with the
+#: ``runtime`` pack; §2 routes them through the engine's declared seam in
+#: ``otto/checks.py`` instead.  Composed lazily, for the same reason as above.
+_COMPOSED_RUNTIME = False
+
+
+def _compose_runtime() -> None:
+    """Hand the runtime pack's readers to the engine's declared seam.
+
+    Called on first use by ``checks._runtime_readers``, so a process that runs
+    ``otto check`` without importing the runtime pack itself still reads the
+    routing and allocation documents instead of raising ``RuntimeError``.
+    """
+    global _COMPOSED_RUNTIME
+    if _COMPOSED_RUNTIME:
+        return
+    _COMPOSED_RUNTIME = True
+    # Import for their module-scope ``register_*`` calls; the names are unused.
+    from .runtime import allocation  # noqa: F401
+    from .runtime import routing  # noqa: F401
