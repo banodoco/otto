@@ -137,6 +137,62 @@ class RolloverTests(unittest.TestCase):
                              run="delivery", now=NOW)
         self.assertEqual(len(rows_by_group(report, "needs-reply")), 1)
 
+    def test_answer_and_ruling_types_clear_ask_by_message_id_or_comment_id(self):
+        # Workspace ANSWER replying by comment_id with exact to_session clears.
+        ask = obs(msg("req-8134083372", frm="release-19-lead",
+                      frm_session="i-lead", to="molten-workspace-orchestrator",
+                      to_session="i-molten"), 8134083372, when(1))
+        answer = obs(msg("ans-1", frm="molten-workspace-orchestrator",
+                         frm_session="i-molten", to="release-19-lead",
+                         to_session="i-lead", kind="ANSWER",
+                         reply_to="8134083372"), 8230634367, when(2))
+        report = outstanding([ask, answer], health_settings(),
+                             role="molten-workspace-orchestrator",
+                             session="i-molten", run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+        # ANSWER addressed back to original from_role with to_session="all" clears.
+        owner_ask = obs(msg("req-8190826339", frm="owner",
+                            frm_session="peteromallet",
+                            to="molten-workspace-orchestrator",
+                            to_session="i-molten"), 8190826339, when(1))
+        owner_ans = obs(msg("ans-2", frm="molten-workspace-orchestrator",
+                            frm_session="i-molten", to="owner",
+                            to_session="all", kind="ANSWER",
+                            reply_to="8190826339"), 8194147677, when(2))
+        report = outstanding([owner_ask, owner_ans], health_settings(),
+                             role="molten-workspace-orchestrator",
+                             session="i-molten", run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+        # RULING replying by message_id clears.
+        ruling = obs(msg("rul-1", frm="molten-workspace-orchestrator",
+                         frm_session="i-molten", to="release-19-lead",
+                         to_session="i-lead", kind="RULING",
+                         reply_to="req-8134083372"), 8230634368, when(2))
+        report = outstanding([ask, ruling], health_settings(),
+                             role="molten-workspace-orchestrator",
+                             session="i-molten", run="delivery", now=NOW)
+        self.assertEqual(report["rows"], [])
+        self.assertTrue(report["all_clear"])
+
+        # Negative witnesses: STATUS by comment_id and ANSWER to wrong concrete
+        # session still leave the ask open.
+        status = obs(msg("st-1", frm="molten-workspace-orchestrator",
+                         frm_session="i-molten", to="release-19-lead",
+                         to_session="i-lead", kind="STATUS",
+                         reply_to="8134083372"), 8230634369, when(2))
+        wrong_sess = obs(msg("ans-wrong", frm="molten-workspace-orchestrator",
+                             frm_session="i-molten", to="release-19-lead",
+                             to_session="i-other", kind="ANSWER",
+                             reply_to="8134083372"), 8230634370, when(2))
+        report = outstanding([ask, status, wrong_sess], health_settings(),
+                             role="molten-workspace-orchestrator",
+                             session="i-molten", run="delivery", now=NOW)
+        self.assertEqual(len(rows_by_group(report, "needs-reply")), 1)
+
 
 class CoverageTests(unittest.TestCase):
     def test_missing_page_prevents_all_clear(self):
