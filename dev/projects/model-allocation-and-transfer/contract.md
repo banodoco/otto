@@ -236,20 +236,20 @@ Proof obligations for the cards that consume this contract — not tests run her
 
 Existing controls that already cover part of this: `tests/test_model_routing.py` (10-key oracle, 4-band rubric), `tests/test_fleet_models.py` (legacy-permit oracle), `tests/test_model_allocation.py` and `tests/test_routing_cli_and_launch.py` (PR #568). Uncovered cases require new focused controls via the existing framework.
 
-## Open owner decisions
+## Owner decisions
 
-This contract adopts the *recommended* option for each open decision in [inputs.md](inputs.md#owner-decisions); the owner's tick confirms or reverses, and `RS1` reviews the adopted text.
+The [decision record](inputs.md#owner-decisions) and [RS1 dispositions](inputs.md#review) govern these adopted rules.
 
 1. **Frozen permit semantics (`MA-C`/`MA-4`)** — adopt *freeze one complete admitted decision and refuse on late unavailability without silent reselection* (Rules A1–A3, P2–P4).
 2. **Calibration pinning (`MA-C`/`MA-7a`)** — adopt *keep hard arm pins hard and flag substituted trials* (Rules K1–K2).
 
-Two decisions are **out of this contract's reach** and stay open against their own cards: `MA-6`'s Personal Relay dependency strategy and `MA-7b`'s release placement / Astrid authority. This contract neither authorizes nor blocks them.
+The [controller amendment](inputs.md#controller-amendment) moves MA-6 into Otto. MA-7b release placement stays with the Astrid receiver and owner. This contract grants no deployment authority.
 
 ## Handoff
 
 - **`MA-4`** implements Rules P1–P4 and the `version` + `allocation_sha256` + `binding` + `selection` + `decision_sha256` fields; keeps `permit_fragment`'s two-key legacy output byte-for-byte for the no-frozen-decision path (the allocation-aware builder is a separate output that always carries `allocation_sha256`, `null` when there is no sidecar); owns cases P01, P03, P04, N05–N08, N17.
 - **`MA-5`** implements Rules O1–O5 and owns cases N09–N15; its classifier is the only source of `quota_exhausted`/`observed_model`.
-- **`MA-6`/`MA-7a`/`MA-7b`** consume the envelope and the fixture; `MA-7a` owns K18–K20; all three run only after `RS1` accepts this contract and the `MA-4`/`MA-5` implementations.
-- **`RS1`** reviews this contract with `MA-4`/`MA-5` against the completion criteria in [plan.md](plan.md#completion); a HOLD here blocks the three consumer cards.
+- **MA-6, MA-6b, MA-7a and MA-7b** consume the envelope and fixture. MA-7a owns K18–K20. Profile composition supplies canonical input before selection. It cannot change a frozen admission.
+- **RS1** recorded HOLD on this contract and MA-4/MA-5. Its single round is spent. The [five repairs and bounded verification](inputs.md#review) govern downstream readiness. R retains final verification.
 
 This contract makes no merge, no pin and no release. Merging it to `main` on green CI is the Lead's, per the lane brief.
