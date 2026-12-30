@@ -627,8 +627,8 @@ class Outbox:
     def last_outcome(self, transport: str) -> dict | None:
         c = self._connect()
         try:
-            row = c.execute("SELECT * FROM attempts WHERE transport = ? AND outcome IN (?, ?, ?)"
-                            " ORDER BY id DESC LIMIT 1", (transport, CONFIRMED, REJECTED, UNCONFIRMED)).fetchone()
+            row = c.execute("SELECT * FROM attempts WHERE transport = ? AND outcome IN (?, ?, ?, ?)"
+                            " ORDER BY id DESC LIMIT 1", (transport, CONFIRMED, FOUND, REJECTED, UNCONFIRMED)).fetchone()
         finally:
             c.close()
         return {n: row[n] for n in row.keys()} if row else None
@@ -727,7 +727,7 @@ def health(outbox: Outbox, transport: Transport | None) -> dict:
     else:
         state = "ok"
         last = outbox.last_outcome(transport.name)
-        if last and last["outcome"] != CONFIRMED:
+        if last and last["outcome"] not in (CONFIRMED, FOUND):
             state = "degraded"
             reasons.append(f"last {transport.name} attempt was {last['outcome']}: {last['detail']}")
         blocked = transport.readiness()
@@ -738,7 +738,7 @@ def health(outbox: Outbox, transport: Transport | None) -> dict:
             state = "degraded"
             reasons.append(f"{len(pending)} alert(s) undelivered, oldest {int(oldest)}s")
     return {"state": state, "destination": transport.name if transport else None,
-            "undelivered": len(pending), "oldest_undelivered_seconds": int(oldest), "reasons": reasons}
+            "undelivered": len(pending), "oldest_undelivered_seconds": max(0, int(oldest)), "reasons": reasons}
 
 
 # --------------------------------------------------------------------------- #
@@ -825,6 +825,11 @@ def drain(pending: Sequence[Mapping[str, Any]] = (), *, directory: str | os.Path
     report = health(outbox, transport)
     if transport_error:
         report = {**report, "state": "unconfigured", "reasons": [transport_error, *report["reasons"]]}
+    if rejected:
+        if report["state"] == "ok":
+            report["state"] = "degraded"
+        report["reasons"].insert(0, f"{len(rejected)} alert(s) rejected by the outbox")
+    report["last_error"] = redact(report["reasons"][0])[:240] if report["reasons"] else None
     ids = list(dict.fromkeys([*requested, *ran["delivered_now"]]))
     done, queued = [], []
     for ident in ids:

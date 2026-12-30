@@ -149,6 +149,15 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
     errors = payload.get("errors") or []
     if not isinstance(held, list) or not isinstance(backlog, Mapping) or not isinstance(errors, list):
         raise ObserveRefused("held_hosts, backlog and errors must be a list, an object and a list")
+    delivery = payload.get("delivery")
+    if delivery is not None:
+        if (not isinstance(delivery, Mapping) or delivery.get("status") not in ("ok", "degraded", "unconfigured")
+                or any(type(delivery.get(k)) is not int or delivery[k] < 0
+                       for k in ("pending", "oldest_pending_age_s"))):
+            raise ObserveRefused("invalid delivery health")
+        delivery = {k: delivery.get(k) for k in ("status", "pending", "oldest_pending_age_s",
+                                                "degraded_since", "last_error")}
+        delivery["last_error"] = notify.redact(delivery["last_error"])[:240] or None
     return {
         "version": STATUS_VERSION,
         "tick_at": _iso(tick),
@@ -159,6 +168,7 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
         "last_dispatch_at": _latest(launches, DISPATCHED),
         "last_receipt_at": _latest(launches),
         "backlog": json.loads(notify.redact(json.dumps(backlog, default=str))),
+        **({"delivery": delivery} if delivery is not None else {}),
         "held_hosts": sorted({notify.redact(h)[:128] for h in held}),
         "errors": [notify.redact(e)[:300] for e in errors[:MAX_ERRORS]],
     }

@@ -10,19 +10,21 @@ from __future__ import annotations
 
 import json
 import os
+import shlex
 import subprocess
 import sys
 import time
 import uuid
 from concurrent.futures import Future, ThreadPoolExecutor, wait
+from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
 from .cas import ControllerGit, ControllerRefused, canonical_utc_slot
 from .fence import COMPLETED, DEFERRED_NO_LAUNCH, FAILED, ScheduleSlotKey
-from .runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _iso, _notification,
-                     _parse_ts, job_id_for)
+from .runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _flag_value, _iso,
+                     _notification, _parse_ts, job_id_for)
 
 CONTROL_REF = "refs/otto/coordination/controller"
 TICK_SECONDS = 30
@@ -65,14 +67,14 @@ def _seed(handoff: dict, specs: dict[str, ScheduleSpec]) -> dict:
         "version": 1, "frozen_at": frozen, "held_hosts": list(handoff["held_hosts"]),
         "active": {}, "pending": {}, "delivered": {}, "clocks": {}, "cooldown": {},
         "schedules": {sid: {"last_classified_utc": frozen} for sid in specs}}
-    busy = set()
+    job_ids = set()
     for item in handoff["adopted"]:
         sid, target = item["schedule_id"], item["target_instance"]
         if not target or target != specs[sid].target:
             raise ControllerRefused("adopted target mismatch")
-        if sid in state["active"] or target in busy:
+        if sid in state["active"] or (item["job_id"] and item["job_id"] in job_ids):
             raise ControllerRefused("conflicting adopted jobs")
-        busy.add(target)
+        job_ids.add(item["job_id"])
         key = ScheduleSlotKey.from_dict(item)
         if key.canonical_utc_slot > frozen:
             raise ControllerRefused("adopted slot is after the cut line")
@@ -115,6 +117,7 @@ class ControllerService:
         self.invocation: Future | None = None
         self.inbox_pending = False
         self.next_sweep = ""
+        self.delivery = None
         self.started = False
 
     def close(self) -> None:
@@ -168,6 +171,7 @@ class ControllerService:
             row["last_status"] = status
             if status == "unknown":
                 job["retry_at"] = _iso(now + timedelta(seconds=RETRY_SECONDS))
+                job["reason"] = receipt.get("reason", "unconfirmed")
                 continue
             del state["active"][sid]
             if status in ("deferred", "busy"):
@@ -176,6 +180,12 @@ class ControllerService:
                 continue
             row["last_run_at"] = receipt.get("finished_at") or _iso(now)
             target = job["target"]
+            if (job.get("imported") and status in ("ok", "failed") and target in state["held_hosts"]
+                    and not any(other["target"] == target for other in state["active"].values())):
+                state["held_hosts"].remove(target)
+            if receipt.get("outcome") == "absent":
+                row["absence"] = {"job_id": job["job_id"], "at": row["last_run_at"],
+                                  "reason": receipt["reason"]}
             if target and (receipt.get("woke") or receipt.get("adopted")):
                 launch = {"schedule_id": sid, "canonical_utc_slot": job["slot"],
                           "job_id": job["job_id"], "status": status, "at": row["last_run_at"]}
@@ -185,7 +195,7 @@ class ControllerService:
                     state["clocks"][target] = launch
         return done
 
-    def _collect_hooks(self, state: dict) -> list[str]:
+    def _collect_hooks(self, state: dict, now: datetime) -> list[str]:
         errors = []
         for name, future in list(self.hooks.items()):
             if not future.done():
@@ -195,14 +205,24 @@ class ControllerService:
                 result = future.result()
             except (OSError, ValueError, subprocess.SubprocessError, ControllerRefused):
                 errors.append(f"{name} failed")
+                if name == "drain":
+                    self.delivery = None
                 continue
             if name == "inbox":
                 self.inbox_pending = bool(result.get("pending"))
             if name == "drain":
+                self.delivery = None
                 delivered = result.get("delivered")
                 if not isinstance(delivered, list):
                     errors.append("missing delivery receipts")
                     continue
+                health = result.get("health")
+                if (isinstance(health, dict) and health.get("state") in ("ok", "degraded", "unconfigured")
+                        and all(type(health.get(k)) is int and health[k] >= 0
+                                for k in ("undelivered", "oldest_undelivered_seconds"))):
+                    self.delivery = {"status": health["state"], "pending": health["undelivered"],
+                                     "oldest_pending_age_s": health["oldest_undelivered_seconds"],
+                                     "last_error": health.get("last_error")}
                 for item in delivered:
                     if not isinstance(item, dict) or not isinstance(item.get("id"), str):
                         continue
@@ -212,13 +232,17 @@ class ControllerService:
                             and all(ack.get(field) for field in fields)):
                         state["delivered"][event_id] = {field: ack[field] for field in fields}
                         del state["pending"][event_id]
+        if self.delivery and self.delivery["status"] == "ok":
+            state.pop("delivery_degraded_since", None)
+        else:
+            state.setdefault("delivery_degraded_since", _iso(now))
         if self.invocation and self.invocation.done():
             if self.invocation.exception():
                 errors.append("inbox invocation failed")
             self.invocation = None
         return errors
 
-    def _admit(self, state: dict, now: datetime) -> set[str]:
+    def _admit(self, state: dict, now: datetime, selected=None, since=None) -> set[str]:
         stamp = _iso(now)
         rows = state["schedules"]
         active = state["active"]
@@ -227,12 +251,12 @@ class ControllerService:
         for sid, spec in self.specs.items():
             row = rows[sid]
             start = canonical_utc_slot(row["last_classified_utc"])
-            if stamp < start or not spec.enabled:
+            if stamp < start or not spec.enabled or (selected is not None and sid not in selected):
                 continue
             for slot in spec.iter_slots(_parse_ts(start), now):
                 _owe(row, slot)
             row["last_classified_utc"] = stamp
-            if row.get("owed") and sid not in active:
+            if row.get("owed") and sid not in active and (not since or row["owed"] > since):
                 due.append((spec.adapter == "intake", row["owed"], sid))
         clock_targets = {self.specs[sid].target for board, _, sid in due if not board}
         admitted = set()
@@ -252,28 +276,56 @@ class ControllerService:
             admitted.add(sid)
         return admitted
 
-    def _work(self, sid, job, existing, fresh, clock, pulse, now):
+    def _work(self, sid, job, existing, fresh, clock, pulse, now, resolution=None):
         spec = self.specs[sid]
         key = ScheduleSlotKey(sid, job["slot"])
         intent = job["intent_id"]
-        if existing and existing.state in (COMPLETED, FAILED):
-            return intent, {"status": "ok" if existing.state == COMPLETED else "failed",
-                            **(existing.receipt or {})}
+        if existing and existing.state in (COMPLETED, FAILED) and (
+                not job.get("imported") or not job["job_id"] or existing.intent_id == intent
+                or (existing.receipt or {}).get("job_id") == job["job_id"]):
+            return intent, {**(existing.receipt or {}),
+                            "status": "ok" if existing.state == COMPLETED else "failed"}
         if job.get("imported") or (existing and existing.state != DEFERRED_NO_LAUNCH):
-            # Never rerun intake, submit to a target, or retry a timed-out
-            # command. Only the tick adapter supports a poll-only reattach.
-            tick = next((s for s in self.specs.values() if s.enabled and s.adapter == "tick"
-                         and s.target == job["target"]), None)
-            can_poll = (job.get("command_id") if job.get("imported") else existing.intent_id == intent)
-            if tick is not None and job["job_id"] and can_poll:
+            # A board admission owns a journal claim as well as a fleet job.
+            # Only intake can settle both. Imported jobs predate this journal.
+            adapter = spec
+            if job.get("imported") and spec.adapter == "intake":
+                # A board-only host need not have a clock. Bind the read to
+                # this exact target, not some other role's schedule.
+                target = _flag_value(spec.command, "target")
+                adapter = replace(spec, command=shlex.join([
+                    "python", "-m", "deploy.aws.controller.tick", "--host", job["target"],
+                    "--target", target])) if target else None
+            can_poll = job.get("imported") or existing.intent_id == intent
+            reason = "unidentified_job"
+            if adapter and adapter.adapter in ("tick", "intake") and job["job_id"] and can_poll:
                 env = {"OTTO_CONTROLLER_ADOPT_ONLY": "1", "OTTO_CONTROLLER_JOB_ID": job["job_id"],
-                       "OTTO_CONTROLLER_COMMAND_ID": job.get("command_id", "")}
-                result = self.runner.launcher(tick, key, intent, extra_env=env)
-                if result.get("adopted") and result["status"] in ("ok", "failed"):
+                       "OTTO_CONTROLLER_COMMAND_ID": job.get("command_id") or ""}
+                if resolution:
+                    if resolution["command_id"]:
+                        env["OTTO_CONTROLLER_COMMAND_ID"] = resolution["command_id"]
+                    else:
+                        env["OTTO_CONTROLLER_CONFIRMED_ABSENT"] = job["job_id"]
+                result = self.runner.launcher(adapter, key, intent, extra_env=env)
+                reason = result.get("reason", "unconfirmed")
+                if ((result.get("adopted") and result["status"] in ("ok", "failed"))
+                        or result.get("outcome") == "absent"):
                     result.update(key.to_dict())
+                    result.pop("receipt_path", None)
+                    if result.get("outcome") == "absent":
+                        result.setdefault("reason", "operator_confirmed_absent" if resolution else "fleet_confirmed_absent")
                     _notification(result, spec.raw.get("notify_on"))
+                    if not job.get("imported") and existing.holder == self.runner.holder:
+                        fence = self.runner.fence_for(sid)
+                        owner = fence.ownership()
+                        # Never take over an expired generation to rewrite a
+                        # spent slot. The control CAS records reconciliation.
+                        if owner.generation == existing.generation and not owner.expired(self.runner._clock()):
+                            outcome = COMPLETED if result["status"] == "ok" else FAILED
+                            fence.record_outcome(key, existing.holder, existing.generation, outcome,
+                                                 result, intent_id=intent)
                     return intent, result
-            unknown = dict(key.to_dict(), status="unknown", returncode=1,
+            unknown = dict(key.to_dict(), status="unknown", returncode=1, reason=reason,
                            job_id=job["job_id"], intent_id=intent)
             _notification(unknown, spec.raw.get("notify_on"))
             return intent, unknown
@@ -304,8 +356,15 @@ class ControllerService:
                 "last_run_at": row.get("last_run_at"), "last_status": row.get("last_status")})
         held = set(state["held_hosts"])
         held.update(j["target"] for j in active.values() if j.get("retry_at") and j["target"])
+        for sid, job in active.items():
+            if job.get("reason") == "lookup_unsupported":
+                errors.append(f"{sid}: fleet result lookup unsupported for job {job['job_id']}; "
+                              "upgrade fleet or verify --reconcile-command-id / --confirm-absent")
+        delivery = self.delivery or {"status": "degraded", "pending": len(state["pending"]),
+                                     "oldest_pending_age_s": 0, "last_error": "no drain health receipt"}
         return {"complete": True, "tick_at": _iso(now), "holder": self.runner.holder,
                 "schedules": schedules, "errors": errors, "held_hosts": sorted(held),
+                "delivery": {**delivery, "degraded_since": state.get("delivery_degraded_since")},
                 "launches": [{**rows[sid]["launch"], "schedule_id": spec.name}
                              for sid, spec in self.specs.items() if "launch" in rows[sid]],
                 "backlog": {"active": len(active), "owed": sum("owed" in r for r in rows.values()),
@@ -328,6 +387,9 @@ class ControllerService:
         start("observe", "publish", report, 25)
 
     def tick(self) -> dict:
+        return self._pass(maintain=True)
+
+    def _pass(self, *, maintain: bool, selected=None, since=None, resolution=None) -> dict:
         if not self.runner.launcher._acquire_host_lock():
             raise ControllerRefused("another controller holds the host lock")
         now = self.runner._clock().replace(microsecond=0)
@@ -336,32 +398,74 @@ class ControllerService:
             raise ControllerRefused("pulse contract failed")
         sha, state = self._read(now)
         done = self._collect(state, now)
-        errors = self._collect_hooks(state)
-        admitted = self._admit(state, now)
+        errors = self._collect_hooks(state, now) if maintain else []
+        if resolution:
+            # Operator recovery cannot admit any job, including an unrelated
+            # debt. Require a single previously unresolved, command-less job.
+            matches = [sid for sid, job in state["active"].items()
+                       if job["job_id"] == resolution["job_id"] and not job.get("command_id")
+                       and job.get("reason") in ("lookup_unsupported", "lookup_failed", "submission_unconfirmed")]
+            if len(matches) != 1:
+                raise ControllerRefused("no unique unresolved job for reconciliation")
+            selected, admitted = set(matches), set()
+        else:
+            admitted = self._admit(state, now, selected, since)
         # Read all candidate fences before advancing *any* watermark. These
         # short reads run in parallel in the still-free job slots.
         reads = {}
         for sid, job in state["active"].items():
-            if (sid not in self.jobs or sid in done) and job.get("retry_at", "") <= _iso(now):
+            if selected is not None and sid not in selected:
+                continue
+            if (sid not in self.jobs or sid in done) and (resolution or job.get("retry_at", "") <= _iso(now)):
                 key = ScheduleSlotKey(sid, job["slot"])
                 reads[sid] = self.pool.submit(self.runner.fence_for(sid).reservation, key)
         # Even if one read fails, release all schedule mirrors before a new pass.
         wait(reads.values())
         existing = {sid: future.result() for sid, future in reads.items()}
         report = self._report(state, now, errors)
+        self._commit(sha, state, now, done)
+        for sid, row in existing.items():
+            job = state["active"][sid]
+            clock = state["clocks"].get(job["target"])
+            self.jobs[sid] = self.pool.submit(self._work, sid, job, row, sid in admitted,
+                                              clock, pulse, now, resolution)
+        if maintain:
+            self._maintain(state, report)
+        return report
+
+    def _commit(self, sha, state, now, done):
         state.update(holder=self.runner.holder, lease_until=_iso(now + timedelta(seconds=90)))
         self.control.write_tree({"control.json": json.dumps(state, sort_keys=True)}, expected=sha,
                                 message=f"controller pass {_iso(now)}")
         self.started = True
         for sid in done:
             del self.jobs[sid]
-        for sid, row in existing.items():
-            job = state["active"][sid]
-            clock = state["clocks"].get(job["target"])
-            self.jobs[sid] = self.pool.submit(self._work, sid, job, row, sid in admitted,
-                                              clock, pulse, now)
-        self._maintain(state, report)
-        return report
+
+    def replay(self, max_ticks: int, *, selected=None, since=None, resolution=None) -> list[dict]:
+        """Finite schedule passes share the service's admissions, never its maintenance hooks.
+
+        Join the admitted batch and commit its results without authorizing another
+        launch. A failed join leaves the original admissions for restart recovery.
+        """
+        if since is not None:
+            start = _parse_ts(since)
+            if start is None:
+                raise ControllerRefused("invalid replay start")
+            since = _iso(start)
+        results = []
+        for _ in range(max_ticks):
+            self._pass(maintain=False, selected=selected, since=since, resolution=resolution)
+            if not self.jobs:
+                break
+            wait(self.jobs.values())
+            now = self.runner._clock().replace(microsecond=0)
+            sha, state = self._read(now)
+            done = self._collect(state, now)
+            for sid in done:
+                _, receipt = self.jobs[sid].result()
+                results.append({"schedule_id": sid, **receipt})
+            self._commit(sha, state, now, done)
+        return results
 
     def serve(self) -> None:
         if not self.runner.launcher._acquire_host_lock():
@@ -377,11 +481,15 @@ class ControllerService:
             time.sleep(max(0, TICK_SECONDS - (time.monotonic() - start)))
 
 
-def serve(runner: ControllerRunner) -> None:
+def serve(runner: ControllerRunner, *, max_ticks: int | None = None, selected=None,
+          since=None, resolution=None) -> list[dict]:
     root = Path(os.environ.get("OTTO_CONTROLLER_STATE_DIR", "/var/lib/otto-controller"))
     path = Path(os.environ.get("OTTO_CONTROLLER_HANDOFF", root / "handoff.json"))
     service = ControllerService(runner, json.loads(path.read_text(encoding="utf-8")))
     try:
+        if max_ticks is not None:
+            return service.replay(max_ticks, selected=selected, since=since, resolution=resolution)
         service.serve()
+        return []
     finally:
         service.close()

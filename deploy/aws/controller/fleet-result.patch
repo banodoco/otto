@@ -1,0 +1,47 @@
+--- a/index.py
++++ b/index.py
+@@ -23,6 +23,6 @@
+               run={"instance_id", "job_id", "model", "workspace", "tools", "minutes", "prompt"},
+-              result={"instance_id", "command_id", "job_id"},
++              result={"instance_id", "job_id"},
+               messages={"job_id"}, outputs={"job_id"},
+               extend={"instance_id", "minutes"})
+-optionals = {"launch": {"owner"}, "run": {"owner"}, "extend": {"owner"}}
++optionals = {"launch": {"owner"}, "run": {"owner"}, "extend": {"owner"}, "result": {"command_id"}}
+ 
+@@ -58,3 +58,3 @@
+         raise Refused("Invalid job ID")
+-    if op == "result" and not re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", event["command_id"]):
++    if "command_id" in event and not re.fullmatch("[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}", event["command_id"]):
+         raise Refused("Invalid command ID")
+@@ -124,7 +124,17 @@
+ def result(e):
+-    iid, cid, jid = e["instance_id"], e["command_id"], e["job_id"]
++    iid, jid = e["instance_id"], e["job_id"]
+     row = load_job(jid)
+-    if not row or row.get("instance_id") != iid or row.get("command_id") != cid:
++    lookup = "command_id" not in e
++    if lookup and row is None:
++        return dict(instance_id=iid, job_id=jid, command_id=None, lookup="absent")
++    if not row or row.get("instance_id") != iid:
++        raise Refused("Unknown job or command")
++    cid = row.get("command_id")
++    if lookup and not cid:
++        return dict(instance_id=iid, job_id=jid, command_id=None, lookup="unconfirmed")
++    if not lookup and e["command_id"] != cid:
+         raise Refused("Unknown job or command")
+     answer = dict(instance_id=iid, job_id=jid, command_id=cid, status="Pending")
++    if lookup:
++        answer["lookup"] = "in_progress"
+     try:
+@@ -140,2 +150,4 @@
+     if job["Status"] in ("Success", "Failed", "TimedOut", "Cancelled"):
++        if lookup:
++            answer["lookup"] = "terminal"
+         answer["exit_code"] = job.get("ResponseCode", -1)
+@@ -220,2 +232,5 @@
+         return artifacts(op, e["job_id"])
++    if op == "result" and "command_id" not in e:
++        # Read only the strongly consistent job record and its bound invocation.
++        return result(e)
+     # Strongly consistent reservations count even while EC2 visibility lags.
