@@ -5,13 +5,19 @@ counting fixture that spells its host ids like a cloud's, so a leak is recognisa
 publisher is handed a read-only view of the store, so any attempt to write Fleet fails.
 """
 
+import fcntl
 import hashlib
+import json
+import pickle
 import re
 import sqlite3
+import subprocess
 import sys
 import tempfile
 import threading
+import time
 import unittest
+from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 
@@ -43,6 +49,7 @@ from otto.hosts.quota_register import (
     build_summary,
     read_fleet,
     redact_allocation,
+    redact_handoff,
     render_entry,
     render_summary,
 )
@@ -112,6 +119,73 @@ class ReadOnlyStore:
         return self._store.history(allocation_id)
 
 
+class SharedFileHub:
+    """A :class:`FixtureHub` whose whole state is one file, so independent OS processes share one Hub.
+
+    Every call takes the file lock, loads the state, makes the call on a real ``FixtureHub`` and saves it back.
+    """
+
+    def __init__(self, path, **settings):
+        self.path, self.settings = Path(path), settings
+
+    @contextmanager
+    def held(self):
+        with open(f"{self.path}.lock", "a+b") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            hub = FixtureHub(**self.settings)
+            if self.path.exists():
+                hub._issues, hub._next_id, hub.calls = pickle.loads(self.path.read_bytes())
+            yield hub
+            self.path.write_bytes(pickle.dumps((hub._issues, hub._next_id, hub.calls)))
+
+    def recorded(self):
+        with self.held() as hub:
+            return list(hub.calls)
+
+    def comments_of(self, repository, issue):
+        with self.held() as hub:
+            return hub.comments_of(repository, issue)
+
+
+def _delegate(name):
+    def call(self, *arguments):
+        with self.held() as hub:
+            return getattr(hub, name)(*arguments)
+    return call
+
+
+for _name in ("authenticated_writer", "read_issue", "write_issue_body", "list_comments", "create_comment",
+              "edit_comment", "delete_comment"):
+    setattr(SharedFileHub, _name, _delegate(_name))
+
+
+RACER = """
+import json, sys, time
+from pathlib import Path
+spec = json.loads(sys.argv[1])
+sys.path.insert(0, spec["tests"])
+import test_quota_register as t
+publisher = t.racing_publisher(spec)
+root = Path(spec["root"])
+(root / ("ready-" + spec["name"])).touch()
+while not (root / "go").exists():
+    time.sleep(0.005)
+print(json.dumps([[r.ok, r.current] for r in (publisher.sync() for _ in range(3))]))
+"""
+
+
+def racing_publisher(spec):
+    """What one independent publisher process builds: its own store handle, audience, Hub client and clock."""
+
+    dest = destination()
+    audience = AudiencePolicy(role_aliases={"lead": "Lead", "orchestrator-b": "Orchestrator B"})
+    audience.verify(dest, observed_visibility=AUDIENCE, verified_by="hub-owner")
+    hub = SharedFileHub(spec["hub"], writer=BOT, repository=REPO, issue=ISSUE, visibility=AUDIENCE)
+    return MachineAllocationsPublisher(
+        store=ReadOnlyStore(FleetQuotaStore(spec["store"])), ceilings=spec["ceilings"], destination=dest,
+        audience=audience, hub=hub, clock=lambda: spec["now"], state_dir=spec["state"])
+
+
 class Register(unittest.TestCase):
     CEILINGS = {}
     PRIVATE = ()
@@ -146,9 +220,9 @@ class Register(unittest.TestCase):
     # ----- Fleet operations ---------------------------------------------------------
 
     @staticmethod
-    def request(run, scope=LANE_A, *, operation=None, attempt="a1", ask=ASK):
+    def request(run, scope=LANE_A, *, operation=None, attempt="a1", ask=ASK, generation=1):
         return FleetRequest(demand=DemandKey("studio", run), scope=scope,
-                            identity=LimitRequest(operation or f"op-{run}", attempt, 1), ask=ask,
+                            identity=LimitRequest(operation or f"op-{run}", attempt, generation), ask=ask,
                             requester="lead", holder="lead", cleanup_owner="lead", authority_token="good")
 
     def launch(self, run, scope=LANE_A, **changes):
@@ -348,7 +422,7 @@ class OneCommentPerAllocation(Register):
         self.release(old)
         self.publisher.sync()
         retired = self.comment_for(old)
-        new = self.launch("p1", operation="op-p1-again", attempt="a2")
+        new = self.launch("p1", operation="op-p1-again", attempt="a2", generation=2)
         self.assertNotEqual(new.allocation_id, old.allocation_id)
         self.publisher.sync()
         replacement = self.comment_for(new)
@@ -828,6 +902,44 @@ class Privacy(Register):
         self.assertRegex(body, r"\| Accountable scope \| restricted:[0-9a-f]{8} \|")
         self.assertIn("withheld from this audience", body)
 
+    def test_a_restricted_handoff_leaks_no_configured_link_or_free_text_status(self):
+        self.audience.links["MQ-0S"] = ("https://github.com/acme/secret-repo/issues/9",)
+        records = (
+            HandoffRecord("MQ-0S", "secret-project", "waiting on secret-operator for secret-repo", 1,
+                          run_ref="secret-run", accountable_scope="lane:studio/B",
+                          links=("https://github.com/acme/other-secret/issues/3",)),
+            HandoffRecord("MQ-0T", "secret-project", "dispatching the launch codes", 1,
+                          accountable_scope="lane:studio/B"),
+            HandoffRecord("MQ-0P", "open-project", "waiting on the operator", 1, accountable_scope="lane:studio/A",
+                          links=("https://github.com/banodoco/otto/issues/175",)))
+        self.publisher.sync(records)
+        text = self.hub.dump()
+        for hidden in ("secret-repo", "secret-operator", "other-secret", "secret-project", "secret-run",
+                       "launch codes", "dispatching", "github.com/acme", "studio/B"):
+            self.assertNotIn(hidden, text)
+        withheld = {c.body.splitlines()[1]: c.body for c in self.ours() if "Earlier handoff" in c.body}
+        restricted = [body for body in withheld.values() if "withheld from this audience" in body]
+        self.assertEqual(len(restricted), 2)
+        for body in restricted:
+            self.assertNotIn("| Link |", body)
+        self.assertEqual(sorted(re.search(r"\| Status \| (.*) \|", body).group(1) for body in restricted),
+                         ["waiting", "withheld"])
+        public = [body for body in withheld.values() if "withheld from this audience" not in body][0]
+        self.assertIn("| Status | waiting on the operator |", public)
+        self.assertIn("https://github.com/banodoco/otto/issues/175", public)
+
+    def test_a_restricted_allocation_leaks_no_configured_link_or_disposition(self):
+        public, private = self.launch("p1"), self.launch("secret-run", LANE_B)
+        self.release(private)
+        self.audience.links[public.allocation_id] = ("https://github.com/banodoco/otto/issues/175",)
+        self.audience.links[private.allocation_id] = ("https://github.com/acme/secret-repo/issues/2",)
+        self.publisher.sync()
+        self.assertNotIn("secret-repo", self.hub.dump())
+        self.assertNotIn("| Link |", self.comment_for(private).body)
+        self.assertIn("| Status | retired |", self.comment_for(private).body)
+        self.assertNotIn("terminated", self.comment_for(private).body)
+        self.assertIn("https://github.com/banodoco/otto/issues/175", self.comment_for(public).body)
+
     def test_the_fence_refuses_every_kind_of_leak(self):
         for leak in ("host i-0abcdef0123456789 is up", "arn:aws:ec2:us-east-1:123456789012:instance/x",
                      "account 123456789012", "token " + "a" * 40, "AKIAABCDEFGHIJKLMNOP",
@@ -890,6 +1002,245 @@ class PrivateParentScope(Register):
             self.assertTrue(policy.scope_ref(key).startswith("restricted:"), key)
         self.assertEqual(policy.scope_ref("lane:studio/A"), "lane:studio/A")
         self.assertTrue(AudiencePolicy(private_scopes=("release:x/r1",)).is_private("lane:x/A", ("release:x/r1",)))
+
+
+class SharedLaneAcrossReleases(Register):
+    """Lane keys do not name their release: one lane can serve a public release and a private one."""
+
+    CEILINGS = {"release:studio/r2": 4}
+    PRIVATE = ("release:studio/r2",)
+    SECRET_A, SECRET_B = ScopePath("acme", "studio", "r2", "A"), ScopePath("acme", "studio", "r2", "B")
+    HIDDEN = ("secret-run", "r2", "studio/A", "studio/B", "p1/primary", "p2/primary")
+
+    def assertHidden(self):
+        text = self.hub.dump()
+        for hidden in self.HIDDEN:
+            self.assertNotIn(hidden, text)
+        self.assertNoLeak()
+
+    def test_a_private_release_sharing_a_public_releases_lane_is_hidden_in_every_order(self):
+        for order in ("public first", "private first"):
+            with self.subTest(order=order):
+                self.setUp()
+                if order == "public first":
+                    public = self.launch("p1", LANE_A)
+                    self.publisher.sync()
+                    self.assertHidden()
+                    secret = self.launch("secret-run", self.SECRET_A)
+                else:
+                    secret = self.launch("secret-run", self.SECRET_A)
+                    self.publisher.sync()
+                    self.assertHidden()
+                    public = self.launch("p1", LANE_A)
+                before = self.fingerprint()
+                self.publisher.sync()
+                self.assertHidden()
+                self.assertEqual(self.fingerprint(), before)
+                for allocation in (public, secret):
+                    self.assertIn("Details for this scope are restricted", self.comment_for(allocation).body)
+                    self.assertRegex(self.comment_for(allocation).body, r"\| Accountable scope \| restricted:[0-9a-f]{8} \|")
+
+                secret = self.hand_over(secret, self.SECRET_B)                  # transferred
+                self.publisher.sync()
+                self.assertHidden()
+                self.release(secret)                                           # retired
+                self.publisher.sync()
+                self.assertHidden()
+                self.release(public)
+                report = self.publisher.sync()
+                self.assertTrue(report.current)
+                self.assertHidden()
+                self.assertOneCommentEach()
+                issue = self.issue_body()
+                self.assertNotIn("lane:studio/A", issue)
+                self.assertIn("release:studio/r1", issue, "the public release alone is still shown")
+
+    def test_a_lane_whose_ancestry_is_ambiguous_is_withheld_even_before_any_allocation(self):
+        self.audience.links["MQ-0Z"] = ("https://github.com/acme/secret-repo/issues/1",)
+        record = HandoffRecord("MQ-0Z", "secret-project", "waiting on secret-operator", 1, run_ref="secret-run",
+                               accountable_scope="lane:studio/A")
+        report = self.publisher.sync((record,))
+        self.assertTrue(report.ok)
+        text = self.hub.dump()
+        for hidden in ("secret-project", "secret-run", "secret-operator", "secret-repo", "lane:studio/A", "studio/A"):
+            self.assertNotIn(hidden, text)
+        self.assertNotIn("lane:studio/B", self.issue_body())
+
+    def test_a_handoff_is_withheld_for_any_private_ancestor_and_for_an_unknown_scope(self):
+        policy = AudiencePolicy(private_scopes=("release:studio/r2",))
+        for record in (HandoffRecord("H1", "p", "ready", 1, accountable_scope="lane:studio/Q",
+                                     ancestors=("release:studio/r2",)),
+                       HandoffRecord("H2", "p", "ready", 1),
+                       HandoffRecord("H3", "p", "ready", 1, accountable_scope="not a scope key")):
+            with self.subTest(handoff=record.handoff_id):
+                entry = redact_handoff(record, policy)
+                self.assertTrue(entry.restricted)
+                self.assertEqual((entry.project_ref.startswith("restricted:"), entry.links), (True, ()))
+        self.assertTrue(redact_handoff(HandoffRecord("H4", "p", "ready", 1, accountable_scope="lane:studio/Q"),
+                                       policy, ancestors=("release:studio/r2",)).restricted)
+        self.assertFalse(redact_handoff(HandoffRecord("H5", "p", "ready", 1, accountable_scope="lane:studio/Q"),
+                                        policy).restricted)
+        self.assertFalse(redact_handoff(HandoffRecord("H6", "p", "ready", 1), AudiencePolicy()).restricted)
+
+
+class AuthorizedWriter(Register):
+    def test_a_hub_authenticated_as_someone_else_is_refused_with_no_hub_write(self):
+        self.dest = destination(authorized_writer="quota-publisher")
+        self.audience.verify(self.dest, observed_visibility=AUDIENCE, verified_by="hub-owner")
+        self.hub = FixtureHub(writer="rogue-bot", repository=REPO, issue=ISSUE, visibility=AUDIENCE)
+        publisher = self.make_publisher()
+        allocation = self.launch("p1")
+        body, before = self.issue_body(), self.fingerprint()
+        entry = redact_allocation(allocation, revision=1, events=("reserve",), now=self.clock(), audience=self.audience)
+
+        for _ in range(3):
+            with self.assertRaises(RegisterRefused) as caught:
+                publisher.sync()
+            self.assertEqual(caught.exception.code, "unauthorized-writer")
+        with self.assertRaises(RegisterRefused):
+            publisher.publish(entry)
+
+        self.assertEqual(self.comments(), ())
+        self.assertEqual(self.issue_body(), body)
+        self.assertEqual(set(self.hub.calls), {"authenticated_writer"}, "nothing else was even read")
+        self.assertEqual(self.fingerprint(), before)
+        self.assertEqual(publisher.consecutive_failures, 3)
+
+    def test_the_authorized_writer_publishes(self):
+        self.launch("p1")
+        self.assertEqual(self.hub.authenticated_writer(), BOT)
+        self.assertTrue(self.publisher.sync().current)
+
+
+class DurableState(Register):
+    def state_dir(self):
+        return self.root / "publisher-state"
+
+    def test_a_restarted_publisher_keeps_what_it_owed_during_an_outage(self):
+        first = self.make_publisher(state_dir=self.state_dir(), escalate_after=2)
+        kept = self.launch("p1")
+        self.assertTrue(first.sync().current)
+        self.hub.inject("outage")
+        self.stop(kept)
+        ghost = self.launch("p2", LANE_B)
+        self.release(ghost)
+        for _ in range(2):
+            self.assertFalse(first.sync().ok)
+        owed = first.pending()
+        self.assertEqual(len(owed), 2)
+
+        restarted = self.make_publisher(state_dir=self.state_dir(), escalate=self.escalated.append, escalate_after=2)
+        self.assertEqual(restarted.pending(), owed)
+        self.assertEqual(restarted.consecutive_failures, 2)
+        self.assertIsNotNone(restarted.open_escalation)
+        self.assertEqual(restarted.open_escalation.route, "fleet-operator")
+        self.assertEqual(restarted.last_success_at, first.last_success_at)
+        self.assertFalse(restarted.sync().ok)
+        self.assertEqual((restarted.consecutive_failures, self.escalated), (3, []), "the open escalation is not raised twice")
+
+        self.hub.recover()
+        report = restarted.sync()
+        self.assertTrue(report.current and report.ok)
+        self.assertEqual(report.created, (final_marker(self, ghost),))
+        self.assertOneCommentEach()
+        for publisher in (restarted, self.make_publisher(state_dir=self.state_dir())):
+            self.assertEqual((publisher.pending(), publisher.consecutive_failures, publisher.open_escalation),
+                             ((), 0, None))
+        self.assertEqual(self.escalated, [])
+
+    def test_an_in_memory_publisher_forgets_a_restart_and_adopts_the_hub(self):
+        self.launch("p1")
+        self.assertTrue(self.publisher.sync().current)
+        again = self.make_publisher()
+        self.assertEqual(again.pending(), ())
+        self.assertTrue(again.sync().current)
+        self.assertOneCommentEach()
+
+    def test_two_os_processes_racing_one_register_make_one_comment_per_allocation(self):
+        allocations = [self.launch("p1"), self.launch("p2"), self.launch("p3", LANE_B), self.launch("p4", LANE_B)]
+        self.release(allocations[3])
+        before = self.fingerprint()
+        hub = SharedFileHub(self.root / "hub.pickle", writer=BOT, repository=REPO, issue=ISSUE, visibility=AUDIENCE)
+        spec = {"tests": str(Path(__file__).resolve().parent), "root": str(self.root), "hub": str(self.root / "hub.pickle"),
+                "store": self.store.path, "ceilings": dict(self.config.ceilings), "state": str(self.state_dir()),
+                "now": self.clock()}
+        processes = [subprocess.Popen([sys.executable, "-B", "-c", RACER, json.dumps({**spec, "name": name})],
+                                      stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+                     for name in ("one", "two")]
+        try:
+            deadline = time.monotonic() + 60
+            while not all((self.root / f"ready-{name}").exists() for name in ("one", "two")):
+                self.assertTrue(all(p.poll() is None for p in processes), "a publisher process died at start-up")
+                self.assertLess(time.monotonic(), deadline)
+                time.sleep(0.01)
+            (self.root / "go").touch()
+            results = [(p.communicate(timeout=120), p.returncode) for p in processes]
+        finally:
+            for process in processes:
+                process.kill()
+                process.wait()
+        for (out, err), code in results:
+            self.assertEqual(code, 0, err)
+            self.assertTrue(all(ok for ok, _ in json.loads(out)))
+            self.assertTrue(json.loads(out)[-1][1])
+
+        comments = [c for c in hub.comments_of(REPO, ISSUE) if c.author == BOT]
+        markers = [line for c in comments for line in c.body.splitlines() if line.startswith("message_id: alloc-reg-")]
+        self.assertEqual(sorted(markers), sorted({f"message_id: {final_marker(self, a)}" for a in allocations}))
+        self.assertEqual(len(comments), 4)
+        calls = hub.recorded()
+        self.assertEqual((calls.count("create_comment"), calls.count("delete_comment")), (4, 0),
+                         "one writer at a time: no duplicate was ever made, then cleaned up")
+        self.assertEqual(self.fingerprint(), before)
+
+
+class NewestDuplicateStands(Register):
+    @staticmethod
+    def revision(comment):
+        return int(re.search(r"^fleet_revision: (\d+)$", comment.body, re.MULTILINE).group(1))
+
+    def test_a_later_duplicate_ahead_of_fleet_is_kept_and_the_older_one_removed(self):
+        allocation = self.launch("p1")
+        self.publisher.sync()
+        first = self.comment_for(allocation)
+        ahead = first.body.replace(f"fleet_revision: {self.revision(first)}", f"fleet_revision: {self.revision(first) + 5}")
+        later = self.hub.post_as(BOT, REPO, ISSUE, ahead)
+        before = self.fingerprint()
+
+        report = self.publisher.sync()
+
+        self.assertEqual(self.ours(), [later], "the newer evidence stands")
+        self.assertEqual(report.deduplicated, (final_marker(self, allocation),))
+        self.assertEqual(len(report.rejected), 1)
+        self.assertIn("older than", report.rejected[0])
+        self.assertFalse(report.current)
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_the_newer_duplicate_is_updated_when_fleet_has_moved_past_both(self):
+        allocation = self.launch("p1")
+        self.publisher.sync()
+        first = self.comment_for(allocation)
+        newer = first.body.replace(f"fleet_revision: {self.revision(first)}", f"fleet_revision: {self.revision(first) + 1}")
+        later = self.hub.post_as(BOT, REPO, ISSUE, newer)
+        self.stop(allocation)
+        fleet_revision = self.store.history(allocation.allocation_id)[-1].sequence
+        self.assertGreater(fleet_revision, self.revision(first) + 1)
+
+        report = self.publisher.sync()
+
+        self.assertTrue(report.current)
+        (survivor,) = self.ours()
+        self.assertEqual(survivor.comment_id, later.comment_id)
+        self.assertEqual(self.revision(survivor), fleet_revision)
+        self.assertIn("held (stopped)", survivor.body)
+
+    def test_equal_revisions_keep_the_earliest_comment(self):
+        allocation = self.launch("p1")
+        self.publisher.sync()
+        first = self.comment_for(allocation)
+        self.hub.post_as(BOT, REPO, ISSUE, first.body)
+        self.assertEqual(self.publisher.sync().deduplicated, (final_marker(self, allocation),))
+        self.assertEqual(self.ours(), [first])
 
 
 class BoardlessWorkspace(Register):

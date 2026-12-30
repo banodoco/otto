@@ -26,11 +26,14 @@ from deploy.aws.driver.ec2_fleet_transport import Ec2FleetTransport
 from deploy.aws.driver.ec2_task_driver import Ec2TaskDriverTransport
 from otto.core.machine_quotas import (
     LAUNCH_WINDOW_SECONDS,
+    ActorRoleBinding,
     ControlledClock,
     CostBounds,
     DemandKey,
     MachineAsk,
+    ProjectAssignment,
     QuotaError,
+    RoleGrant,
     ScopePath,
 )
 from otto.dedication import AW3_CALLS
@@ -57,7 +60,9 @@ COST = CostBounds(host_class="medium", hourly_rate_usd=0.05, storage_gib_month_u
 ASK = MachineAsk(host_class="medium", lease_seconds=2 * HOUR, lifetime_seconds=8 * HOUR, storage_gib=50)
 LANE_A = ScopePath("acme", "studio", "r1", "A")
 LANE_B = ScopePath("acme", "studio", "r1", "B")
+RELEASE = ScopePath("acme", "studio", "r1")
 WRITER = WriterIdentity("fleet-quota-writer", 1)
+SUCCESSOR = WriterIdentity("fleet-quota-writer", 2)
 LEAD = {"actor": "lead", "authority_token": "good"}
 
 
@@ -92,6 +97,29 @@ class FixtureAuthority:
         return (allocation_id, donor_scope.key) in self.ended
 
 
+class ReadingAuthority(FixtureAuthority):
+    """An authority that also answers for assignments and live roles, as the deployed one does."""
+
+    def __init__(self):
+        super().__init__()
+        self.assignments, self.bindings = {}, {}
+
+    def assign(self, run, scope, *, lane=None, **changes):
+        self.assignments[run] = ProjectAssignment(
+            workspace="studio", project_run=run, project_slug=run, scope=scope, state="runnable",
+            assigned_lane=lane or scope.lane, **changes)
+
+    def appoint(self, actor, *grants):
+        self.bindings[actor] = ActorRoleBinding(
+            actor, tuple(RoleGrant(role, scope, 1) for role, scope in grants), "session", 1)
+
+    def assignment(self, demand):
+        return self.assignments.get(demand.project_run)
+
+    def binding(self, actor_id):
+        return self.bindings.get(actor_id)
+
+
 class Fixture(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -115,9 +143,10 @@ class Fixture(unittest.TestCase):
         return FleetQuotaWriter(**{**settings, **changes})
 
     @staticmethod
-    def request(run, scope=LANE_A, *, operation=None, attempt="a1", ask=ASK, **changes):
-        settings = dict(demand=DemandKey("studio", run), scope=scope,
-                        identity=LimitRequest(operation or f"op-{run}", attempt, 1), ask=ask,
+    def request(run, scope=LANE_A, *, operation=None, attempt="a1", generation=1, slot="primary", ask=ASK,
+                **changes):
+        settings = dict(demand=DemandKey("studio", run, slot), scope=scope,
+                        identity=LimitRequest(operation or f"op-{run}", attempt, generation), ask=ask,
                         requester="lead", holder="lead", cleanup_owner="lead", authority_token="good")
         return FleetRequest(**{**settings, **changes})
 
@@ -336,7 +365,7 @@ class ReplayAndIdentity(Fixture):
         self.assertEqual((moved.code, moved.limiting_scope), ("scope-moved", "lane:studio/A"))
         self.assertBought(1)
 
-    def test_after_release_only_a_new_attempt_buys_a_replacement(self):
+    def test_after_release_only_a_new_attempt_at_a_higher_generation_buys_a_replacement(self):
         self.open(draft(a=1))
         first = self.launched("p1")
         self.one.reserve_and_launch(self.request("p1", operation="op-joined", attempt="a7"))
@@ -344,8 +373,11 @@ class ReplayAndIdentity(Fixture):
         self.one.confirm_released(first.allocation_id, verified_by_provider=True)
         for late in (self.request("p1"), self.request("p1", operation="op-joined", attempt="a7")):
             self.assertEqual(self.two.reserve_and_launch(late).code, "attempt-finished")
+        for generation in (0, 1):
+            late = self.request("p1", operation="op-new", attempt="a2", generation=generation)
+            self.assertEqual(self.two.reserve_and_launch(late).code, "generation-terminated")
         self.assertBought(1)
-        second = self.two.reserve_and_launch(self.request("p1", attempt="a2"))
+        second = self.two.reserve_and_launch(self.request("p1", attempt="a2", generation=2))
         self.assertEqual(second.outcome, "granted")
         self.assertNotEqual(second.allocation.provider_token, first.provider_token)
         self.assertBought(2)
@@ -369,6 +401,365 @@ class ReplayAndIdentity(Fixture):
                     else:
                         self.assertEqual((retry.code, retry.allocation.state), (code, "uncertain"))
                     self.assertEqual(self.held("lane:studio/A"), 1)
+
+
+class TerminatedGenerations(Fixture):
+    def release(self, allocation, writer=None):
+        self.one.release_host(allocation.allocation_id, **LEAD)
+        return (writer or self.one).confirm_released(allocation.allocation_id, verified_by_provider=True)
+
+    def test_a_delayed_generation_cannot_use_its_successors_machine(self):
+        self.open()
+        self.release(self.launched("p1"))
+        self.launched("p1", attempt="a2", generation=2)
+        late = self.two.reserve_and_launch(self.request("p1", operation="op-late", attempt="a3"))
+        self.assertEqual((late.code, late.allocation), ("generation-terminated", None))
+        self.assertBought(2)
+        self.assertEqual(self.launched("p2").identity.generation, 1)     # Another demand is unaffected.
+
+    def test_every_generation_that_shared_the_machine_is_retired(self):
+        self.open()
+        held = self.launched("p1")
+        self.two.reserve_and_launch(self.request("p1", operation="op-other", attempt="a9", generation=4))
+        self.release(held)
+        self.assertEqual(self.store.terminated_generation(held.demand), 4)
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1", attempt="a2", generation=4)).code,
+                         "generation-terminated")
+        self.launched("p1", attempt="a3", generation=5)
+
+    def test_release_and_retirement_commit_together(self):
+        self.open()
+        held = self.launched("p1")
+        self.provider.inject("fail_during_release_write")
+        with self.assertRaises(InjectedCrash):
+            self.release(held)
+        self.assertEqual((self.store.allocation(held.allocation_id).state,
+                          self.store.terminated_generation(held.demand)), ("draining", -1))
+        self.release(held)
+        self.assertEqual(self.store.terminated_generation(held.demand), 1)
+        with sqlite3.connect(self.store.path) as db:
+            for statement in ("DELETE FROM terminated_generations",
+                              "UPDATE terminated_generations SET max_terminated_generation = 0"):
+                with self.assertRaises(sqlite3.IntegrityError):
+                    db.execute(statement)
+        db.close()
+
+    def test_a_launch_that_never_happened_retires_nothing(self):
+        self.open()
+        self.provider.inject("reject_launch")
+        self.one.reserve_and_launch(self.request("p1"))
+        self.launched("p1", attempt="a2")
+
+
+class AssignmentsSlotsAndRoles(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.authority = ReadingAuthority()
+        for run in ("p1", "p2", "p3"):
+            self.authority.assign(run, LANE_A)
+
+    def test_a_made_up_slot_does_not_add_a_machine(self):
+        self.open()
+        self.launched("p1")
+        extra = self.two.reserve_and_launch(self.request("p1", operation="op-extra", attempt="a2", slot="extra"))
+        self.assertEqual((extra.outcome, extra.code), ("refused", "slot-not-permitted"))
+        self.assertBought(1)
+        self.assertEqual(len(self.store.allocations()), 1)
+
+    def test_a_configured_slot_does(self):
+        self.open(draft(allowed_slots=("primary", "extra")))
+        self.launched("p1")
+        self.launched("p1", operation="op-extra", slot="extra")
+        self.assertBought(2)
+
+    def test_the_request_must_match_the_accepted_assignment(self):
+        self.open()
+        self.authority.assign("wrong-lane", LANE_A, lane="B")
+        self.authority.assign("lane-work", RELEASE, lane="A", direct_lead_allowed=True)
+        self.authority.assign("direct", RELEASE)
+        self.authority.assign("blocked", LANE_A)
+        self.authority.assignments["blocked"] = replace(self.authority.assignments["blocked"], state="blocked")
+        for run, scope, code in (("wrong-lane", LANE_A, "scope-mismatch"), ("p1", LANE_B, "scope-mismatch"),
+                                 ("lane-work", RELEASE, "fabricated-scope"),
+                                 ("direct", RELEASE, "direct-lead-disallowed"),
+                                 ("blocked", LANE_A, "project-blocked"), ("unknown", LANE_A, "unapproved-run")):
+            with self.subTest(run=run, scope=scope.key):
+                claimed = ProjectAssignment(workspace="studio", project_run=run, project_slug=run, scope=scope,
+                                            state="runnable", assigned_lane=scope.lane, direct_lead_allowed=True)
+                # The caller's flattering claim never outranks the authority's record.
+                decision = self.one.reserve_and_launch(self.request(run, scope, assignment=claimed))
+                self.assertEqual((decision.outcome, decision.code), ("refused", code))
+        self.assertBought(0)
+        self.authority.assign("direct", RELEASE, direct_lead_allowed=True)
+        self.launched("direct", RELEASE)
+
+    def test_an_authority_without_records_still_refuses_unproven_direct_work(self):
+        self.authority = FixtureAuthority()
+        self.open()
+        self.assertEqual(self.one.reserve_and_launch(self.request("p1", RELEASE)).code, "direct-lead-disallowed")
+        claim = ProjectAssignment(workspace="studio", project_run="p1", project_slug="p1", scope=RELEASE,
+                                  state="runnable", direct_lead_allowed=True)
+        self.launched("p1", RELEASE, assignment=claim)
+        self.assertEqual(self.authority.queries[-1].assignment, claim)      # It was asked to vouch for the claim.
+
+    def test_a_role_allowance_below_the_ceiling_binds_whoever_filled_the_lane(self):
+        self.open(draft(a=5, role_allowances={"orchestrator@lane": 2, "lead": 3, "worker": 0}))
+        self.authority.appoint("orla", ("orchestrator", LANE_A))
+        self.authority.appoint("lead", ("lead", RELEASE))
+        self.authority.appoint("wes", ("worker", LANE_A))
+        self.launched("p1")
+        self.launched("p2", requester="orla")
+        full = self.one.reserve_and_launch(self.request("p3", requester="orla"))
+        self.assertEqual((full.outcome, full.code, full.limiting_scope),
+                         ("waiting", "role-ceiling-reached", "lane:studio/A"))
+        for actor, code in (("wes", "role-zero-allowance"), ("stranger", "unknown-role")):
+            self.assertEqual(self.one.reserve_and_launch(self.request("p3", requester=actor)).code, code)
+        # Claiming a role the actor does not hold gains nothing.
+        self.assertEqual(self.one.reserve_and_launch(
+            self.request("p3", requester="orla", requester_role="lead")).code, "unknown-role")
+        self.launched("p3")
+        self.assertBought(3)
+
+    def test_two_controllers_race_for_the_last_role_slot(self):
+        self.authority.appoint("orla", ("orchestrator", LANE_A))
+        self.open(draft(a=5, role_allowances={"orchestrator": 1}))
+        results = self.race(*[
+            lambda writer=writer, run=run: writer.reserve_and_launch(self.request(run, requester="orla"))
+            for writer, run in ((self.one, "p1"), (self.two, "p2"))])
+        self.assertEqual(sorted(r.code or r.outcome for r in results), ["granted", "role-ceiling-reached"])
+        self.assertBought(1)
+
+    def test_a_transfer_respects_the_role_that_authorises_it(self):
+        self.open(draft(role_allowances={"lead@lane": 1, "lead@release": 5}))
+        self.authority.appoint("lead", ("lead", RELEASE))
+        self.authority.assign("p2", LANE_B)
+        moving, _ = self.launched("p1"), self.launched("p2", LANE_B)
+        self.authority.appoint("lead", ("lead", LANE_B))
+        self.assertEqual(self.one.transfer_allocation(self.transfer(moving)).code, "role-ceiling-reached")
+        self.assertEqual(self.store.allocation(moving.allocation_id), moving)
+
+    def test_an_earlier_document_keeps_its_digest_and_gets_the_strict_defaults(self):
+        document = json.loads(draft().to_bytes())
+        self.assertFalse({"allowed_slots", "role_allowances"} & set(document))
+        config = draft(allowed_slots=("primary", "extra"), role_allowances={"lead@lane": 1})
+        loaded = verified(config)
+        self.assertEqual((loaded.allowed_slots, dict(loaded.role_allowances)),
+                         (("primary", "extra"), {"lead@lane": 1}))
+        for bad in ({"allowed_slots": ()}, {"allowed_slots": "primary"}, {"role_allowances": {"lead@moon": 1}},
+                    {"role_allowances": {"lead": True}}):
+            with self.subTest(bad), self.assertRaises(QuotaError):
+                draft(**bad)
+
+
+class PolicyAndWriterAtThePurchase(Fixture):
+    def tighten(self, **limits):
+        """The owner activates a stricter configuration; returns a controller running under it."""
+
+        self.config = verified(draft(policy_version=2, **limits))
+        self.store.activate(self.config, WRITER, START)
+        return self.controller()
+
+    LIMITS = {
+        "hours": ({"cost": {"max_machine_hours": 7}}, "budget-exceeded"),
+        "storage": ({"cost": {"max_storage_gib": 49}}, "budget-exceeded"),
+        "lease": ({"cost": {"max_lease_seconds": HOUR}}, "lifetime-exceeded"),
+        "lifetime": ({"cost": {"max_total_lifetime_seconds": 4 * HOUR}}, "lifetime-exceeded"),
+        "ceiling": ({"a": 0}, "policy-tightened"),
+        "slot": ({"allowed_slots": ("other",)}, "policy-tightened"),
+    }
+
+    def test_a_tighter_policy_stops_an_unbought_machine_and_keeps_its_charge(self):
+        for boundary in ("fail_after_reserve_before_launch", "fail_after_attempt_before_launch"):
+            for name, (limits, code) in self.LIMITS.items():
+                with self.subTest(boundary=boundary, limit=name):
+                    self.setUp()
+                    self.open()
+                    self.provider.inject(boundary)
+                    with self.assertRaises(InjectedCrash):
+                        self.one.reserve_and_launch(self.request("p1"))
+                    before = self.store.allocations()
+                    writer = self.tighten(**limits)
+                    self.clock.advance(LAUNCH_WINDOW_SECONDS)
+                    retry = writer.reserve_and_launch(self.request("p1"))
+                    self.assertEqual((retry.code, retry.allocation), (code, before[0]))
+                    self.assertEqual(self.store.allocations(), before)
+                    self.assertEqual(self.held("lane:studio/A"), 1)
+                    self.assertEqual(self.provider.provision_calls, 0)
+
+    def test_two_reservations_may_not_both_launch_over_a_lowered_ceiling(self):
+        self.open()
+        self.launched("p1")
+        self.provider.inject("fail_after_reserve_before_launch")
+        with self.assertRaises(InjectedCrash):
+            self.one.reserve_and_launch(self.request("p2"))
+        self.assertEqual(self.tighten(a=1).reserve_and_launch(self.request("p2")).code, "policy-tightened")
+        self.assertBought(1)
+
+    def test_a_tighter_policy_still_adopts_a_machine_already_bought(self):
+        for name, (limits, _) in self.LIMITS.items():
+            with self.subTest(limit=name):
+                self.setUp()
+                self.open()
+                self.provider.inject("fail_after_launch_before_persist")
+                self.one.reserve_and_launch(self.request("p1"))
+                found = self.tighten(**limits).reserve_and_launch(self.request("p1"))
+                self.assertEqual((found.code, found.allocation.state), (None, "active"))
+                self.assertEqual(self.provider.provision_calls, 1)
+                self.assertBought(1)
+
+    def at_the_last_moment(self, act):
+        """A controller during whose launch ``act`` runs between the saved attempt and the call."""
+
+        def checkpoint(boundary):
+            if boundary == "fail_after_attempt_before_launch":
+                act()
+        return self.controller(checkpoint=checkpoint)
+
+    def test_a_policy_change_after_the_attempt_stops_the_call(self):
+        self.open()
+        stricter = verified(draft(policy_version=2, cost={"max_machine_hours": 7}))
+        overtaken = self.at_the_last_moment(lambda: self.store.activate(stricter, WRITER, START))
+        decision = overtaken.reserve_and_launch(self.request("p1"))
+        self.assertEqual((decision.code, decision.allocation.state), ("config-digest-mismatch", "uncertain"))
+        self.assertEqual((self.provider.provision_calls, self.held("lane:studio/A")), (0, 1))
+
+    def test_a_revoked_authority_after_the_attempt_stops_the_call(self):
+        self.open()
+        writer = self.at_the_last_moment(lambda: setattr(self.authority, "authorizes", lambda query: False))
+        self.assertEqual(writer.reserve_and_launch(self.request("p1")).code, "not-authorised")
+        self.assertEqual(self.provider.provision_calls, 0)
+
+    def test_a_writer_replaced_after_the_attempt_never_calls_and_its_successor_recovers(self):
+        self.open()
+        overtaken = self.at_the_last_moment(lambda: self.store.activate(self.config, SUCCESSOR, START))
+        decision = overtaken.reserve_and_launch(self.request("p1"))
+        self.assertEqual((decision.code, decision.allocation.state), ("writer-fenced", "uncertain"))
+        self.assertEqual(self.provider.provision_calls, 0)
+        # The fenced writer's launch window does not hold its successor up.
+        done = self.controller(writer=SUCCESSOR).reserve_and_launch(self.request("p1")).allocation
+        self.assertEqual((done.state, done.provider_token), ("active", decision.allocation.provider_token))
+        self.assertEqual(self.provider.provision_calls, 1)
+        self.assertBought(1)
+
+
+class DiskGrowthBudget(Fixture):
+    def grow(self, writer, allocation, gib, **changes):
+        return writer.reserve_disk_growth(allocation.allocation_id, gib, "good", now=self.clock(), **changes)
+
+    def test_growth_is_charged_before_the_disk_changes(self):
+        self.open(draft(cost={"max_storage_gib": 100}))
+        held = self.launched("p1")
+        growth = self.grow(self.one, held, 50)
+        self.assertEqual((growth.target_gib, growth.state), (100, "reserved"))
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 100)
+        self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "storage-exhausted")
+        self.assertRefused("disposition-unverified", self.one.confirm_disk_growth, growth.growth_id)
+        self.provider.set_host(held.provider_host_id, storage_gib=100)
+        self.assertRefused("disposition-unverified", self.one.cancel_disk_growth, growth.growth_id, "good")
+        self.assertEqual(self.one.confirm_disk_growth(growth.growth_id).state, "confirmed")
+        self.assertEqual(self.one.confirm_disk_growth(growth.growth_id).state, "confirmed")
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 100)
+        self.assertEqual(self.events(held)[-2:], ["disk_growth_reserved", "disk_growth_confirmed"])
+        self.assertBought(1)
+
+    def test_oversized_or_unauthorised_growth_changes_nothing(self):
+        self.open(draft(cost={"max_storage_gib": 100}))
+        held = self.launched("p1")
+        before = self.store.history(held.allocation_id)
+        self.assertRefused("storage-exhausted", self.grow, self.one, held, 51)
+        self.assertRefused("not-authorised", self.one.reserve_disk_growth, held.allocation_id, 1, "forged")
+        for size in (0, -5, True, 1.5):
+            with self.assertRaises(QuotaError):
+                self.grow(self.one, held, size)
+        self.store.activate(self.config, SUCCESSOR, START)
+        self.assertRefused("writer-fenced", self.grow, self.one, held, 1)
+        self.assertEqual((self.store.allocation(held.allocation_id), self.store.history(held.allocation_id)),
+                         (held, before))
+
+    def test_two_growths_race_for_the_last_of_the_budget(self):
+        for number in range(6):
+            with self.subTest(round=number):
+                self.provider = FaultInjectingCountingProvider()
+                self.open(draft(cost={"max_storage_gib": 150}), name=f"grow-{number}.db")
+                first, second = self.launched("p1"), self.launched("p2", LANE_B)
+                results = self.race(lambda: self.grow(self.one, first, 50), lambda: self.grow(self.two, second, 50))
+                self.assertEqual(sorted(getattr(r, "code", None) or r.state for r in results),
+                                 ["reserved", "storage-exhausted"])
+                self.assertEqual(sum(a.storage_gib_reserved for a in self.store.allocations()), 150)
+
+    def test_one_machine_has_one_unsettled_growth_and_a_named_one_replays(self):
+        self.open()
+        held = self.launched("p1")
+        growth = self.grow(self.one, held, 50, growth_id="grow-1")
+        self.assertEqual(self.grow(self.two, held, 50, growth_id="grow-1"), growth)
+        self.assertRefused("operation-conflict", self.grow, self.two, held, 60, growth_id="grow-1")
+        self.assertRefused("growth-pending", self.grow, self.two, held, 50)
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 100)
+        self.assertRefused("not-authorised", self.one.cancel_disk_growth, "grow-1", "forged")
+        self.assertEqual(self.one.cancel_disk_growth("grow-1", "good").state, "cancelled")
+        self.assertEqual(self.one.cancel_disk_growth("grow-1", "good").state, "cancelled")
+        self.assertEqual(self.store.allocation(held.allocation_id).storage_gib_reserved, 50)
+        self.assertEqual(self.grow(self.one, held, 10).target_gib, 60)
+        self.assertRefused("unknown-growth", self.one.confirm_disk_growth, "nothing")
+
+    def test_a_release_closes_an_unsettled_growth(self):
+        self.open()
+        held = self.launched("p1")
+        growth = self.grow(self.one, held, 50)
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertEqual(self.store.disk_growth(growth.growth_id).state, "closed")
+        self.assertRefused("wrong-state", self.one.cancel_disk_growth, growth.growth_id, "good")
+
+
+class Handovers(Fixture):
+    def hand(self, allocation, **changes):
+        return self.one.record_handover(allocation.allocation_id, **{
+            "new_holder": "orla", "authority_token": "good", "appointment_id": "apt-1", "holder_epoch": 3,
+            "now": self.clock(), **changes})
+
+    def test_the_holder_changes_and_nothing_else_does(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(60)
+        handed = self.hand(held)
+        self.assertEqual(handed, replace(held, holder="orla", version=held.version + 1, updated_at=self.clock()))
+        self.assertEqual(self.store.allocation(held.allocation_id), handed)
+        event = self.store.history(held.allocation_id)[-1]
+        self.assertEqual((event.event, event.actor, dict(event.detail)),
+                         ("handover", "orla", {"old_holder": "lead", "new_holder": "orla",
+                                               "appointment_id": "apt-1", "holder_epoch": 3}))
+        self.assertEqual(self.authority.queries[-1].action, "handover")
+        self.assertEqual(self.hand(held), handed)       # A replay adds nothing.
+        self.assertEqual(self.events(held).count("handover"), 1)
+        self.assertEqual(self.provider.provision_calls, 1)
+        self.assertBought(1)
+
+    def test_an_unauthorised_fenced_or_late_handover_is_refused(self):
+        self.open()
+        held = self.launched("p1")
+        self.assertRefused("not-authorised", self.hand, held, authority_token="forged")
+        self.assertEqual(self.store.allocation(held.allocation_id), held)
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.one.confirm_released(held.allocation_id, verified_by_provider=True)
+        self.assertRefused("wrong-state", self.hand, held)
+        self.assertEqual(self.store.allocation(held.allocation_id).holder, "lead")
+        self.store.activate(self.config, SUCCESSOR, START)
+        self.assertRefused("writer-fenced", self.hand, held)
+
+    def test_a_handover_during_a_launch_does_not_strand_it(self):
+        self.open()
+        buy = self.provider.provision
+
+        def handed_while_rejecting(**call):
+            self.hand(self.store.allocations()[0])
+            return buy(**call)
+
+        self.provider.provision = handed_while_rejecting
+        self.provider.inject("reject_launch")
+        decision = self.one.reserve_and_launch(self.request("p1"))
+        self.assertEqual((decision.outcome, decision.allocation.holder), ("launch_failed", "orla"))
+        self.assertEqual(self.held("lane:studio/A"), 0)
 
 
 class FaultsAtEveryBoundary(Fixture):
@@ -793,18 +1184,18 @@ class OneProtectedWriter(Fixture):
 
     def test_a_replaced_writer_is_fenced_even_with_a_launch_in_flight(self):
         self.open()
-        successor, buy = WriterIdentity("fleet-quota-writer", 2), self.provider.provision
+        buy = self.provider.provision
 
         def replaced_while_buying(**call):
             host = buy(**call)
-            self.store.activate(self.config, successor, START)
+            self.store.activate(self.config, SUCCESSOR, START)
             return host
 
         self.provider.provision = replaced_while_buying
         overtaken = self.one.reserve_and_launch(self.request("p1"))
         self.assertEqual((overtaken.code, overtaken.allocation.state), ("writer-fenced", "uncertain"))
         self.assertEqual(self.one.reserve_and_launch(self.request("p2")).code, "writer-fenced")
-        held = self.controller(writer=successor).reserve_and_launch(self.request("p1")).allocation
+        held = self.controller(writer=SUCCESSOR).reserve_and_launch(self.request("p1")).allocation
         self.assertEqual(held.state, "active")
         self.assertBought(1)
 

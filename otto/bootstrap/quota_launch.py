@@ -41,22 +41,45 @@ slot has moved on (``stale-epoch``) is refused.  Lane appointments span as many
 projects as the lane has; closing one project never touches the lane's
 appointment or its holder.
 
+Every privileged action is judged by the resolver
+-------------------------------------------------
+
+Reserve, transfer, appoint a lane, approve a dispatcher, cancel, stop, release and
+grow a disk each go through :meth:`QuotaAuthorityResolver.authorize_operation`
+with the *exact* appointment the caller presented, so a person holding two
+appointments never borrows the broader one.  Cleanup actions read the cleanup
+owner from the Fleet allocation record, never from the caller.  A handover is
+judged by custody and coverage alone: it records who holds a machine, never what
+it may buy.  Disposal always runs through the one recovery coordinator.
+
+One delivery, once
+------------------
+
+A delivery is claimed durably, under a per-demand lock and with a stable key,
+*before* the transport is called.  The transport is idempotent on that key and may
+read a delivery back, so a reply that was accepted but lost is found, not resent.
+Holder custody is re-checked after admission, before the lane is ensured and again
+just before the transport is called: a displaced session is fenced with no delivery.
+
 The lock order is fixed: the coordinator never calls the Fleet writer while it
 holds a ledger or appointment lock, because the writer calls back into the
-authority, which takes those same locks.
+authority, which takes those same locks.  The per-demand delivery lock is taken
+before, and never inside, any of them.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import re
 import stat
 import uuid
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Callable, Mapping, Protocol
+from typing import Any, Callable, Iterator, Mapping, Protocol
 
 from ..core import machine_quotas as mq
 from ..engine import quota_authority as qa
@@ -70,6 +93,7 @@ from ..hosts.fleet_quota_writer import (
     FleetRequest,
     TransferRequest,
 )
+from ..hosts.quota_recovery import CloseRequest, HostMutationRefused, QuotaRecoveryCoordinator
 from ..hosts.worker_limits import LimitRequest
 from ..runtime.launch import (
     AWS_PROMPT_LIMIT_BYTES,
@@ -103,8 +127,11 @@ PROMPT_LIMIT_BYTES = AWS_PROMPT_LIMIT_BYTES
 LEDGER_SECTION = "quota_launch"
 STAGING_DIRECTORY = "briefs"
 
-#: The resolver judges who may ask and where, never how large. It never reads the ask.
-_PROBE_ASK = mq.MachineAsk(host_class="probe", lease_seconds=1, lifetime_seconds=1, storage_gib=1)
+#: Fleet's action names, mapped to the resolver's privileged operations. ``handover`` is judged apart.
+_OPERATION = {"reserve": "reserve", "transfer": "transfer", "appoint_lane": "appoint_lane",
+              "approve_dispatcher": "approve_dispatcher", "cancel": "cancel", "stop": "stop",
+              "release": "release", "grow_disk": "expand_storage"}
+_CLEANUP = ("cancel", "stop", "release")
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
 _READY_STATES = ("booting", "active")
@@ -140,9 +167,16 @@ class LaunchPayload:
 
 
 class LaunchTransport(Protocol):
-    """A dumb plug. It carries one payload to one host and returns its own receipt id, or raises."""
+    """A dumb plug. It carries one payload to one host and returns its own receipt id, or raises.
 
-    def deliver(self, payload: LaunchPayload) -> str: ...
+    ``delivery_key`` names one logical delivery. A transport must be idempotent on it: a
+    second call with the same key returns the first receipt and sends nothing. It may also
+    offer ``lookup_delivery(delivery_key) -> str | None``, which reads back a receipt for a
+    delivery that was accepted but whose reply was lost; without it the key alone makes a
+    resend safe.
+    """
+
+    def deliver(self, payload: LaunchPayload, *, delivery_key: str) -> str: ...
 
 
 class BoardPublisher(Protocol):
@@ -392,6 +426,22 @@ class LaunchState:
     def lane_slot(self, lane: str) -> str:
         return slot_key(self.workspace, "orchestrator", lane)
 
+    @contextmanager
+    def serialized(self, name: str) -> Iterator[None]:
+        """One named critical section across every session and process sharing this directory.
+
+        An advisory lock on its own file, so a crashed holder frees it. It is never taken while
+        a ledger or appointment lock is held.
+        """
+
+        self.directory.mkdir(parents=True, exist_ok=True)
+        descriptor = os.open(self.directory / f"{name}.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            yield
+        finally:
+            os.close(descriptor)
+
     def verify(self, claim: HolderClaim) -> Verdict:
         return verify_custody(self.appointments, self.custody, claim.appointment_id, claim.actor, claim.epoch)
 
@@ -451,10 +501,24 @@ class LaunchAppointmentAuthority:
 
     def __init__(self, *, state: LaunchState, portfolio: str, trusted: qa.TrustedLedger,
                  pinned_commit: str | None, clock: Callable[[], float],
-                 role_map: qa.RoleMap | None = None) -> None:
+                 role_map: qa.RoleMap | None = None, store: FleetQuotaStore | None = None,
+                 allowed_slots: tuple[str, ...] | None = None) -> None:
         self.state, self.portfolio, self.trusted = state, portfolio, trusted
         self.pinned_commit, self._clock = pinned_commit, clock
         self.role_map = role_map or qa.RoleMap.for_vocabulary(trusted.ledger.vocabulary)
+        self.store, self.allowed_slots = store, None if allowed_slots is None else tuple(allowed_slots)
+
+    def bind_store(self, store: FleetQuotaStore) -> None:
+        """Read cleanup owners from this Fleet store. Without one, a cleanup action needs full authority."""
+
+        if self.store is None:
+            self.store = store
+
+    def presented(self, appointment: Appointment) -> tuple[str, str, str]:
+        """``(slot, role, level)`` of the one appointment a caller presents, exactly as the resolver names it."""
+
+        scope = self._scope(appointment)
+        return f"{appointment.role}@{scope.key}", appointment.role, scope.level
 
     # ----- the AuthorityReader -----------------------------------------------------
 
@@ -526,27 +590,45 @@ class LaunchAppointmentAuthority:
             return custody
         appointment = custody.appointment
         grant = mq.RoleGrant(appointment.role, self._scope(appointment), custody.epoch)
-        if query.action not in ("reserve", "transfer"):
+        if query.role not in (None, appointment.role) or query.role_level not in (None, grant.scope.level):
+            return Verdict(False, "role-mismatch", f"the presented appointment is {grant.slot}, not "
+                                                   f"{query.role or appointment.role}@{query.role_level or grant.scope.level}")
+        if query.action == "handover":
+            return self._handover(custody, grant, query)
+        operation = _OPERATION.get(query.action)
+        if operation is None:
+            return Verdict(False, "unsupported-request", f"{query.action!r} is not an action this authority knows")
+        if operation in ("reserve", "transfer"):
+            refused = self._project(query)
+            if refused is not None:
+                return refused
+        if operation == "reserve" and not provisioning:
             return self._covers(custody, grant, query.scope)
-        refused = self._project(query.demand, query.scope)
-        if refused is not None:
-            return refused
-        sides = (query.scope, query.donor_scope) if query.action == "transfer" else (query.scope,)
-        for scope in sides:
-            if scope is None:
-                return Verdict(False, "out-of-scope", "a transfer names its donor")
-            verdict = self._eligible(custody, grant, query, scope) if provisioning \
-                else self._covers(custody, grant, scope)
-            if not verdict.allowed:
-                return verdict
-        return custody
+        return self._operation(custody, grant, query, operation)
 
-    def _project(self, demand: mq.DemandKey, scope: mq.ScopePath) -> Verdict | None:
+    def _project(self, query: AuthorityQuery) -> Verdict | None:
+        """The run must be an accepted, unblocked assignment in exactly this scope, this lane and this slot."""
+
+        demand, scope = query.demand, query.scope
         assignment = self.assignment(demand)
         if assignment is None:
             return Verdict(False, "unapproved-run", f"no accepted assignment for {demand}")
+        if query.assignment is not None and query.assignment != assignment:
+            return Verdict(False, "fabricated-assignment", f"the assignment offered for {demand} is not the accepted one")
         if assignment.state == "blocked":
             return Verdict(False, "project-blocked", assignment.blocked_reason or "the project is blocked")
+        if self.allowed_slots is not None and demand.slot_name not in self.allowed_slots:
+            return Verdict(False, "slot-not-permitted", f"the configuration defines no slot {demand.slot_name!r}")
+        lane = assignment.assigned_lane
+        if lane != assignment.scope.lane:
+            return Verdict(False, "scope-mismatch", f"{demand.project_run} is assigned to lane {lane} but its "
+                                                    f"scope is {assignment.scope.key}")
+        if scope.lane is None:
+            if lane is not None:
+                return Verdict(False, "fabricated-scope", f"{demand.project_run} belongs to lane {lane} and "
+                                                          "cannot be charged as direct work")
+            if not assignment.direct_lead_allowed:
+                return Verdict(False, "direct-lead-disallowed", f"{demand.project_run} is not approved as direct work")
         if assignment.scope != scope:
             return Verdict(False, "fabricated-scope", f"{demand} is assigned to {assignment.scope.key}, "
                                                       f"not {scope.key}")
@@ -558,13 +640,33 @@ class LaunchAppointmentAuthority:
             return custody
         return Verdict(False, "out-of-scope", f"{grant.slot} does not cover {scope.key}")
 
-    def _eligible(self, custody: Verdict, grant: mq.RoleGrant, query: AuthorityQuery,
-                  scope: mq.ScopePath) -> Verdict:
+    def _handover(self, custody: Verdict, grant: mq.RoleGrant, query: AuthorityQuery) -> Verdict:
+        """Recording who holds a machine buys nothing: a live, covering appointment of a role that may hold one."""
+
+        mapped = self.role_map.get(custody.appointment.role, grant.scope.level)
+        if mapped is None or not mapped.provisions:
+            return Verdict(False, "not-eligible", f"{grant.slot} is not a role that may hold an allocation")
+        return self._covers(custody, grant, query.scope)
+
+    def _cleanup_owner(self, query: AuthorityQuery) -> str | None:
+        """The owner recorded on the Fleet allocation. Never what the caller says."""
+
+        if self.store is None or query.allocation_id is None:
+            return None
+        try:
+            return self.store.allocation(query.allocation_id).cleanup_owner
+        except mq.QuotaError:
+            return None
+
+    def _operation(self, custody: Verdict, grant: mq.RoleGrant, query: AuthorityQuery, operation: str) -> Verdict:
+        """The resolver's own judgement of this one privileged operation, for exactly the presented appointment."""
+
         claim = mq.ActorClaim(query.actor, custody.appointment.role, custody.holder["receipt_id"],
                               custody.epoch, custody.epoch, grant.scope.level)
-        found = self.resolver().authorize(mq.QuotaRequest(
-            demand=query.demand, scope=scope, claim=claim, operation_id="authority-check",
-            attempt_id="check", ask=_PROBE_ASK))
+        owner = self._cleanup_owner(query) if operation in _CLEANUP else None
+        found = self.resolver().authorize_operation(
+            claim, operation, query.scope, presented_slot=grant.slot, donor_scope=query.donor_scope,
+            cleanup_owner=owner)
         return custody if found.eligible else Verdict(False, found.code, found.detail)
 
     # ----- AppointmentAuthority (called by the Fleet writer, inside its transaction) --------
@@ -573,15 +675,26 @@ class LaunchAppointmentAuthority:
         return self.check(query).allowed
 
     def donor_custody_ended(self, allocation_id: str, donor_scope: mq.ScopePath) -> bool:
-        """True once the donor's holder no longer holds the allocation. Fails closed on any doubt."""
+        """True once the donor has stopped using the machine. Fails closed on any doubt.
+
+        Judged on the donor's *own* slot as recorded when the transfer was intended, never on the
+        slot the machine now belongs to: that another session holds the destination lane says
+        nothing about the donor. The donor's work has ended when it settled explicitly, or when
+        the appointment it presented no longer holds its slot at the epoch it held it.
+        """
 
         try:
             record = self.state.ledger.launch_for_allocation(allocation_id)
             moves = [move for move in (record or {}).get("moves", ()) if move["donor_scope"] == donor_scope.key]
             if not moves:
                 return False
-            holder = self.state.holder_of(record)
-            return holder is None or holder["appointment_id"] != moves[-1]["donor_holder"]["appointment_id"]
+            move = moves[-1]
+            if move.get("settled"):
+                return True
+            donor = move["donor_holder"]
+            live = active_holder(self.state.custody, move["donor_slot"])
+            return (live is None or live.get("appointment_id") != donor["appointment_id"]
+                    or int(live["epoch"]) != int(move["donor_epoch"]))
         except (OSError, ValueError, KeyError, TypeError):
             return False
 
@@ -645,6 +758,8 @@ class ClaimResult:
     receipt_id: str | None
     allocations: tuple[str, ...]
     payload: Mapping[str, Any]
+    #: ``{allocation id: "recorded" or the code Fleet refused the handover with}``; a replay settles a refusal.
+    handovers: Mapping[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -744,10 +859,12 @@ class QuotaLaunchCoordinator:
 
     def __init__(self, *, state: LaunchState, authority: LaunchAppointmentAuthority, fleet: FleetQuotaWriter,
                  store: FleetQuotaStore, transport: LaunchTransport, publisher: BoardPublisher | None,
-                 clock: Callable[[], float], workspace_root: str) -> None:
+                 clock: Callable[[], float], workspace_root: str,
+                 recovery: QuotaRecoveryCoordinator | None = None) -> None:
         self._state, self._authority, self._fleet, self._store = state, authority, fleet, store
         self._transport, self._publisher, self._clock = transport, publisher, clock
-        self._root = workspace_root
+        self._root, self._recovery = workspace_root, recovery
+        authority.bind_store(store)
 
     @property
     def state(self) -> LaunchState:
@@ -763,11 +880,17 @@ class QuotaLaunchCoordinator:
             return refused
         allocation, outcome, withheld = None, None, None
         if request.mode == "fleet":
+            admitted = self._state.verify(claim)
+            if not admitted.allowed:
+                return self._fence(request, admitted)
+            _, role, level = self._authority.presented(admitted.appointment)
             decision = self._fleet.reserve_and_launch(FleetRequest(
                 demand=request.demand, scope=request.scope,
                 identity=LimitRequest(request.operation_id, request.attempt_id, request.generation),
                 ask=request.ask, requester=claim.actor, holder=claim.actor,
-                cleanup_owner=request.cleanup_owner or claim.actor, authority_token=claim.token))
+                cleanup_owner=request.cleanup_owner or claim.actor, authority_token=claim.token,
+                assignment=self._authority.assignment(request.demand), requester_role=role,
+                requester_level=level))
             if decision.allocation is None or decision.outcome == "launch_failed":
                 status = "waiting" if decision.outcome == "waiting" else "refused"
                 return LaunchResult(status, decision.code or decision.outcome, decision.detail, request.mode,
@@ -838,9 +961,18 @@ class QuotaLaunchCoordinator:
 
     def _advance(self, claim: HolderClaim, request: StartRequest, allocation: FleetAllocation | None,
                  outcome: str | None, withheld: str | None) -> LaunchResult:
-        lane_id = self._ensure_lane(claim, request)
-        starter = self._state.verify(claim)
         key, now = str(request.demand), self._clock()
+        lapsed = None if allocation is None else self._lapsed(allocation, now)
+        if lapsed is not None:
+            return LaunchResult("refused", lapsed[0], lapsed[1], request.mode, outcome, allocation,
+                                brief_sha256=request.brief.sha256)
+        # Custody may have moved since admission. A displaced session installs and delivers nothing.
+        starter = self._state.verify(claim)
+        if not starter.allowed:
+            return self._fence(request, starter, allocation, outcome)
+        lane_id, refusal = self._ensure_lane(claim, request)
+        if refusal is not None:
+            return self._fence(request, refusal, allocation, outcome)
 
         def begin(section: dict) -> dict:
             record = section["launches"].get(key)
@@ -856,7 +988,8 @@ class QuotaLaunchCoordinator:
                     "starter": {"actor": claim.actor, "appointment_id": claim.appointment_id,
                                 "slot": starter.appointment.slot, "epoch": claim.epoch},
                     "brief_sha256": request.brief.sha256, "staged": False, "payload_bytes": 0,
-                    "delivery": {"state": "pending", "receipt": None, "attempts": 0, "last_error": None},
+                    "delivery": {"state": "pending", "key": None, "receipt": None, "attempts": 0,
+                                 "last_error": None},
                     "publication": {"state": "none", "intent_id": None, "text": None, "post": None,
                                     "attempts": 0, "last_error": None},
                     "closed": None, "moves": [], "claims": [], "created_at": now}
@@ -865,6 +998,8 @@ class QuotaLaunchCoordinator:
             return record
 
         record = self._state.ledger.update(begin)
+        if allocation is not None and self._recovery is not None:
+            self._recovery.attach_project(allocation.allocation_id, request.demand.project_run, claim.actor)
         if allocation is not None and (withheld or allocation.provider_host_id is None
                                        or allocation.state not in _READY_STATES):
             return self._result(request, record, "pending", withheld or "host-pending",
@@ -874,20 +1009,48 @@ class QuotaLaunchCoordinator:
             return self._result(request, self._state.ledger.launch(key), "reused", None, "", outcome)
         return self._deliver(claim, request, record, allocation, outcome)
 
-    def _ensure_lane(self, claim: HolderClaim, request: StartRequest) -> str | None:
-        """The one live appointment of the request's lane: reused if usable, minted once if not."""
+    def _fence(self, request: StartRequest, verdict: Verdict, allocation: FleetAllocation | None = None,
+               outcome: str | None = None) -> LaunchResult:
+        """A session whose custody moved after admission: refused, with nothing written or delivered."""
+
+        return LaunchResult("refused", verdict.code, verdict.detail, request.mode, outcome, allocation,
+                            brief_sha256=request.brief.sha256)
+
+    @staticmethod
+    def _lapsed(allocation: FleetAllocation, now: float) -> tuple[str, str] | None:
+        """Why a machine that reads ``active`` is already past its lease or lifetime. Cleanup settles it first."""
+
+        if allocation.state != "active":
+            return None
+        if allocation.lease_expires_at is not None and now >= allocation.lease_expires_at:
+            return "lease-expired", f"{allocation.allocation_id}'s lease ended; settle it before any reuse"
+        if now >= allocation.lifetime_expires_at:
+            return "lifetime-over", f"{allocation.allocation_id}'s approved lifetime ended; settle it first"
+        return None
+
+    def _ensure_lane(self, claim: HolderClaim, request: StartRequest) -> tuple[str | None, Verdict | None]:
+        """``(appointment id, None)`` of the request's lane: reused if usable, minted once if not.
+
+        Minting is a lane appointment, which only an authority that may appoint a lane can do. Its
+        refusal comes back as the verdict; nothing is dereferenced from a verdict that did not allow.
+        """
 
         lane = request.scope.lane
         if lane is None:
-            return None
+            return None, None
         slot, now = self._state.lane_slot(lane), self._clock()
         seen = self._state.ledger.read()["lanes"].get(slot)
         if seen is not None and self._usable(slot, seen, now):
             if self._state.appointments.get(seen["appointment_id"]) is None:
                 self._put_lane(seen)        # Decided but never written: finish it.
-            return seen["appointment_id"]
+            return seen["appointment_id"], None
+        verdict = self._authority.check(AuthorityQuery(
+            "appoint_lane", claim.actor, claim.token, mq.DemandKey(request.scope.workspace, "lane-appointment"),
+            request.scope))
+        if not verdict.allowed:
+            return None, verdict
         return self._install_lane(claim, slot, seen, request.scope, request.lane_claimant,
-                                  request.brief.sha256)["appointment_id"]
+                                  request.brief.sha256)["appointment_id"], None
 
     def _usable(self, slot: str, entry: Mapping[str, Any], now: float) -> bool:
         appointment = self._state.appointments.get(entry["appointment_id"])
@@ -937,10 +1100,20 @@ class QuotaLaunchCoordinator:
         if scope.lane is None or claim is None:
             return AppointResult(None, "missing-authority" if claim is None else "out-of-scope",
                                  "a lane appointment needs a lane and the appointment you hold")
-        verdict = self._authority.check(AuthorityQuery(
-            "approve", claim.actor, claim.token, mq.DemandKey(scope.workspace, "lane-appointment"), scope))
+        demand = mq.DemandKey(scope.workspace, "lane-appointment")
+        verdict = self._authority.check(AuthorityQuery("appoint_lane", claim.actor, claim.token, demand, scope))
         if not verdict.allowed:
             return AppointResult(None, verdict.code, verdict.detail)
+        # A declaration of cross-release authority is the appointer's to give only where its own authority reaches.
+        for release in cross_release:
+            try:
+                reach = mq.ScopePath(scope.portfolio, scope.workspace, release, scope.lane)
+            except mq.QuotaError as error:
+                return AppointResult(None, error.code, error.detail)
+            verdict = self._authority.check(AuthorityQuery("appoint_lane", claim.actor, claim.token, demand, reach))
+            if not verdict.allowed:
+                return AppointResult(None, verdict.code, f"cannot declare authority over release {release}: "
+                                                         f"{verdict.detail}")
         slot = self._state.lane_slot(scope.lane)
         seen = self._state.ledger.read()["lanes"].get(slot)
         entry = self._install_lane(claim, slot, seen, scope, claimant, brief.sha256 if brief else "",
@@ -950,6 +1123,39 @@ class QuotaLaunchCoordinator:
     def _deliver(self, claim: HolderClaim, request: StartRequest, record: dict, allocation: FleetAllocation | None,
                  outcome: str | None) -> LaunchResult:
         key = record["demand"]
+        lock = "delivery-" + hashlib.sha256(key.encode()).hexdigest()[:24]
+        with self._state.serialized(lock):
+            result = self._deliver_once(claim, request, key, outcome)
+            self._publish(key)
+        if result.status == "started":
+            return self._result(request, self._state.ledger.launch(key), "started", None, "", outcome)
+        if result.status == "reused":
+            return self._result(request, self._state.ledger.launch(key), "reused", None, "", outcome)
+        return result
+
+    def _deliver_once(self, claim: HolderClaim, request: StartRequest, key: str,
+                      outcome: str | None) -> LaunchResult:
+        """The one critical section of a demand's delivery. ``started``/``reused`` mean delivered; anything else is refused or pending.
+
+        Holding the lock, it reads what any session has done, re-judges custody and the machine,
+        claims the delivery durably, and only then calls the transport.
+        """
+
+        record = self._state.ledger.launch(key)
+        if record["delivery"]["state"] == "delivered":
+            return LaunchResult("reused", mode=record["mode"])
+        verdict = self._state.verify(claim)
+        if not verdict.allowed:
+            return self._fence(request, verdict, outcome=outcome)
+        allocation = self._store.allocation(record["allocation_id"]) if record["allocation_id"] else None
+        if allocation is not None:
+            lapsed = self._lapsed(allocation, self._clock())
+            if lapsed is not None:
+                return LaunchResult("refused", lapsed[0], lapsed[1], request.mode, outcome, allocation,
+                                    brief_sha256=request.brief.sha256)
+            if allocation.provider_host_id is None or allocation.state not in _READY_STATES:
+                return self._result(request, record, "pending", "host-pending",
+                                    "the machine is held but not ready; retry to settle it", outcome)
         appointment = self._state.appointments.get(record["lane_appointment_id"] or claim.appointment_id)
         try:
             text, staged = self._render(appointment, request.brief, stage=True)
@@ -960,14 +1166,28 @@ class QuotaLaunchCoordinator:
             (allocation.provider_host_id if allocation else None), text, appointment.appointment_id,
             allocation.allocation_id if allocation else None, request.brief.sha256,
             _staging_ref(request.brief.sha256) if staged else None)
-        try:
-            receipt = self._transport.deliver(payload)
-        except Exception as error:       # A transport's failure is unknown to us; the retry sends again, never buys again.
-            self._state.ledger.update(lambda section: section["launches"][key]["delivery"].update(
-                attempts=section["launches"][key]["delivery"]["attempts"] + 1, last_error=type(error).__name__))
-            return self._result(request, self._state.ledger.launch(key), "pending", "delivery-failed",
-                                f"the launch was not delivered ({type(error).__name__}); retry resends it only",
-                                outcome)
+        delivery_key = "dlv-" + hashlib.sha256("|".join((
+            key, record["allocation_id"] or "-", appointment.appointment_id,
+            request.brief.sha256)).encode()).hexdigest()[:24]
+        # The claim is durable before the transport hears of it, so a crash or a lost reply is never a second send.
+        previous = self._state.ledger.update(lambda section: self._claim_delivery(section, key, delivery_key))
+        receipt = None
+        lookup = getattr(self._transport, "lookup_delivery", None)
+        if previous == "claimed" and lookup is not None:
+            try:
+                receipt = lookup(delivery_key)
+            except Exception:       # An unreadable transport changes nothing: the keyed resend below is safe.
+                receipt = None
+        if receipt is None:
+            try:
+                receipt = self._transport.deliver(payload, delivery_key=delivery_key)
+            except Exception as error:   # Unknown to us: the claim stays, so the retry reads back or resends the same key.
+                self._state.ledger.update(lambda section: section["launches"][key]["delivery"].update(
+                    attempts=section["launches"][key]["delivery"]["attempts"] + 1,
+                    last_error=type(error).__name__))
+                return self._result(request, self._state.ledger.launch(key), "pending", "delivery-failed",
+                                    f"the launch was not delivered ({type(error).__name__}); retry resends it only",
+                                    outcome)
 
         def delivered(section: dict) -> None:
             current = section["launches"][key]
@@ -981,8 +1201,16 @@ class QuotaLaunchCoordinator:
                     state="pending", intent_id=intent, text=self._reply_text(current, appointment, intent))
 
         self._state.ledger.update(delivered)
-        self._publish(key)
-        return self._result(request, self._state.ledger.launch(key), "started", None, "", outcome)
+        return LaunchResult("started", mode=record["mode"])
+
+    @staticmethod
+    def _claim_delivery(section: dict, key: str, delivery_key: str) -> str:
+        """Claim this delivery once. Returns the state it was in: ``pending`` or an earlier ``claimed``."""
+
+        delivery = section["launches"][key]["delivery"]
+        was = delivery["state"]
+        delivery.update(state="claimed", key=delivery_key)
+        return was
 
     @staticmethod
     def _reply_text(record: Mapping[str, Any], appointment: Appointment, intent: str) -> str:
@@ -1058,7 +1286,28 @@ class QuotaLaunchCoordinator:
                     held.append(current["allocation_id"])
             return tuple(item for item in held if item)
 
-        return ClaimResult(True, None, "", claim, receipt, self._state.ledger.update(record_claim), payload)
+        held = self._state.ledger.update(record_claim)
+        return ClaimResult(True, None, "", claim, receipt, held, payload, self._hand_over(claim, held))
+
+    def _hand_over(self, claim: HolderClaim, allocation_ids: tuple[str, ...]) -> dict[str, str]:
+        """Tell Fleet who holds each machine of the claimed lane now. Safe to repeat, so a replayed claim settles it.
+
+        Custody has already moved; a refusal here leaves Fleet's record behind, and says so, rather than undoing the claim.
+        """
+
+        outcome: dict[str, str] = {}
+        for allocation_id in allocation_ids:
+            record = self._state.ledger.launch_for_allocation(allocation_id)
+            if record is None or record["mode"] != "fleet":
+                continue
+            try:
+                self._fleet.record_handover(
+                    allocation_id, new_holder=claim.actor, authority_token=claim.token,
+                    appointment_id=claim.appointment_id, holder_epoch=claim.epoch, now=self._clock())
+                outcome[allocation_id] = "recorded"
+            except FleetQuotaRefused as refusal:
+                outcome[allocation_id] = refusal.code
+        return outcome
 
     # ----- dispatchers -----------------------------------------------------------------------------------------
 
@@ -1071,7 +1320,7 @@ class QuotaLaunchCoordinator:
             return DispatcherResult(False, "dispatcher-unbound" if claim else "missing-authority",
                                     "there is no open launch to approve a dispatcher for")
         verdict = self._authority.check(AuthorityQuery(
-            "approve", claim.actor, claim.token, demand, mq.ScopePath(**record["scope"])))
+            "approve_dispatcher", claim.actor, claim.token, demand, self._scope_of(record), record["allocation_id"]))
         if not verdict.allowed:
             return DispatcherResult(False, verdict.code, verdict.detail)
         entry = {"demand": str(demand), "allocation_id": record["allocation_id"], "approved_by": claim.actor}
@@ -1090,9 +1339,12 @@ class QuotaLaunchCoordinator:
             return DispatcherResult(False, "dispatcher-unbound", f"{demand} has no open allocation to bind to")
         if record["mode"] == "fleet":
             allocation = self._store.allocation(record["allocation_id"])
-            if not allocation.counted or allocation.provider_host_id is None:
+            if allocation.state != "active" or allocation.provider_host_id is None:
                 return DispatcherResult(False, "dispatcher-unbound", f"{allocation.allocation_id} is "
-                                                                     f"{allocation.state}")
+                                                                     f"{allocation.state}; only a running machine is bound")
+            lapsed = self._lapsed(allocation, self._clock())
+            if lapsed is not None:
+                return DispatcherResult(False, lapsed[0], lapsed[1])
         holder = self._state.holder_of(record)
         if holder is None:
             return DispatcherResult(False, "stale-holder", f"no live holder holds {demand}")
@@ -1101,35 +1353,56 @@ class QuotaLaunchCoordinator:
         self._state.ledger.update(lambda section: section["bindings"].__setitem__(dispatcher_id, bound))
         return DispatcherResult(True, allocation_id=record["allocation_id"], appointment_id=holder["appointment_id"])
 
+    def _scope_of(self, record: Mapping[str, Any]) -> mq.ScopePath:
+        """Where the machine is charged: Fleet's own record when it is a Fleet machine, else the launch's scope."""
+
+        if record["mode"] == "fleet" and record["allocation_id"]:
+            return self._store.allocation(record["allocation_id"]).scope
+        return mq.ScopePath(**record["scope"])
+
     # ----- moves across scopes and releases ----------------------------------------------------------------------
 
     def move_allocation(self, claim: HolderClaim | None, demand: mq.DemandKey, target: mq.ScopePath, *,
                         operation_id: str, new_holder: str, new_cleanup_owner: str | None = None) -> MoveResult:
-        """Move one allocation's charge. The donor's slot stays held until :meth:`confirm_donor_returned`."""
+        """Move one allocation's charge. The donor's slot stays held until :meth:`confirm_donor_returned`.
+
+        The transfer intent (donor and target scope and slot, donor holder and epoch) is written to the
+        ledger before Fleet is asked, and a replay of the same operation reads *that*, never the
+        allocation Fleet may already have moved, so a crash after Fleet's commit converges on one transfer.
+        """
 
         record = self._state.ledger.launch(demand)
         if claim is None or record is None or record["allocation_id"] is None or record["closed"] is not None:
             return MoveResult(False, "missing-authority" if claim is None else "unknown-allocation",
                               f"{demand} has no open allocation to move")
         allocation = self._store.allocation(record["allocation_id"])
+        intent = next((move for move in record["moves"] if move["operation_id"] == operation_id), None)
+        if intent is not None and intent["target_scope"] != target.key:
+            return MoveResult(False, "operation-conflict", f"{operation_id} was already used to move "
+                              f"{demand} to {intent['target_scope']}", allocation)
+        if intent is None:
+            holder = self._state.holder_of(record) or record["starter"]
+            intent = {"operation_id": operation_id, "donor_scope": allocation.scope.key,
+                      "donor_path": asdict(allocation.scope), "donor_slot": holder["slot"],
+                      "donor_holder": dict(holder), "donor_epoch": int(holder["epoch"]),
+                      "target_scope": target.key, "target_path": asdict(target),
+                      "target_slot": self._state.lane_slot(target.lane) if target.lane else None, "settled": None}
+        donor = mq.ScopePath(**intent["donor_path"])
         verdict = self._authority.check(AuthorityQuery(
-            "transfer", claim.actor, claim.token, demand, target, allocation.allocation_id, allocation.scope))
+            "transfer", claim.actor, claim.token, demand, target, allocation.allocation_id, donor))
         if not verdict.allowed:
             return MoveResult(False, verdict.code, verdict.detail, allocation)
-        holder = self._state.holder_of(record)
-        intent = {"operation_id": operation_id, "donor_scope": allocation.scope.key, "target": target.key,
-                  "donor_holder": holder or record["starter"]}
 
         def intend(section: dict) -> None:
             moves = section["launches"][str(demand)]["moves"]
             if all(move["operation_id"] != operation_id for move in moves):
                 moves.append(intent)
 
-        # The donor holder is written before the writer commits, so a crash cannot lose what proves its return.
+        # Written before the writer commits, so a crash cannot lose what proves the donor's return.
         self._state.ledger.update(intend)
         result = self._fleet.transfer_allocation(TransferRequest(
             allocation_id=allocation.allocation_id, operation_id=operation_id, expected_version=allocation.version,
-            donor_scope=allocation.scope, target_scope=target, new_holder=new_holder,
+            donor_scope=donor, target_scope=target, new_holder=new_holder,
             new_cleanup_owner=new_cleanup_owner or new_holder, authorized_by=claim.actor,
             authority_token=claim.token))
 
@@ -1145,6 +1418,39 @@ class QuotaLaunchCoordinator:
         self._state.ledger.update(settle)
         return MoveResult(result.committed, result.code, result.detail, result.allocation)
 
+    def settle_donor_custody(self, claim: HolderClaim | None, allocation_id: str) -> MoveResult:
+        """The donor, and only the donor, states that its work on a transferred machine has ended.
+
+        Needed when the donor's lane keeps its holder: the slot is returned only when the donor's
+        custody ended or the donor said so, never because the destination lane is held by someone else.
+        """
+
+        record = self._state.ledger.launch_for_allocation(allocation_id)
+        if claim is None or record is None:
+            return MoveResult(False, "missing-authority" if claim is None else "unknown-allocation",
+                              f"{allocation_id} has no open launch")
+        allocation = self._store.allocation(allocation_id)
+        verdict = self._state.verify(claim)
+        if not verdict.allowed:
+            return MoveResult(False, verdict.code, verdict.detail, allocation)
+        move = next((move for move in reversed(record["moves"])
+                     if move["operation_id"] == allocation.transfer_operation_id), None)
+        if move is None or not allocation.donor_blocked:
+            return MoveResult(False, "wrong-state", f"{allocation_id} has no donor waiting to be settled", allocation)
+        if move["donor_holder"]["appointment_id"] != claim.appointment_id or move["donor_holder"]["actor"] != claim.actor:
+            return MoveResult(False, "not-the-donor", f"{claim.actor} did not hold {allocation_id} for "
+                              f"{move['donor_scope']}", allocation)
+        stamp = {"by": claim.actor, "appointment_id": claim.appointment_id, "epoch": claim.epoch,
+                 "at": self._clock()}
+
+        def settle(section: dict) -> None:
+            for entry in section["launches"][record["demand"]]["moves"]:
+                if entry["operation_id"] == move["operation_id"]:
+                    entry["settled"] = entry["settled"] or stamp
+
+        self._state.ledger.update(settle)
+        return MoveResult(True, allocation=allocation)
+
     def confirm_donor_returned(self, allocation_id: str) -> MoveResult:
         """Free the donor's slot once the appointment authority reports its custody ended."""
 
@@ -1156,29 +1462,45 @@ class QuotaLaunchCoordinator:
 
     # ----- close ------------------------------------------------------------------------------------------------------------
 
-    def close_project(self, claim: HolderClaim | None, demand: mq.DemandKey) -> LaunchResult:
-        """Release one run's machine on provider evidence. Its lane's appointment and holder are untouched."""
+    def close_project(self, claim: HolderClaim | None, demand: mq.DemandKey, **close_options: Any) -> LaunchResult:
+        """Release one run's machine through the one recovery boundary. The lane's appointment and holder are untouched.
+
+        ``close_options`` are the optional :class:`~otto.hosts.quota_recovery.CloseRequest` fields (the work
+        being closed, the reason, a forced-loss term). Disposal is never done here: a refusal of the gate, of
+        the drain or of the host's ownership comes back as a result, and nothing was stopped.
+        """
 
         record = self._state.ledger.launch(demand)
         if claim is None or record is None or record["closed"] is not None:
             return LaunchResult("refused", "missing-authority" if claim is None else "unknown-allocation",
                                 f"{demand} has no open launch", brief_sha256=(record or {}).get("brief_sha256"))
-        scope = mq.ScopePath(**record["scope"])
-        verdict = self._authority.check(AuthorityQuery("release", claim.actor, claim.token, demand, scope,
-                                                       record["allocation_id"]))
+        verdict = self._authority.check(AuthorityQuery("release", claim.actor, claim.token, demand,
+                                                       self._scope_of(record), record["allocation_id"]))
         if not verdict.allowed:
             return LaunchResult("refused", verdict.code, verdict.detail, record["mode"])
         disposition = "not-a-fleet-machine"
         if record["mode"] == "fleet":
+            if self._recovery is None:
+                return LaunchResult("refused", "recovery-coordinator-required",
+                                    "a Fleet machine is disposed of only through the recovery coordinator",
+                                    record["mode"])
+            allocation = self._store.allocation(record["allocation_id"])
             try:
-                self._fleet.release_host(record["allocation_id"], actor=claim.actor, authority_token=claim.token)
-                release = self._fleet.confirm_released(record["allocation_id"], verified_by_provider=True)
+                closed = self._recovery.close_assignment(CloseRequest(
+                    allocation_id=allocation.allocation_id, identity=allocation.identity,
+                    project=demand.project_run, actor=claim.actor, authority_token=claim.token, **close_options))
+            except HostMutationRefused as refused:
+                return LaunchResult("refused", refused.code, refused.detail, record["mode"], allocation=allocation)
             except FleetQuotaRefused as refusal:
-                return LaunchResult("pending", refusal.code, refusal.detail, record["mode"],
-                                    allocation=self._store.allocation(record["allocation_id"]))
-            disposition = release.allocation.disposition
-        closed = {"at": self._clock(), "disposition": disposition, "by": claim.actor}
-        self._state.ledger.update(lambda section: section["launches"][str(demand)].update(closed=closed))
+                return LaunchResult("pending", refusal.code, refusal.detail, record["mode"], allocation=allocation)
+            if closed.status not in ("closed", "already-closed"):
+                status = "pending" if closed.status in ("stopped", "unsettled", "release-pending",
+                                                        "stop-pending") else "refused"
+                return LaunchResult(status, closed.code or closed.status, closed.detail, record["mode"],
+                                    allocation=closed.allocation or allocation)
+            disposition = closed.allocation.disposition
+        closing = {"at": self._clock(), "disposition": disposition, "by": claim.actor}
+        self._state.ledger.update(lambda section: section["launches"][str(demand)].update(closed=closing))
         allocation = self._store.allocation(record["allocation_id"]) if record["allocation_id"] else None
         return LaunchResult("closed", None, "closed", record["mode"], allocation=allocation,
                             appointment_id=record["lane_appointment_id"], holder=self._state.holder_of(record))

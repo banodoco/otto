@@ -15,6 +15,7 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
+from unittest import mock
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -353,8 +354,15 @@ class InitiativeVersusReleaseLead(Env):
         self.assert_refused(unbound, "cross-release-refused")
         self.assertIn("delegation does not reach", unbound.detail)
 
-        # The trusted appointment declares cross-release authority for exactly r2.
-        declared = self.resolver(cross_release={"orchestrator@lane:studio/A": ["r2"]})
+        # A declaration alone is not enough: its r1-only sponsor cannot stand behind r2 work.
+        only_lane = self.resolver(cross_release={"orchestrator@lane:studio/A": ["r2"]})
+        sponsor_refused = only_lane.authorize(self.request("orla", "run-2", LANE_A2))
+        self.assert_refused(sponsor_refused, "cross-release-refused")
+        self.assertIn("rita's delegation does not reach", sponsor_refused.detail)
+
+        # The trusted appointment declares cross-release authority for exactly r2, and its sponsor does too.
+        both = {"orchestrator@lane:studio/A": ["r2"], "lead@release:studio/r1": ["r2"]}
+        declared = self.resolver(cross_release=both)
         self.assertTrue(declared.authorize(self.request("orla", "run-2", LANE_A2)).eligible)
         self.assert_refused(declared.authorize(self.request("orla", "run-4", mq.ScopePath("acme", "studio", "r3", "A"))),
                             "cross-release-refused")
@@ -364,7 +372,8 @@ class InitiativeVersusReleaseLead(Env):
         self.assert_refused(release_declared.authorize(self.request("rita", "run-6", WORKSPACE)), "out-of-scope")
 
     def test_cross_release_authority_still_shares_one_lane_allowance(self):
-        resolver = self.resolver(cross_release={"orchestrator@lane:studio/A": ["r2"]})
+        resolver = self.resolver(cross_release={"orchestrator@lane:studio/A": ["r2"],
+                                                "lead@release:studio/r1": ["r2"]})
         first = qa.request_machine(self.controller, resolver, self.request("orla", "run-1", LANE_A))
         second = qa.request_machine(self.controller, resolver, self.request("orla", "run-2", LANE_A2))
         third = qa.request_machine(self.controller, resolver, self.request("orla", "run-3", LANE_A2))
@@ -896,6 +905,222 @@ class ChairmanConsultation(Env):
         verdict = self.resolver().refuse_change(request.claim, "board-message", evidence=rehearsal.consultation.ruling_message)
         self.assert_refused(verdict, "board-message-refused")
         self.assertEqual(self.fingerprint(), before)
+
+
+# --------------------------------------------------------------------------- #
+# 5. R-3: the pin is exact and the cleanliness check fails closed
+# --------------------------------------------------------------------------- #
+
+class ExactPolicyPin(Env):
+    def refused_untouched(self, resolver, request):
+        before = self.fingerprint()
+        outcome = qa.request_machine(self.controller, resolver, request)
+        self.assertIsNone(outcome.decision)                                 # the controller was never called
+        self.assert_refused(outcome.verdict, "stale-policy")
+        self.assertEqual(self.fingerprint(), before)                        # zero grants, zero provider calls
+        self.assertEqual((self.provider.launch_calls, self.provider.purchases), (0, 0))
+        return outcome.verdict
+
+    def test_a_pin_that_is_not_the_exact_forty_hex_commit_is_refused(self):
+        head = self.repo.head
+        self.assertEqual(len(head), 40)
+        request = self.request("orla", "run-1")
+        for name, pin in (("12-char prefix", head[:12]), ("one char", head[0]), ("seven chars", head[:7]),
+                          ("ref name", "HEAD"), ("not hex", "g" * 40), ("upper case", head.upper()),
+                          ("padded", f" {head} "), ("empty", ""), ("too long", head + "0")):
+            with self.subTest(name):
+                verdict = self.refused_untouched(self.resolver(pin=pin), request)
+                self.assertIn("pin", verdict.detail)
+
+    def test_a_commit_the_ledger_was_read_at_must_also_be_exact(self):
+        head = self.repo.head
+        request = self.request("orla", "run-1")
+        for commit in (head[:12], head.upper()):
+            with self.subTest(commit=commit):
+                trusted = replace(self.repo.trusted(), commit=commit)
+                self.refused_untouched(self.resolver(trusted, pin=head), request)
+                self.refused_untouched(self.resolver(trusted, pin=commit), request)   # agreeing is not enough
+
+    def test_the_exact_forty_hex_pin_is_admitted(self):
+        outcome = qa.request_machine(self.controller, self.resolver(), self.request("orla", "run-1"))
+        self.assertTrue(outcome.verdict.eligible, outcome.verdict.detail)
+        self.assertEqual(outcome.decision.outcome, "granted")
+
+    def test_a_git_status_that_cannot_prove_cleanliness_is_never_clean(self):
+        real, request = subprocess.run, self.request("orla", "run-1")
+
+        def broken(command, *args, **kwargs):
+            if "status" in command:
+                return subprocess.CompletedProcess(command, 128, "", "fatal: not a git repository")
+            return real(command, *args, **kwargs)
+
+        def vanished(command, *args, **kwargs):
+            if "status" in command:
+                raise FileNotFoundError("git")
+            return real(command, *args, **kwargs)
+
+        for name, replacement in (("non-zero exit", broken), ("git cannot run", vanished)):
+            with self.subTest(name), mock.patch.object(subprocess, "run", side_effect=replacement):
+                trusted = self.repo.trusted()
+            self.assertTrue(trusted.dirty)
+            self.assertIsNotNone(trusted.inspection_error)
+            verdict = self.refused_untouched(self.resolver(trusted), request)
+            self.assertIn("could not be proved", verdict.detail)
+        missing = self.repo.root / "elsewhere"
+        self.assertTrue(qa.ledger_path_is_dirty(missing, ".otto/permissions.toml"))
+        self.assertFalse(qa.ledger_path_is_dirty(self.repo.root, ".otto/permissions.toml"))
+        self.assertTrue(self.resolver().authorize(request).eligible)
+
+
+# --------------------------------------------------------------------------- #
+# 6. R-2: the presented appointment, sponsors and privileged operations
+# --------------------------------------------------------------------------- #
+
+class PresentedAppointment(Env):
+    def test_a_same_person_holding_two_release_leads_cannot_borrow_the_other_release(self):
+        self.authority.appoint("rory", ("lead", R1, "ines"), ("lead", R2, "ines"))
+        resolver, before = self.resolver(), self.fingerprint()
+        r2_work = self.request("rory", "run-r2", R2, role="lead")
+        r1_slot, r2_slot = "lead@release:studio/r1", "lead@release:studio/r2"
+        refused = resolver.authorize(r2_work, presented_slot=r1_slot)
+        self.assert_refused(refused, "cross-release-refused")
+        self.assertEqual(refused.granted_scope, None)
+        self.assertTrue(resolver.authorize(r2_work, presented_slot=r2_slot).eligible)
+        r1_work = self.request("rory", "run-r1", R1, role="lead")
+        self.assertTrue(resolver.authorize(r1_work, presented_slot=r1_slot).eligible)
+        self.assert_refused(resolver.authorize(r1_work, presented_slot=r2_slot), "cross-release-refused")
+        # The same holds for privileged operations, and for a slot the actor does not hold at all.
+        for action in ("appoint_lane", "approve_dispatcher", "release", "stop"):
+            with self.subTest(action):
+                self.assert_refused(resolver.authorize_operation(r2_work.claim, action, LANE_A2,
+                                                                 presented_slot=r1_slot), "cross-release-refused")
+        self.assert_refused(resolver.authorize(r2_work, presented_slot="lead@release:studio/r3"), "unknown-actor")
+        self.assert_refused(resolver.authorize(r2_work, presented_slot="orchestrator@lane:studio/A"), "unknown-actor")
+        self.assertEqual(self.fingerprint(), before)
+
+    def test_a_presented_slot_never_widens_to_another_level(self):
+        self.authority.appoint("ivy", ("lead", WORKSPACE, "cleo"), ("lead", R1, "ines"))
+        resolver = self.resolver()
+        request = self.request("ivy", "run-1", R2, role="lead")
+        narrow = resolver.authorize(request, presented_slot="lead@release:studio/r1")
+        self.assert_refused(narrow, "cross-release-refused")
+        wide = resolver.authorize(request, presented_slot="lead@workspace:studio")
+        self.assertTrue(wide.eligible, wide.detail)
+        self.assertEqual(wide.title, "Initiative Lead")
+
+    def test_a_declared_cross_release_grant_still_needs_a_standing_eligible_sponsor(self):
+        declared = {"lead@release:studio/r1": ["r2"]}
+        request = self.request("rita", "run-r2", R2)
+        self.assertTrue(self.resolver(cross_release=declared).authorize(request).eligible)
+        # Stale sponsor: ines no longer holds an appointment.
+        del self.authority.bindings["ines"]
+        stale = self.resolver(cross_release=declared).authorize(request)
+        self.assert_refused(stale, "unknown-actor")
+        self.assertIn("ines has no recorded appointment", stale.detail)
+        # A sponsor that holds no broader grant over the work.
+        self.authority.appoint("ines", ("lead", R1, "cleo"))
+        narrow = self.resolver(cross_release=declared).authorize(request)
+        self.assert_refused(narrow, "out-of-scope")
+        # An ineligible sponsor: a role with no allocation mapping, or one the ledger does not allow.
+        self.authority.appoint("ines", ("intern", WORKSPACE, "cleo"))
+        unmapped = self.resolver(cross_release=declared).authorize(request)
+        self.assert_refused(unmapped, "not-eligible")
+        self.assertIn("ines", unmapped.detail)
+        text = ENROLLED + ('\n[[rules]]\nid = "lead-stop"\nactor = "lead"\naction = "fleet.lifecycle"\n'
+                           'decision = "deny"\nnotify = "silent"\n')
+        repo = LedgerRepo(self, text)
+        self.authority.appoint("ines", ("lead", WORKSPACE, "cleo"))
+        denied = self.resolver(repo.trusted(), pin=repo.head, cross_release=declared).authorize(request)
+        self.assert_refused(denied, "not-eligible")
+        self.assertIn("delegating actor ines", denied.detail)
+
+    def test_a_delegation_chain_is_validated_to_its_root(self):
+        self.assertTrue(self.resolver().authorize(self.request("orla", "run-0", LANE_A)).eligible)
+        self.authority.appoint("ines", ("lead", WORKSPACE, "ghost"))      # orla <- rita <- ines <- ghost
+        refused = self.resolver().authorize(self.request("orla", "run-1", LANE_A))
+        self.assert_refused(refused, "unknown-actor")
+        self.assertIn("ghost has no recorded appointment", refused.detail)
+
+
+class PrivilegedOperations(Env):
+    PROVISIONING = ("reserve", "appoint_lane", "approve_dispatcher", "expand_storage")
+    CLEANUP = ("cancel", "stop", "release")
+
+    def claim(self, actor, scope=LANE_A, **kw):
+        return self.request(actor, "run-1", scope, **kw).claim
+
+    def test_a_worker_in_the_lane_cannot_perform_any_privileged_operation(self):
+        resolver, before = self.resolver(), self.fingerprint()
+        worker = self.claim("wanda")
+        for action in self.PROVISIONING + self.CLEANUP:
+            with self.subTest(action):
+                verdict = resolver.authorize_operation(worker, action, LANE_A)
+                self.assert_refused(verdict, "not-eligible")
+                self.assertIn("Worker", verdict.detail)
+        self.assert_refused(resolver.authorize_operation(worker, "transfer", LANE_A, donor_scope=LANE_A),
+                            "not-eligible")
+        self.assertEqual(self.fingerprint(), before)
+        self.assertEqual((self.provider.launch_calls, self.provider.purchases), (0, 0))
+
+    def test_an_authorized_orchestrator_or_lead_covering_the_scope_is_admitted(self):
+        resolver = self.resolver()
+        for actor, scope in (("orla", LANE_A), ("rita", LANE_A), ("ines", LANE_A), ("cleo", LANE_A)):
+            claim = self.claim(actor, scope)
+            for action in self.PROVISIONING + self.CLEANUP:
+                with self.subTest(actor=actor, action=action):
+                    verdict = resolver.authorize_operation(claim, action, scope)
+                    self.assertTrue(verdict.eligible, verdict.detail)
+                    self.assertEqual(verdict.rule, f"{verdict.ledger_role}-allocate")
+
+    def test_covering_the_scope_is_not_enough_outside_it(self):
+        resolver = self.resolver()
+        orla = self.claim("orla")
+        for action in self.PROVISIONING + self.CLEANUP:
+            with self.subTest(action):
+                self.assert_refused(resolver.authorize_operation(orla, action, LANE_B), "out-of-scope")
+                self.assert_refused(resolver.authorize_operation(orla, action, LANE_A2), "cross-release-refused")
+
+    def test_cleanup_needs_authority_or_the_recorded_cleanup_ownership(self):
+        resolver = self.resolver()
+        worker = self.claim("wanda")
+        for action in self.CLEANUP:
+            with self.subTest(action):
+                owned = resolver.authorize_operation(worker, action, LANE_A, cleanup_owner="wanda")
+                self.assertTrue(owned.eligible, owned.detail)
+                self.assertIn("cleanup owner", owned.detail)
+                self.assert_refused(resolver.authorize_operation(worker, action, LANE_A, cleanup_owner="orla"),
+                                    "not-eligible")
+                # Ownership never reaches another lane, and never reaches a provisioning operation.
+                self.assert_refused(resolver.authorize_operation(worker, action, LANE_B, cleanup_owner="wanda"),
+                                    "out-of-scope")
+        for action in self.PROVISIONING:
+            with self.subTest(action):
+                self.assert_refused(resolver.authorize_operation(worker, action, LANE_A, cleanup_owner="wanda"),
+                                    "not-eligible")
+
+    def test_a_transfer_needs_authority_over_both_sides(self):
+        resolver = self.resolver()
+        orla = self.claim("orla")
+        self.assert_refused(resolver.authorize_operation(orla, "transfer", LANE_A), "out-of-scope")
+        self.assert_refused(resolver.authorize_operation(orla, "transfer", LANE_A, donor_scope=LANE_B),
+                            "out-of-scope")
+        self.assertTrue(resolver.authorize_operation(self.claim("rita", R1), "transfer", LANE_B,
+                                                     donor_scope=LANE_A).eligible)
+
+    def test_privileged_operations_obey_the_ledger_the_pin_and_the_presented_slot(self):
+        orla = self.claim("orla")
+        self.assert_refused(self.resolver().authorize_operation(orla, "teleport", LANE_A), "unsupported-request")
+        self.assert_refused(self.resolver(pin="0" * 40).authorize_operation(orla, "stop", LANE_A), "stale-policy")
+        text = ENROLLED + ('\n[[rules]]\nid = "orchestrator-stop"\nactor = "orchestrator"\n'
+                           'action = "fleet.lifecycle"\ndecision = "deny"\nnotify = "silent"\n')
+        repo = LedgerRepo(self, text)
+        self.assert_refused(self.resolver(repo.trusted(), pin=repo.head).authorize_operation(orla, "release", LANE_A),
+                            "not-eligible")
+        wrong = self.resolver().authorize_operation(orla, "release", LANE_A, presented_slot="lead@release:studio/r1")
+        self.assert_refused(wrong, "unknown-actor")
+        right = self.resolver().authorize_operation(orla, "release", LANE_A,
+                                                    presented_slot="orchestrator@lane:studio/A")
+        self.assertTrue(right.eligible, right.detail)
 
 
 if __name__ == "__main__":

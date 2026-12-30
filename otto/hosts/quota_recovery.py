@@ -33,12 +33,29 @@ provider. A stop alone frees nothing.
 One close, one release
 ----------------------
 
-:meth:`QuotaRecoveryCoordinator.close_assignment` fences on the allocation's exact
-``operation/attempt/generation``, ends only the named assignment, drains and
-verifies a checkpoint before any stop, and frees the slot at most once. A replay
-of an old close, or a retry carrying a terminated predecessor's identity, changes
-nothing and revives nothing. :meth:`~QuotaRecoveryCoordinator.reopen` admits a new
-attempt only at a strictly newer generation than any terminated one.
+:meth:`QuotaRecoveryCoordinator.close_assignment` authenticates the caller against
+the appointment authority before it adopts a host, writes an assignment or a
+disposal authority, or lets the retirer near the task adapter. It then fences on
+the allocation's exact ``operation/attempt/generation``, ends only the named
+assignment, drains and verifies a checkpoint before any stop, and frees the slot
+at most once. The work whose checkpoint is the evidence is the one the work
+source says was claimed; a request's own assignment must equal it. An
+assignment that is ``active`` *or* ``draining`` is live work: neither a close nor
+the gate disposes of a host that still carries one. A replay of an old close, or
+a retry carrying a terminated predecessor's identity, changes nothing and
+revives nothing. :meth:`~QuotaRecoveryCoordinator.reopen` admits a new attempt
+only at a strictly newer generation than any terminated one, as recorded by the
+Fleet store itself in the same transaction as the release.
+
+Disk growth is budgeted before it is bought
+-------------------------------------------
+
+The provider is asked to grow a disk only against a ``DiskGrowth`` the Fleet
+writer reserved for an authorised actor, in the same transaction that charged the
+storage budget. :meth:`QuotaRecoveryCoordinator.grow_disk` reserves, grows,
+and then confirms the growth on a provider readback, or cancels it when the
+provider verifiably did not grow; :meth:`HostMutationGuard.grow_disk` refuses a
+call that carries no live reservation.
 
 The watcher does not need new starts
 ------------------------------------
@@ -48,7 +65,9 @@ expired or cleanup-only configuration it still settles unclaimed machines,
 confirms releases the provider already shows, reconciles storage and disposes of
 expired exclusive machines that are drained. Expiry blocks grants; it never
 authorises touching a shared host or work that is not off the machine, and each
-such item is returned as an :class:`Escalation` for the cleanup owner.
+such item is returned as an :class:`Escalation` for the cleanup owner. A claimed
+machine whose launch is still unsettled when its lease or lifetime ends is
+escalated too: no pause hides it.
 """
 
 from __future__ import annotations
@@ -70,6 +89,7 @@ from ..core.machine_quotas import (
 from .fleet_quota_writer import (
     AppointmentAuthority,
     AuthorityQuery,
+    DiskGrowth,
     FleetAllocation,
     FleetDecision,
     FleetQuotaRefused,
@@ -149,7 +169,7 @@ CREATE TABLE IF NOT EXISTS hosts (
     host_id TEXT PRIMARY KEY, ownership TEXT NOT NULL, allocation_id TEXT, registered_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS disposals (
     host_id TEXT PRIMARY KEY, allocation_id TEXT, authorized_by TEXT NOT NULL,
-    evidence_kind TEXT NOT NULL, evidence_ref TEXT NOT NULL, at REAL NOT NULL);
+    evidence_kind TEXT NOT NULL, evidence_ref TEXT NOT NULL, at REAL NOT NULL, project TEXT NOT NULL DEFAULT '');
 CREATE TABLE IF NOT EXISTS sent (
     allocation_id TEXT NOT NULL, host_id TEXT NOT NULL, family TEXT NOT NULL, at REAL NOT NULL,
     PRIMARY KEY (allocation_id, host_id, family));
@@ -274,9 +294,14 @@ class RecoveryBook:
                        (host_id, ownership.value, allocation_id, now))
             return HostRecord(host_id, ownership, allocation_id)
 
-    def authorize_disposal(self, host_id: str, authorized_by: str, kind: str, ref: str, now: float
-                           ) -> DisposalAuthority:
-        """Record why this exclusive host may be destroyed. The first record stands."""
+    def authorize_disposal(self, host_id: str, authorized_by: str, kind: str, ref: str, now: float,
+                           project: str = "") -> DisposalAuthority:
+        """Record why this exclusive host may be destroyed. The first record stands.
+
+        ``project`` is the assignment whose close is disposing of the host: the one
+        live assignment the gate does not count against the disposal. A later
+        closer takes it over only once the earlier one is no longer live.
+        """
 
         if kind not in EVIDENCE_KINDS or not ref:
             raise QuotaError("invalid-value", f"disposal evidence must be one of {EVIDENCE_KINDS} with a reference")
@@ -287,8 +312,12 @@ class RecoveryBook:
                 self._audit(db, host_id, "authorize", "refused", "disposal-unauthorised",
                             f"host is {held}", now)
                 raise HostMutationRefused("disposal-unauthorised", f"{host_id} is {held}; nothing may dispose of it")
-            db.execute("INSERT OR IGNORE INTO disposals VALUES (?, ?, ?, ?, ?, ?)",
-                       (host_id, record.allocation_id, authorized_by, kind, ref, now))
+            db.execute("INSERT OR IGNORE INTO disposals VALUES (?, ?, ?, ?, ?, ?, ?)",
+                       (host_id, record.allocation_id, authorized_by, kind, ref, now, project))
+            db.execute("UPDATE disposals SET project = ? WHERE host_id = ? AND project != ? AND NOT EXISTS ("
+                       "SELECT 1 FROM assignments a WHERE a.allocation_id IS disposals.allocation_id "
+                       "AND a.project = disposals.project AND a.state IN ('active', 'draining'))",
+                       (project, host_id, project))
             row = db.execute("SELECT * FROM disposals WHERE host_id = ?", (host_id,)).fetchone()
             return DisposalAuthority(host_id, row["allocation_id"], row["authorized_by"], row["evidence_kind"],
                                      row["evidence_ref"])
@@ -314,8 +343,12 @@ class RecoveryBook:
                            + ("" if record else " by default: no one registered it as disposable")
                            + f"; {mutation.value} is not allowed")
             elif mutation in _DESTRUCTIVE:
-                live = db.execute("SELECT COUNT(*) FROM assignments WHERE allocation_id IS ? AND state = 'active'",
-                                  (record.allocation_id,)).fetchone()[0]
+                # A draining assignment's work is not yet shown to be off the host; only the assignment
+                # whose close is disposing of it (recorded with the disposal authority) is not counted.
+                live = db.execute(
+                    "SELECT COUNT(*) FROM assignments WHERE allocation_id IS ? AND (state = 'active' OR "
+                    "(state = 'draining' AND project NOT IN (SELECT project FROM disposals WHERE host_id = ?)))",
+                    (record.allocation_id, host_id)).fetchone()[0]
                 authority = db.execute("SELECT allocation_id FROM disposals WHERE host_id = ?",
                                        (host_id,)).fetchone()
                 if live:
@@ -348,7 +381,7 @@ class RecoveryBook:
                        (allocation_id, project, holder, now))
 
     def begin_close(self, allocation_id: str, project: str, holder: str, now: float) -> tuple[str, ...]:
-        """Mark this assignment draining and return every *other* live one."""
+        """Mark this assignment draining and return every *other* live one, active or still draining."""
 
         with self._tx() as db:
             db.execute("INSERT OR IGNORE INTO assignments VALUES (?, ?, ?, 'active', ?, NULL)",
@@ -356,8 +389,8 @@ class RecoveryBook:
             db.execute("UPDATE assignments SET state = 'draining' WHERE allocation_id = ? AND project = ? "
                        "AND state = 'active'", (allocation_id, project))
             return tuple(row["project"] for row in db.execute(
-                "SELECT project FROM assignments WHERE allocation_id = ? AND project != ? AND state = 'active' "
-                "ORDER BY project", (allocation_id, project)))
+                "SELECT project FROM assignments WHERE allocation_id = ? AND project != ? "
+                "AND state IN ('active', 'draining') ORDER BY project", (allocation_id, project)))
 
     def finish_close(self, allocation_id: str, project: str, now: float) -> None:
         with self._tx() as db:
@@ -451,9 +484,10 @@ class HostMutationGuard:
         record = self.book.host(host_id)
         return record.ownership if record else HostOwnershipClass.PRE_EXISTING
 
-    def authorize_disposal(self, host_id: str, *, authorized_by: str, evidence_kind: str, evidence_ref: str
-                           ) -> DisposalAuthority:
-        return self.book.authorize_disposal(host_id, authorized_by, evidence_kind, evidence_ref, self._clock())
+    def authorize_disposal(self, host_id: str, *, authorized_by: str, evidence_kind: str, evidence_ref: str,
+                           project: str = "") -> DisposalAuthority:
+        return self.book.authorize_disposal(host_id, authorized_by, evidence_kind, evidence_ref, self._clock(),
+                                            project)
 
     def audit(self) -> tuple[AuditEntry, ...]:
         return self.book.audit()
@@ -488,11 +522,35 @@ class HostMutationGuard:
     def release_host(self, host_id: str) -> None:
         self.perform(Mutation.TERMINATE, host_id, lambda: self._provider.release_host(host_id))
 
-    def grow_disk(self, host_id: str, gib: int) -> None:
+    def grow_disk(self, host_id: str, growth: DiskGrowth, *, store: FleetQuotaStore | None = None) -> Effect:
+        """Grow ``host_id``'s disk to ``growth.target_gib``, only against a live Fleet reservation.
+
+        ``growth`` must be a disk growth the Fleet writer reserved for this host, and
+        it is read back from ``store`` here: a made-up or settled one, one for another
+        host, or none at all is refused before the provider is reached. The claim is
+        per growth, so a retry reads the disk back instead of growing it twice.
+        """
+
+        if not isinstance(growth, DiskGrowth) or store is None:
+            raise HostMutationRefused(
+                "growth-unbudgeted", f"{host_id} may grow only against a Fleet storage reservation; none was given")
+        try:
+            reserved = store.disk_growth(growth.growth_id)
+            allocation = store.allocation(reserved.allocation_id)
+        except FleetQuotaRefused as refusal:
+            raise HostMutationRefused("growth-unbudgeted", f"no Fleet reservation {growth.growth_id}: "
+                                                           f"{refusal.detail}") from refusal
+        if reserved != growth or reserved.state != "reserved":
+            raise HostMutationRefused("growth-unbudgeted",
+                                      f"{growth.growth_id} is {reserved.state}, not a live reservation of {growth}")
+        if allocation.provider_host_id != host_id or not allocation.counted:
+            raise HostMutationRefused("growth-unbudgeted",
+                                      f"{growth.growth_id} was reserved for {allocation.allocation_id}, not {host_id}")
         if not hasattr(self._provider, "grow_disk"):
             raise HostMutationRefused("mutation-unsupported", "the provider has no disk growth operation")
-        self.perform(Mutation.GROW_DISK, host_id, lambda: self._provider.grow_disk(host_id, gib),
-                     family=f"grow:{gib}")
+        return self.perform(Mutation.GROW_DISK, host_id,
+                            lambda: self._provider.grow_disk(host_id, growth.target_gib),
+                            family=f"grow:{growth.growth_id}")
 
     def guard_driver(self, driver: StopDriver, host_of: Callable[[str, str], str]) -> "GuardedTaskDriver":
         return GuardedTaskDriver(driver, self, host_of)
@@ -671,6 +729,23 @@ class StorageResult:
 
 
 @dataclass(frozen=True)
+class GrowthResult:
+    """What a budgeted disk growth did. ``grown`` means the provider showed the disk and the charge stands.
+
+    ``pending`` keeps the reserved charge until the provider shows the disk (a retry
+    with the same ``growth_id`` settles it); ``cancelled`` returned the charge;
+    ``refused`` reserved and changed nothing.
+    """
+
+    status: str
+    allocation: FleetAllocation | None
+    growth: DiskGrowth | None = None
+    code: str = ""
+    detail: str = ""
+    escalation: str = ""
+
+
+@dataclass(frozen=True)
 class ReopenResult:
     status: str
     decision: FleetDecision | None = None
@@ -796,6 +871,74 @@ class QuotaRecoveryCoordinator:
             self._book.record_terminated(release.allocation, self._clock())
         return ReleaseResult(release.freed, release.allocation, self.verdict(allocation_id))
 
+    def _authorised(self, allocation: FleetAllocation, action: str, actor: str, authority_token: str) -> bool:
+        """Does the appointment authority let ``actor`` do ``action`` at this allocation's own scope?"""
+
+        return bool(actor) and bool(authority_token) and self._authority.authorizes(AuthorityQuery(
+            action, actor, authority_token, allocation.demand, allocation.scope, allocation.allocation_id)) is True
+
+    def grow_disk(self, allocation_id: str, extra_gib: int, *, actor: str, authority_token: str,
+                  growth_id: str | None = None) -> GrowthResult:
+        """Grow a machine's disk by ``extra_gib``: charge the budget, grow it, then confirm it on a readback.
+
+        Nothing reaches the provider unless the actor is authorised and the Fleet
+        writer reserved the storage first; an oversized, unauthorised, concurrent or
+        protected-host request therefore makes no provider call. A provider failure
+        returns the charge when the provider verifiably did not grow. Name
+        ``growth_id`` to make a retry resume the same growth.
+        """
+
+        try:
+            allocation = self._store.allocation(allocation_id)
+        except FleetQuotaRefused as refusal:
+            return GrowthResult("unknown", None, code=refusal.code, detail=refusal.detail)
+        if not self._authorised(allocation, "grow_disk", actor, authority_token):
+            return GrowthResult("refused", allocation, code="not-authorised",
+                                detail=f"{actor} may not grow the disk at {allocation.scope.key}")
+        record = self.adopt(allocation)
+        if record is None:
+            return GrowthResult("refused", allocation, code="machine-unverified",
+                                detail="the provider reports no machine for this allocation")
+        gate = self._guard.preflight(Mutation.GROW_DISK, record.host_id)
+        if not gate.allowed:
+            return GrowthResult("refused", allocation, code=gate.code, detail=gate.detail)
+        try:
+            growth = self._writer.reserve_disk_growth(allocation_id, extra_gib, authority_token, actor=actor,
+                                                      growth_id=growth_id, now=self._clock())
+        except FleetQuotaRefused as refusal:
+            return GrowthResult("refused", self._store.allocation(allocation_id), code=refusal.code,
+                                detail=refusal.detail)
+        if growth.state == "reserved":
+            try:
+                self._guard.grow_disk(record.host_id, growth, store=self._store)
+            except HostMutationRefused as refused:
+                return self._cancel_growth(allocation, growth, actor, authority_token, refused.code, refused.detail)
+            except Exception as failure:   # noqa: BLE001  the provider boundary: any failure must settle the charge
+                return self._cancel_growth(allocation, growth, actor, authority_token, "provider-failed",
+                                           f"{type(failure).__name__}: {failure}")
+        try:
+            growth = self._writer.confirm_disk_growth(growth.growth_id, now=self._clock())
+        except FleetQuotaRefused as refusal:
+            return GrowthResult(
+                "pending", self._store.allocation(allocation_id), growth, refusal.code, refusal.detail,
+                f"{allocation.cleanup_owner}: {growth.growth_id} is charged but the provider does not show "
+                f"{growth.target_gib} GiB yet")
+        return GrowthResult("grown", self._store.allocation(allocation_id), growth)
+
+    def _cancel_growth(self, allocation: FleetAllocation, growth: DiskGrowth, actor: str, authority_token: str,
+                       code: str, detail: str) -> GrowthResult:
+        """Return a charge the provider verifiably never spent; keep it, and say so, when that cannot be shown."""
+
+        try:
+            cancelled = self._writer.cancel_disk_growth(growth.growth_id, authority_token, actor=actor,
+                                                        now=self._clock())
+        except FleetQuotaRefused as refusal:
+            return GrowthResult(
+                "pending", self._store.allocation(allocation.allocation_id), growth, code,
+                f"{detail}; the charge stays: {refusal.detail}",
+                f"{allocation.cleanup_owner}: settle disk growth {growth.growth_id} on a provider readback")
+        return GrowthResult("cancelled", self._store.allocation(allocation.allocation_id), cancelled, code, detail)
+
     def settle_storage(self, allocation_id: str) -> StorageResult:
         """Charge what the provider verifiably still bills for. Retained disk follows the reading down."""
 
@@ -820,6 +963,16 @@ class QuotaRecoveryCoordinator:
         except FleetQuotaRefused as refusal:
             return CloseResult("unknown", None, code=refusal.code, detail=refusal.detail)
         survivors = self._survivors(allocation)
+        # Nothing below writes an assignment, a disposal authority or reaches the task adapter until this passes.
+        action = "stop" if request.disposition is Disposition.STOP else "release"
+        if not self._authorised(allocation, action, request.actor, request.authority_token):
+            return CloseResult("refused", allocation, survivors=survivors, code="not-authorised",
+                               detail=f"{request.actor} may not {action} {allocation.allocation_id}")
+        claimed = self._work.claimed_work(allocation.allocation_id)
+        if request.assignment is not None and request.assignment != claimed:
+            return CloseResult(
+                "refused", allocation, survivors=survivors, code="assignment-mismatch",
+                detail=f"{request.assignment.attempt_id} is not the work claimed on {allocation.allocation_id}")
         if allocation.identity != request.identity:
             return CloseResult("stale", allocation, survivors=survivors, code="stale-identity",
                                detail=f"{request.identity.key} is not the live {allocation.identity.key}")
@@ -849,10 +1002,10 @@ class QuotaRecoveryCoordinator:
                 detail="the assignment ended; the host is not disposable here, so its slot stays held until its "
                        "owner returns it and the provider confirms",
                 escalation=f"{allocation.cleanup_owner}: return {allocation.provider_host_id}; its slot is held")
-        evidence = self._evidence(allocation, request)
+        evidence = self._evidence(allocation, request, claimed)
         if evidence is None:
             return self._held("drain-held", allocation, survivors, "no-verified-checkpoint",
-                              f"no complete checkpoint for {request.assignment.attempt_id if request.assignment else 'its work'} "
+                              f"no complete checkpoint for {claimed.attempt_id if claimed else 'its work'} "
                               "is stored off the host; nothing was stopped")
         return self._dispose(allocation, request, evidence, survivors)
 
@@ -867,10 +1020,10 @@ class QuotaRecoveryCoordinator:
         return CloseResult(status, allocation, survivors=survivors, code=code, detail=detail,
                            escalation=f"{allocation.cleanup_owner}: {detail}", **fields)
 
-    def _evidence(self, allocation: FleetAllocation, request: CloseRequest) -> _Evidence | None:
-        """What shows the work is off the machine, or ``None`` if nothing yet does."""
+    def _evidence(self, allocation: FleetAllocation, request: CloseRequest, work: Assignment | None
+                  ) -> _Evidence | None:
+        """What shows the claimed ``work`` is off the machine, or ``None`` if nothing yet does."""
 
-        work = request.assignment or self._work.claimed_work(allocation.allocation_id)
         if work is None:
             return _Evidence("no-work", f"no work was ever claimed on {allocation.allocation_id}")
         restored = self._checkpoints.restore(work.attempt_id)
@@ -892,7 +1045,7 @@ class QuotaRecoveryCoordinator:
         host_id = allocation.provider_host_id
         try:
             self._guard.authorize_disposal(host_id, authorized_by=request.actor, evidence_kind=evidence.kind,
-                                           evidence_ref=evidence.ref)
+                                           evidence_ref=evidence.ref, project=request.project)
         except HostMutationRefused as refused:
             return self._protected(allocation, survivors, refused)
         receipt = None
@@ -979,6 +1132,9 @@ class QuotaRecoveryCoordinator:
             return self._held("unsettled", allocation, survivors, "launch-unsettled",
                               "the launch may have landed but the provider cannot name its machine yet; "
                               "the slot stays held and nothing was bought again")
+        if not self._authorised(allocation, "release", actor, authority_token):
+            return CloseResult("refused", allocation, survivors=survivors, code="not-authorised",
+                               detail=f"{actor} may not release {allocation_id}")
         self.adopt(allocation)
         request = CloseRequest(allocation_id, allocation.identity, project="unclaimed", actor=actor,
                                authority_token=authority_token, with_job=False)
@@ -1032,7 +1188,10 @@ class QuotaRecoveryCoordinator:
                                                                        identity.generation) for old in terminated):
             return ReopenResult("refused", None, "revival-refused",
                                 f"{identity.key} was terminated; reopening needs a new attempt")
-        newest = max((old.generation for old in terminated), default=0)
+        # The Fleet store retires a generation in the transaction that releases it, so it still knows one that a
+        # crash kept this book from recording.
+        newest = max((old.generation for old in terminated), default=-1)
+        newest = max(newest, self._store.terminated_generation(request.demand))
         if identity.generation <= newest:
             return ReopenResult("refused", None, "stale-generation",
                                 f"generation {identity.generation} is not above terminated generation {newest}")
@@ -1139,10 +1298,15 @@ class CleanupWatcher:
                 self._escalate(escalations, allocation, released.code or "release-unconfirmed", released.detail)
             return
         work = self._work.claimed_work(allocation.allocation_id)
+        lease_over = allocation.lease_expires_at is not None and now >= allocation.lease_expires_at
+        expired = lease_over or now >= allocation.lifetime_expires_at
         if allocation.state in UNSETTLED:
-            if work is None and now >= allocation.created_at + self._grace:
-                self._finish(coordinator.settle_unclaimed(allocation.allocation_id, actor=self._actor,
-                                                          authority_token=self._token), actions, escalations)
+            if work is None:
+                if expired or now >= allocation.created_at + self._grace:
+                    self._finish(coordinator.settle_unclaimed(allocation.allocation_id, actor=self._actor,
+                                                              authority_token=self._token), actions, escalations)
+            elif expired:
+                self._claimed_unsettled_expired(allocation, work, actions, escalations)
             return
         if allocation.state == "draining":
             self._escalate(escalations, allocation, "release-unconfirmed",
@@ -1151,8 +1315,7 @@ class CleanupWatcher:
             self._escalate(escalations, allocation, "machine-missing",
                            "the provider reports no machine for this allocation; absence is not evidence")
             return
-        lease_over = allocation.lease_expires_at is not None and now >= allocation.lease_expires_at
-        if not (lease_over or now >= allocation.lifetime_expires_at):
+        if not expired:
             return
         record = coordinator.adopt(allocation)
         if record is None or record.ownership is not HostOwnershipClass.EXCLUSIVE_DISPOSABLE:
@@ -1161,7 +1324,7 @@ class CleanupWatcher:
                            f"{host.host_id} is {held}; expiry blocks renewal but gives no right to touch it")
             return
         live = [project for project, state in coordinator.assignments(allocation.allocation_id).items()
-                if state == "active"]
+                if state in ("active", "draining")]
         if len(live) > 1:
             self._escalate(escalations, allocation, "expired-with-siblings",
                            f"{', '.join(live)} still share {host.host_id}; none was drained")
@@ -1174,6 +1337,27 @@ class CleanupWatcher:
                 allocation.allocation_id, allocation.identity, live[0] if live else work.task, self._actor,
                 self._token, assignment=work, reason=Reason.LIFETIME_THRESHOLD))
         self._finish(result, actions, escalations)
+
+    def _claimed_unsettled_expired(self, allocation: FleetAllocation, work: Assignment, actions: list,
+                                   escalations: list) -> None:
+        """A claimed machine whose launch never settled has outlived its lease or lifetime.
+
+        The close path settles it by provider readback and disposes of it only on a
+        verified checkpoint; whatever it cannot finish is escalated by name to the
+        cleanup owner, so a pause on new starts never hides it.
+        """
+
+        result = self._coordinator.close_assignment(CloseRequest(
+            allocation.allocation_id, allocation.identity, work.task, self._actor, self._token, assignment=work,
+            reason=Reason.LIFETIME_THRESHOLD))
+        if result.status in ("closed", "cancelled", "already-closed"):
+            actions.append((allocation.allocation_id, result.status))
+            return
+        settled = result.allocation or allocation
+        escalations.append(Escalation(
+            "claimed-unsettled-expired", allocation.cleanup_owner,
+            f"{allocation.allocation_id} is {settled.state} and claimed, and its lease or lifetime has ended; "
+            f"{result.detail or result.status}", allocation.allocation_id, settled.provider_host_id))
 
     def _finish(self, result: CloseResult, actions: list, escalations: list) -> None:
         allocation = result.allocation
@@ -1211,6 +1395,7 @@ class CleanupWatcher:
 
 __all__ = ["AuditEntry", "CLAIM_GRACE_SECONDS", "CleanupReport", "CleanupWatcher", "CloseRequest", "CloseResult",
            "DisposalAuthority", "Disposition", "DispositionVerdict", "Effect", "Escalation", "GONE", "Gate",
-           "GuardedTaskDriver", "HostMutationGuard", "HostMutationRefused", "HostOwnershipClass", "HostRecord",
+           "GrowthResult", "GuardedTaskDriver", "HostMutationGuard", "HostMutationRefused", "HostOwnershipClass",
+           "HostRecord",
            "JobExitCapacity", "Mutation", "QuotaRecoveryCoordinator", "RecoveryBook", "RecoveryResult",
            "ReleaseResult", "ReopenResult", "StorageResult", "WorkSource", "verify_machine_disposition"]

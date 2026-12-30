@@ -64,6 +64,12 @@ fleet action. Eligibility is an *exact* ``(role, action)`` rule: ``fleet.*`` and
 ASK_ONCE_RULINGS = ("decline", "wait", "release-eligible-work", "assign-spare-capacity", "refer-to-owner")
 """What the Chairman and the Lead may rule. Recorded, never executed, by this module."""
 
+OPERATIONS = ("reserve", "transfer", "appoint_lane", "approve_dispatcher", "cancel", "stop", "release",
+              "expand_storage")
+"""The privileged Fleet operations :meth:`QuotaAuthorityResolver.authorize_operation` judges."""
+
+_CLEANUP_OPERATIONS = frozenset({"cancel", "stop", "release"})
+
 
 # --------------------------------------------------------------------------- #
 # Refusals this layer adds. ``machine_quotas.REFUSALS`` stays the one table for
@@ -177,20 +183,34 @@ def _declaration(root: Path) -> dict | None:
         raise perms.PermissionError(f"cannot read the workspace declaration at {root / 'otto.toml'}: {exc}") from exc
 
 
-def ledger_path_is_dirty(root: str | Path, path: str) -> bool:
-    """True when the working tree's ledger file differs from what is committed.
+def inspect_ledger_path(root: str | Path, path: str) -> tuple[bool, str | None]:
+    """``(not trusted clean, why inspection failed)`` for the working tree's ledger file.
 
-    A dirty ledger is never what is trusted -- the committed blob is -- but a
-    session that edited it has attempted to widen its own authority, so allocation
-    refuses until the tree is clean.
+    Cleanliness is only ever *proved*: a ``git status`` that cannot run, exits
+    non-zero or prints nothing readable is a failed inspection, which is reported
+    as not clean -- never as clean.
     """
 
     try:
         result = subprocess.run(["git", "-C", str(root), "status", "--porcelain", "--", path],
                                 capture_output=True, text=True, check=False)
-    except OSError:
-        return False
-    return result.returncode == 0 and bool(result.stdout.strip())
+    except (OSError, UnicodeError, subprocess.SubprocessError) as error:
+        return True, f"git status could not run: {type(error).__name__}"
+    if result.returncode != 0:
+        return True, f"git status exited {result.returncode}"
+    return bool(result.stdout.strip()), None
+
+
+def ledger_path_is_dirty(root: str | Path, path: str) -> bool:
+    """True unless the working tree's ledger file is *verifiably* identical to what is committed.
+
+    A dirty ledger is never what is trusted -- the committed blob is -- but a
+    session that edited it has attempted to widen its own authority, so allocation
+    refuses until the tree is clean. A cleanliness check that fails to run is
+    treated as dirty (fail closed).
+    """
+
+    return inspect_ledger_path(root, path)[0]
 
 
 @dataclass(frozen=True)
@@ -207,6 +227,7 @@ class TrustedLedger:
     path: str | None = None
     dirty: bool = False
     expires_at: datetime | None = None
+    inspection_error: str | None = None         # why cleanliness could not be proved; ``dirty`` is then true
 
     @property
     def digest(self) -> str:
@@ -231,7 +252,8 @@ def read_trusted_ledger(root: str | Path, *, declaration: Mapping | None = None,
     path = perms.declaration_source(declaration)
     if path is None:
         return TrustedLedger(ledger, None, "packaged", expires_at=expires_at)
-    return TrustedLedger(ledger, commit, "enrolled", path, ledger_path_is_dirty(root, path), expires_at)
+    dirty, error = inspect_ledger_path(root, path)
+    return TrustedLedger(ledger, commit, "enrolled", path, dirty, expires_at, error)
 
 
 @dataclass(frozen=True)
@@ -482,9 +504,22 @@ class AuthorityVerdict:
         return f"{self.title} ({place}), ledger rule {self.rule}{pinned}"
 
 
-def _same_commit(left: str, right: str) -> bool:
-    left, right = left.strip().lower(), right.strip().lower()
-    return bool(left) and bool(right) and (left.startswith(right) or right.startswith(left))
+@dataclass(frozen=True)
+class _Resolved:
+    """The one live appointment a request was resolved to, and the facts to report about it."""
+
+    grant: mq.RoleGrant
+    role: MappedRole
+    facts: Mapping[str, str]
+
+
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}")
+
+
+def _is_object_id(value: object) -> bool:
+    """An exact, lowercase, 40-character hexadecimal Git object id. No prefix, no case folding, no trimming."""
+
+    return isinstance(value, str) and _OBJECT_ID.fullmatch(value) is not None
 
 
 class QuotaAuthorityResolver:
@@ -527,6 +562,9 @@ class QuotaAuthorityResolver:
 
         at, trusted = at or self._clock(), self.trusted
         if trusted.dirty:
+            if trusted.inspection_error is not None:
+                return (f"the working tree's {trusted.path} could not be proved identical to the committed "
+                        f"ledger ({trusted.inspection_error}); an unverifiable tree is never treated as clean")
             return (f"the working tree's {trusted.path} differs from the committed ledger; "
                     "the committed ledger is read, but a session has edited the file")
         if trusted.expires_at is not None and at >= trusted.expires_at:
@@ -534,27 +572,90 @@ class QuotaAuthorityResolver:
         if trusted.source == "enrolled":
             if not trusted.commit:
                 return "the enrolled ledger was not read from an immutable commit"
+            if not _is_object_id(trusted.commit):
+                return "the enrolled ledger's commit is not an exact lowercase 40-character commit id"
             if self.pinned_commit is None:
                 return "no host-attested trusted commit pin was supplied for the enrolled ledger"
-            if not _same_commit(trusted.commit, self.pinned_commit):
+            if not _is_object_id(self.pinned_commit):
+                return ("the host-attested commit pin is not an exact lowercase 40-character commit id; "
+                        "a prefix, ref name or malformed pin is never matched")
+            if trusted.commit != self.pinned_commit:
                 return (f"the ledger was read at {trusted.commit[:12]}, but the trusted pinned commit "
                         f"is {self.pinned_commit[:12]}")
         return None
 
     # ----- the decision ----------------------------------------------------
 
-    def _verdict(self, request: mq.QuotaRequest, code: str | None, detail: str, **facts) -> AuthorityVerdict:
-        return AuthorityVerdict(code is None, code, detail, request.claim.role, request.scope.key,
+    def _verdict(self, claim: mq.ActorClaim, target: str, code: str | None, detail: str,
+                 **facts) -> AuthorityVerdict:
+        return AuthorityVerdict(code is None, code, detail, claim.role, target,
                                 ledger_commit=self.trusted.commit, policy_digest=self.trusted.digest, **facts)
 
     def _declared(self, grant: mq.RoleGrant, release: str | None) -> bool:
         return release is not None and release in self._cross.get(grant.slot, frozenset())
 
-    def authorize(self, request: mq.QuotaRequest, *, at: datetime | None = None) -> AuthorityVerdict:
-        """May this request go to the controller? Reads only; refusals change nothing."""
+    def _reaches(self, grant: mq.RoleGrant, target: mq.ScopePath) -> bool:
+        """Does this grant cover ``target``: by its own scope, or by a declared cross-release authority."""
 
-        at, claim, target = at or self._clock(), request.claim, request.scope
-        refuse = lambda code, detail, **facts: self._verdict(request, code, detail, **facts)  # noqa: E731
+        return grant.scope.key in target.keys().values() or (
+            self._declared(grant, target.release) and grant.scope.level == "release"
+            and grant.scope.workspace == target.workspace)
+
+    def _sponsor_failure(self, grant: mq.RoleGrant, target: mq.ScopePath, at: datetime,
+                         seen: frozenset[str] = frozenset()) -> tuple[str, str] | None:
+        """Why ``grant``'s delegation cannot be relied on for ``target``, or ``None``.
+
+        Applies to **every** delegated grant, a declared cross-release one included: a
+        declaration says which releases the appointment may reach, never that the
+        sponsor still stands behind it. The sponsor must be a live appointee holding a
+        strictly broader grant that reaches ``target``, mapped for allocation and
+        explicitly eligible under the trusted ledger, and its own sponsor chain must
+        hold the same way.
+        """
+
+        sponsor_id = grant.delegated_by
+        if sponsor_id in seen:
+            return "unknown-actor", f"the delegation chain of {grant.slot} loops back to {sponsor_id}"
+        sponsor = self.authority.binding(sponsor_id)
+        if sponsor is None or sponsor.actor_id != sponsor_id:
+            return "unknown-actor", f"delegating actor {sponsor_id} has no recorded appointment"
+        broader = [s for s in sponsor.roles if _LEVELS.index(s.scope.level) < _LEVELS.index(grant.scope.level)]
+        reaching = [s for s in broader if self._reaches(s, target)]
+        if not reaching:
+            code = "cross-release-refused" if any(s.scope.level == "release" for s in broader) else "out-of-scope"
+            return code, (f"{sponsor_id}'s delegation does not reach {target.key}: it covers "
+                          f"only {', '.join(sorted(s.scope.key for s in broader)) or 'nothing broader'} "
+                          "and no cross-release authority is declared")
+        failure = None
+        for sponsoring in reaching:
+            mapped = self.role_map.get(sponsoring.role, sponsoring.scope.level)
+            if mapped is None or not mapped.provisions:
+                failure = failure or ("not-eligible", f"delegating actor {sponsor_id} holds {sponsoring.slot}, which "
+                                                      "has no allocation authority to delegate")
+                continue
+            eligibility = allocation_eligibility(self.trusted.ledger, mapped.ledger_role, at=at)
+            if not eligibility.eligible:
+                failure = failure or (eligibility.code, f"delegating actor {sponsor_id}'s {mapped.title} is not "
+                                                        f"eligible: {eligibility.detail}")
+                continue
+            if sponsoring.delegated_by is None:
+                return None
+            onward = self._sponsor_failure(sponsoring, target, at, seen | {sponsor_id})
+            if onward is None:
+                return None
+            failure = failure or onward
+        return failure
+
+    def _resolve(self, claim: mq.ActorClaim, target: mq.ScopePath, at: datetime,
+                 presented_slot: str | None) -> "AuthorityVerdict | _Resolved":
+        """The one appointment that stands for ``claim`` at ``target``, or the refusal.
+
+        Freshness, the owner fences, the live appointment, scope coverage and the
+        delegation chain. With ``presented_slot`` only that slot is evaluated: another
+        appointment the same actor holds is never borrowed.
+        """
+
+        refuse = lambda code, detail, **facts: self._verdict(claim, target.key, code, detail, **facts)  # noqa: E731
 
         stale = self.stale_reason(at)
         if stale is not None:
@@ -566,7 +667,17 @@ class QuotaAuthorityResolver:
         binding = self.authority.binding(claim.actor_id)
         if binding is None or binding.actor_id != claim.actor_id:
             return refuse("unknown-actor", f"{claim.actor_id} has no recorded appointment")
-        held = [g for g in binding.roles if g.role == claim.role]
+        if presented_slot is None:
+            held = [g for g in binding.roles if g.role == claim.role]
+        else:
+            presented = [g for g in binding.roles if g.slot == presented_slot]
+            if not presented:
+                return refuse("unknown-actor", f"{claim.actor_id} does not hold the presented appointment "
+                                               f"{presented_slot}")
+            held = [g for g in presented if g.role == claim.role]
+            if not held:
+                return refuse("unknown-actor", f"the presented appointment {presented_slot} is not the role "
+                                               f"{claim.role} the request claims")
         if not held:
             return refuse("unknown-actor", f"{claim.actor_id} does not hold the role {claim.role}")
         at_level = [g for g in held if claim.level in (None, g.scope.level)]
@@ -578,9 +689,7 @@ class QuotaAuthorityResolver:
         if not mapped:
             return refuse("unknown-actor", f"{claim.role} at {at_level[0].scope.level} level has no allocation role mapping")
 
-        keys = set(target.keys().values())
-        covering = [(g, m) for g, m in mapped if g.scope.key in keys or self._declared(g, target.release)
-                    and g.scope.level == "release" and g.scope.workspace == target.workspace]
+        covering = [(g, m) for g, m in mapped if self._reaches(g, target)]
         if not covering:
             other = next((g for g, _ in mapped if g.scope.level == "release" and target.release is not None
                           and g.scope.workspace == target.workspace and g.scope.release != target.release), None)
@@ -596,31 +705,89 @@ class QuotaAuthorityResolver:
                      granted_scope=grant.scope.key)
 
         release = target.release
-        if release is not None and not self._declared(grant, release):
-            if grant.scope.release not in (None, release):
-                return refuse("cross-release-refused",
-                              f"{role.title}'s appointment is bound to release {grant.scope.release}; the work is in "
-                              f"release {release} and no cross-release authority is declared", **facts)
-            if grant.delegated_by is not None:
-                sponsor = self.authority.binding(grant.delegated_by)
-                if sponsor is None:
-                    return refuse("unknown-actor", f"delegating actor {grant.delegated_by} has no recorded appointment",
-                                  **facts)
-                broader = [s for s in sponsor.roles if _LEVELS.index(s.scope.level) < _LEVELS.index(grant.scope.level)]
-                if not any(s.scope.key in keys or self._declared(s, release) for s in broader):
-                    code = "cross-release-refused" if any(s.scope.level == "release" for s in broader) else "out-of-scope"
-                    return refuse(code, f"{grant.delegated_by}'s delegation does not reach {target.key}: it covers "
-                                        f"only {', '.join(sorted(s.scope.key for s in broader)) or 'nothing broader'} "
-                                        "and no cross-release authority is declared", **facts)
-        if not role.provisions:
-            return refuse("not-eligible", f"{role.title} may use assigned machines under the existing permit but "
-                                          "may not provision independently", **facts)
+        if release is not None and not self._declared(grant, release) and grant.scope.release not in (None, release):
+            return refuse("cross-release-refused",
+                          f"{role.title}'s appointment is bound to release {grant.scope.release}; the work is in "
+                          f"release {release} and no cross-release authority is declared", **facts)
+        if grant.delegated_by is not None:
+            failure = self._sponsor_failure(grant, target, at)
+            if failure is not None:
+                return refuse(failure[0], failure[1], **facts)
+        return _Resolved(grant, role, facts)
 
+    def _provision(self, claim: mq.ActorClaim, target: mq.ScopePath, found: "_Resolved", at: datetime,
+                   what: str = "provision independently") -> AuthorityVerdict:
+        """The role must be a provisioning one, and the trusted ledger must explicitly allow it."""
+
+        role, facts = found.role, found.facts
+        if not role.provisions:
+            return self._verdict(claim, target.key, "not-eligible",
+                                 f"{role.title} may use assigned machines under the existing permit but may not {what}",
+                                 **facts)
         eligibility = allocation_eligibility(self.trusted.ledger, role.ledger_role, at=at)
         if not eligibility.eligible:
-            return refuse(eligibility.code, eligibility.detail, **facts)
-        return self._verdict(request, None, f"{role.title} is explicitly eligible", rule=eligibility.explicit_rule,
-                             **facts)
+            return self._verdict(claim, target.key, eligibility.code, eligibility.detail, **facts)
+        return self._verdict(claim, target.key, None, f"{role.title} is explicitly eligible",
+                             rule=eligibility.explicit_rule, **facts)
+
+    def authorize(self, request: mq.QuotaRequest, *, at: datetime | None = None,
+                  presented_slot: str | None = None) -> AuthorityVerdict:
+        """May this request go to the controller? Reads only; refusals change nothing.
+
+        ``presented_slot`` is the ``RoleGrant.slot`` of the one appointment the caller
+        presented (e.g. ``"lead@release:studio/r1"``). When given, only that appointment
+        is evaluated: a same-person grant for another release or level is never borrowed.
+        """
+
+        at = at or self._clock()
+        found = self._resolve(request.claim, request.scope, at, presented_slot)
+        if isinstance(found, AuthorityVerdict):
+            return found
+        return self._provision(request.claim, request.scope, found, at)
+
+    def authorize_operation(self, claim: mq.ActorClaim, action: str, scope: mq.ScopePath, *,
+                            presented_slot: str | None = None, donor_scope: mq.ScopePath | None = None,
+                            cleanup_owner: str | None = None, at: datetime | None = None) -> AuthorityVerdict:
+        """May this actor perform this privileged Fleet operation here, now? Reads only.
+
+        ``action`` is one of :data:`OPERATIONS`. Covering the scope is never enough:
+
+        * ``reserve``, ``transfer`` (both ``scope`` and ``donor_scope`` must pass),
+          ``appoint_lane``, ``approve_dispatcher`` and ``expand_storage`` need a role
+          that provisions (Chairman, Initiative or Release Lead, Orchestrator) *and*
+          an explicit ledger rule for it. A Worker, helper, dispatcher or manager
+          appointment is refused.
+        * ``cancel``, ``stop`` and ``release`` need that same authority, or the actor
+          must be ``cleanup_owner``. ``cleanup_owner`` must be read from the trusted
+          allocation record, never from the caller's own request; the actor must still
+          hold a live appointment that covers the scope.
+
+        ``presented_slot`` pins the evaluation to one appointment, as in :meth:`authorize`.
+        """
+
+        at = at or self._clock()
+        if action not in OPERATIONS:
+            return self._verdict(claim, scope.key, "unsupported-request",
+                                 f"{action!r} is not a privileged Fleet operation ({', '.join(OPERATIONS)})")
+        sides = (scope,)
+        if action == "transfer":
+            if donor_scope is None:
+                return self._verdict(claim, scope.key, "out-of-scope", "a transfer names its donor")
+            sides = (scope, donor_scope)
+        verdicts = []
+        for side in sides:
+            found = self._resolve(claim, side, at, presented_slot)
+            if isinstance(found, AuthorityVerdict):
+                return found
+            if action in _CLEANUP_OPERATIONS and cleanup_owner is not None and claim.actor_id == cleanup_owner:
+                verdict = self._verdict(claim, side.key, None, f"{claim.actor_id} is the recorded cleanup owner",
+                                        **found.facts)
+            else:
+                verdict = self._provision(claim, side, found, at, what=f"{action.replace('_', ' ')}")
+            if not verdict.eligible:
+                return verdict
+            verdicts.append(verdict)
+        return verdicts[0]
 
     # ----- changes this layer can never make --------------------------------
 
@@ -1074,8 +1241,10 @@ def rehearse_chairman_consultation(
 __all__ = [
     "ALLOCATION_ACTION", "ASK_ONCE_RULINGS", "AUTHORITY_REFUSALS", "AuthorityVerdict", "ChairmanConsultation",
     "ConsultationRecord", "Eligibility", "EscalationNotApplicable", "EscalationRequest", "GuardedOutcome",
-    "LedgerComparison", "MappedRole", "OWNER_FENCED_CHANGES", "OperatorDecision", "QuotaAuthorityResolver",
+    "LedgerComparison", "MappedRole", "OPERATIONS", "OWNER_FENCED_CHANGES", "OperatorDecision",
+    "QuotaAuthorityResolver",
     "RoleComparison", "RoleMap", "TrustedLedger", "allocation_eligibility", "build_escalation_request",
     "compare_packaged_and_enrolled", "explain_decision", "explain_refusal", "fence_findings",
-    "inspect_for_operator", "ledger_path_is_dirty", "read_trusted_ledger", "render_operator_decision",
+    "inspect_for_operator", "inspect_ledger_path", "ledger_path_is_dirty", "read_trusted_ledger",
+    "render_operator_decision",
     "rehearse_chairman_consultation", "request_machine"]

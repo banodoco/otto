@@ -23,10 +23,17 @@ What a reader sees
 Publication rules
 -----------------
 
-Updates are serialized per destination. Before any post the comments are scanned
+Updates are serialized per destination. Given a ``state_dir`` the serialization is an
+``fcntl.flock`` file lock, so independent publisher processes queue instead of racing, and the
+publication state (pending revisions, consecutive failures, the open escalation, the last
+synced revision and time) is kept in an atomically replaced JSON file, so a publisher restarted
+during an outage still owes what it owed. Before any write the publisher checks that the Hub
+authenticates it as the destination's authorized writer, and refuses with no Hub write otherwise.
+Before any post the comments are scanned
 for the allocation's marker, so a reply lost after the Hub accepted the write
 never produces a second comment. An older revision never overwrites a newer one,
-and only comments the publisher wrote are edited or deleted. A missed revision
+only comments the publisher wrote are edited or deleted, and when several carry one marker
+the one with the highest ``fleet_revision`` stands: only older copies are removed. A missed revision
 stays *pending* until the register has been compared with Fleet. After an outage
 one pass restores every active, unresolved and retained retired allocation,
 including one that started and finished while the Hub was down. A deleted comment
@@ -43,16 +50,26 @@ Only allowlisted fields leave Fleet: opaque ids, role aliases, approved run
 references, times, status and links. Provider identifiers, access details,
 private briefs and sensitive costs have no field to travel in, and every body is
 checked by :func:`assert_redacted` before it is sent.
+
+Privacy follows the whole ancestry of a scope. A lane key does not name its release, so one lane can
+sit under a public and a private release. A scope is withheld when any scope that could sit above it
+is private; where the ancestry is ambiguous and a private scope exists, it is withheld too, and a
+parent is never guessed. A withheld entry carries no configured links and only a generic status.
 """
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
+import json
+import os
 import re
 import threading
-from dataclasses import dataclass, field, replace
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timezone
-from typing import Callable, Iterable, Mapping, Protocol, Sequence
+from pathlib import Path
+from typing import Callable, Iterable, Iterator, Mapping, Protocol, Sequence
 
 from ..core.board_reader import (
     MESSAGE_ID_MARKER,
@@ -61,7 +78,7 @@ from ..core.board_reader import (
     continuation_link,
     message_marker,
 )
-from ..core.machine_quotas import LEVELS, QuotaError
+from ..core.machine_quotas import LEVELS, QuotaError, ScopePath
 from .fleet_quota_writer import FleetAllocation, FleetQuotaStore
 
 DEFAULT_ADDRESS = "utility:machine-allocations"
@@ -324,6 +341,8 @@ class HandoffRecord:
     started_at: float | None = None
     lease_expires_at: float | None = None
     links: tuple[str, ...] = ()
+    #: Scope keys known to sit above ``accountable_scope``. They add to what Fleet's own ancestry says.
+    ancestors: tuple[str, ...] = ()
 
 
 # --------------------------------------------------------------------------- #
@@ -383,6 +402,87 @@ def phase(allocation: FleetAllocation, now: float) -> tuple[str, str]:
     return "held", _HELD.get(allocation.state, f"held ({allocation.state.replace('_', ' ')})")
 
 
+#: What a withheld entry may say about its phase. Nothing else crosses: no disposition, no free text.
+_RESTRICTED_PHASE = {"running": "running", "held": "held", "cleanup": "pending cleanup", "retired": "retired"}
+#: The closed set of words a withheld handoff's own status may be mapped to, by its first word.
+_RESTRICTED_HANDOFF = {"ready": "ready", "waiting": "waiting", "blocked": "blocked", "cleared": "cleared",
+                       "closed": "closed", "complete": "complete", "completed": "complete",
+                       "cancelled": "cancelled", "canceled": "cancelled"}
+
+
+def _generic_handoff_status(status: str) -> str:
+    words = re.findall(r"[a-z]+", status.lower())
+    return _RESTRICTED_HANDOFF.get(words[0], "withheld") if words else "withheld"
+
+
+class _Ancestry:
+    """What sits above each scope. Lane and release keys do not name their parent, so this is learned.
+
+    :meth:`chain` is the ancestry that limits a scope's headroom: the parents Fleet has seen, else
+    the scopes that could be its parent. :meth:`above` is the ancestry privacy must consider: those,
+    plus every possible parent whenever the parent level holds more than one scope. A parent is never guessed.
+    """
+
+    def __init__(self, snapshot: "FleetSnapshot") -> None:
+        self._observed: dict[str, set[str]] = {}
+        self._universe = set(snapshot.ceilings)
+        for allocation in snapshot.allocations:
+            for path in (allocation.scope, allocation.donor_scope):
+                if path is None:
+                    continue
+                keys = list(path.keys().values())
+                self._universe.update(keys)
+                self._observed.setdefault(keys[0], set())
+                for parent, child in zip(keys, keys[1:]):
+                    self._observed.setdefault(child, set()).add(parent)
+        self._memo: dict[tuple[str, bool], frozenset[str]] = {}
+
+    def _options(self, key: str) -> set[str]:
+        level, _, rest = key.partition(":")
+        if level not in LEVELS:
+            return set()
+        workspace = None if level == "portfolio" else rest.split("/")[0]
+        for broader in reversed(LEVELS[:LEVELS.index(level)]):
+            options = {k for k in self._universe if k.partition(":")[0] == broader
+                       and (broader == "portfolio" or k.partition(":")[2].split("/")[0] == workspace)}
+            if options:
+                return options
+        return set()
+
+    def _parents(self, key: str, cautious: bool) -> set[str]:
+        observed = self._observed.get(key)
+        if observed is None:
+            return self._options(key)
+        if cautious:
+            options = self._options(key)
+            if len(options) > 1:
+                return observed | options
+        return observed
+
+    def _walk(self, key: str, cautious: bool) -> frozenset[str]:
+        found = self._memo.get((key, cautious))
+        if found is None:
+            seen: set[str] = set()
+            todo = [key]
+            while todo:
+                for parent in self._parents(todo.pop(), cautious):
+                    if parent != key and parent not in seen:
+                        seen.add(parent)
+                        todo.append(parent)
+            found = self._memo[(key, cautious)] = frozenset(seen)
+        return found
+
+    def chain(self, key: str) -> frozenset[str]:
+        return self._walk(key, False)
+
+    def above(self, key: str) -> frozenset[str]:
+        return self._walk(key, True)
+
+    def above_path(self, *paths: ScopePath | None) -> frozenset[str]:
+        return frozenset(a for path in paths if path is not None
+                         for key in path.keys().values() for a in self.above(key))
+
+
 def _evidence(allocation: FleetAllocation, events: Sequence[str]) -> str:
     if not events:
         return "partial: no Fleet history retained for this allocation"
@@ -394,12 +494,17 @@ def _evidence(allocation: FleetAllocation, events: Sequence[str]) -> str:
 
 
 def redact_allocation(allocation: FleetAllocation, *, revision: int, events: Sequence[str], now: float,
-                      audience: AudiencePolicy, predecessor: str | None = None) -> RedactedAllocationEntry:
-    """Project one Fleet allocation onto the allowlist. A scope private to this audience is withheld."""
+                      audience: AudiencePolicy, predecessor: str | None = None,
+                      ancestors: Iterable[str] = ()) -> RedactedAllocationEntry:
+    """Project one Fleet allocation onto the allowlist. A scope private to this audience is withheld.
+
+    ``ancestors`` are further scopes that could sit above the allocation's scopes; one private among them withholds it.
+    """
 
     keys = tuple(allocation.scope.keys().values())
     donor = tuple(allocation.donor_scope.keys().values()) if allocation.donor_scope else ()
-    restricted = any(audience.is_private(key) for key in (*keys, *donor))
+    above = tuple(ancestors)
+    restricted = any(audience.is_private(key, above) for key in (*keys, *donor))
     opaque = audience.opaque("allocation", allocation.allocation_id)
     category, words = phase(allocation, now)
     closed = category == "retired"
@@ -414,28 +519,42 @@ def redact_allocation(allocation: FleetAllocation, *, revision: int, events: Seq
                    else allocation.scope.key),
         holder=audience.alias(allocation.holder),
         started_at=allocation.first_launch_at, lease_expires_at=allocation.lease_expires_at,
-        status=words, cleanup_owner=audience.alias(allocation.cleanup_owner),
-        predecessor=predecessor, links=audience.safe_links(allocation.allocation_id),
+        status=_RESTRICTED_PHASE[category] if restricted else words,
+        cleanup_owner=audience.alias(allocation.cleanup_owner),
+        predecessor=predecessor, links=() if restricted else audience.safe_links(allocation.allocation_id),
         revision=revision, evidence=_evidence(allocation, events), restricted=restricted,
         closed_label=("Released at" if allocation.state == "released" else "Cancelled at") if closed else None,
         closed_at=(allocation.released_at if allocation.state == "released" else allocation.updated_at)
         if closed else None)
 
 
-def redact_handoff(record: HandoffRecord, audience: AudiencePolicy) -> RedactedAllocationEntry:
+def redact_handoff(record: HandoffRecord, audience: AudiencePolicy,
+                   ancestors: Iterable[str] = ()) -> RedactedAllocationEntry:
+    """Project one earlier handoff onto the allowlist.
+
+    A handoff whose scope is unknown or not a scope key has no ancestry to check, so it is withheld whenever
+    the audience has any private scope. A withheld handoff names no link and maps its status to a generic word.
+    """
+
     scope = record.accountable_scope
-    restricted = scope is not None and audience.is_private(scope)
+    if scope is None or scope.partition(":")[0] not in LEVELS:
+        restricted = bool(audience.private_scopes)
+    else:
+        restricted = audience.is_private(scope, (*record.ancestors, *ancestors))
     return RedactedAllocationEntry(
         allocation_id=f"alloc-{audience.opaque('handoff', record.handoff_id)}", kind="handoff",
         project_ref=(f"restricted:{audience.opaque('project', record.project_ref, 8)}" if restricted
                      else record.project_ref),
         run_ref=(f"restricted:{audience.opaque('run', record.run_ref or record.handoff_id, 8)}" if restricted
                  else record.run_ref or "unknown"),
-        requester=audience.alias(record.requester), scope_ref=(audience.scope_ref(scope) if scope else "unknown"),
+        requester=audience.alias(record.requester),
+        scope_ref=(f"restricted:{audience.opaque('scope', scope or record.handoff_id, 8)}" if restricted
+                   else scope or "unknown"),
         holder=audience.alias(record.holder), started_at=record.started_at,
-        lease_expires_at=record.lease_expires_at, status=record.status,
+        lease_expires_at=record.lease_expires_at,
+        status=_generic_handoff_status(record.status) if restricted else record.status,
         cleanup_owner=audience.alias(record.cleanup_owner), predecessor=None,
-        links=audience.safe_links(record.handoff_id, () if restricted else record.links),
+        links=() if restricted else audience.safe_links(record.handoff_id, record.links),
         revision=record.revision,
         evidence="partial: earlier handoff recorded outside Fleet; no Fleet reservation backs it",
         restricted=restricted)
@@ -531,30 +650,6 @@ class RegisterSummary:
         return self.last_sync_at is None or self.at - self.last_sync_at > self.stale_after_seconds
 
 
-def _parents(snapshot: FleetSnapshot) -> dict[str, str | None]:
-    """Each scope's parent: learned from allocations, else the only broader scope there could be."""
-
-    parents: dict[str, str | None] = {}
-    for allocation in snapshot.allocations:
-        chain = list(allocation.scope.keys().values())
-        parents.setdefault(chain[0], None)
-        for parent, child in zip(chain, chain[1:]):
-            parents.setdefault(child, parent)
-    for key in snapshot.ceilings:
-        if key in parents:
-            continue
-        level, _, rest = key.partition(":")
-        workspace = None if level == "portfolio" else rest.split("/")[0]
-        parents[key] = None
-        for broader in reversed(LEVELS[:LEVELS.index(level)]):
-            options = [k for k in snapshot.ceilings if k.partition(":")[0] == broader
-                       and (broader == "portfolio" or k.partition(":")[2].split("/")[0] == workspace)]
-            if len(options) == 1:
-                parents[key] = options[0]
-                break
-    return parents
-
-
 def build_summary(snapshot: FleetSnapshot, *, destination: RegisterDestination, audience: AudiencePolicy,
                   last_sync_at: float | None, discrepancies: Sequence[str] = (), pending: Sequence[str] = (),
                   handoffs: int = 0, previous_threads: Sequence[str] = (),
@@ -562,14 +657,12 @@ def build_summary(snapshot: FleetSnapshot, *, destination: RegisterDestination, 
     now, live = snapshot.at, snapshot.live
     held = {key: sum(1 for a in live if key in a.charged_keys)
             for key in {*snapshot.ceilings, *(k for a in live for k in a.charged_keys)}}
-    parents = _parents(snapshot)
+    ancestry = _Ancestry(snapshot)
 
-    def chain(key: str) -> list[str]:
-        found: list[str] = []
-        while key is not None and key not in found:
-            found.append(key)
-            key = parents.get(key)
-        return found
+    def lineage(key: str) -> list[str]:
+        """The scope and what limits it, narrowest first."""
+
+        return sorted((key, *ancestry.chain(key)), key=lambda k: (-LEVELS.index(k.partition(":")[0]), k))
 
     rows = []
     for key in sorted({*snapshot.ceilings, *(k for k, n in held.items() if n)},
@@ -577,11 +670,12 @@ def build_summary(snapshot: FleetSnapshot, *, destination: RegisterDestination, 
         own = snapshot.ceilings.get(key)
         if not own and not held.get(key):
             continue                                   # a scope with a zero ceiling is not enabled
-        if audience.is_private(key, chain(key)[1:]):
-            rows.append(ScopeRow(audience.scope_ref(key, chain(key)[1:]), None, 0, None, None, None, withheld=True))
+        if audience.is_private(key, ancestry.above(key)):
+            rows.append(ScopeRow(audience.scope_ref(key, ancestry.above(key)), None, 0, None, None, None,
+                                 withheld=True))
             continue
         limiting = None
-        for step in chain(key):                        # narrowest first; a tie goes to the broadest
+        for step in lineage(key):                      # narrowest first; a tie goes to the broadest
             if step in snapshot.ceilings:
                 room = snapshot.ceilings[step] - held.get(step, 0)
                 if limiting is None or room <= limiting[0]:
@@ -590,10 +684,10 @@ def build_summary(snapshot: FleetSnapshot, *, destination: RegisterDestination, 
         rows.append(ScopeRow(
             key, own, held.get(key, 0), remaining,
             None if remaining is None else held.get(key, 0) + remaining,
-            audience.scope_ref(limiting[1], chain(limiting[1])[1:]) if limiting else None))
+            audience.scope_ref(limiting[1], ancestry.above(limiting[1])) if limiting else None))
 
     private = {key for key in (*snapshot.ceilings, *(k for a in snapshot.allocations for k in a.scope.keys().values()))
-               if audience.is_private(key, chain(key)[1:])}
+               if audience.is_private(key, ancestry.above(key))}
     notes = []
     if private:
         notes.append(f"incomplete coverage: {len(private)} private scope(s) redacted")
@@ -694,6 +788,10 @@ class HubComment:
 class Hub(Protocol):
     """What publication needs from GitHub. Every call may raise :class:`HubError`."""
 
+    def authenticated_writer(self) -> str:
+        """The identity every write of this client is made as."""
+        ...
+
     def read_issue(self, repository: str, issue: int) -> HubIssue: ...
 
     def write_issue_body(self, repository: str, issue: int, body: str) -> None: ...
@@ -741,6 +839,11 @@ class FixtureHub:
         self._mutex = threading.Lock()
 
     # ----- the port ------------------------------------------------------------
+
+    def authenticated_writer(self) -> str:
+        with self._mutex:
+            self._enter("authenticated_writer")
+            return self.writer
 
     def _enter(self, operation: str) -> None:
         self.calls.append(operation)
@@ -897,10 +1000,13 @@ _LOCKS: dict[str, threading.Lock] = {}
 _LOCKS_GUARD = threading.Lock()
 
 
+def _destination_key(destination: RegisterDestination) -> str:
+    return f"{destination.repository}|{destination.address}"
+
+
 def _destination_lock(destination: RegisterDestination) -> threading.Lock:
-    key = f"{destination.repository}|{destination.address}"
     with _LOCKS_GUARD:
-        return _LOCKS.setdefault(key, threading.Lock())
+        return _LOCKS.setdefault(_destination_key(destination), threading.Lock())
 
 
 @dataclass(frozen=True)
@@ -945,9 +1051,27 @@ class _Ledger:
     published: dict[str, int] = field(default_factory=dict)
     wanted: dict[str, int] = field(default_factory=dict)
     last_success_at: float | None = None
+    last_synced_revision: int | None = None
     failures: int = 0
     first_failure_at: float | None = None
     open_escalation: RepairEscalation | None = None
+
+    def to_state(self) -> dict:
+        return {"version": 1, "pending_revisions": self.wanted, "published_revisions": self.published,
+                "consecutive_failures": self.failures, "first_failure_at": self.first_failure_at,
+                "escalated": None if self.open_escalation is None else asdict(self.open_escalation),
+                "last_synced_revision": self.last_synced_revision, "last_synced_at": self.last_success_at}
+
+    @classmethod
+    def from_state(cls, state: Mapping) -> "_Ledger":
+        escalated = state["escalated"]
+        return cls(
+            published={str(k): int(v) for k, v in state["published_revisions"].items()},
+            wanted={str(k): int(v) for k, v in state["pending_revisions"].items()},
+            last_success_at=state["last_synced_at"], last_synced_revision=state["last_synced_revision"],
+            failures=int(state["consecutive_failures"]), first_failure_at=state["first_failure_at"],
+            open_escalation=None if escalated is None
+            else RepairEscalation(**{**escalated, "pending": tuple(escalated["pending"])}))
 
 
 class MachineAllocationsPublisher:
@@ -957,24 +1081,86 @@ class MachineAllocationsPublisher:
     reach into Fleet is ``allocations()`` and ``history()``. ``destination=None``
     is a boardless workspace: every method returns without a Hub call.
 
-    The in-memory ledger is conservative. A restarted publisher knows nothing is
-    published, so it scans the Hub by marker, adopts what is there and edits only
-    what differs from Fleet.
+    Without a ``state_dir`` the ledger lives in memory and is conservative: a restarted
+    publisher knows nothing is published, so it scans the Hub by marker, adopts what is
+    there and edits only what differs from Fleet. With one, each destination has a lock
+    file (``fcntl.flock``, so other processes wait their turn) and a durable state file
+    holding the pending revisions, consecutive failures, open escalation and last sync,
+    read again at the start of every locked pass and replaced atomically at its end.
     """
 
     def __init__(self, *, store: FleetQuotaStore, ceilings: Mapping[str, int],
                  destination: RegisterDestination | None, audience: AudiencePolicy | None = None,
                  hub: Hub | None = None, clock: Callable[[], float],
                  escalate: Callable[[RepairEscalation], None] | None = None,
-                 escalate_after: int = ESCALATE_AFTER) -> None:
+                 escalate_after: int = ESCALATE_AFTER, state_dir: Path | str | None = None) -> None:
         if destination is not None and (hub is None or audience is None):
             raise RegisterRefused("invalid-destination", "a destination needs a Hub and an audience policy")
         self._store, self._ceilings = store, dict(ceilings)
         self._destination, self._audience, self._hub = destination, audience, hub
         self._clock, self._escalate, self._escalate_after = clock, escalate, escalate_after
-        self._ledger = _Ledger()
+        self._state_dir = None if state_dir is None else Path(state_dir)
+        if self._state_dir is not None:
+            self._state_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+        self._ledger = self._read_state(destination)
         self.escalations: list[RepairEscalation] = []
         self._resolved_thread: tuple[str, int] | None = None
+
+    # ----- durable state -------------------------------------------------------
+
+    def _state_paths(self, destination: RegisterDestination) -> tuple[Path, Path]:
+        digest = hashlib.sha256(_destination_key(destination).encode()).hexdigest()[:24]
+        return self._state_dir / f"{digest}.lock", self._state_dir / f"{digest}.state.json"
+
+    def _read_state(self, destination: RegisterDestination | None) -> _Ledger:
+        """The ledger as last saved for ``destination``; a fresh one if nothing was saved or there is no state_dir."""
+
+        if self._state_dir is None or destination is None:
+            return _Ledger()
+        try:
+            return _Ledger.from_state(json.loads(self._state_paths(destination)[1].read_text("utf-8")))
+        except FileNotFoundError:
+            return _Ledger()
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            raise RegisterRefused("state-unreadable", f"the publication state cannot be read: {error}") from error
+
+    def _save(self) -> None:
+        """Replace the state file atomically, so a crash leaves the old state or the new, never half of one."""
+
+        destination = self._destination
+        if self._state_dir is None or destination is None:
+            return
+        path = self._state_paths(destination)[1]
+        temporary = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        with open(os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as handle:
+            handle.write(json.dumps(self._ledger.to_state(), sort_keys=True).encode("utf-8"))
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.replace(temporary, path)
+        directory = os.open(self._state_dir, os.O_RDONLY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)
+
+    @contextmanager
+    def _serialized(self, destination: RegisterDestination | None) -> Iterator[None]:
+        """Hold the destination against every other thread and, with a state_dir, every other process."""
+
+        if destination is None:
+            yield
+            return
+        with _destination_lock(destination):
+            if self._state_dir is None:
+                yield
+                return
+            with open(self._state_paths(destination)[0], "a+b") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX)
+                try:
+                    self._ledger = self._read_state(destination)
+                    yield
+                finally:
+                    fcntl.flock(lock, fcntl.LOCK_UN)
 
     # ----- destination ---------------------------------------------------------
 
@@ -985,39 +1171,57 @@ class MachineAllocationsPublisher:
     def retarget(self, destination: RegisterDestination | None) -> None:
         """Move to another destination. Publishing there waits for a fresh audience verification."""
 
-        with self._lock_for(self._destination):
+        with self._serialized(self._destination):
             self._destination = destination
             self._resolved_thread = None
+        with self._serialized(destination):
             self._ledger.published.clear()
-
-    def _lock_for(self, destination: RegisterDestination | None):
-        return _destination_lock(destination) if destination else threading.Lock()
+            self._save()
 
     # ----- what is waiting -----------------------------------------------------
+
+    def _peek(self) -> _Ledger:
+        """The ledger for a read outside a pass: what is saved, which another process may have moved on."""
+
+        return self._ledger if self._state_dir is None else self._read_state(self._destination)
+
+    @staticmethod
+    def _unconfirmed(ledger: _Ledger) -> tuple[str, ...]:
+        return tuple(sorted(f"{marker} rev {wanted} (published {ledger.published.get(marker, 'never')})"
+                            for marker, wanted in ledger.wanted.items()
+                            if ledger.published.get(marker, -1) < wanted))
 
     def pending(self) -> tuple[str, ...]:
         """Marker ids whose current Fleet revision the register has not yet confirmed."""
 
-        ledger = self._ledger
-        return tuple(sorted(f"{marker} rev {wanted} (published {ledger.published.get(marker, 'never')})"
-                            for marker, wanted in ledger.wanted.items()
-                            if ledger.published.get(marker, -1) < wanted))
+        return self._unconfirmed(self._peek())
 
     def stale(self, now: float | None = None) -> bool:
         destination = self._destination
         if destination is None:
             return False
-        last = self._ledger.last_success_at
+        last = self._peek().last_success_at
         return last is None or (self._clock() if now is None else now) - last > destination.stale_after_seconds
 
     @property
     def last_success_at(self) -> float | None:
-        return self._ledger.last_success_at
+        return self._peek().last_success_at
+
+    @property
+    def consecutive_failures(self) -> int:
+        return self._peek().failures
+
+    @property
+    def open_escalation(self) -> RepairEscalation | None:
+        """The repair escalation already raised for the fault that is still going on, if any."""
+
+        return self._peek().open_escalation
 
     # ----- targets -------------------------------------------------------------
 
     def _targets(self, snapshot: FleetSnapshot, handoffs: Iterable[HandoffRecord]) -> list[_Target]:
         audience, targets, previous = self._audience, [], {}
+        ancestry = _Ancestry(snapshot)
         for allocation in sorted(snapshot.allocations, key=lambda a: (a.created_at, snapshot.births[a.allocation_id],
                                                                     a.allocation_id)):
             demand = str(allocation.demand)
@@ -1026,10 +1230,12 @@ class MachineAllocationsPublisher:
             entry = redact_allocation(
                 allocation, revision=snapshot.revisions[allocation.allocation_id],
                 events=snapshot.events[allocation.allocation_id], now=snapshot.at, audience=audience,
-                predecessor=None if predecessor is None else f"{MARKER_PREFIX}{predecessor}")
+                predecessor=None if predecessor is None else f"{MARKER_PREFIX}{predecessor}",
+                ancestors=ancestry.above_path(allocation.scope, allocation.donor_scope))
             targets.append(_Target(entry, tuple(v for v in (allocation.provider_token, allocation.provider_host_id,
                                                            allocation.config_digest) if v)))
-        targets += [_Target(redact_handoff(record, audience), ()) for record in handoffs]
+        targets += [_Target(redact_handoff(record, audience, ancestry.above(record.accountable_scope)
+                                           if record.accountable_scope else ()), ()) for record in handoffs]
         return targets
 
     # ----- the Hub -------------------------------------------------------------
@@ -1075,6 +1281,22 @@ class MachineAllocationsPublisher:
             group.sort(key=lambda c: c.comment_id)
         return owned
 
+    @staticmethod
+    def _revision_of(comment: HubComment) -> int:
+        found = _REVISION_LINE.search(comment.body)
+        return int(found.group(1)) if found else -1
+
+    @classmethod
+    def _survivor(cls, group: Sequence[HubComment]) -> tuple[HubComment, list[HubComment]]:
+        """The comment of one marker that stands, and the copies to remove.
+
+        The highest ``fleet_revision`` stands, so newer evidence is never deleted. Equal revisions are one
+        delivery repeated: the earliest comment id stands. Every copy returned is older or a repeat.
+        """
+
+        keep = max(group, key=lambda c: (cls._revision_of(c), -c.comment_id))
+        return keep, [c for c in group if c.comment_id != keep.comment_id]
+
     def _post(self, thread, marker: str, body: str) -> HubComment:
         hub = self._hub
         try:
@@ -1082,7 +1304,7 @@ class MachineAllocationsPublisher:
         except HubReplyLost:
             found = self._owned(hub.list_comments(*thread)).get(marker)
             if found:
-                return found[0]
+                return self._survivor(found)[0]
             raise
 
     def _edit(self, thread, comment: HubComment, body: str) -> HubComment:
@@ -1106,18 +1328,19 @@ class MachineAllocationsPublisher:
         if known is not None and entry.revision < known:
             raise StaleRevision(marker, entry.revision, known)
         existing = owned.get(marker, [])
-        for extra in existing[1:]:
-            self._hub.delete_comment(*thread, extra.comment_id)
-            outcome["deduplicated"].append(marker)
         if not existing:
             comment = self._post(thread, marker, body)
             outcome["created"].append(marker)
         else:
-            comment = existing[0]
-            seen = _REVISION_LINE.search(comment.body)
-            if seen and int(seen.group(1)) > entry.revision:
-                ledger.published[marker] = int(seen.group(1))
-                raise StaleRevision(marker, entry.revision, int(seen.group(1)))
+            comment, extras = self._survivor(existing)
+            for extra in extras:
+                self._hub.delete_comment(*thread, extra.comment_id)
+                outcome["deduplicated"].append(marker)
+            owned[marker] = [comment]
+            seen = self._revision_of(comment)
+            if seen > entry.revision:
+                ledger.published[marker] = seen
+                raise StaleRevision(marker, entry.revision, seen)
             if comment.body == body:
                 outcome["unchanged"].append(marker)
             else:
@@ -1133,7 +1356,7 @@ class MachineAllocationsPublisher:
         destination = self._destination
         if destination is None:
             return SyncReport(ok=True, current=False, boardless=True)
-        with _destination_lock(destination):
+        with self._serialized(destination):
             thread, _ = self._guarded_thread()
             outcome = _outcome()
             owned = self._owned(self._hub.list_comments(*thread))
@@ -1141,11 +1364,22 @@ class MachineAllocationsPublisher:
                 self._apply(thread, _Target(entry, tuple(secrets)), owned, {}, outcome)
             except StaleRevision as stale:
                 outcome["rejected"].append(stale.detail)
+            finally:
+                self._save()
             return SyncReport(ok=not outcome["rejected"], current=False, thread="%s#%d" % thread,
                               **{key: tuple(value) for key, value in outcome.items()})
 
+    def _verify_writer(self) -> None:
+        """Refuse before any write unless the Hub authenticates this publisher as the authorized writer."""
+
+        if self._hub.authenticated_writer() != self._destination.authorized_writer:
+            raise RegisterRefused("unauthorized-writer",
+                                  f"the Hub does not authenticate this publisher as the authorized writer "
+                                  f"of {self._destination.address}; nothing was written")
+
     def _guarded_thread(self):
         destination = self._destination
+        self._verify_writer()
         thread, previous = self._current_thread()
         self._audience.check(destination, self._hub.read_issue(*thread).visibility)
         return thread, previous
@@ -1162,13 +1396,14 @@ class MachineAllocationsPublisher:
         destination = self._destination
         if destination is None:
             return SyncReport(ok=True, current=False, boardless=True)
-        with _destination_lock(destination):
+        with self._serialized(destination):
             now = self._clock()
             snapshot = read_fleet(self._store, self._ceilings, now)
             records = tuple(handoffs)
             targets = self._targets(snapshot, records)
             for target in targets:
                 self._ledger.wanted[target.entry.marker_id] = target.entry.revision
+            self._save()
             try:
                 return self._pass(snapshot, targets, len(records), now)
             except HubError as error:
@@ -1176,6 +1411,8 @@ class MachineAllocationsPublisher:
             except RegisterRefused as refusal:
                 self._failed(refusal.code, targets, now)
                 raise
+            finally:
+                self._save()
 
     def _pass(self, snapshot: FleetSnapshot, targets: list[_Target], handoffs: int, now: float) -> SyncReport:
         destination, hub, ledger = self._destination, self._hub, self._ledger
@@ -1192,12 +1429,13 @@ class MachineAllocationsPublisher:
         # Compare the register with Fleet before calling it current.
         after = self._owned(hub.list_comments(*thread))
         wanted = {t.entry.marker_id: t for t in targets}
-        for marker, group in after.items():     # a delivery repeated by the Hub: keep the first, drop our copies
+        for marker, group in after.items():     # a delivery repeated by the Hub: keep the newest, drop our older copies
             if marker in wanted and len(group) > 1:
-                for extra in group[1:]:
+                keep, extras = self._survivor(group)
+                for extra in extras:
                     hub.delete_comment(*thread, extra.comment_id)
                 outcome["deduplicated"].append(marker)
-                after[marker] = group[:1]
+                after[marker] = [keep]
         problems = list(outcome["rejected"])
         for marker, target in wanted.items():
             found = after.get(marker, [])
@@ -1211,7 +1449,7 @@ class MachineAllocationsPublisher:
                 ledger.published.pop(marker, None)
         problems += [f"{marker}: published by this writer but unknown to Fleet"
                      for marker in sorted(set(after) - set(wanted))]
-        pending = self.pending()
+        pending = self._unconfirmed(ledger)
         current = not problems and not pending
         resolved = ledger.open_escalation
         last = now if current else ledger.last_success_at
@@ -1223,7 +1461,7 @@ class MachineAllocationsPublisher:
         issue = hub.read_issue(*thread)
         hub.write_issue_body(*thread, _with_block(issue.body, text))
         if current:
-            ledger.last_success_at = now
+            ledger.last_success_at, ledger.last_synced_revision = now, snapshot.fleet_revision
         ledger.failures, ledger.first_failure_at = 0, None
         ledger.open_escalation = None if current else ledger.open_escalation
         return SyncReport(ok=True, current=current, thread="%s#%d" % thread, pending=pending,
@@ -1237,7 +1475,7 @@ class MachineAllocationsPublisher:
         ledger = self._ledger
         ledger.failures += 1
         ledger.first_failure_at = now if ledger.first_failure_at is None else ledger.first_failure_at
-        pending = self.pending()
+        pending = self._unconfirmed(ledger)
         if ledger.failures >= self._escalate_after and ledger.open_escalation is None:
             destination = self._destination
             text = (f"Publication to {destination.address} has failed {ledger.failures} times ({fault}) since "

@@ -14,7 +14,10 @@ import os
 import stat
 import sys
 import tempfile
+import threading
+import time
 import unittest
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -39,13 +42,36 @@ from otto.core.machine_quotas import LAUNCH_WINDOW_SECONDS, ControlledClock, Cos
 from otto.engine import quota_authority as qa
 from otto.hosts.fleet_quota_writer import (
     FaultInjectingCountingProvider,
+    FleetQuotaRefused,
     FleetQuotaStore,
     FleetQuotaWriter,
+    AuthorityQuery,
     FleetRequest,
+    InjectedCrash,
     ProtectedFleetConfig,
     WriterIdentity,
 )
+from otto.hosts.quota_recovery import (
+    HostMutationGuard,
+    HostMutationRefused,
+    HostOwnershipClass,
+    QuotaRecoveryCoordinator,
+    RecoveryBook,
+)
+from otto.hosts.quota_register import (
+    AudiencePolicy,
+    FixtureHub,
+    MachineAllocationsPublisher,
+    RegisterDestination,
+)
+from otto.hosts.worker_checkpoint import Assignment, CheckpointStore
+from otto.hosts.worker_drain import DrainCoordinator, DrainStore
 from otto.hosts.worker_limits import LimitRequest
+from otto.hosts.worker_recovery import RecoveryLedger
+from otto.hosts.worker_retirement import RetirementStore
+
+from driver import OperationRecord, State  # noqa: E402  (worker_drain put deploy/aws on the path)
+from driver.errors import DriverError  # noqa: E402
 from otto.runtime.launch import (
     AWS_PROMPT_LIMIT_BYTES,
     AppointmentStore,
@@ -64,23 +90,32 @@ COST = CostBounds(host_class="medium", hourly_rate_usd=0.05, storage_gib_month_u
                   max_total_lifetime_seconds=8 * HOUR)
 ASK = MachineAsk(host_class="medium", lease_seconds=2 * HOUR, lifetime_seconds=8 * HOUR, storage_gib=50)
 LANE_A = ScopePath("acme", "studio", "r1", "A")
+LANE_B = ScopePath("acme", "studio", "r1", "B")
+RELEASE_R1 = ScopePath("acme", "studio", "r1")
 LANE_A2 = ScopePath("acme", "studio", "r2", "A")
 LANE_B2 = ScopePath("acme", "studio", "r2", "B")
 WRITER = WriterIdentity("fleet-quota-writer", 1)
-ENROLLED = perms.PACKAGED_PERMISSIONS_TOML + "".join(
-    f'\n[[rules]]\nid = "{role}-allocate"\nactor = "{role}"\naction = "fleet.lifecycle"\n'
-    'decision = "go"\nnotify = "daily_flag"\n' for role in ("lead", "orchestrator"))
+
+
+def _rules(*roles):
+    return perms.PACKAGED_PERMISSIONS_TOML + "".join(
+        f'\n[[rules]]\nid = "{role}-allocate"\nactor = "{role}"\naction = "fleet.lifecycle"\n'
+        'decision = "go"\nnotify = "daily_flag"\n' for role in roles)
+
+
+ENROLLED = _rules("lead", "orchestrator")
+LEAD_ONLY = _rules("lead")
 
 
 def trusted(text=ENROLLED):
     return qa.TrustedLedger(perms.parse_source(text), commit=COMMIT, source="enrolled", path=".otto/permissions.toml")
 
 
-def draft(**ceilings):
+def draft(options=None, **ceilings):
     table = {"portfolio:acme": 40, "workspace:studio": 8, "release:studio/r1": 8, "release:studio/r2": 8,
              "lane:studio/A": 4, "lane:studio/B": 4, **ceilings}
     return ProtectedFleetConfig(policy_version=1, expires_at=START + 1000 * HOUR, ceilings=table,
-                                cost_bounds=COST, allowed_host_classes=("medium",))
+                                cost_bounds=COST, allowed_host_classes=("medium",), **(options or {}))
 
 
 def make_brief(name="p1", padding=0):
@@ -98,17 +133,35 @@ def stamp(at=START):
 
 
 class Transport:
-    """Delivers nothing anywhere; records what it was handed and can be told to fail."""
+    """Delivers nothing anywhere; idempotent on the delivery key, and can be told to fail or lose a reply.
+
+    ``failures`` fail before the transport accepts anything. ``lose_reply`` accepts the delivery and then
+    raises, as a network does when the answer is lost.
+    """
 
     def __init__(self):
-        self.payloads, self.failures = [], 0
+        self.payloads, self.failures, self.lose_reply = [], 0, 0
+        self.accepted, self.lookups, self.keys, self.hook = {}, 0, [], None
 
-    def deliver(self, payload):
+    def deliver(self, payload, *, delivery_key):
+        self.keys.append(delivery_key)
+        if self.hook is not None:
+            self.hook()
         if self.failures:
             self.failures -= 1
             raise ConnectionError("injected: host unreachable")
+        if delivery_key in self.accepted:
+            return self.accepted[delivery_key]
         self.payloads.append(payload)
-        return f"delivery-{len(self.payloads)}"
+        self.accepted[delivery_key] = f"delivery-{len(self.payloads)}"
+        if self.lose_reply:
+            self.lose_reply -= 1
+            raise ConnectionError("injected: accepted, reply lost")
+        return self.accepted[delivery_key]
+
+    def lookup_delivery(self, delivery_key):
+        self.lookups += 1
+        return self.accepted.get(delivery_key)
 
 
 class Publisher:
@@ -129,6 +182,58 @@ class Publisher:
         return f"comment-{list(self.posts).index(intent_id) + 1}"
 
 
+class Work:
+    """Who claimed which machine's work."""
+
+    def __init__(self):
+        self.claims = {}
+
+    def claimed_work(self, allocation_id):
+        return self.claims.get(allocation_id)
+
+
+class Ec2StyleDriver:
+    """The AW-3 task adapter's shape: ``stop`` stops the whole host and the job with it."""
+
+    def __init__(self, provider):
+        self.provider, self.records, self.stop_calls = provider, {}, []
+
+    def bind(self, allocation):
+        ident = allocation.identity
+        self.records[ident.operation_id] = OperationRecord(
+            operation_id=ident.operation_id, attempt_id=ident.attempt_id, generation=ident.generation,
+            workspace="studio", task="MQ-5", run=allocation.demand.project_run, cluster=allocation.provider_host_id,
+            task_definition="td", fingerprint="fp", client_token="ct", started_by="otto", state=State.RUNNING,
+            resource_id=f"otto-ec2/{allocation.provider_host_id}/job-{ident.operation_id}/cmd-1")
+
+    @staticmethod
+    def host_of(operation_id, resource_id):
+        return resource_id.split("/")[1]
+
+    def inspect(self, operation_id):
+        if operation_id not in self.records:
+            raise DriverError("no durable record")
+        return self.records[operation_id].to_dict()
+
+    reconcile = inspect
+
+    def drain(self, operation_id, *, checkpoint_ref):
+        self.records[operation_id].checkpoint_ref = checkpoint_ref
+        return self.inspect(operation_id)
+
+    def stop(self, operation_id, *, reason, expected_resource_id=""):
+        self.stop_calls.append(operation_id)
+        record = self.records[operation_id]
+        self.provider.stop_host(self.host_of(operation_id, record.resource_id))
+        record.state, record.stopped_at = State.STOPPED, "2026-12-30T00:00:00Z"
+        return self.inspect(operation_id)
+
+
+def work_for(task, holder="orla"):
+    return Assignment(attempt_id="w-" + task.rsplit("/", 1)[-1], run="run-1", task=task, workspace="studio", repo="banodoco/otto",
+                      issue=1239, generation=1, holder=holder)
+
+
 class Fixture(unittest.TestCase):
     maxDiff = None
 
@@ -139,6 +244,10 @@ class Fixture(unittest.TestCase):
         self.state_dir, self.workspace_root = self.root / "state", str(self.root / "workspace")
         self.clock, self.provider = ControlledClock(START), FaultInjectingCountingProvider()
         self.transport, self.publisher = Transport(), Publisher()
+        self.book, self.work, self.driver = RecoveryBook(self.root / "book.db"), Work(), Ec2StyleDriver(self.provider)
+        self.checkpoints = CheckpointStore(self.root / "checkpoints")
+        self.drains = DrainCoordinator(DrainStore(self.root / "drain.json"), clock=self.clock)
+        self.retirements, self.recoveries = RetirementStore(self.root / "retirement"), RecoveryLedger(self.root / "recoveries")
         self.open(draft())
         self.control = LaunchState(self.state_dir, "studio")
         self.ines = self.appoint("lead", "studio", "ines")
@@ -152,20 +261,32 @@ class Fixture(unittest.TestCase):
         self.store = FleetQuotaStore.provision(self.root / f"fleet-{len(list(self.root.glob('fleet-*.db')))}.db",
                                                config, WRITER, START)
 
-    def session(self, *, ledger=None, pin=COMMIT):
-        """One isolated session: its own state handles, authority, writer and coordinator."""
+    def session(self, *, ledger=None, pin=COMMIT, slots=True, jobs=False, recovery=True):
+        """One isolated session: its own state handles, authority, guarded writer, recovery and coordinator.
+
+        The writer's provider is the host-mutation guard, so every stop and release meets the one gate.
+        ``jobs`` also wires the task driver, so a close drains a running job before it stops the host.
+        """
 
         state = LaunchState(self.state_dir, "studio")
-        authority = LaunchAppointmentAuthority(state=state, portfolio="acme", trusted=ledger or trusted(),
-                                               pinned_commit=pin, clock=self.clock)
-        fleet = FleetQuotaWriter(config=self.config, store=FleetQuotaStore(self.store.path), provider=self.provider,
+        authority = LaunchAppointmentAuthority(
+            state=state, portfolio="acme", trusted=ledger or trusted(), pinned_commit=pin, clock=self.clock,
+            allowed_slots=self.config.allowed_slots if slots else None)
+        guard = HostMutationGuard(self.provider, self.book, clock=self.clock)
+        fleet = FleetQuotaWriter(config=self.config, store=FleetQuotaStore(self.store.path), provider=guard,
                                  authority=authority, writer=WRITER, clock=self.clock,
                                  checkpoint=self.provider.checkpoint)
+        recoverer = QuotaRecoveryCoordinator(
+            writer=fleet, store=FleetQuotaStore(self.store.path), guard=guard, authority=authority,
+            checkpoints=self.checkpoints, drains=self.drains, retirements=self.retirements,
+            recoveries=self.recoveries, work=self.work, clock=self.clock,
+            **({"task_driver": self.driver, "host_of": self.driver.host_of} if jobs else {}))
         coordinator = QuotaLaunchCoordinator(
             state=state, authority=authority, fleet=fleet, store=FleetQuotaStore(self.store.path),
             transport=self.transport, publisher=self.publisher, clock=self.clock,
-            workspace_root=self.workspace_root)
-        return SimpleNamespace(state=state, authority=authority, fleet=fleet, coordinator=coordinator)
+            workspace_root=self.workspace_root, recovery=recoverer if recovery else None)
+        return SimpleNamespace(state=state, authority=authority, fleet=fleet, coordinator=coordinator,
+                               recovery=recoverer, guard=guard)
 
     def appoint(self, role, target, claimant, *, release=None, lane=None, issued_by=None, cross_release=()):
         """Mint and really redeem one appointment; return the claim its holder presents."""
@@ -786,6 +907,671 @@ class Dispatchers(Fixture):
         denied = who.coordinator.approve_dispatcher(stale, "dispatch-1", DemandKey("studio", "p1"))
         self.assertEqual((denied.ok, denied.code), (False, "stale-epoch"))
         self.assertEqual(self.control.ledger.read()["dispatchers"], {})
+
+
+# --------------------------------------------------------------------------- #
+# 10. R-1: the slot, the lane, direct work and the role's own allowance
+# --------------------------------------------------------------------------- #
+
+class AssignmentAndSlot(Fixture):
+    def test_a_fabricated_slot_of_an_approved_run_buys_nothing(self):
+        who = self.session()
+        self.started(who, self.rita, "p1")
+        before = self.effects()
+        extra = DemandKey("studio", "p1", "extra")
+        result = who.coordinator.start(self.rita, self.request("p1", demand=extra, operation_id="op-extra"))
+        self.assertNothingHappened(before, result, "slot-not-permitted")
+        self.assertEqual((self.provider.purchases, self.provider.charges, len(self.store.allocations())), (1, 1, 1))
+        # Fleet refuses it on its own, even if the authority was never told the slots.
+        blind = self.session(slots=False).coordinator.start(
+            self.rita, self.request("p1", demand=extra, operation_id="op-extra"))
+        self.assertNothingHappened(before, blind, "slot-not-permitted")
+
+    def test_a_slot_the_policy_names_is_a_second_machine(self):
+        self.open(draft({"allowed_slots": ("primary", "extra")}))
+        who = self.session()
+        self.started(who, self.rita, "p1")
+        extra = who.coordinator.start(self.rita, self.request("p1", demand=DemandKey("studio", "p1", "extra"),
+                                                              operation_id="op-extra"))
+        self.assertEqual((extra.status, self.provider.purchases, self.provider.charges), ("started", 2, 2))
+
+    def test_the_accepted_assignment_decides_the_lane_and_direct_work(self):
+        who = self.session()
+        ledger = self.control.ledger
+
+        def assign(run, scope, **changes):
+            ledger.assign(ProjectAssignment(workspace="studio", project_run=run, project_slug=run, scope=scope,
+                                            state="runnable", **{"assigned_lane": scope.lane, **changes}))
+
+        assign("lane-lies", LANE_A, assigned_lane="B")
+        assign("direct-off", RELEASE_R1)
+        assign("laned", LANE_A)
+        assign("direct-on", RELEASE_R1, direct_lead_allowed=True)
+        for run, scope, code in (("lane-lies", LANE_A, "scope-mismatch"), ("direct-off", RELEASE_R1, "direct-lead-disallowed"),
+                                 ("laned", RELEASE_R1, "fabricated-scope")):
+            with self.subTest(run=run):
+                before = self.effects()
+                self.assertNothingHappened(before, who.coordinator.start(self.rita, self.request(run, scope)), code)
+        # A flattering assignment offered straight to Fleet is refused by the authority, not believed.
+        flattering = ProjectAssignment(workspace="studio", project_run="direct-off", project_slug="direct-off",
+                                       scope=RELEASE_R1, state="runnable", direct_lead_allowed=True)
+        before = self.effects()
+        decision = who.fleet.reserve_and_launch(FleetRequest(
+            demand=DemandKey("studio", "direct-off"), scope=RELEASE_R1, identity=LimitRequest("op-x", "a1", 1),
+            ask=ASK, requester="rita", holder="rita", cleanup_owner="rita", authority_token=self.rita.token,
+            assignment=flattering))
+        self.assertEqual((decision.outcome, decision.code), ("refused", "not-authorised"))
+        self.assertEqual(self.effects(), before)
+        # Direct work the assignment approves is work like any other.
+        direct = who.coordinator.start(self.rita, self.request("direct-on", RELEASE_R1))
+        self.assertEqual((direct.status, direct.allocation.scope), ("started", RELEASE_R1), direct.detail)
+
+    def test_a_role_allowance_below_the_scope_ceiling_binds_by_the_role_presented(self):
+        self.open(draft({"role_allowances": {"lead@release": 1, "orchestrator@lane": 2}}))
+        lead, ops = self.session(), self.session()
+        first = self.started(lead, self.rita, "p1")
+        self.assign("p2")
+        full = lead.coordinator.start(self.rita, self.request("p2"))
+        self.assertEqual((full.status, full.code), ("waiting", "role-ceiling-reached"))
+        # The same person cannot ask under a different role than the appointment they hold.
+        orla = ops.coordinator.claim(first.appointment_id, "orla").claim
+        second = ops.coordinator.start(orla, self.request("p2"))
+        self.assertEqual((second.status, second.allocation.requester), ("started", "orla"), second.detail)
+        self.assign("p3")
+        third = ops.coordinator.start(orla, self.request("p3"))
+        self.assertEqual((third.status, third.code), ("waiting", "role-ceiling-reached"))
+        self.assertEqual((self.provider.purchases, self.provider.charges), (2, 2))
+        query = AuthorityQuery("reserve", "orla", orla.token, DemandKey("studio", "p3"), LANE_A, role="lead")
+        self.assertEqual(ops.authority.check(query).code, "role-mismatch")
+
+
+# --------------------------------------------------------------------------- #
+# 11. R-2: every privileged action is judged for the presented appointment
+# --------------------------------------------------------------------------- #
+
+class PrivilegedOperations(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.lead = self.session()
+        self.one = self.started(self.lead, self.rita, "p1")
+        self.demand = DemandKey("studio", "p1")
+        self.alloc = self.one.allocation.allocation_id
+        self.orla = self.lead.coordinator.claim(self.one.appointment_id, "orla").claim
+        self.wanda = self.appoint("worker", "A", "wanda", release="r1", lane="A", issued_by="rita")
+
+    def refused(self, claim, session=None, handover=True):
+        """Every privileged action, offered by ``claim``: each must be refused and change nothing."""
+
+        session = session or self.session()
+        before = self.effects()
+        coordinator, fleet = session.coordinator, session.fleet
+        outcomes = {
+            "appoint_lane": coordinator.appoint_lane(claim, LANE_A, claimant="eve").code,
+            "approve_dispatcher": coordinator.approve_dispatcher(claim, "dispatch-x", self.demand).code,
+            "close": coordinator.close_project(claim, self.demand).code,
+        }
+        for name, call in (("stop", lambda: fleet.stop_host(self.alloc, actor=claim.actor, authority_token=claim.token)),
+                           ("release", lambda: fleet.release_host(self.alloc, actor=claim.actor,
+                                                                  authority_token=claim.token)),
+                           ("cancel", lambda: fleet.cancel_before_launch(self.alloc, actor=claim.actor,
+                                                                         authority_token=claim.token)),
+                           ("grow_disk", lambda: fleet.reserve_disk_growth(self.alloc, 10, claim.token,
+                                                                           actor=claim.actor)),
+                           *((("handover", lambda: fleet.record_handover(self.alloc, new_holder=claim.actor,
+                                                                         authority_token=claim.token)),)
+                             if handover else ())):
+            with self.assertRaises(FleetQuotaRefused, msg=name) as caught:
+                call()
+            outcomes[name] = caught.exception.code
+        self.assertEqual(self.effects(), before)
+        self.assertEqual((self.provider.stop_calls, self.provider.release_calls), (0, 0))
+        return outcomes
+
+    def test_a_worker_may_do_none_of_it(self):
+        refused = self.refused(self.wanda)
+        self.assertEqual(refused["appoint_lane"], "not-eligible")
+        self.assertEqual(refused["approve_dispatcher"], "not-eligible")
+        self.assertEqual(refused["close"], "not-eligible")
+        for name in ("stop", "release", "cancel", "grow_disk", "handover"):
+            self.assertEqual(refused[name], "not-authorised", name)
+
+    def test_a_lane_holder_the_ledger_never_named_may_do_none_of_it_either(self):
+        limited = self.session(ledger=trusted(LEAD_ONLY))
+        refused = self.refused(self.orla, limited, handover=False)      # holding is not provisioning
+        for name in ("appoint_lane", "approve_dispatcher", "close"):
+            self.assertNotIn(refused[name], (None, ""), name)
+        for name in ("stop", "release", "cancel", "grow_disk"):
+            self.assertEqual(refused[name], "not-authorised", name)
+        # The Lead, whom the ledger does name, still can.
+        self.assertTrue(limited.coordinator.approve_dispatcher(self.rita, "dispatch-1", self.demand).ok)
+
+    def test_the_cleanup_owner_recorded_on_the_allocation_may_clean_up_and_nothing_more(self):
+        self.assign("p2")
+        mine = self.lead.coordinator.start(self.rita, self.request("p2", cleanup_owner="wanda"))
+        self.assertEqual(mine.status, "started", mine.detail)
+        who = self.session()
+        # Not the owner of p1's machine: refused. The owner of p2's: closes it, once.
+        self.assertEqual(who.coordinator.close_project(self.wanda, self.demand).code, "not-eligible")
+        self.assertEqual(who.coordinator.appoint_lane(self.wanda, LANE_A, claimant="eve").code, "not-eligible")
+        closed = who.coordinator.close_project(self.wanda, DemandKey("studio", "p2"))
+        self.assertEqual((closed.status, closed.allocation.state), ("closed", "released"), closed.detail)
+        self.assertEqual(self.provider.release_calls, 1)
+        # A caller cannot name itself cleanup owner afterwards: the record is Fleet's.
+        query = AuthorityQuery("release", "wanda", self.wanda.token, self.demand, LANE_A, self.alloc)
+        self.assertEqual(who.authority.check(query).code, "not-eligible")
+
+    def test_a_same_person_second_appointment_is_never_borrowed(self):
+        rita_r2 = self.appoint("lead", "r2", "rita", release="r2", issued_by="ines")
+        self.assertEqual((rita_r2.actor, self.rita.actor), ("rita", "rita"))
+        self.assign("q1", LANE_B2)
+        who = self.session()
+        before = self.effects()
+        borrowed = who.coordinator.start(self.rita, self.request("q1", LANE_B2))
+        self.assertNothingHappened(before, borrowed, "cross-release-refused")
+        started = who.coordinator.start(rita_r2, self.request("q1", LANE_B2))
+        self.assertEqual(started.status, "started", started.detail)
+        # And the r2 appointment cannot be used to reach back into r1.
+        self.assign("q2")
+        before = self.effects()
+        self.assertNothingHappened(before, who.coordinator.start(rita_r2, self.request("q2")), "cross-release-refused")
+
+    def test_cross_release_authority_cannot_be_self_declared(self):
+        who = self.session()
+        before = self.effects()
+        for claim in (self.rita, self.orla, self.wanda):
+            with self.subTest(actor=claim.actor):
+                forged = who.coordinator.appoint_lane(claim, LANE_A, claimant="eve", cross_release=("r2",))
+                self.assertIsNone(forged.appointment)
+                self.assertEqual(self.effects(), before)
+        self.assertEqual(who.coordinator.appoint_lane(self.rita, LANE_A, claimant="eve",
+                                                      cross_release=("r2",)).code, "cross-release-refused")
+        # The Workspace Lead's own authority reaches r2, so the declaration is hers to make, and is recorded.
+        granted = who.coordinator.appoint_lane(self.ines, LANE_A, claimant="omar", cross_release=("r2",))
+        self.assertIsNotNone(granted.appointment, granted.detail)
+        declaration = self.control.ledger.read()["declarations"][granted.appointment.appointment_id]
+        self.assertEqual(declaration, {"issued_by": "ines", "cross_release": ["r2"]})
+        self.assertEqual(who.coordinator.appoint_lane(self.rita, LANE_A, claimant="eve").code, None)
+
+
+# --------------------------------------------------------------------------- #
+# 12. R-5: one delivery, one purchase, one receipt, and a fenced old holder
+# --------------------------------------------------------------------------- #
+
+class OnceOnlyDelivery(Fixture):
+    def race(self, *calls):
+        barrier, results = threading.Barrier(len(calls)), [None] * len(calls)
+
+        def run(index, call):
+            barrier.wait()
+            try:
+                results[index] = call()
+            except BaseException as error:
+                results[index] = error
+
+        threads = [threading.Thread(target=run, args=item) for item in enumerate(calls)]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+        return results
+
+    def test_two_barrier_synchronised_sessions_deliver_exactly_once(self):
+        self.assign("p1")
+        self.transport.hook = lambda: time.sleep(0.3)       # The first sender is still inside the transport.
+        one, two = self.session(), self.session()
+        results = self.race(lambda: one.coordinator.start(self.rita, self.request("p1")),
+                            lambda: two.coordinator.start(self.rita, self.request("p1")))
+        for result in results:
+            self.assertNotIsInstance(result, BaseException)
+        # Whoever loses the race either finds the delivery done, or finds the machine still being settled by the
+        # winner and waits; never a second sender. The next start finds it delivered.
+        statuses = sorted(result.status for result in results)
+        self.assertEqual(statuses.count("started"), 1, statuses)
+        self.assertTrue(set(statuses) <= {"started", "reused", "pending"}, statuses)
+        self.assertEqual(self.session().coordinator.start(self.rita, self.request("p1")).status, "reused")
+        self.assertEqual(len(self.transport.keys), 1)                     # the transport was called once
+        self.assertEqual((len(self.transport.payloads), len(self.lane_appointments())), (1, 1))
+        self.assertEqual((self.provider.provision_calls, self.provider.purchases, self.provider.charges), (1, 1, 1))
+        self.assertEqual(len(self.publisher.posts), 1)
+        record = self.control.ledger.launch("studio/p1/primary")
+        self.assertEqual((record["delivery"]["state"], record["delivery"]["receipt"], record["delivery"]["attempts"]),
+                         ("delivered", "delivery-1", 1))
+        self.assertEqual(record["delivery"]["key"], self.transport.keys[0])
+
+    def test_an_accepted_but_lost_reply_is_read_back_not_resent(self):
+        self.transport.lose_reply = 1
+        self.assign("p1")
+        first = self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((first.status, first.code), ("pending", "delivery-failed"))
+        record = self.control.ledger.launch("studio/p1/primary")
+        self.assertEqual((record["delivery"]["state"], len(self.transport.payloads)), ("claimed", 1))
+        second = self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual(second.status, "started", second.detail)
+        self.assertEqual((self.transport.lookups, len(self.transport.keys), len(self.transport.payloads)), (1, 1, 1))
+        record = self.control.ledger.launch("studio/p1/primary")
+        self.assertEqual((record["delivery"]["state"], record["delivery"]["receipt"]), ("delivered", "delivery-1"))
+        self.assertEqual((self.provider.purchases, self.provider.charges, len(self.publisher.posts)), (1, 1, 1))
+        self.assertEqual(self.session().coordinator.start(self.rita, self.request("p1")).status, "reused")
+        self.assertEqual(len(self.transport.keys), 1)
+
+    def test_without_a_readback_the_same_key_makes_the_resend_safe(self):
+        self.transport.lose_reply = 1
+        self.transport.lookup_delivery = None
+        self.assign("p1")
+        self.session().coordinator.start(self.rita, self.request("p1"))
+        second = self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual(second.status, "started", second.detail)
+        self.assertEqual((len(self.transport.keys), len(set(self.transport.keys)), len(self.transport.payloads)),
+                         (2, 1, 1))
+
+    def test_a_crash_after_the_claim_and_before_the_send_sends_once_later(self):
+        self.assign("p1")
+
+        def die():
+            self.transport.hook = None
+            raise InjectedCrash("injected: the process died before the send")
+
+        self.transport.hook = die
+        with self.assertRaises(InjectedCrash):
+            self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual(self.control.ledger.launch("studio/p1/primary")["delivery"]["state"], "claimed")
+        self.assertEqual(len(self.transport.payloads), 0)
+        done = self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((done.status, len(self.transport.payloads), self.provider.purchases), ("started", 1, 1))
+
+    def displace_rita(self):
+        """Another Lead redeems r1's Lead slot: rita is no longer its holder."""
+
+        return self.appoint("lead", "r1", "ross", release="r1", issued_by="ines")
+
+    def test_a_holder_displaced_after_admission_buys_a_machine_but_delivers_nothing(self):
+        self.assign("p1")
+        who = self.session()
+        real = who.fleet.reserve_and_launch
+
+        def reserve_then_lose_custody(request):
+            decision = real(request)
+            self.displace_rita()
+            return decision
+
+        who.fleet.reserve_and_launch = reserve_then_lose_custody
+        result = who.coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((result.status, result.code), ("refused", "stale-holder"))
+        self.assertEqual((len(self.transport.keys), len(self.lane_appointments())), (0, 0))
+        self.assertIsNone(self.control.ledger.launch("studio/p1/primary"))
+        self.assertEqual(self.provider.purchases, 1)
+
+    def test_a_holder_displaced_before_the_transport_is_called_is_fenced_and_its_successor_delivers(self):
+        self.assign("p1")
+        who = self.session()
+        real, ross = who.coordinator._ensure_lane, []
+
+        def ensure_then_lose_custody(*arguments):
+            lane = real(*arguments)
+            ross.append(self.displace_rita())
+            return lane
+
+        who.coordinator._ensure_lane = ensure_then_lose_custody
+        result = who.coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((result.status, result.code), ("refused", "stale-holder"))
+        self.assertEqual(len(self.transport.keys), 0)
+        self.assertEqual(self.control.ledger.launch("studio/p1/primary")["delivery"]["state"], "pending")
+        resumed = self.session().coordinator.start(ross[0], self.request("p1"))
+        self.assertEqual((resumed.status, len(self.transport.payloads), self.provider.purchases),
+                         ("started", 1, 1), resumed.detail)
+        stale_epoch = self.session().coordinator.start(self.rita, self.request("p1"))
+        self.assertEqual((stale_epoch.status, stale_epoch.code), ("refused", "stale-holder"))
+        self.assertEqual(len(self.transport.keys), 1)
+
+
+# --------------------------------------------------------------------------- #
+# 13. R-6: one enforced disposal boundary
+# --------------------------------------------------------------------------- #
+
+class DisposalBoundary(Fixture):
+    """The real authority, coordinator, writer, guard, task driver and recovery coordinator, in one fixture."""
+
+    def setUp(self):
+        super().setUp()
+        self.open(draft(**{"lane:studio/A": 8}))
+        self.ops = self.session(jobs=True)
+        self.one = self.started(self.ops, self.rita, "p1")
+        self.orla = self.ops.coordinator.claim(self.one.appointment_id, "orla").claim
+
+    def machine(self, run, *, checkpointed=True):
+        """Start another run's machine whose job is running, with its work claimed."""
+
+        result = self.one if run == "p1" else self.started(self.ops, self.rita, run)
+        allocation = result.allocation
+        assignment = work_for(f"MQ-5/{run}")
+        self.work.claims[allocation.allocation_id] = assignment
+        self.driver.bind(allocation)
+        if checkpointed:
+            refs = [self.checkpoints.upload(assignment, 0, b"unpushed patch"),
+                    self.checkpoints.upload(assignment, 1, b"evidence", kind="evidence")]
+            self.checkpoints.commit(assignment, refs, base_revision="abc123", next_step="finish MQ-5",
+                                    uploaded_at="2026-12-30T00:00:00Z")
+        return allocation
+
+    def unsafe_calls(self):
+        return (self.provider.stop_calls, self.provider.release_calls, len(self.driver.stop_calls))
+
+    def test_work_without_a_stored_checkpoint_is_never_stopped(self):
+        allocation = self.machine("p1", checkpointed=False)
+        result = self.ops.coordinator.close_project(self.orla, DemandKey("studio", "p1"))
+        self.assertEqual((result.status, result.code), ("refused", "no-verified-checkpoint"))
+        self.assertEqual(self.unsafe_calls(), (0, 0, 0))
+        self.assertEqual(self.store.allocation(allocation.allocation_id).state, "active")
+        self.assertIsNone(self.control.ledger.launch("studio/p1/primary")["closed"])
+
+    def test_a_host_that_is_not_exclusively_ours_is_never_touched(self):
+        for index, ownership in enumerate((HostOwnershipClass.SHARED, HostOwnershipClass.LOCAL,
+                                           HostOwnershipClass.PRE_EXISTING, HostOwnershipClass.INDEPENDENT)):
+            with self.subTest(ownership=ownership.value):
+                run = f"x{index}"
+                allocation = self.machine(run)
+                self.ops.recovery.classify(allocation.provider_host_id, ownership,
+                                           allocation_id=allocation.allocation_id)
+                result = self.ops.coordinator.close_project(self.rita, DemandKey("studio", run))
+                self.assertEqual((result.status, result.code), ("refused", f"{ownership.value}-host-protected"))
+                self.assertEqual(self.store.allocation(allocation.allocation_id).state, "active")
+                self.assertIsNone(self.control.ledger.launch(f"studio/{run}/primary")["closed"])
+        self.assertEqual(self.unsafe_calls(), (0, 0, 0))
+
+    def test_a_drained_exclusive_host_is_released_once_on_provider_evidence(self):
+        allocation = self.machine("p1")
+        result = self.ops.coordinator.close_project(self.orla, DemandKey("studio", "p1"))
+        self.assertEqual((result.status, result.allocation.state, result.allocation.disposition),
+                         ("closed", "released", "terminated"), result.detail)
+        self.assertEqual(self.provider.release_calls, 1)
+        self.assertEqual(self.store.history(allocation.allocation_id)[-1].event, "release")
+        self.assertEqual([e.event for e in self.store.history(allocation.allocation_id)].count("release"), 1)
+        again = self.ops.coordinator.close_project(self.orla, DemandKey("studio", "p1"))
+        self.assertEqual((again.status, again.code), ("refused", "unknown-allocation"))
+        self.assertEqual(self.provider.release_calls, 1)
+        self.assertEqual((self.provider.purchases, self.provider.charges), (1, 1))
+
+    def test_nothing_is_disposed_of_without_the_recovery_coordinator(self):
+        self.machine("p1")
+        bare = self.session(recovery=False)
+        result = bare.coordinator.close_project(self.orla, DemandKey("studio", "p1"))
+        self.assertEqual((result.status, result.code), ("refused", "recovery-coordinator-required"))
+        self.assertEqual(self.unsafe_calls(), (0, 0, 0))
+        self.assertEqual(self.provider.release_calls, 0)
+
+    def test_a_refusal_of_the_gate_is_a_result_and_leaves_the_launch_open(self):
+        allocation = self.machine("p1")
+
+        def refuse(request):
+            raise HostMutationRefused("host-protected", "injected: the gate said no")
+
+        self.ops.recovery.close_assignment = refuse
+        result = self.ops.coordinator.close_project(self.orla, DemandKey("studio", "p1"))
+        self.assertEqual((result.status, result.code, result.allocation.allocation_id),
+                         ("refused", "host-protected", allocation.allocation_id))
+        self.assertIsNone(self.control.ledger.launch("studio/p1/primary")["closed"])
+
+    def test_an_unauthorised_caller_drains_nothing(self):
+        self.machine("p1")
+        wanda = self.appoint("worker", "A", "wanda", release="r1", lane="A", issued_by="rita")
+        result = self.ops.coordinator.close_project(wanda, DemandKey("studio", "p1"))
+        self.assertEqual((result.status, result.code), ("refused", "not-eligible"))
+        self.assertEqual(self.unsafe_calls(), (0, 0, 0))
+
+
+# --------------------------------------------------------------------------- #
+# 14. R-8: no reuse of a machine past its lease, no binding to a machine that is not running
+# --------------------------------------------------------------------------- #
+
+class ExpiredAndReopened(Fixture):
+    def test_an_expired_active_machine_is_neither_reused_nor_delivered_to(self):
+        who = self.session()
+        self.started(who, self.rita, "p1")
+        self.transport.failures = 1
+        self.assign("p2")
+        pending = who.coordinator.start(self.rita, self.request("p2"))
+        self.assertEqual(pending.code, "delivery-failed")
+        self.clock.advance(2 * HOUR + 1)
+        before = self.effects()
+        for run in ("p1", "p2"):
+            with self.subTest(run=run):
+                result = who.coordinator.start(self.rita, self.request(run))
+                self.assertNothingHappened(before, result, "lease-expired")
+        self.assertEqual((len(self.transport.keys), self.provider.purchases), (2, 2))
+
+    def test_a_lifetime_that_is_over_is_named_as_such(self):
+        who = self.session()
+        allocation = self.started(who, self.rita, "p1").allocation
+        lapsed = who.coordinator._lapsed(replace(allocation, lease_expires_at=None), START + 8 * HOUR)
+        self.assertEqual(lapsed[0], "lifetime-over")
+        self.assertIsNone(who.coordinator._lapsed(replace(allocation, state="stopped_assigned"), START + 99 * HOUR))
+
+    def approved(self, who, run):
+        result = self.started(who, self.rita, run)
+        demand = DemandKey("studio", run)
+        self.assertTrue(who.coordinator.approve_dispatcher(self.rita, f"dispatch-{run}", demand).ok)
+        return result.allocation, demand
+
+    def test_a_dispatcher_binds_only_to_an_unexpired_running_machine(self):
+        who = self.session()
+        live, live_demand = self.approved(who, "live")
+        self.assertTrue(who.coordinator.bind_dispatcher("dispatch-live", live_demand).ok)
+
+        stopped, stopped_demand = self.approved(who, "stopped")
+        self.provider.set_host(stopped.provider_host_id, state="stopped")
+        who.fleet.mark_stopped(stopped.allocation_id)
+
+        draining, draining_demand = self.approved(who, "draining")
+        self.provider.release_host = lambda host_id: None       # the release is requested and never lands
+        pending = who.coordinator.close_project(self.rita, draining_demand)
+        self.assertEqual(pending.status, "pending", pending.detail)
+        self.assertEqual(self.store.allocation(draining.allocation_id).state, "draining")
+
+        before = self.control.ledger.read()["bindings"]
+        for name, demand, state in (("stopped", stopped_demand, "stopped_assigned"),
+                                    ("draining", draining_demand, "draining")):
+            with self.subTest(state=state):
+                refused = who.coordinator.bind_dispatcher(f"dispatch-{name}", demand)
+                self.assertEqual((refused.ok, refused.code), (False, "dispatcher-unbound"))
+                self.assertIn(state, refused.detail)
+        self.assertEqual(self.control.ledger.read()["bindings"], before)
+
+        self.clock.advance(2 * HOUR + 1)
+        expired = who.coordinator.bind_dispatcher("dispatch-live", live_demand)
+        self.assertEqual((expired.ok, expired.code), (False, "lease-expired"))
+
+    def test_a_terminated_generation_is_never_revived_and_a_newer_one_reopens(self):
+        who = self.session()
+        first = self.started(who, self.rita, "p1")
+        demand = DemandKey("studio", "p1")
+        closed = who.coordinator.close_project(self.rita, demand)
+        self.assertEqual(closed.status, "closed", closed.detail)
+        self.assertEqual(self.store.terminated_generation(demand), 1)
+        before = self.effects()
+        for changes, code in (({}, "attempt-finished"),
+                              ({"operation_id": "op-again", "attempt_id": "a2"}, "generation-terminated")):
+            with self.subTest(changes=changes):
+                stale = self.session().coordinator.start(self.rita, self.request("p1", **changes))
+                self.assertNothingHappened(before, stale, code)
+        reopened = self.session().coordinator.start(
+            self.rita, self.request("p1", operation_id="op-again", attempt_id="a2", generation=2))
+        self.assertEqual(reopened.status, "started", reopened.detail)
+        self.assertNotEqual(reopened.allocation.allocation_id, first.allocation.allocation_id)
+        self.assertEqual((self.provider.purchases, self.provider.charges), (2, 2))
+        self.assertEqual(len(self.control.ledger.read()["archive"]), 1)
+
+
+# --------------------------------------------------------------------------- #
+# 15. R-9: the donor's custody ends on the donor's own slot
+# --------------------------------------------------------------------------- #
+
+class DonorCustody(Fixture):
+    def setUp(self):
+        super().setUp()
+        self.lead, self.ops = self.session(), self.session()
+        self.one = self.started(self.lead, self.rita, "p1")
+        self.two = self.started(self.lead, self.rita, "p2", LANE_B, lane_claimant="bea")
+        self.orla = self.ops.coordinator.claim(self.one.appointment_id, "orla").claim      # lane A's holder
+        self.bea = self.ops.coordinator.claim(self.two.appointment_id, "bea").claim        # lane B's holder
+        self.demand, self.alloc = DemandKey("studio", "p1"), self.one.allocation.allocation_id
+        self.assign("p1", LANE_B)                    # the run was accepted into lane B; its charge has not moved
+
+    def move(self, who=None, claim=None):
+        return (who or self.lead).coordinator.move_allocation(claim or self.rita, self.demand, LANE_B,
+                                                              operation_id="mv-1", new_holder="bea")
+
+    def test_a_different_holder_of_the_destination_lane_is_not_the_donor_returning(self):
+        moved = self.move()
+        self.assertTrue(moved.committed, moved.detail)
+        self.assertEqual((moved.allocation.scope, moved.allocation.donor_scope, moved.allocation.holder),
+                         (LANE_B, LANE_A, "bea"))
+        record = self.control.ledger.launch(self.demand)
+        intent = record["moves"][0]
+        self.assertEqual((intent["donor_scope"], intent["target_scope"], intent["donor_slot"], intent["target_slot"]),
+                         (LANE_A.key, LANE_B.key, slot_key("studio", "orchestrator", "A"),
+                          slot_key("studio", "orchestrator", "B")))
+        self.assertEqual((intent["donor_holder"]["actor"], intent["donor_epoch"]), ("orla", 1))
+        self.assertEqual((record["scope"], record["lane_slot"]),
+                         (asdict_scope(LANE_B), slot_key("studio", "orchestrator", "B")))
+        # Both holders are live; the donor's slot stays blocked.
+        self.assertFalse(self.lead.authority.donor_custody_ended(self.alloc, LANE_A))
+        early = self.lead.coordinator.confirm_donor_returned(self.alloc)
+        self.assertEqual((early.committed, early.code), (False, "disposition-unverified"))
+        self.assertEqual((self.held("lane:studio/A"), self.held("lane:studio/B")), (1, 2))
+        # Nobody but the donor may say the donor is done.
+        stranger = self.ops.coordinator.settle_donor_custody(self.bea, self.alloc)
+        self.assertEqual((stranger.committed, stranger.code), (False, "not-the-donor"))
+        lead = self.ops.coordinator.settle_donor_custody(self.rita, self.alloc)
+        self.assertEqual((lead.committed, lead.code), (False, "not-the-donor"))
+        self.assertEqual(self.held("lane:studio/A"), 1)
+
+        settled = self.ops.coordinator.settle_donor_custody(self.orla, self.alloc)
+        self.assertTrue(settled.committed, settled.detail)
+        self.assertTrue(self.lead.authority.donor_custody_ended(self.alloc, LANE_A))
+        returned = self.lead.coordinator.confirm_donor_returned(self.alloc)
+        self.assertTrue(returned.committed, returned.detail)
+        self.assertEqual((self.held("lane:studio/A"), self.held("lane:studio/B")), (0, 2))
+        self.assertEqual((self.provider.purchases, self.provider.charges), (2, 2))
+
+    def test_a_crash_after_fleets_commit_converges_on_one_transfer(self):
+        crashing = self.session()
+        real = crashing.fleet.transfer_allocation
+
+        def commit_then_die(request):
+            real(request)
+            raise InjectedCrash("injected: the process died after Fleet committed")
+
+        crashing.fleet.transfer_allocation = commit_then_die
+        with self.assertRaises(InjectedCrash):
+            self.move(crashing)
+        moved = self.store.allocation(self.alloc)
+        self.assertEqual((moved.scope, moved.donor_scope), (LANE_B, LANE_A))
+        stale = self.control.ledger.launch(self.demand)
+        self.assertEqual((stale["scope"], len(stale["moves"])), (asdict_scope(LANE_A), 1))     # the ledger never heard
+
+        replay = self.move(self.session())
+        self.assertTrue(replay.committed, replay.detail)
+        events = [event.event for event in self.store.history(self.alloc)]
+        self.assertEqual((events.count("transfer_committed"), events.count("transfer_attempt"),
+                          events.count("transfer_rejected")), (1, 1, 0))
+        final = self.store.allocation(self.alloc)
+        self.assertEqual((final.scope, final.donor_scope, final.holder, final.transfer_operation_id),
+                         (LANE_B, LANE_A, "bea", "mv-1"))
+        record = self.control.ledger.launch(self.demand)
+        self.assertEqual((record["scope"], record["lane_slot"], len(record["moves"])),
+                         (asdict_scope(LANE_B), slot_key("studio", "orchestrator", "B"), 1))
+        self.assertEqual(record["moves"][0]["donor_holder"]["actor"], "orla")
+        # The donor is still blocked, exactly as if nothing had crashed.
+        self.assertFalse(self.lead.authority.donor_custody_ended(self.alloc, LANE_A))
+        self.assertEqual((self.held("lane:studio/A"), self.held("lane:studio/B")), (1, 2))
+        # The same operation aimed elsewhere is a conflict, never a second move.
+        other = self.lead.coordinator.move_allocation(self.rita, self.demand, LANE_A2, operation_id="mv-1",
+                                                      new_holder="bea")
+        self.assertEqual((other.committed, other.code), (False, "operation-conflict"))
+
+
+def asdict_scope(scope):
+    return {"portfolio": scope.portfolio, "workspace": scope.workspace, "release": scope.release, "lane": scope.lane}
+
+
+# --------------------------------------------------------------------------- #
+# 16. R-10: the handover reaches Fleet, and the Hub shows it
+# --------------------------------------------------------------------------- #
+
+class HandoverReachesTheRegister(Fixture):
+    REPO, ISSUE, AUDIENCE, BOT = "banodoco/otto-hub", 7, "org-members", "otto-register-bot"
+
+    def publisher_and_hub(self):
+        destination = RegisterDestination(
+            repository=self.REPO, issue=self.ISSUE, hub_owner="hub-owner", approved_audience=self.AUDIENCE,
+            authorized_writer=self.BOT, recovery_contact="fleet-operator", stale_after_seconds=900)
+        audience = AudiencePolicy(role_aliases={"rita": "Lead", "orla": "Orchestrator"})
+        audience.verify(destination, observed_visibility=self.AUDIENCE, verified_by="hub-owner")
+        hub = FixtureHub(writer=self.BOT, repository=self.REPO, issue=self.ISSUE, visibility=self.AUDIENCE)
+        return MachineAllocationsPublisher(
+            store=FleetQuotaStore(self.store.path), ceilings=self.config.ceilings, destination=destination,
+            audience=audience, hub=hub, clock=self.clock), hub
+
+    def comment(self, hub):
+        [comment] = [c for c in hub.comments_of(self.REPO, self.ISSUE) if "Machine allocation" in c.body]
+        return comment
+
+    def test_start_claim_and_close_show_one_comment_through_its_whole_life(self):
+        publisher, hub = self.publisher_and_hub()
+        who = self.session()
+        result = self.started(who, self.rita, "p1")
+        alloc = result.allocation.allocation_id
+        self.assertTrue(publisher.sync().ok)
+        started = self.comment(hub)
+        self.assertIn("| Current holder | Lead |", started.body)
+        self.assertIn("**running**", started.body)
+
+        claimed = self.session().coordinator.claim(result.appointment_id, "orla")
+        self.assertEqual(claimed.handovers, {alloc: "recorded"})
+        self.assertEqual(self.store.allocation(alloc).holder, "orla")
+        handovers = [e for e in self.store.history(alloc) if e.event == "handover"]
+        self.assertEqual(len(handovers), 1)
+        self.assertEqual((handovers[0].detail["old_holder"], handovers[0].detail["new_holder"],
+                          handovers[0].detail["appointment_id"], handovers[0].detail["holder_epoch"]),
+                         ("rita", "orla", result.appointment_id, 1))
+        self.assertTrue(publisher.sync().ok)
+        handed = self.comment(hub)
+        self.assertEqual(handed.comment_id, started.comment_id)         # the same comment, edited
+        self.assertIn("| Current holder | Orchestrator |", handed.body)
+        self.assertNotIn("| Current holder | Lead |", handed.body)
+
+        replayed = self.session().coordinator.claim(result.appointment_id, "orla")
+        self.assertEqual(replayed.handovers, {alloc: "recorded"})
+        self.assertEqual(len([e for e in self.store.history(alloc) if e.event == "handover"]), 1)
+
+        closed = self.session().coordinator.close_project(claimed.claim, DemandKey("studio", "p1"))
+        self.assertEqual((closed.status, closed.allocation.state), ("closed", "released"), closed.detail)
+        self.assertTrue(publisher.sync().ok)
+        final = self.comment(hub)
+        self.assertEqual(final.comment_id, started.comment_id)
+        self.assertIn("| Last holder | Orchestrator |", final.body)
+        self.assertIn("released (terminated)", final.body)
+        self.assertEqual((self.provider.purchases, self.provider.charges, self.provider.release_calls), (1, 1, 1))
+        self.assertEqual(len(hub.comments_of(self.REPO, self.ISSUE)), 1)
+
+    def test_a_displaced_session_cannot_record_itself_as_the_holder(self):
+        who = self.session()
+        result = self.started(who, self.rita, "p1")
+        alloc = result.allocation.allocation_id
+        orla = who.coordinator.claim(result.appointment_id, "orla").claim
+        newer = self.lead_reappoints()
+        self.assertEqual(self.store.allocation(alloc).holder, "omar")       # the newer holder's claim moved it
+        with self.assertRaises(FleetQuotaRefused) as caught:
+            who.fleet.record_handover(alloc, new_holder="orla", authority_token=orla.token,
+                                      appointment_id=orla.appointment_id, holder_epoch=orla.epoch)
+        self.assertEqual(caught.exception.code, "not-authorised")
+        self.assertEqual(newer.actor, "omar")
+
+    def lead_reappoints(self):
+        appointed = self.session().coordinator.appoint_lane(self.rita, LANE_A, claimant="omar")
+        claimed = self.session().coordinator.claim(appointed.appointment.appointment_id, "omar")
+        self.assertTrue(claimed.redeemed, claimed.detail)
+        return claimed.claim
 
 
 if __name__ == "__main__":
