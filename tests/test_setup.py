@@ -148,7 +148,7 @@ class SetupTests(unittest.TestCase):
                     f"{'2' * 40}\trefs/tags/{tag}\n{commit}\trefs/tags/{tag}^{{}}\n", "")
             return real_run(argv, **kwargs)
 
-        with patch("otto.cli.subprocess.run", side_effect=advertised):
+        with patch("otto.engine.repo_setup.subprocess.run", side_effect=advertised):
             new = ("new", workspace, "--template", "projects", "--repo-root", repo, "--ci")
             failed = self.invoke(*new, "--pin-commit", "3" * 40, "--pin-tag", tag)
             self.assertEqual(failed[0], 1, failed)
