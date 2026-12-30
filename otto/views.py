@@ -46,6 +46,30 @@ def _guidance_readers():
     return _DOCUMENT_DISCOVERY, _ROLE_SECTIONS
 
 
+#: The boards pack's turn-1 inbox renderers, declared at import (§2 forbids a
+#: pack importing a *sibling* pack, and the inbox block's caller,
+#: ``otto.runtime.brief``, is the ``runtime`` pack).  See
+#: :func:`register_inbox_view`.
+_INBOX_RENDERERS = None
+
+
+def register_inbox_view(view, render) -> None:
+    """Declare the boards pack's inbox projection and its renderer."""
+    global _INBOX_RENDERERS
+    _INBOX_RENDERERS = (view, render)
+
+
+def inbox_renderers():
+    """The declared ``(inbox_view, render_inbox)`` pair, composed on first use."""
+    if _INBOX_RENDERERS is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_boards()
+    if _INBOX_RENDERERS is None:
+        raise RuntimeError("no inbox renderers are registered")
+    return _INBOX_RENDERERS
+
+
 @dataclass(frozen=True)
 class View:
     name: str

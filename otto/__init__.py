@@ -32,3 +32,25 @@ def _compose_guidance() -> None:
     from .packs.guidance import workstreams  # noqa: F401
     from .skills import builder  # noqa: F401
     from .skills import documents  # noqa: F401
+
+
+#: The boards seam, composed the same way: the turn-1 inbox block is rendered for
+#: ``otto.runtime.brief`` (the ``runtime`` pack), so §2 -- which keeps a pack from
+#: importing a *sibling* pack -- routes it through the engine's seam in
+#: ``otto.views`` instead.  Composed lazily, for the same reason as above.
+_COMPOSED_BOARDS = False
+
+
+def _compose_boards() -> None:
+    """Hand the boards pack's inbox renderers to the engine's declared seam.
+
+    Called on first use by ``views.inbox_renderers``, so a process that imports
+    only ``otto.runtime.brief`` still renders the turn-1 inbox block instead of
+    raising ``RuntimeError``.
+    """
+    global _COMPOSED_BOARDS
+    if _COMPOSED_BOARDS:
+        return
+    _COMPOSED_BOARDS = True
+    # Import for its module-scope ``register_*`` call; the name is unused.
+    from .packs.boards import comms_inbox  # noqa: F401
