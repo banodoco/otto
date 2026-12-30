@@ -98,6 +98,20 @@ class ReviewBudgetTests(unittest.TestCase):
                     self.start(project=project, row="RS1")
                 self.assertTrue(self.start(project=project, reviewer=project)["launch"])
 
+    def test_other_tables_in_a_pack_do_not_hide_the_task_table(self):
+        tasks = "\n".join([
+            "| Task | Route | Depends on | Scope | Proof |", "| --- | --- | --- | --- | --- |",
+            "| WOP-1 Freeze | S | — | a | b |", "| WOP-RS1 Review | review | WOP-1 | c | d |",
+            "", "| Holder | Boundary |", "| --- | --- |", "| WOP-1 | files |"])
+        spec = {"stops": ("WOP-RS1",), "routes": ("review",), "counters": False}
+        with self.assertRaisesRegex(ValueError, "WOP-1"):
+            budget.require_ready(tasks, "WOP-RS1", spec)
+        done = tasks.replace("| WOP-1 Freeze | S | — | a | b |", "| WOP-1 Freeze | S | — | a | b | [x] |") \
+            .replace("| WOP-RS1 Review | review | WOP-1 | c | d |",
+                     "| WOP-RS1 Review | review | WOP-1 | c | d | [ ] |") \
+            .replace("| Proof |\n| --- | --- | --- | --- | --- |", "| Proof | Progress |\n| --- | --- | --- | --- | --- | --- |")
+        budget.require_ready(done, "WOP-RS1", spec)
+
     def test_templates_dependencies_and_independent_one_round_stops(self):
         for project, first, dependency, excluded in (
                 ("organisation-templates", "TM-1", "TM-7", ("TM-6", "TM-8")),
