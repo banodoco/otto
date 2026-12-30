@@ -39,7 +39,7 @@ Launch each lane and manager session — and every replacement — through the [
 
 Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the lane's management is yours as its **single writer**: dispatch, integrate, repair records and run authorized management actions yourself rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).
 
-**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — its dispatcher, controller, scheduler, permits or credentials — send that change to its owner.
+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — the code or settings of its dispatcher, controller, scheduler, permit checks or credentials — send that change to its owner. Renewing a permit is management, not an edit. Renew only through an existing authorized procedure, within the grant and unchanged scope; otherwise request renewal.
 
 ## Responsibilities
 
