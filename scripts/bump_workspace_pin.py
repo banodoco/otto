@@ -432,6 +432,10 @@ _EFFECTIVE_CODE = r"""
 import json, sys, tomllib
 from pathlib import Path
 import otto
+try:
+    import otto.bootstrap  # the composition root: wires the seams config reads through
+except ImportError:  # a pin that predates it has no seams to wire
+    pass
 
 root = Path(sys.argv[1])
 try:
