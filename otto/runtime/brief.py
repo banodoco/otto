@@ -170,7 +170,7 @@ def _derived_ladder(name: str) -> Mapping[str, str]:
 #: The turn-1 inbox renderers this module reaches through the engine's declared
 #: seam (:mod:`otto.views`). §2 forbids a pack importing a *sibling* pack, and
 #: this module is the ``runtime`` pack, so the ``boards`` pack hands the pair
-#: over at import and ``otto/__init__.py`` composes the seam on first use.
+#: over at import and ``otto.bootstrap.composition`` imports it.
 _INBOX_EXPORTS = frozenset({"inbox_view", "render_inbox"})
 
 

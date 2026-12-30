@@ -56,12 +56,8 @@ def register_skill_package_readers(check_packages, output_root, expected_package
 def _skill_package_readers():
     readers = _SKILL_PACKAGE_READERS
     if readers is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_guidance()
-        readers = _SKILL_PACKAGE_READERS
-    if readers is None:
-        raise RuntimeError("no generated-skill-package readers are registered")
+        raise RuntimeError("no generated-skill-package readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return readers
 
 
@@ -102,15 +98,12 @@ def register_allocation_readers(default_filename, load) -> None:
 
 def _runtime_readers():
     routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
-    if routing is None or allocation is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_runtime()
-        routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
     if routing is None:
-        raise RuntimeError("no model-routing readers are registered")
+        raise RuntimeError("no model-routing readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     if allocation is None:
-        raise RuntimeError("no model-allocation readers are registered")
+        raise RuntimeError("no model-allocation readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return routing, allocation
 
 
@@ -3260,7 +3253,7 @@ def _register_check_services() -> None:
     its ``[check_policies]`` entries from ``CheckPolicy`` and its loaded
     workspace's declared-batch provider from ``_DeclaredBatchProvider`` through
     the seam in :mod:`otto.core.engine_seams` instead of importing this module.
-    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_check_services
     register_check_services(CheckPolicy, _DeclaredBatchProvider)

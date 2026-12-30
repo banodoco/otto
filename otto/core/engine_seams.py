@@ -12,15 +12,16 @@ loads a workspace:
   ``compose_selections`` / ``same_record_schema`` trio.
 
 Rather than reach ``engine`` directly -- an illegal upward edge -- each engine
-module hands its own callables over here at import and ``otto/__init__.py``
-composes this seam on first use, exactly as it composes the guidance, boards and
-runtime pack seams.  The objects handed over are the very same objects; nothing
-is copied, wrapped or re-declared.
+module hands its own callables over here at import and the composition root
+(``otto.bootstrap.composition.compose``) imports them, exactly as it composes the
+guidance, boards and runtime pack seams.  The objects handed over are the very
+same objects; nothing is copied, wrapped or re-declared.
 
 ``otto.config`` reaches them by importing the name (``from .core.engine_seams
-import CheckPolicy``): the first access composes the seam through
-:func:`__getattr__`, so reading a workspace never has to import an engine module
-itself, and an isolated ``import otto.config`` still loads no ``engine``.
+import CheckPolicy``): :func:`__getattr__` resolves it once composition has
+happened and raises ``RuntimeError`` before, so reading a workspace never imports
+an engine module itself and an isolated ``import otto.config`` still loads no
+``engine``.
 
 The same seam also carries the ``engine`` stratum's own upward calls (P3-F1o).
 Eight engine modules used to import one another in both directions -- a
@@ -176,7 +177,6 @@ def __getattr__(name: str):
     if name not in SEAM_NAMES:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     if name not in _SEAMS:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_engine_seams()
+        raise RuntimeError(f"engine seam {name!r} is not registered; call "
+                           "otto.bootstrap.composition.compose() first")
     return _SEAMS[name]

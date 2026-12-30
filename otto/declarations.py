@@ -2459,7 +2459,7 @@ def _register_rule_factory() -> None:
     §2 keeps ``workspace`` from importing ``engine``, so ``otto.config``
     composes ``packaged:<name>`` and declared ``[transitions].rules`` through
     the seam in :mod:`otto.core.engine_seams` instead of importing this module.
-    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_rule_factory
     register_rule_factory(rule_factory)
@@ -2477,7 +2477,7 @@ def _register_engine_callables() -> None:
     ``engine`` stratum one-directional, so these arrive over the seam in
     :mod:`otto.core.engine_seams` instead of a ``templates → declarations`` /
     ``transitions → declarations`` / ``checks → declarations`` import.  The
-    composition root reconciles it on first use; see ``otto/__init__.py``.
+    composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_declaration_callables
     register_declaration_callables(

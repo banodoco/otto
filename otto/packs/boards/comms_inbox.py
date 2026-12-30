@@ -501,7 +501,7 @@ def _register_inbox_view() -> None:
     §2 forbids a pack importing a *sibling* pack: the inbox block is rendered
     for ``otto.runtime.brief``, which is the ``runtime`` pack, so the engine
     carries the seam between the two.  The composition root reconciles it on
-    first use; see ``otto/__init__.py``.
+    first use; see ``otto.bootstrap.composition``.
     """
     from ...views import register_inbox_view
     register_inbox_view(inbox_view, render_inbox)

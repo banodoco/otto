@@ -44,6 +44,8 @@ from ..bootstrap.workspace_registry import workspace_registry as _workspace_regi
 # which stays a leaf so ``otto.controller``/``otto.cadence`` keep their
 # stdlib-only import closures.
 from ..bootstrap import packaged_rules as _packaged_rules  # noqa: F401
+from ..bootstrap.composition import compose as _compose
+_compose()
 # Names tests and older callers import from ``otto.cli``; the implementations are
 # the setup library's (``otto.engine.repo_setup``, via the setup use cases).
 from ..bootstrap.workspace_setup import (
@@ -58,7 +60,8 @@ from . import gh as gh_handler
 from . import graph as graph_handler
 from . import schedule as schedule_handler
 from . import transitions as transitions_handler
-from .. import __version__, checks, exits, transitions, views
+from .. import checks, exits, transitions, views
+from ..bootstrap import __version__
 from ..packs.guidance import agent_tests
 from ..pack_cli import compose_workspace
 from ..config import load_skill_config, load_workspace

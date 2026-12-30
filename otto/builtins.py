@@ -870,7 +870,7 @@ def _register_engine_module() -> None:
     :mod:`otto.core.engine_seams` instead of a ``checks → builtins`` /
     ``declarations → builtins`` import.  The module itself is handed over, not
     the individual callables: those call sites resolve the name at call time.
-    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     import sys
     from .core.engine_seams import register_builtins_module
