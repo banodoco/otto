@@ -331,7 +331,9 @@ def _when(value: str | None, document: AgentDocument) -> str | None:
     """
     if value is None:
         return None
-    from otto.runtime.context import validate_when_predicate
+    # The ``[when]`` grammar's one home is ``core`` (P3-R1.2b): this pack and
+    # the ``runtime`` pack both read it, so it sits beneath both.
+    from otto.core.scoped_context import validate_when_predicate
     try:
         return validate_when_predicate(value)
     except ValueError as exc:

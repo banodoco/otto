@@ -105,3 +105,15 @@ def reminder(root: Path, role: str, session: str | None = None) -> str:
         command.extend(["--actor-session", session])
     command.extend(["--ack", record["id"]])
     return render(record) + "\nAfter reading, acknowledge locally with " + shlex.join(command)
+
+
+def remind(root: Path, role: str, session: str | None = None, *, err) -> None:
+    """Write the pending pin-instructions reminder through ``err``, when there is one.
+
+    ``otto pulse`` and ``otto wake-role`` both show it before their own work; the
+    CLI passes its one emitter here (P3-R1.2b moved the callers into the
+    composition root, which may not import the ``cli`` stratum).
+    """
+    reminder_text = reminder(root, role, session)
+    if reminder_text:
+        err(reminder_text)

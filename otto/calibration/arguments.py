@@ -4,8 +4,9 @@ The ``calibrate`` argument tree is declared here rather than in
 :mod:`otto.calibration.cli` so the composition root
 (``otto.bootstrap.command_tree``) can attach the subcommands without importing a
 ``cli/`` module: §2 forbids ``bootstrap`` from importing ``cli/``, and
-``otto.calibration.cli`` is classified as the command surface. The handlers stay
-in :mod:`otto.calibration.cli`; this module imports nothing from ``otto``.
+``otto.calibration.cli`` is classified as the command surface, and P3-R1.2b
+moved its handlers into :mod:`otto.bootstrap.calibration`. This module imports
+nothing from ``otto``.
 """
 
 from __future__ import annotations

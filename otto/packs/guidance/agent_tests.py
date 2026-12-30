@@ -19,122 +19,24 @@ from pathlib import Path
 # this pack re-exports the tuple so its importers are unchanged.
 from ...core.review import RUN_SECTIONS
 
-CASES_DIR = Path("agent-tests/cases")
+# The case grammar, its ``Case`` record and the one reader have their home in
+# ``core`` (P3-R1.2b): the ``engine``'s impact report resolves a case's covered
+# inputs and §2 forbids ``engine`` from importing ``packs``.  Re-exported here,
+# so this pack's own importers are unchanged.
+from ...core.agent_cases import (  # noqa: F401  (re-exported for this pack's importers)
+    ACTORS,
+    CASES_DIR,
+    FIELDS,
+    HOSTS,
+    REQUIRED,
+    SECTIONS,
+    Case,
+    _UPSTREAM,
+    load_cases,
+    parse_case,
+)
+
 RUNS_DIR = Path("agent-tests/runs")
-HOSTS = ("claude-cloud", "claude-subagent", "codex-app", "codex-in-claude", "chatgpt-web")
-ACTORS = ("N", "X", "S", "T")
-SECTIONS = ("Given", "Fixture", "Expect", "Must not", "Ask the owner")
-REQUIRED = ("Given", "Expect", "Must not")
-FIELDS = ("id", "role", "covers", "brief", "host", "actor", "after", "handover")
-_ID = re.compile(r"[a-z0-9]+(?:-[a-z0-9]+)*")
-_UPSTREAM = "{upstream}"
-
-
-@dataclass
-class Case:
-    path: Path
-    id: str
-    role: str
-    host: str
-    actor: str
-    covers: list[str]
-    brief: str | None
-    after: str | None
-    handover: str | None
-    title: str
-    sections: dict[str, str] = field(default_factory=dict)
-
-    def lines(self, name: str) -> list[str]:
-        return [line[2:].strip() for line in self.sections.get(name, "").splitlines()
-                if line.startswith("- ")]
-
-
-def _frontmatter(text: str) -> tuple[dict, str]:
-    if not text.startswith("---\n"):
-        raise ValueError("must start with a --- frontmatter block")
-    end = text.find("\n---\n", 4)
-    if end < 0:
-        raise ValueError("frontmatter block is not closed")
-    meta: dict = {}
-    key = None
-    for raw in text[4:end].splitlines():
-        if not raw.strip():
-            continue
-        if raw.startswith("  - ") and key:
-            if not isinstance(meta.get(key), list):
-                raise ValueError(f"field {key!r} mixes a value and a list")
-            meta[key].append(raw[4:].strip())
-            continue
-        if ":" not in raw or raw.startswith(" "):
-            raise ValueError(f"unreadable frontmatter line: {raw!r}")
-        key, value = raw.split(":", 1)
-        key, value = key.strip(), value.strip()
-        if key in meta:
-            raise ValueError(f"duplicate field {key!r}")
-        meta[key] = value if value else []
-    return meta, text[end + 5:]
-
-
-def _sections(body: str) -> tuple[str, dict[str, str]]:
-    lines = body.splitlines()
-    title = next((line[2:].strip() for line in lines if line.startswith("# ")), "")
-    found: dict[str, list[str]] = {}
-    current = None
-    for line in lines:
-        if line.startswith("## "):
-            current = line[3:].strip()
-            if current in found:
-                raise ValueError(f"duplicate section '## {current}'")
-            found[current] = []
-        elif current is not None:
-            found[current].append(line)
-    return title, {name: "\n".join(text).strip() for name, text in found.items()}
-
-
-def parse_case(root: Path, path: Path) -> Case:
-    meta, body = _frontmatter(path.read_text(encoding="utf-8"))
-    unknown = set(meta) - set(FIELDS)
-    if unknown:
-        raise ValueError(f"unknown fields {sorted(unknown)}")
-    for name in ("id", "role", "covers", "host"):
-        if not meta.get(name):
-            raise ValueError(f"missing field {name!r}")
-    if meta["id"] != path.stem or not _ID.fullmatch(meta["id"]):
-        raise ValueError("id must equal the file name and be lowercase kebab-case")
-    if meta["host"] not in HOSTS:
-        raise ValueError(f"host must be one of {', '.join(HOSTS)}")
-    actor = meta.get("actor") or "N"
-    if actor not in ACTORS:
-        raise ValueError("actor must be a route: N, X, S or T")
-    covers = meta["covers"] if isinstance(meta["covers"], list) else [meta["covers"]]
-    title, sections = _sections(body)
-    if not title:
-        raise ValueError("needs a # title")
-    extra = set(sections) - set(SECTIONS)
-    if extra:
-        raise ValueError(f"unknown sections {sorted(extra)}; allowed: {', '.join(SECTIONS)}")
-    for name in REQUIRED:
-        if not sections.get(name):
-            raise ValueError(f"section '## {name}' is missing or empty")
-    case = Case(path, meta["id"], meta["role"], meta["host"], actor, covers,
-                meta.get("brief") or None, meta.get("after") or None, meta.get("handover") or None,
-                title, sections)
-    for name in ("Expect", "Must not"):
-        if not case.lines(name):
-            raise ValueError(f"section '## {name}' needs at least one '- ' line")
-    if _UPSTREAM in sections["Given"] and not case.after:
-        raise ValueError("Given uses {upstream} but the case names no 'after' case")
-    return case
-
-
-def load_cases(root: Path) -> dict[str, Case]:
-    cases: dict[str, Case] = {}
-    folder = Path(root) / CASES_DIR
-    for path in sorted(folder.glob("*.md")) if folder.is_dir() else ():
-        if path.name == "README.md":
-            continue
-        cases[path.stem] = parse_case(Path(root), path)
-    return cases
 
 
 def _target(root: Path, ref: str) -> Path:
@@ -155,6 +57,20 @@ def inherited_case_overlays(root, guidance, ref, *, composed=None, documents=Non
             item[2] for item in markdown_heading_anchors(documents[identity].source_text)}:
         raise ValueError(f"missing heading anchor {anchor!r}")
     return tuple(source for _, source in guidance.overlays_for(identity))
+
+
+def _register_case_overlay_resolver() -> None:
+    """Hand the engine's impact seam this pack's covered-guidance reader.
+
+    ``otto.impact`` reports the inputs a case's covered ``otto:`` references
+    read, and §2 forbids ``engine`` from importing ``packs``; it declares the
+    seam and this pack fills it at import.
+    """
+    from ... import impact
+    impact.register_case_overlay_resolver(inherited_case_overlays)
+
+
+_register_case_overlay_resolver()
 
 
 def validate(root: Path, *, composed=None) -> list[str]:

@@ -17,9 +17,38 @@ import subprocess
 from tempfile import TemporaryDirectory
 
 from . import checks, templates, views
-from .packs.guidance import agent_tests
 from .core import documents
+from .core.agent_cases import CASES_DIR, parse_case
 from .config import _read_validator, load_workspace
+
+#: The guidance pack's covered-guidance resolver
+#: (``otto.packs.guidance.agent_tests.inherited_case_overlays``): given a
+#: workspace root, its guidance selection and one ``otto:``-qualified reference,
+#: it reports the local overlay files that reference reads.  The pack hands it
+#: over at import (§2 forbids ``engine`` from importing ``packs``); the impact
+#: report composes it rather than reaching into the pack.
+_CASE_OVERLAY_RESOLVER = None
+
+
+def register_case_overlay_resolver(resolver) -> None:
+    """Declare the guidance pack's ``inherited_case_overlays`` reader."""
+    global _CASE_OVERLAY_RESOLVER
+    _CASE_OVERLAY_RESOLVER = resolver
+
+
+def _case_overlay_resolver():
+    resolver = _CASE_OVERLAY_RESOLVER
+    if resolver is None:
+        # The composition root publishes this activator; run it on first use so a
+        # process that entered through ``otto.bootstrap`` resolves the pack's
+        # reader instead of an unfilled seam.
+        from .core.engine_seams import activate
+        activate("guidance")
+        resolver = _CASE_OVERLAY_RESOLVER
+    if resolver is None:
+        raise RuntimeError("no covered-guidance resolver is registered; "
+                           "call otto.bootstrap.composition.compose() first")
+    return resolver
 
 
 def _git(root, *args):
@@ -207,7 +236,7 @@ def _control(path):
 
 def _case_paths(entries):
     return {Path(path).stem: path for path in entries
-            if Path(path).parent == agent_tests.CASES_DIR
+            if Path(path).parent == CASES_DIR
             and Path(path).suffix == ".md" and Path(path).name != "README.md"}
 
 
@@ -223,7 +252,7 @@ def _inherited_case_inputs(snapshot, prefix, root, references):
         try:
             # The package is shared across the comparison. Bound overlay
             # files can change independently of the package and its pin.
-            sources = agent_tests.inherited_case_overlays(
+            sources = _case_overlay_resolver()(
                 root, guidance, ref, composed=composed, documents=resolved)
             overlays = {_path(source) for source in sources}
             for source in sorted(overlays):
@@ -243,7 +272,7 @@ def _cases(snapshot, prefix):
         for name, path in sorted(_case_paths(entries).items()):
             file = root / Path(path).name
             file.write_bytes(snapshot.blob(path, prefix))
-            case = agent_tests.parse_case(root, file)
+            case = parse_case(root, file)
             parsed[name] = (path, case, case.covers + ([case.brief] if case.brief else []))
         qualified = {ref for _, _, refs in parsed.values() for ref in refs if ref.startswith("otto:")}
         inherited = (_inherited_case_inputs(snapshot, prefix, root / "workspace", qualified)
