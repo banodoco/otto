@@ -28,23 +28,26 @@ P3-F2 moved the heavier nouns' decisions and effects into library use cases that
 never import this package: repository setup (``otto.engine.repo_setup``), the
 setup/upgrade/new use cases, the check registry, task views/queue/admission, board
 watch and host control (``otto.bootstrap``), and the argparse tree itself
-(``otto.bootstrap.command_tree``, which ``_parser`` re-exports). The CLI parses,
-calls a use case and renders its outcome. A command's failure is a refusal (the
-message tells the caller what to change) or an internal failure
-(``otto.exits.DEFECTS``, reported under its own ``otto: internal failure``
-diagnostic). ``python -m otto.cli`` runs ``otto/cli/__main__.py``, which shares
-the one exit helper ``otto.exits``.
+(``otto.bootstrap.command_tree``, which ``_parser`` re-exports). P3-R1.5
+finished the extraction: the permission mutation and its file write, the schedule
+export, and the board-post effect are ``otto.bootstrap`` use cases
+(``permissions_mutation``, ``schedules_export``, ``board_post``), and the escape
+classifier is ``otto.bootstrap.failure``. The CLI parses, calls a use case and
+renders its outcome. A command's failure is a refusal (the reason tells the caller
+what to change) or an internal failure (``otto.exits.DEFECTS``, or an unexpected
+``RuntimeError`` — both reported under their own ``otto: internal failure``
+diagnostic by ``otto.bootstrap.failure``). ``python -m otto.cli`` runs
+``otto/cli/__main__.py``, which shares the one exit helper ``otto.exits``.
 """
 
 from dataclasses import asdict
 import inspect
 from pathlib import Path
 import sys
-import subprocess
-import traceback
 import re
 import json
-from ..bootstrap import (board_watch, host_control, pin_instructions, providers, task_dispatch,
+from ..bootstrap import (board_post, board_watch, failure, host_control, permissions_mutation,
+                         pin_instructions, providers, schedules_export, task_dispatch,
                          workspace_setup)
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
@@ -1014,7 +1017,7 @@ def _check_authored_body(workspace, message, target: str, *, gate_facts=(),
 
 def _board_post(args) -> int:
     from ..packs.boards import boards
-    from ..packs.boards.boards import parse_message, post_message
+    from ..packs.boards.boards import parse_message
 
     workspace = (load_workspace(args.root, validate_registrations=False)
                  if (args.root / "otto.toml").is_file() else None)
@@ -1049,16 +1052,11 @@ def _board_post(args) -> int:
     if getattr(args, "interrupt", False):
         emitter.err(f"otto board post: --interrupt promoting {message.message_type} — "
               f"{args.reason}")
-    effect = post_message(args.repo, args.issue, message, run=args.run,
-                          actor=args.actor, actor_session=args.actor_session,
-                          extra_types=extra_types, reconcile=args.reconcile,
-                          logical_board=args.board,
-                          task_row_ids=boards.collect_task_row_ids(task_files))
-    effect.needed()
-    created = effect.apply()
-    result = effect.confirmed_result()
-    if not result:
-        raise ValueError("board operation has no verified provider result; reconcile before retry")
+    created, result = board_post.post(
+        message, repository=args.repo, issue=args.issue, run=args.run, actor=args.actor,
+        actor_session=args.actor_session, extra_types=extra_types, reconcile=args.reconcile,
+        logical_board=args.board, task_row_ids=boards.collect_task_row_ids(task_files),
+        noun="board operation")
     if args.json:
         emitter.out(json.dumps(dict(result, created=created is not None), sort_keys=True))
     else:
@@ -1168,85 +1166,9 @@ def _permissions_command(args) -> int:
 
 
 def _permissions_write(workspace, args) -> int:
-    """SP-3: one audited mutation, compared with the actor's authority at the base.
-
-    The comparison is against the ledger read from the workspace's **trusted
-    source** (the protected branch), never the working tree, so a session that
-    writes its own checkout mints no authority; ``--write`` lands the reviewed
-    change as an ordinary file edit for the normal review path. Refusals change
-    nothing and exit 2.
-    """
-    from .. import permissions as permissions_module
-
-    declared = ({"permissions": workspace.config.permissions}
-                if workspace.config.permissions else None)
-    path = permissions_module.declaration_source(declared) or permissions_module.DEFAULT_PERMISSIONS_PATH
-    try:
-        pinned = permissions_module.trusted_commit_pin()
-    except permissions_module.PermissionError as exc:
-        emitter.err(str(exc))
-        return exits.USAGE
-    try:
-        source_text, commit = permissions_module.read_source_permissions(
-            workspace.root, path=path, trusted_commit=pinned)
-    except permissions_module.PermissionError as exc:
-        if pinned is not None:
-            # A pinned read that cannot be honoured is a refusal, never a
-            # fallback: the host attested a commit this checkout cannot honour.
-            emitter.err(str(exc))
-            return exits.USAGE
-        # An unenrolled workspace with no committed ledger yet: the proposal is
-        # authored from the packaged defaults, still with no committed source to widen.
-        source_text, commit = permissions_module.render_ledger(
-            permissions_module.packaged_permissions()), ""
-    try:
-        expires = (permissions_module._timestamp(args.expires, "expires")
-                   if getattr(args, "expires", None) else None)
-        request = permissions_module.MutationRequest(
-            kind=args.permissions_command, rule_id=args.rule,
-            actor=getattr(args, "actor", None) or permissions_module.ANY,
-            action=getattr(args, "action", None) or "*",
-            # ``revoke`` declares neither flag (its subparser carries only
-            # ``--rule`` and the shared mutation flags), so they are read
-            # defensively rather than assumed present.
-            decision=getattr(args, "decision", None),
-            notify=getattr(args, "notify", None) or permissions_module.SILENT,
-            expires=expires, ceiling=getattr(args, "ceiling", None),
-            supersedes=getattr(args, "supersedes", None),
-            revision=getattr(args, "revision", None), policy_revision=commit)
-    except permissions_module.PermissionError as exc:
-        emitter.err(str(exc))
-        return exits.USAGE
-    approval = None
-    if args.approval_file:
-        try:
-            approval = permissions_module.Approval.from_dict(
-                json.loads(Path(args.approval_file).read_text(encoding="utf-8")))
-        except (OSError, ValueError, permissions_module.PermissionError) as exc:
-            emitter.err(f"cannot read the approval record at {args.approval_file}: {exc}")
-            return exits.USAGE
-    store = permissions_module.ApprovalStore(
-        args.store or (Path(workspace.root) / permissions_module.DEFAULT_APPROVAL_STORE))
-    try:
-        new_text, status = permissions_module.apply_mutation_text(
-            source_text, request, by=args.by, approval=approval, approval_store=store)
-    except permissions_module.PermissionError as exc:
-        emitter.err(str(exc))
-        return exits.USAGE
-    written = bool(args.write and status == "applied")
-    if written:
-        target = Path(workspace.root) / path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(new_text, encoding="utf-8")
-    if args.json:
-        emitter.out(json.dumps({"status": status, "path": path, "commit": commit,
-                          "written": written, "by": args.by}, sort_keys=True))
-    else:
-        emitter.out(f"{status}: {args.permissions_command} {args.rule} (by {args.by})"
-              + (" -> " + path if written else " (dry run; pass --write to land it)"))
-        if status == "applied" and not written:
-            emitter.out(new_text, end="")
-    return exits.OK
+    """SP-3: one audited mutation — the use case lives in ``otto.bootstrap``."""
+    return permissions_mutation.apply_mutation(workspace, args,
+                                               out=emitter.out, err=emitter.err)
 
 
 def _read_fence(path, name):
@@ -1354,7 +1276,7 @@ def _comms_command(args) -> int:
     from dataclasses import asdict
 
     from ..packs.boards import comms as comms_module
-    from ..packs.boards.boards import BoardMessage, post_message
+    from ..packs.boards.boards import BoardMessage
     from ..packs.boards.correspondence import binding_for_session
 
     if args.comms_command == "inbox":
@@ -1447,14 +1369,10 @@ def _comms_command(args) -> int:
         emitter.out(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         return exits.OK
-    effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
-                          actor_session=args.actor_session, extra_types=extra_types,
-                          reconcile=True)
-    effect.needed()
-    created = effect.apply()
-    result = effect.confirmed_result()
-    if not result:
-        raise ValueError("comms send has no verified provider result; reconcile before retry")
+    created, result = board_post.post(
+        message, repository=args.repo, issue=args.issue, run=args.run, actor=args.actor,
+        actor_session=args.actor_session, extra_types=extra_types, reconcile=True,
+        noun="comms send")
     posted_at = _comms_posted_at(args, plan.message_id)
     receipt = comms_module.render_receipt(
         "POSTED", url=result["url"], message_id=plan.message_id,
@@ -1602,7 +1520,7 @@ def _comms_dive_record(args, workspace, config) -> int:
     -- so a record can only be written to its one declared home. The write is
     reconciled against GitHub's ``message_id`` marker before any retry, so a
     crash after GitHub accepted the comment never posts a second record."""
-    from ..packs.boards.boards import BoardMessage, post_message
+    from ..packs.boards.boards import BoardMessage
 
     from ..packs.boards.comms import plan_dive_record, reconcile_posted
 
@@ -1632,14 +1550,10 @@ def _comms_dive_record(args, workspace, config) -> int:
         emitter.out(f"comms dive-record: {plan.message_id} already on "
               f"{plan.repo}#{plan.issue}; reconciled, not resent")
         return exits.OK
-    effect = post_message(plan.repo, plan.issue, message, run=args.run, actor=args.actor,
-                          actor_session=args.actor_session, extra_types=extra_types,
-                          reconcile=True)
-    effect.needed()
-    created = effect.apply()
-    result = effect.confirmed_result()
-    if not result:
-        raise ValueError("comms dive-record has no verified provider result; reconcile before retry")
+    created, result = board_post.post(
+        message, repository=plan.repo, issue=plan.issue, run=args.run, actor=args.actor,
+        actor_session=args.actor_session, extra_types=extra_types, reconcile=True,
+        noun="comms dive-record")
     if args.json:
         emitter.out(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
                           "issue": plan.issue, "url": result["url"],
@@ -1702,7 +1616,7 @@ def _comms_check_in(args, workspace, config) -> int:
     pulse never hides a cleared gate. A ``cleared`` gate makes the next action
     *due* without proving the downstream task complete.
     """
-    from ..packs.boards.boards import BoardMessage, post_message
+    from ..packs.boards.boards import BoardMessage
 
     from ..packs.boards.comms import gate_report, plan_checkin, reconcile_posted
 
@@ -1730,11 +1644,10 @@ def _comms_check_in(args, workspace, config) -> int:
                             from_session=args.actor_session, to_session=to_session)
 
     def prepare(message, reconcile):
-        effect = post_message(args.repo, args.issue, message, run=args.run, actor=args.actor,
-                              actor_session=args.actor_session,
-                              extra_types=workspace.config.board_type_extensions, reconcile=reconcile)
-        effect.needed()
-        return effect
+        return board_post.prepare(
+            message, repository=args.repo, issue=args.issue, run=args.run, actor=args.actor,
+            actor_session=args.actor_session,
+            extra_types=workspace.config.board_type_extensions, reconcile=reconcile)
 
     pending = None
 
@@ -1801,10 +1714,7 @@ def _comms_check_in(args, workspace, config) -> int:
         report(gate_lines)
         return exits.OK
     effect = pending if pending is not None else prepare(message, reconciliation.found)
-    created = effect.apply()
-    result = effect.confirmed_result()
-    if not result:
-        raise ValueError("comms check-in has no verified provider result; reconcile before retry")
+    created, result = board_post.confirm(effect, noun="comms check-in")
     if frozen:
         writer.settle(workspace.root, binding, result.get("url"))
     emitter.out(plan.line)
@@ -2024,41 +1934,8 @@ def _schedules_command(args) -> int:
 
 
 def _schedules_export_command(args) -> int:
-    """`otto schedules export --format relay`: the one generated projection (CL-4a).
-
-    Writes the relay/wake projection from the workspace's declared
-    ``[bindings.<assignment>]`` through the single writer
-    :func:`otto.runtime.schedules.export_relay_projection` — never by calling
-    ``_schedules_command`` read-only and never through a second producer. The
-    result is validated against the pinned schema before it is written, so an
-    export the pinned consumer could not read is refused here rather than
-    discovered downstream.
-    """
-    from ..config import load_workspace
-    from ..runtime.schedules import export_relay_projection, read_relay_projection
-
-    if args.format != "relay":
-        emitter.err("otto schedules export: --format relay is required")
-        return exits.USAGE
-    try:
-        workspace = load_workspace(args.root, validate_registrations=False)
-    except (OSError, ValueError) as exc:
-        emitter.err(f"otto schedules export: the workspace declaration is invalid: {exc}")
-        return exits.PENDING
-    try:
-        projection = read_relay_projection(
-            export_relay_projection(workspace, bindings=workspace.config.comms.bindings))
-    except (ValueError, TypeError) as exc:
-        emitter.err(f"otto schedules export: {exc}")
-        return exits.PENDING
-    payload = json.dumps(projection, indent=2, sort_keys=True) + "\n"
-    if args.out is not None:
-        args.out.write_text(payload, encoding="utf-8")
-        emitter.out(f"otto schedules export: wrote {len(projection['routes'])} route(s), "
-              f"{len(projection['slots'])} slot(s) to {args.out}")
-    else:
-        emitter.out(payload, end="")
-    return exits.OK
+    """`otto schedules export --format relay`: the library projection (CL-4a)."""
+    return schedules_export.run(args, out=emitter.out, err=emitter.err)
 
 
 def _render_derived_schedules(table: dict, default_check_in: str) -> None:
@@ -2566,17 +2443,15 @@ def main(argv: list[str] | None = None) -> int:
             return _chat_command(args)
         workspace = load_workspace(args.root, validate_registrations=False)
         return _dispatch(args, workspace)
-    except exits.DEFECTS as exc:
-        # An Otto defect (a broken invariant or a programming error), never a
-        # refusal of this invocation: say so, and keep the traceback.
-        emitter.err(f"otto: internal failure ({type(exc).__name__}): {exc}")
-        traceback.print_exc()
-        return exits.FAILURE
-    except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError) as exc:
-        # A refusal of this invocation: bad input, or an environment that
-        # cannot serve it. The message tells the caller what to change.
-        emitter.err(str(exc))
-        return exits.FAILURE
+    except Exception as exc:
+        # One classifier, in the library (``otto.bootstrap.failure``): a typed
+        # refusal, or the ``OSError``/``ValueError``/``CalledProcessError`` a
+        # command raises about its caller's input, prints its reason alone; a
+        # named defect and an unexpected ``RuntimeError`` are reported as an
+        # internal failure and keep their traceback. ``SystemExit`` is a
+        # ``BaseException``, so ``exits.refuse`` still propagates to
+        # ``exits.run``.
+        return failure.report(exc, err=emitter.err)
 
 
 def console() -> None:

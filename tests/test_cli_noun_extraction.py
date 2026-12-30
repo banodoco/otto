@@ -9,7 +9,11 @@ Three claims, each proved against the real code:
 2. for ``otto new`` the library use case and the CLI reach the same decision and
    the same refusal reason, and a refused or previewed invocation writes nothing;
 3. an internal failure is reported under its own diagnostic, apart from a user
-   refusal.
+   refusal. P3-R1.5 narrowed what counts as a refusal: the builtin
+   ``ValueError``/``OSError`` posture is a refusal, but a bare ``RuntimeError``
+   (the codebase's own defect type, ``otto.exits.InternalFailure``, subclasses
+   it) is an internal failure that keeps its traceback rather than being shown
+   as bad input.
 """
 from __future__ import annotations
 
@@ -166,16 +170,22 @@ class InternalFailureIsNotARefusalTests(unittest.TestCase):
             return _main("setup", "--repo-root", ".", "--owner", "o.md", "--intake", "i.md")
 
     def test_a_refusal_prints_its_reason_alone(self):
+        # The typed refusal and the builtin input/environment posture (P1-0b:
+        # ``Refused`` *is* a ``ValueError``) print their reason alone.
         for failure in (Refused("setup-refused", "owner record missing"),
                         ValueError("owner record missing"),
-                        RuntimeError("owner record missing")):
+                        OSError("owner record missing")):
             with self.subTest(type=type(failure).__name__):
                 status, _, err = self.run_with(failure)
                 self.assertEqual(status, exits.FAILURE)
                 self.assertEqual(err, "owner record missing\n")
 
     def test_a_defect_is_labelled_and_keeps_its_traceback(self):
+        # P3-R1.5 moved a bare ``RuntimeError`` here: it is not a refusal (the
+        # refusal value is a ``ValueError``), so an unexpected one keeps its
+        # traceback under the internal-failure diagnostic.
         for failure in (exits.InternalFailure("unknown host command: nope"),
+                        RuntimeError("owner record missing"),
                         TypeError("unsupported operand"), KeyError("missing"),
                         AttributeError("no attribute"), AssertionError("invariant")):
             with self.subTest(type=type(failure).__name__):
