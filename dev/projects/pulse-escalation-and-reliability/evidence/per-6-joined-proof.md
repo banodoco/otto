@@ -13,7 +13,7 @@ Every row was resolved against its pull request or commit on 30 December 2026. T
 | Card | Home | Revision | State |
 | --- | --- | --- | --- |
 | PER-1 | `banodoco/otto#1266` | `9500b7ddeb2b44b36771d866cd3de4623fa71e46` | merged; ancestor of base |
-| PER-2 | `~/Documents/personal-relay`, branch `per-2-durable-alert-path` | `b886f1809863487f08a0f9e421f99f94b958e693` | committed, **not** a pull request; **live deploy held** (§2, §6) |
+| PER-2 | `~/Documents/personal-relay`, branch `per-2/reproducible-candidate` (supersedes `per-2-durable-alert-path`) | `b7e4839517f0bc94b8f324d6a912dcb626450a67` | committed, **not** a pull request; reproducible from a clean checkout (§6, §7); **live deploy held** (§2, §6) |
 | PER-3 | `banodoco/otto#1271` | `add3ae70c583384b0311695856da6c0705157439` | merged; **is** the base |
 | PER-4a | `banodoco/otto#1270` | `17f6d2b8d1e2844c230a27b60b130fc42a6fbb78` | merged; ancestor of base; **Lambda deploy held** |
 | PER-4b | `banodoco/astrid-dev#6675` | `427c261f48e9b6af6cba038afb2c4c76fde33f9a` | merged (head `6bc6e8743540ed0bfa0ff41bcc082bf04e7c4c8a`, merge commit as shown) |
@@ -93,10 +93,29 @@ Only after `R` returns `ACCEPT` and each surface's owner authorizes its deploy:
 
 ## 6. Limits and findings carried to `R`
 
-- **`PER-2` reproducibility.** The `388/388` targeted-test result for `PER-2` is the owner's report and was **not reproduced by this card from the committed tree**: at `b886f18` the relay baseline imports files that are untracked in `~/Documents/personal-relay` (for example `otto_tools/host_setup_alerts.py`), and a fresh worktree of the commit fails on that import. `PER-2` is a commit on a worktree branch, not a pull request, so no CI has run on it. `R` should treat `PER-2` as unverified by CI until it lands as a reviewed change.
+- **`PER-2` reproducibility — repaired, then re-proved from a clean checkout.** This record first carried `PER-2` as the owner's `388/388` report, and the commit it named was **not** reproducible. `b886f1809863487f08a0f9e421f99f94b958e693` shipped `PER-2`'s own files but left their prerequisites uncommitted in `~/Documents/personal-relay`, so a clean clone of it runs **303 tests, 16 failures and 7 errors**: the relay baseline imports `otto_tools.host_setup_alerts`, which no commit contained, and the commit's own test constants name a `relay/otto_routing.py` it does not ship. The repair is **`b7e4839517f0bc94b8f324d6a912dcb626450a67`** on `per-2/reproducible-candidate` (parent `b886f18…`), which commits exactly the tree the owner measures. A **second, separate clone of that SHA with nothing overlaid** runs the seven target modules as `Ran 388 tests` / `OK` — 0 failures, 0 errors (§7) — and its full `discover`, `1363 tests, 13 failures`, carries **no failure in any of those seven modules**.
+- **`PER-2`'s remaining red is not `PER-2`'s.** The four full-suite failures an earlier pass flagged against `PER-2` (`test_the_shipped_canaries_name_distinct_cursors`, `test_the_roster_folds_the_rows_into_the_documented_ladder`, and `test_cli`'s orphan-check pair) already fail at the **pre-`PER-2` base** `ed8a63e` and assert shipped-manifest and orphan-check expectations `PER-2` does not touch; the fifth, `test_the_two_sides_share_a_ref_namespace_and_a_document_shape`, exercises `relay/controller_fence.py`, an **uncommitted** module absent from `PER-2`'s commit. The eight `test_progress` failures sit in files byte-identical to the base and pass in isolation. None is caused by `PER-2`, so none was “fixed” here.
+- **`PER-2` still has no hosted run.** `~/Documents/personal-relay` configures no git remote, so neither SHA has a CI result; the reproducible branch is kept locally in that repository. `R` should read `PER-2` as machine-verified from a clean checkout and hosted-unverified.
 - **Not claimed.** No live SNS/Discord delivery, schedule restore, Lambda or `host-ops` behaviour is claimed; each needs its held deployment. The invariants `OA-1`…`OA-7` are a candidate for acceptance at `R`, not accepted by this record.
 - **No second mechanism.** The verifier is a pure rule over records in `scripts/`; it adds no authority, lifecycle or persistence, and imports nothing from `otto/` (the strata DAG is unchanged).
 
 ## 7. Checks run on this candidate
 
 Recorded in the pull request description with the exact head SHA and the full CI result.
+
+### `PER-2` fresh-checkout proof
+
+Two independent clean clones of `b7e4839517f0bc94b8f324d6a912dcb626450a67` — the second made with `git clone --branch per-2/reproducible-candidate`, working tree clean, nothing overlaid:
+
+```console
+$ git rev-parse HEAD && git status --porcelain | wc -l
+b7e4839517f0bc94b8f324d6a912dcb626450a67
+0
+$ python3 -m unittest tests.test_alert_outbox tests.test_daemon tests.test_scheduler \
+      tests.test_durability_guards tests.test_controller_status tests.test_lanes tests.test_relay
+Ran 388 tests in 35.186s
+
+OK
+```
+
+The same tree under full discovery is `Ran 1363 tests` / `FAILED (failures=13)`, with none of the thirteen inside those seven modules (§6). A clean clone of the superseded `b886f18…`, by contrast, is `Ran 303 tests` / `FAILED (failures=16, errors=7)`.
