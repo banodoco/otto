@@ -68,6 +68,12 @@ HISTORY = {"done", "closed", "published", "historical", "released",
            "superseded", "archived", "cancelled"}
 STATES = CURRENT | HISTORY | {"queued", "draft"}
 SELECTION = ("release", "lane", "source")
+# Run-record *wire keys* (CLI flag, JSON field, Namespace attribute), not role
+# obligations: Core fixes the key spelling and never consults which role, under
+# which vocabulary, holds the run. The Run start line is bound by the value the
+# caller supplies for that key, so a renamed holder resolves unchanged.
+# tests/test_p3_r1_7_core_role_neutrality.py pins this as the one declared
+# exception to the neutrality scan.
 RUN_CONTEXT = ("project", "task", "run_start", "authority", "manager",
                "session", "board", "reservation", "custody", "hold_clearance",
                "review_allowance", "host", "proof_owner", "proof_venue",
