@@ -2652,6 +2652,10 @@ class InstalledFrontDoorTests(unittest.TestCase):
                 # reaching any of the integrated gate's own assertions.
                 prepare()
                 probe = """
+try:
+    import otto.bootstrap  # noqa: F401
+except ModuleNotFoundError:
+    pass
 import json, sys
 from pathlib import Path
 from unittest.mock import patch
