@@ -170,7 +170,7 @@
         "actuator": {"module": "deploy/aws/host-ops/handler.py", "registry": "ACTION_SPEC"},
         "requests": [
           {"verb": "start", "exists_today": false, "gap_owner": null},
-          {"verb": "host-repin", "exists_today": false, "gap_owner": "PER-5"}
+          {"verb": "host-repin", "exists_today": true, "gap_owner": "PER-5"}
         ],
         "effective": "refused", "binds": "no separately authorized actuator performs the verb"
       }

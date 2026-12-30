@@ -76,6 +76,18 @@ def _adherence():
     return adherence
 
 
+def _schedules():
+    """``otto.runtime.schedules``, imported on use.
+
+    :mod:`otto.runtime` imports this module eagerly, so the canonical pause
+    reader — the one place a lane's pause, retry and resume are decided — is
+    resolved on first use rather than at import, exactly as :func:`_adherence`
+    resolves its own one definition.
+    """
+    from . import schedules
+    return schedules
+
+
 def _declared_window(config: Mapping[str, Any]) -> int | None:
     """The workspace's declared adherence window, or ``None`` when it declares none.
 
@@ -177,9 +189,13 @@ class Supervisor:
 
         A lane already ``paused`` by the breaker stays paused and is not
         launched again until the caller passes ``resume=True`` — so a broken
-        lane alerts once, not on every pass. Returns immediately with
-        ``state: "locked"`` when another pass holds the writer lock; nothing is
-        launched in that case.
+        lane alerts once, not on every pass. That decision is not re-derived
+        here: it is :func:`otto.runtime.schedules.lane_schedule_verdict`, the
+        one schedule source pause, retry and resume are read from, so a paused
+        lane is never launched as a mere retry and a stalled lane is never
+        suppressed as a pause. Returns immediately with ``state: "locked"``
+        when another pass holds the writer lock; nothing is launched in that
+        case.
         """
         moment = now or datetime.now(timezone.utc)
         stamp = _stamp(moment)
@@ -199,12 +215,19 @@ class Supervisor:
             counts = {str(name): int(value or 0)
                       for name, value in (running_by_lane or {}).items()}
             plan: list[tuple[LaneConfig, Any, bool, Mapping[str, Any]]] = []
+            schedules = _schedules()
             for config in select_lanes(self.config, lane=lane):
                 if not config.enabled:
                     continue
                 prev = previous.get(config.name)
                 prev = prev if isinstance(prev, Mapping) else {}
-                paused = prev.get("state") == "paused" and not resume
+                # Pause, retry and resume are one read of one schedule source:
+                # the lane's own recorded row, decided by the same verdict a
+                # schedule consumer resolves. A paused lane is never launched as
+                # a mere retry, and a stalled lane is never suppressed as a
+                # pause — the two readings cannot drift apart here.
+                verdict = schedules.lane_schedule_verdict(recorded=prev, resume=resume)
+                paused = verdict["state"] == schedules.LANE_PAUSED
                 admission = (Admission(True) if paused else self.limits.admits(
                     lane=config.name, running_by_lane=counts, free_disk_gib=free_disk_gib))
                 plan.append((config, admission, paused, prev))
