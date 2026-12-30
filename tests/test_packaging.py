@@ -97,6 +97,7 @@ class PackagingTests(unittest.TestCase):
         expected.add(Path("docs/local-cli-executors.md"))
         expected.add(Path("docs/contract.md"))
         expected.add(Path("docs/pulse.md"))
+        expected.add(Path("docs/self-improving-loop.md"))
         self.assertEqual(found, expected)
         return found
 
