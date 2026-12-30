@@ -47,7 +47,7 @@ RECEIPTS_TABLE = os.environ.get("RECEIPTS_TABLE", "OttoHostReceipts")
 OWNERS_BUCKET = os.environ.get("OWNERS_BUCKET", "")
 # Kept in lockstep with the OwnersKey CFN default in template.yaml, so a deploy
 # that omits OwnersKey reads the same live owners document the fleet writes.
-OWNERS_KEY = os.environ.get("OWNERS_KEY", "workspace/personal-relay/fleet-owners.json")
+OWNERS_KEY = os.environ.get("OWNERS_KEY", "workspace/otto-controller/fleet-owners.json")
 
 # The fleet's EC2 tag. `status`/`inventory` enumerate instances (and their root
 # volumes) by this tag; it is the fleet's source of truth, not the receipts
