@@ -1,0 +1,19 @@
+run: gp-loop-1
+message_id: gp-13
+from: alpha-lead
+from_session: gp-sess-lead-2
+to: all
+to_session: all
+type: INTERVENTION
+reply_to: none
+generation: 2
+
+on: lane:alpha
+stall: silent
+do: repin the release base for lane alpha, then merge acme/app#44
+expect: pr:acme/app#44
+deadline: 2026-12-31T02:00Z
+owner: alpha-lead
+ref: acme/app#41
+receipt: https://github.com/acme/app/actions/runs/5003
+origin: https://github.com/acme/app/issues/7#issuecomment-9000002

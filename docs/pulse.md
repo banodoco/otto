@@ -443,8 +443,11 @@ records already on the board, never from anything the author declares.
 
 **The loop ledger.** A role carries its open loops as `LOOP:` lines in the
 check-in `LAST` label, and the read follows those lines, never the prose beside
-them. `resolved: <repo#N>` closes the loop it names, for any sender, and is the
-line to write when a `LOOP:` line is dropped because its work is done. A `STATUS`
+them. `resolved: <repo#N>` clears the loop it names for any sender, checking neither
+custody nor proof, and is the line to write when a `LOOP:` line is dropped because its
+work is done. Clearing is not closure: the
+[closure rule](../guidance/workstreams/check-in.md#own-the-outcome-delegate-the-engineering)
+gives that to the current accountable holder. A `STATUS`
 that carries a new ledger and leaves an open loop out of it is reported as a
 **`dropped`** finding against that author — the open loops its newer ledger left
 out, newest first, with the ledger that dropped the newest — carried in the

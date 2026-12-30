@@ -1,0 +1,18 @@
+run: gp-loop-1
+message_id: gp-06
+from: alpha-orchestrator
+from_session: gp-sess-orch-1
+to: all
+to_session: all
+type: INTERVENTION
+reply_to: none
+
+on: lane:alpha
+stall: silent
+do: redeploy lane alpha from the last green pin instead of the repin candidate
+expect: pr:acme/app#44
+deadline: 2026-12-30T20:00Z
+owner: alpha-orchestrator
+ref: acme/app#41
+receipt: https://github.com/acme/app/actions/runs/5002
+origin: https://github.com/acme/app/issues/7#issuecomment-9000002
