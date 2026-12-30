@@ -22,7 +22,8 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from otto.controller.fence import ScheduleStore  # noqa: E402
+from otto.controller.cas import ControllerRefused  # noqa: E402
+from otto.controller.fence import COMPLETED, FAILED, RESERVED, ScheduleStore  # noqa: E402
 from otto.controller.runner import ControllerRunner, ShellLauncher  # noqa: E402
 from otto.controller.service import ControllerService  # noqa: E402
 from otto.runtime.directory import parse_liveness_snapshot  # noqa: E402
@@ -449,6 +450,94 @@ class FleetTests(NotifyCase):
         with self.assertRaises(observe.ObserveRefused):
             observe.run_fleet(directory=self.dir, runner=lambda *a, **k: bad, env={}, now=NOW + timedelta(hours=1))
         self.assertEqual((self.dir / observe.FLEET_PROJECTION_NAME).read_bytes(), before)
+
+
+class ObservationRestartTests(NotifyCase):
+    def test_sent_digest_is_not_replayed_when_the_fence_outcome_was_lost(self):
+        self._crash_after_effect("digest", "3h", timedelta(hours=3))
+
+    def test_fleet_list_interruption_recovers_after_lease_expiry(self):
+        self._crash_after_effect("fleet", "30m", timedelta(minutes=30))
+
+    def _crash_after_effect(self, action, schedule, interval):
+        remote = str(self.dir / "state.git")
+        subprocess.run(["git", "init", "--quiet", "--bare", remote], check=True)
+        moment = NOW
+        store = ScheduleStore(remote, [action, "other"], clock=lambda: moment)
+        self.addCleanup(store.close)
+        fence = store.fence_for(action)
+        handoff = dict(frozen_at=iso(NOW - timedelta(seconds=1)), held_hosts=[], adopted=[], owed=[])
+        rows = [dict(id=action, kind="interval", schedule=schedule, last_run_at=iso(NOW - interval),
+                     timeout_seconds=300, command=f"python -m deploy.aws.controller.observe {action}"),
+                dict(id="other", kind="once", schedule=iso(NOW + timedelta(seconds=1)),
+                     command="python -m deploy.aws.controller.tick --host h")]
+        calls = []
+        destination = Scripted()
+
+        def launch(spec, key, intent):
+            calls.append(key.name)
+            if spec.schedule_id == "digest":
+                observe.run_digest(workspace="/ws", directory=self.dir, now=moment, deliver=False,
+                                   env={"OTTO_SLOT_OB": key.name}, runner=lambda argv, **kw:
+                                   subprocess.CompletedProcess(argv, 0, "Lead digest", ""))
+                self.drain(destination)
+            elif spec.schedule_id == "fleet":
+                observe.run_fleet(directory=self.dir, now=moment, env={}, runner=lambda argv, **kw:
+                                  subprocess.CompletedProcess(argv, 0, '{"instances":[]}', ""))
+            return {"status": "ok", "returncode": 0}
+
+        def start():
+            launcher = ShellLauncher(host_lock=self.dir / "lock", max_in_flight=1)
+            runner = ControllerRunner(rows, store, mode="live", clock=lambda: moment, holder="test",
+                                      launch=launch, launcher=launcher, ledger=self.dir / "ledger")
+            runner.bind_pulse_runner(lambda args: {"ok": True})
+            service = ControllerService(runner, handoff)
+            self.addCleanup(service.close)
+            return service
+
+        first = start()
+        with mock.patch.object(fence, "record_outcome", side_effect=ControllerRefused("crash")):
+            with self.assertRaisesRegex(ControllerRefused, "crash"):
+                first.replay(1)
+        first.close()
+        original = fence.reservation(action, iso(NOW))
+        self.assertEqual(original.state, RESERVED)
+        self.assertEqual(calls, [original.key.name])
+        if action == "digest":
+            self.assertEqual(destination.sent, ["lead-digest:" + original.key.name])
+        else:
+            self.assertTrue((self.dir / observe.FLEET_PROJECTION_NAME).exists())
+            moment += timedelta(minutes=17)
+            self.assertTrue(fence.ownership().expired(moment))
+
+        resumed = start()
+        if action == "digest":
+            # A second interruption after the fence CAS must recover the same
+            # terminal receipt and outbox debt, not repeat the digest.
+            with mock.patch.object(resumed.control, "write_tree", side_effect=ControllerRefused("lost")):
+                with self.assertRaisesRegex(ControllerRefused, "lost"):
+                    resumed.replay(1)
+            resumed.close()
+            resumed = start()
+        moment += timedelta(seconds=1)
+        interrupted, other = resumed.replay(1)
+        closed = fence.reservation(action, iso(NOW))
+        self.assertEqual((closed.state, closed.intent_id, closed.receipt), (FAILED, original.intent_id, interrupted))
+        self.assertEqual(interrupted["outcome"], "interrupted")
+        self.assertIsNone(closed.no_launch_evidence)
+        self.assertEqual(other["status"], "ok")  # the only slot was free in the very first pass
+        control = json.loads(resumed.control.read_tree()[1]["control.json"])
+        self.assertEqual(control["active"], {})
+        self.assertEqual(control["schedules"][action]["last_status"], "interrupted")
+        self.assertIn(interrupted["pending_notify"]["id"], control["pending"])
+        self.assertEqual(resumed.replay(1), [])
+        moment = NOW + interval
+        self.assertEqual(resumed.replay(1)[0]["status"], "ok")
+        following = fence.reservation(action, iso(moment))
+        self.assertEqual(following.state, COMPLETED)
+        self.assertEqual(calls, [original.key.name, f"other@{iso(NOW + timedelta(seconds=1))}", following.key.name])
+        if action == "digest":
+            self.assertEqual(destination.sent, ["lead-digest:" + original.key.name, "lead-digest:" + following.key.name])
 
 
 class DigestTests(NotifyCase):

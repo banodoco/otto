@@ -27,7 +27,7 @@ state                   may this ``(schedule_id, slot)`` run again?
 ``reserved``            no — the slot is spent, dispatch may yet happen
 ``dispatched``          no
 ``completed``           no
-``failed``              no — a known non-zero exit; the next cadence is a new slot
+``failed``              no — terminal failure; the next cadence is a new slot
 ``deferred_no_launch``  only with ``no_launch_evidence``
 ``ambiguous``           no — fail closed pending reconciliation
 ======================  =============================================
@@ -79,11 +79,8 @@ __all__ = [
 RESERVED = "reserved"
 DISPATCHED = "dispatched"
 COMPLETED = "completed"
-#: A run that finished with a non-zero exit. It is a *known* outcome — the
-#: launcher's own receipt says the attempt ran and failed — so it is terminal
-#: and spent, and it is never ``dispatched`` (which means "may not have run")
-#: and never ``ambiguous`` (which means "we do not know"). A later cadence is a
-#: new slot; retrying *this* one would be the duplicate launch the fence forbids.
+#: Terminal failure, including an interrupted local observation whose effects
+#: may already have landed. A later cadence is a new slot; never retry this one.
 FAILED = "failed"
 DEFERRED_NO_LAUNCH = "deferred_no_launch"
 AMBIGUOUS = "ambiguous"
@@ -606,16 +603,29 @@ class GitCasScheduleFence:
                 or receipt.get("returncode") != 75 or receipt.get("woke") is not False
                 or receipt.get("adopted") is not False):
             raise ReservationRefused("missing board non-launch proof")
+        self._reconcile(reservation, holder, generation, DEFERRED_NO_LAUNCH, receipt)
 
+    def interrupt_observation(self, reservation: SlotReservation, holder: str, generation: int,
+                              receipt: Mapping[str, Any]) -> None:
+        """Spend an orphaned local observation without claiming its effect failed or succeeded."""
+        if (reservation.state not in (RESERVED, AMBIGUOUS)
+                or receipt.get("intent_id") != reservation.intent_id
+                or receipt.get("outcome") != "interrupted"):
+            raise ReservationRefused("not an interrupted observation")
+        self._reconcile(reservation, holder, generation, FAILED, receipt)
+
+    def _reconcile(self, reservation, holder, generation, state, receipt):
         def mutate(sha, document):
             self._validate_holder(document, holder, generation)
             slots = self._slots_of(document)
             name = reservation.key.name
             if slots.get(name) != reservation:
-                raise ReservationRefused("board reservation changed during recovery")
+                raise ReservationRefused("reservation changed during recovery")
             now = _iso(self._now())
-            evidence = {"intent_id": reservation.intent_id, "returncode": 75, "at": now}
-            slots[name] = replace(reservation, state=DEFERRED_NO_LAUNCH, receipt=dict(receipt),
+            evidence = None
+            if state == DEFERRED_NO_LAUNCH:
+                evidence = {"intent_id": reservation.intent_id, "returncode": 75, "at": now}
+            slots[name] = replace(reservation, state=state, receipt=dict(receipt),
                                   no_launch_evidence=evidence, updated_at=now)
             return self._render(document, ownership=self._ownership_of(document),
                                 slots=slots, updated_at=now)
