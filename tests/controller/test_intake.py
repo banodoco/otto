@@ -5,20 +5,25 @@ from datetime import datetime, timezone
 from contextlib import redirect_stdout
 import io
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from deploy.aws.controller import intake
-from deploy.aws.controller.journal import BLOB, Journal, Work, digest
 from otto import shared_reads, wake
 from otto.core import board_codec, board_reader
 from otto.core.git_cas import GitCasRefused
 from otto.packs.boards import comms
 from otto.runtime import github_authority
+
+# Source-only deploy adapters must not leak into wheel consumers during discovery.
+with patch.dict(sys.modules):
+    from deploy.aws.controller import intake
+    from deploy.aws.controller.journal import BLOB, Journal, Work, digest
 
 REPO = 'example/private'
 ROOT = f'/repos/{REPO}'
@@ -192,11 +197,14 @@ class BoardTest(IntakeCase):
 
     def test_cli_defer_on_failed_board_read_never_advances_or_marks_a_wake(self):
         config = self.root / 'controller.toml'
-        config.write_text(f'fence_repo = "{self.remote}"\nledger = "{self.root}/ledger"\n')
+        with os.fdopen(os.open(config, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as stream:
+            stream.write(f'fence_repo = "{self.remote}"\nledger = "{self.root}/ledger"\n')
         bindings = self.root / 'intake.json'
-        bindings.write_text(json.dumps(dict(self.cfg, routes=[dict(ROUTE.to_dict(), wake_owner='controller')])))
-        for path in (config, bindings):
-            path.chmod(0o600)
+        with os.fdopen(os.open(bindings, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as stream:
+            json.dump({'owner_id': 1, 'self_id': 2, 'self_login': 'controller', 'inbox': {'repository': REPO},
+                       'routes': [{'role': 'lead', 'board': f'{REPO}#8', 'generation': 1, 'session': 'seat',
+                                   'run': 'round', 'binding_id': 'example', 'trusted': ['alice'],
+                                   'wake_owner': 'controller'}]}, stream)
         self.gh.fail_page = 1
         output = io.StringIO()
         with patch.object(shared_reads, 'shared_board_reader', return_value=self.reader()), redirect_stdout(output):
