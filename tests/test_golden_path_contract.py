@@ -50,8 +50,8 @@ from otto.packs.boards.checkin import (INTERVENTION_DEADLINE_MAX, lint_checkin, 
 from otto.packs.boards.comms import (RESOLUTION_MESSAGE_TYPES, parse_field_block, parse_pulse,
                                      post_evidence)
 from otto.packs.boards.comms import parse_intervention as comms_parse_intervention
-from otto.pulse_events import (BoardCodec, PostEvidence, _canonical_ref, _loop_ref, _loops,
-                               _post, _resolved_ref, intervention_state)
+from otto.pulse_events import (BoardCodec, PostEvidence, _canonical_ref, _Declared, _loop_asks,
+                               _loop_ref, _loops, _post, _resolved_ref, intervention_state)
 from otto.runtime.lead_digest import comment_entry
 from otto.runtime.schedules import derive_routes
 from otto.skills import SkillConfig
@@ -419,18 +419,35 @@ class Loop(unittest.TestCase):
 
     def test_the_installed_read_clears_a_stale_resolved_exactly_as_the_record_says(self):
         authority = self.manifest["authority"]
+        holder = authority["obligation"]["holder"]
         self.assertEqual({sender for sender, _, _ in self.open_keys(self.ledger("gp-13"))},
                          {"alpha-orchestrator", "alpha-lead"})
-        # PER-3 owns this gap: the record flips ``parser_clears_the_ref_today`` with the fix.
+        # The production parser (not the record) refuses each stale line, alone and together.
         for stale in authority["stale_resolved"]:
             skipped = {"gp-14", "gp-15"} - {stale["message"]}
             cleared = not self.open_keys(self.ledger(stale["message"], skip=skipped))
             self.assertEqual(authority["parser_clears_the_ref_today"], cleared, stale["message"])
+            self.assertEqual(stale["settles"], cleared, stale["message"])
+        both = self.open_keys(self.ledger("gp-15"))
+        self.assertIn(holder, {sender for sender, _, _ in both})
         # The current holder's check then carries the loop again, with its original due time.
-        mid, state, fields = self.entry(self.ledger("gp-16"), "alpha-lead")
+        mid, state, fields = self.entry(self.ledger("gp-16"), holder)
         self.assertEqual((mid, state, fields["original_due"]),
                          ("gp-16", "PENDING", self.manifest["original_due"]))
+        self.assertTrue(self.open_keys(self.ledger("gp-16")))
+        # Only the active generation-2 holder's verified resolved: clears it, for every ledger.
         self.assertFalse(self.open_keys(self.ledger("gp-17")))
+
+    def test_the_ask_stays_due_at_the_original_time_through_every_replacement(self):
+        original = utc(self.manifest["original_due"]).isoformat()
+        graph = SimpleNamespace(release_lanes={}, lane_projects={}, project_tasks={})
+        for through, attempt in (("gp-01", None), ("gp-07", "2026-12-30T20:00:00+00:00"),
+                                 ("gp-16", "2026-12-31T02:00:00+00:00")):
+            carried = self.ledger(through)
+            (ask,) = _loop_asks(graph, _Declared({}, {}, set(), {}, []), carried, set(), {}, set(),
+                                set(), utc("2026-12-31T00:00Z"), "gp")
+            self.assertEqual((ask.deadline, ask.attempt_deadline, ask.claimant),
+                             (original, attempt, "UNKNOWN"), through)
 
     # -- who may settle: the generation fence, not the role name ---------------------------
 

@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "05c84d7f93e61ef087ce682e275c318b02e603bd5b81a4ec4d43bd3dcac25720",
+      "sha256": "11dfb1caa6f01fcd1b8feb402e368bcdaa528c4e083758074e57b2351b2eebed",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "be3e37e2eea848136604baf71eb8e36c20adbd05dfe59766d66757f61771db35",
+      "sha256": "fcb823ed1f4fb22415ab34dabdd6c9c5b4d0b0eb5b897d9d43f7d8e327d9a66d",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "d58b09d585c096503c6a6151eda31ce32a4b3f2d0aaa22b757bcad57f1fbc286",
+      "otto.toml": "246b8fa7bb5421af4b0d6bf4c3267e403174a53610411a84f8497056855f59ba",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c5f935015a1ec644397173859974f958c4451b48b5bee5409e79b671587b9b6d",
+      "otto.toml": "9d80f81fdcc5b027eb089c0cbf889834aa666d1ad7e8f16f546715c24ba5783d",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1153,7 +1153,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "6f5a6d764a04e3a531ac99a1e7595e52f7f9684437ce87da3ecfa0a9d45d6170",
-       "guidance/workstreams/check-in.md": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
+       "guidance/workstreams/check-in.md": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -2453,8 +2453,8 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly"
       },
       {
-       "after": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
-       "after_sha256": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
+       "after": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
+       "after_sha256": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
@@ -2646,7 +2646,7 @@
         "+- **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).\n",
         "+- **Put the ref first and alone on the line.** The pattern takes the first run of non-space characters, so trailing prose is ignored rather than parsed.\n",
         "+\n",
-        "+**What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on any sender's `resolved:` line, checking neither custody nor proof, and a loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.\n",
+        "+**What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on a `resolved:` line that no confirmed custody transfer has outdated, checking no proof; once the board shows a handover the successor acknowledged, only the holder of record's line (role, session and generation together) clears it, and a former holder's or a stale session's is only a request to verify. A loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.\n",
         " \n",
         " **Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from \"unchanged posts nothing\". With **zero** open loops **and** nothing changed, post nothing.\n"
        ],
@@ -2659,7 +2659,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "daef0c3245fdec14ec70f5948d38fca681e657baad216200954e76e1f9adf28c",
+         "after_sha256": "f77378844cfd24832a2511f87d461cd5fd67f3d3349a45cc4e77f521e4b8c3bf",
          "anchor": "where-status-is-written-and-how-the-four-labels-read",
          "before_sha256": "1bd30709cc5aa3d948dff30ec72098a360ba843edcb9524cd34ce54e8dc7d3e8",
          "heading": "Where STATUS is written and how the four labels read",
@@ -2670,7 +2670,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 3ba658261367); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> b30373dc3403); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -3993,7 +3993,7 @@
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 3ba658261367); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> b30373dc3403); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
@@ -4412,7 +4412,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "05c84d7f93e61ef087ce682e275c318b02e603bd5b81a4ec4d43bd3dcac25720",
+      "sha256": "11dfb1caa6f01fcd1b8feb402e368bcdaa528c4e083758074e57b2351b2eebed",
       "version": "1"
      },
      "marketing": {
@@ -4427,7 +4427,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "be3e37e2eea848136604baf71eb8e36c20adbd05dfe59766d66757f61771db35",
+      "sha256": "fcb823ed1f4fb22415ab34dabdd6c9c5b4d0b0eb5b897d9d43f7d8e327d9a66d",
       "version": "1"
      }
     },
@@ -4542,7 +4542,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "d58b09d585c096503c6a6151eda31ce32a4b3f2d0aaa22b757bcad57f1fbc286",
+      "otto.toml": "246b8fa7bb5421af4b0d6bf4c3267e403174a53610411a84f8497056855f59ba",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -4611,7 +4611,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c5f935015a1ec644397173859974f958c4451b48b5bee5409e79b671587b9b6d",
+      "otto.toml": "9d80f81fdcc5b027eb089c0cbf889834aa666d1ad7e8f16f546715c24ba5783d",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5204,7 +5204,7 @@
        "guidance/workstreams/calibration-review.md": "6134600ec31dd5e5a702eb26843d49d9e603ab2b79c52642cf06b935077eb54d",
        "guidance/workstreams/calibration-run.md": "0b7463b5ccf36d8eebc608c81d800ebb9678593417a23b096b50509e8021948d",
        "guidance/workstreams/chairman-meta-checkin.md": "6f5a6d764a04e3a531ac99a1e7595e52f7f9684437ce87da3ecfa0a9d45d6170",
-       "guidance/workstreams/check-in.md": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
+       "guidance/workstreams/check-in.md": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
        "guidance/workstreams/codebase-inventory.md": "d09afe44493bb45ea25f41650fe741365f54b666ef42adcd0b4ce3b1e3264edb",
        "guidance/workstreams/codebase-inventory/phase-0-extract.md": "cf888227074627b2bc4adba02d28a467acac9d19d62008328cdd2a96ed51da59",
        "guidance/workstreams/codebase-inventory/phase-0a-freshness-and-schema.md": "1840659fd2d7426863b8ae0dd727a9011d22c81f31ad1e719f3f5657f0399a0d",
@@ -6504,8 +6504,8 @@
        "summary": "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly"
       },
       {
-       "after": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
-       "after_sha256": "3ba658261367cba64a0c2405ec7a7ca71ed2853c3c4437a1aed2f2523fa28e62",
+       "after": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
+       "after_sha256": "b30373dc340305d1f8122e5497326344e33da8d55a08cb39722965b1ce4205d9",
        "before": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "before_sha256": "ed8ce8a4b5e362a622e28e0cc6959a0a49ea64f20d9cf7c826ba1564d3a1708b",
        "diff": [
@@ -6697,7 +6697,7 @@
         "+- **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).\n",
         "+- **Put the ref first and alone on the line.** The pattern takes the first run of non-space characters, so trailing prose is ignored rather than parsed.\n",
         "+\n",
-        "+**What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on any sender's `resolved:` line, checking neither custody nor proof, and a loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.\n",
+        "+**What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on a `resolved:` line that no confirmed custody transfer has outdated, checking no proof; once the board shows a handover the successor acknowledged, only the holder of record's line (role, session and generation together) clears it, and a former holder's or a stale session's is only a request to verify. A loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.\n",
         " \n",
         " **Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from \"unchanged posts nothing\". With **zero** open loops **and** nothing changed, post nothing.\n"
        ],
@@ -6710,7 +6710,7 @@
          "status": "changed"
         },
         {
-         "after_sha256": "daef0c3245fdec14ec70f5948d38fca681e657baad216200954e76e1f9adf28c",
+         "after_sha256": "f77378844cfd24832a2511f87d461cd5fd67f3d3349a45cc4e77f521e4b8c3bf",
          "anchor": "where-status-is-written-and-how-the-four-labels-read",
          "before_sha256": "1bd30709cc5aa3d948dff30ec72098a360ba843edcb9524cd34ce54e8dc7d3e8",
          "heading": "Where STATUS is written and how the four labels read",
@@ -6721,7 +6721,7 @@
        "key": "guidance/workstreams/check-in.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 3ba658261367); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> b30373dc3403); review the diff and resolve it explicitly"
       },
       {
        "after": "364c5f0f07efe4f2465be2a0deef73b71f01af6475661ebb91938ec612cc38f8",
@@ -8044,7 +8044,7 @@
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> 3ba658261367); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/check-in.md changed (ed8ce8a4b5e3 -> b30373dc3403); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/farm-worker-tasks.md changed (8dcf689c057e -> 364c5f0f07ef); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/iterate.md changed (ed8c9f4dea14 -> d77606561aab); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/live-loop.md changed (None -> 6993cec66950); review the diff and resolve it explicitly",
