@@ -278,6 +278,8 @@ def dispatch(mode, grant_path):
                             attempt, grant["task"], now().isoformat(), prompt, grant["timeout_seconds"]),
                     manifest=spec["manifest"], approved=approved, executable=spec["binary"],
                     cwd=checkout, authorize=authorized, host_env={"HOME": spec["home"]},
+                    pre_dispatch=lambda: (expiry - now()).total_seconds()
+                    > grant["timeout_seconds"] + 20,
                 )
                 row["executor_receipt"] = result.receipt.to_dict()
                 row["cleanup_complete"] = result.cleanup_complete

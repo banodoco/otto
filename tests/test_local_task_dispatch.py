@@ -13,6 +13,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from tools import local_task_dispatch as cli
+from otto import executor_runner
 
 WORKER = r'''
 import json
@@ -151,6 +152,25 @@ class LocalTaskDispatchTest(unittest.TestCase):
         self.assertEqual(answer.stat().st_mode & 0o777, 0o600)
         self.assertEqual(self.invoke("run"), (1, "task_already_has_attempt_receipt"))
         self.assertEqual(self.calls.read_text().splitlines(), ["login", "--version", "exec"])
+
+    def test_version_probe_consuming_grant_window_blocks_model_spawn(self):
+        expiry = cli.read_grant(self.grant)[2]
+        clock = [cli.now()]
+        real_run_process = executor_runner.run_process
+
+        def probe_then_advance(argv, **kwargs):
+            result = real_run_process(argv, **kwargs)
+            if argv[1:] == ["--version"]:
+                clock[0] = expiry - timedelta(seconds=self.fields["timeout_seconds"] + 10)
+            return result
+
+        with patch.object(cli, "now", side_effect=lambda: clock[0]), \
+             patch.object(executor_runner, "run_process", side_effect=probe_then_advance):
+            self.assertEqual(self.invoke("run"), (1, "uncertain_after_claim"))
+        self.assertEqual(self.calls.read_text().splitlines(), ["login", "--version"])
+        self.assertEqual(self.receipt()["status"], "uncertain_after_claim")
+        self.assertFalse((self.attempt / "answer.txt").exists())
+        self.assertEqual(self.invoke("run"), (1, "task_already_has_attempt_receipt"))
 
     def test_non_chatgpt_login_never_launches_model_or_exposes_status_output(self):
         (self.home / "deny-login").touch()
