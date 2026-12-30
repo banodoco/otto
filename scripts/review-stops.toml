@@ -330,3 +330,30 @@
 # Queued and unallocated; PER-D2 in its inputs.md still decides the lane, the
 # holder and the start order. The two stops are declared rather than proposed.
 "pulse-escalation-and-reliability" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+
+# --- backstop-empirical-loop (records PR pending, 30 December 2026) ---------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# structured-sense-checks (#621), actor-agenda, momentum-and-stall-visibility,
+# unified-pulse-and-task-events (#1021), pulse-units (#1087),
+# github-identity-consolidation and pulse-escalation-and-reliability
+# (#1260/#1261) above. The pack's records first appear in the companion records
+# pull request, and the guard reads a declared pack's records and this manifest
+# at the trusted base (`git show <base>:...`), so a pack whose records first
+# appear in a pull request cannot be read there. This entry lands first
+# precisely so the records PR is compared against a real declaration instead of
+# an exemption.
+#
+# The declared policy is the standing owner approval's one independent contract
+# review (https://github.com/banodoco/otto/pull/1215, restated in
+# dev/overlays/plan.md): one read-only round over the frozen `BL-1`–`BL-3`
+# artifact, taken before `BL-4` activates the live schedule, and the single
+# declared stop the pack's five-column, event-backed `tasks.md` carries. It
+# carries route `review` with linked verdicts and the uncounted form
+# (`counters = false`), so a consumed stop is recorded as its canonical linked
+# review entry on the plan's task event ref alone, exactly as `lane_checkpoint.py`
+# reads an event-backed pack. The pack's conditional 7-day `T` taste read is not
+# a stop: it runs only on a real proposal, consumes no round and has no row, so
+# it is deliberately not declared here. A HOLD requires remediation before
+# progression and no stop may be reset or replaced once consumed. Registration
+# grants no run or spend.
+"backstop-empirical-loop" = { stops = ["RS1"], routes = ["review"], counters = false }
