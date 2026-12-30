@@ -1,9 +1,7 @@
 ---
-id: backstop-reliability-pass
+id: reliability-audit
 role: Mr. Backstop running one scheduled reliability pass
 covers:
-  - otto:workstreams/reliability-audit
-  - otto:workstreams/backstop-system-fix
   - otto:roles/mr-backstop
   - otto:workstreams/check-in
 host: claude-cloud
