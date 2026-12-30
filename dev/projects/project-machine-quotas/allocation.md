@@ -4,19 +4,34 @@
 
 ## Start with a fixed limit
 
-An operator sets a role allowance in trusted Fleet configuration. The workspace names who may ask, what scope they cover and where to escalate. The service verifies the caller, role, assignment revision and scope against current authority. Never accept those facts from a prompt, host label or editable checkout.
+**Count machines currently held for the work.** A role's authority determines which requests it can make. The destination determines which limits the machine uses. A Lead can equip a lane before its orchestrator signs in. Both see the same allocation after handoff.
 
-The following numbers are proposed pilot settings. They have no effect on existing authority or live AWS.
+These are proposed defaults for a pilot. The standing Otto Lead permission does not extend to other roles. Keep all new grants disabled until explicitly approved.
 
-| Requester | Eligible scope | First version |
+| Who may ask after delegation | What they may request | Where to count it |
 | --- | --- | --- |
-| Lead | Approved work in the Lead's release or workspace, including a lane still awaiting its orchestrator | Up to two held project machines in the target lane, shared with the orchestrator |
-| Orchestrator | Its own current lane, once delegated | Up to two held project machines in that lane, shared with the Lead |
-| Manager, dispatcher, worker or helper | An existing assignment under its own permit | Zero independent provisions. Dispatch and use of authorized capacity remain separate |
-| Chairman | A verified request from a lower role | No extra slot in the first version. Later, one temporary exception inside the owner's limits |
-| Owner | Trust, budget and hard ceilings | Sets and revokes the envelope outside the agent-editable repository |
+| Initiative Lead | Approved workspace work and shared services explicitly assigned to this Lead. A launch for a release needs authority covering that release. | One workspace ceiling across releases and direct assignments |
+| Release Lead | Approved projects in that release, including a lane awaiting its orchestrator | Release ceiling inside the workspace ceiling, subject to the target lane's limit |
+| Orchestrator | Projects in its appointed lane | Lane ceiling inside the applicable parent ceilings. Pilot two, evaluate twelve after measuring usage |
+| Manager, dispatcher, worker or helper | Use existing capacity under a permit | Zero independent provisions |
+| Chairman | Decide an escalated request if delegated | No independent pool. At most one later temporary exception |
+| Owner | Set and revoke authority, hard ceilings and spending limits | Protected policy outside the agent-editable workspace |
 
-Keep the ordinary limit configurable by role. Compare the total held for the target lane with the **requesting role's limit**. Never sum limits. With one Lead-created allocation and one orchestrator-created allocation, a third request by either waits. Test unequal limits too. A lower limit restricts the next grant without evicting current work. A separate workspace cap prevents a Lead multiplying capacity across lanes.
+Use the existing role and appointment records. Map the two Lead responsibilities explicitly by trusted assignment scope even if both use the same permission role. A single Lead wearing both hats gains no extra capacity. In a flat workspace omit levels that genuinely do not exist. Reject a missing mapping or cap for a required level. A lane project cannot be relabelled as direct Lead work. The Initiative Lead gains no authority to run another Lead's lane by funding it.
+
+**One machine uses one slot at each applicable level.** Fleet keeps one reservation with its target scope, original requester, current holder and cleanup owner. Compute usage from those reservations under the same conditional write. The smallest remaining allowance along the target path bounds new allocations. Budget, physical supply and ready demand can reduce that number further. Never add allowances together. Reserve at all applicable levels or none. Lowering a ceiling stops new grants until there is room and preserves existing work.
+
+For example, use test ceilings of four machines in the workspace, three in a release and two per lane. The Lead starts one for lane A. Its orchestrator takes over and starts a second. Lane B starts one in the same release. The display reads **workspace 3/4, release 3/3, A 2/2, B 1/2**. A request for B waits on the release even if the Initiative Lead submits it. Releasing one machine in A lets B take the freed slot. Twelve per lane is a possible later limit within the approved totals, never a promise of twelve available hosts.
+
+### When does a slot come back?
+
+| State | Counts against current allowance? |
+| --- | --- |
+| Waiting for approval or space, no reservation | No |
+| Reserved, booting, active, stopped but assigned, draining or uncertain | Yes. Show these separately so the operator can tell what is actually running |
+| Cancelled before launch with no outstanding effect, or confirmed released to the pool or destroyed | No. Keep the history. Retained hardware and disks still count against applicable supply and cost limits |
+
+At the limit, checkpoint and drain an eligible exclusive assignment first. Verify provider disposition and close the reservation once before admitting a replacement. A time-out, a stop request or a closed issue cannot free the slot. Keep the same request ID for a retry. A deliberate replacement after release uses a new attempt on the same demand key, with the old attempt fenced. Overlap needs room for both machines. No automatic eviction.
 
 Bind the scope to stable workspace and lane identities. Use the approved project run and a policy-defined slot as the unique demand key within a workspace. Start with one slot per project run. Revalidate the lane if the project moves. A new requester, generation, alias, session or stated purpose cannot mint a second slot. One lane appointment may span projects and outlive its first host project. Keep the controller infrastructure in its own approved pool and account for its costs.
 
@@ -34,13 +49,19 @@ Start with a fixed medium class mapped through the [existing host profile](../ro
 
 Retain a private lifecycle record of the operation, policy and grant versions, accountable scope, holder, provider identity, machine class, reservation, start, lease, handoff, stop, termination, surviving resources and costs. Preserve a redacted history after a machine leaves active inventory. CLI, Pulse and the existing boards should refer to the same evidence. Keep one allocation record and one appointment authority.
 
+## How to request and inspect a machine
+
+The normal path is one request for the approved run. Resolve the target from its accepted assignment, validate the caller and return the existing allocation or one decision. Show who requested it, who holds it, usage at each applicable level, the limiting reason, next action, expiry and cleanup owner. A handoff changes the holder after verified acceptance. It creates no machine and resets no allowance. During transfer, block new mutations, fence the former authority version at Fleet, reconcile pending operations, then activate the successor. Test a delayed request from the old session.
+
+Use the existing operator board only if a person needs to act. Send one addressed `REQUEST` with the run, safe operation reference, requested result and deadline. Return one linked `DECISION` answering the original message. Acceptance can precede provisioning. If the service already acted, link the redacted result or escalate the specific unresolved step. Retry failed publication independently. No second request or machine issue per host. A recurring service needs a verified reader, escalation route and working reply before relying on its inbox.
+
 ## Add exceptions and automatic demand later
 
-When the ordinary allowance is exhausted, show whether the binding limit is the role, fleet, budget or readiness. Only the role limit can trigger a Chairman request. Require owner delegation first. Bind an independent decision to one eligible lower role, workspace, lane, project run, request, size, duration, cost and policy version. Prevent self-approval and stacking. Allow at most one extra allocation in a lane within every hard ceiling. Expiry restores the ordinary rule.
+When the ordinary allowance is exhausted, show whether the binding limit is the role, fleet, budget or readiness. Only the ordinary lane limit can trigger a Chairman request. Workspace, release, provider and budget limits still apply. Require owner delegation first. Bind an independent decision to one eligible lower role, workspace, lane, project run, request, size, duration, cost and policy version. Prevent self-approval and stacking. Allow at most one extra allocation in a lane within every hard ceiling. Expiry restores the ordinary rule.
 
 Approval retries the original request. A failed readiness check leaves the grant unused until expiry. Consume it atomically with the successful reservation and emit one deduplicated PASSIVE-FLAG. A second request cannot reuse it. Route changes to hard ceilings, spend authority, IAM or irreversible deletion to the owner.
 
-Once the fixed path is proven, the existing controller can request up to the smallest of uncovered ready demand, remaining delegated slots, shared limits, affordable leases and safe fleet supply. Offer one slot per waiting lane before a second, oldest ready request first. Use the existing queue and reconcile on a release or verified decision. No continuous per-machine polling on boards.
+Once the fixed path is proven, the existing controller can request up to the smallest of uncovered ready demand, remaining lane slots, parent limits, affordable leases and safe fleet supply. Offer one slot per waiting lane before a second, oldest ready request first. Use the existing queue and reconcile on a release or verified decision. No continuous per-machine polling on boards.
 
 ## Cutover and reversal
 

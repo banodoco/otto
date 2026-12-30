@@ -23,7 +23,7 @@
 
 A lane has five projects. Three are approved and ready, two still have dependencies. The Lead can request a host for the first project before the lane has an orchestrator. When that orchestrator arrives, requesting the same project returns the existing allocation. The second ready project fits the proposed allowance. The third waits, with a reason, a decision maker and a next action. No host starts for the two blocked projects.
 
-Use one small quota from the first implementation. Start with a fixed maximum number of concurrent project machines for each authorized role in its scope. Count the Lead and orchestrator against the same target lane. Start with one approved machine class and duration. Add temporary exceptions and demand-based allocation only after the fixed limit survives concurrent requests, crashes and recovery.
+Use one [concurrent allocation rule](allocation.md#start-with-a-fixed-limit) from the first implementation. Check the target lane, its release when present and its workspace together. A Lead can request on behalf of the lane without giving it another allowance. Verified release returns a slot even after many earlier launches. Start with one approved machine class and duration. Add temporary exceptions and demand-based allocation only after the fixed limit survives concurrent requests, crashes and recovery.
 
 Ship a way to see the requesting role, project, assignment, machine state, cost bound, lease, first check-in, next wake and cleanup owner in one place. Keep provider identifiers and credentials private. Record history after a machine is destroyed. Preserve local and operator-managed work.
 
@@ -38,7 +38,7 @@ The operator handoffs have stalled even with permission to start. Existing inven
 1. **Get the existing projects moving.** The Lead runs [MQ-0A and MQ-0W](unblock.md) through their current owners. Fix any missing launch bindings, verify real work, and link results back here. Neither launch depends on this project being staffed, the new quota code or the other project's start. If already started, verify and reuse its receipt.
 2. **Build the basic quota immediately.** MQ-1 delivers a working, tested decision and reservation path against an isolated provider, plus a side-effect-free inspection view. Refuse excess requests. No exceptions or automatic scale-up yet. RS1 tests the ownership contract before enabling any new provider writes.
 3. **Enforce it in Fleet.** Implement verified role delegation and provider-side atomic reservations in parallel under their existing owners. Join them to the Lead, then a single lane. Prove retirement and a safe return to operator control before live use.
-4. **Extend the same path.** Add a temporary third slot and fair retry for eligible demand, then qualify one workspace before widening scope. Preserve the existing review, rollout and production gates. A declined pilot remains visible as pending.
+4. **Extend the same path.** Qualify fixed limits with one Lead and one lane. Develop the optional one-slot exception and fair retry alongside this work. Enable an exception only under a separate affirmative decision. Preserve the existing review, rollout and production gates. A declined pilot remains visible as pending.
 
 ## Interfaces and handoff
 
