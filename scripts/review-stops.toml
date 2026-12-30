@@ -53,6 +53,11 @@
 "pulse-read-performance" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 "role-appointments" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 
+# Workspace practices, 29 December 2026. Setup only (banodoco/otto#1237).
+# One round after the contract and one after all receiver evidence.
+# The advisory T read consumes neither. No start, reservation or verdict.
+"workspace-operating-practices" = { stops = ["WOP-RS1", "WOP-R"], routes = ["review", "review"], counters = false }
+
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
@@ -78,15 +83,6 @@
 # decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
-
-# --- workspace-operating-practices (queued, 27 December 2026) --------------
-# Queued and unallocated: the pack is not placed in a lane and is not
-# authorized to run. Its proposed `WOP-RS1` (contract) and `WOP-R` (closing)
-# rounds, one round each, are the pack's recommendation only -- the allowance
-# is an open owner decision (WOP-D3 in its inputs.md) -- so it is declared
-# exempt until the owner records the agreed stops, the same pattern as
-# structured-sense-checks.
-"workspace-operating-practices" = { stops = [] }
 
 # Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
 # remain open owner decisions in each pack's inputs.md, so they are declared
