@@ -102,6 +102,15 @@ def _mentions_topic(body, ref, *, local_card=False):
     return bool(re.search(r'(?<![\w./-])(?:' + pattern + r')(?![\w-]|\.\w)', body, re.I))
 
 
+def _hold_pull(fields):
+    """Only direct PR links. A new status or issue comment is not a PR change."""
+    match = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)/?',
+                         fields.get('receipt', ''), re.I | re.ASCII)
+    if match:
+        return f'{match[1].casefold()}#{match[2]}'
+    return ''
+
+
 def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
     """One advisory per consumer and exact wait, independent of delivery deadlines.
 
@@ -160,10 +169,16 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
                 continue
             start = old[0] if old else post
             idle_at = (old[2] if old and old[2] else post) if idle else None
-            active.setdefault(key, {})[ref] = start, post, idle_at, scope, fields
+            # Retain the latest change of direct PR within a continuous hold.
+            # This helps a reviewer compare sources. It never grants a release,
+            # advances a clock, or creates another required answer.
+            changed = None
+            if old and (current := _hold_pull(fields)) and (prior := _hold_pull(old[4])):
+                changed = (prior, current) if prior != current else old[5]
+            active.setdefault(key, {})[ref] = start, post, idle_at, scope, fields, changed
 
     for key, waiting in active.items():
-        for ref, (first, last, idle, scope, fields) in waiting.items():
+        for ref, (first, last, idle, scope, fields, changed) in waiting.items():
             if last.at < end - timedelta(hours=24):
                 continue
             roles = {r.strip() for r in re.split(r'[;+]', fields.get('owner', ''))}
@@ -194,6 +209,9 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
             basis = ruling.url if ruling and change == ruling else 'idle' if idle else 'age'
             reason = ('new ruling on a held step' if ruling and change == ruling else
                       'idle with a declared hold' if idle else 'hold carried for at least 12h')
+            if changed:
+                reason += (f' · PR changed from {changed[0]} to {changed[1]}. '
+                           'What does each block? What can proceed independently?')
             yield BoardClaim('hold-review', '', owner, first.url, first.at.isoformat(),
                              reason, project, f'{run}:{ref}',
                              change.url if change else '', change.at.isoformat() if change else '', basis)

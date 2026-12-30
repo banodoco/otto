@@ -115,6 +115,7 @@ from typing import NamedTuple
 
 from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, ActivitySnapshot,
                                 BranchCheck, BranchChecksPort, CheckContext, JoinRecord)
+from .core.board_codec import BoardFormatError, parse_message
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
@@ -1822,6 +1823,7 @@ class _Post(NamedTuple):
     to_session: str = ''
     generation: str = ''
     seen_through: str = ''
+    author_id: int | None = None
 
 
 def _installed_app(comment) -> bool:
@@ -1859,11 +1861,16 @@ def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
             comments.extend(fetch(1))
             if len(comments) < COMMENT_PAGE:
                 return comments, None
-        # A busy board runs to several pages: ask for the next few at once.
+        # A busy board runs to several pages: ask for the next few at once. Every page of
+        # a batch is requested, so the pages read (and their cost) never depend on thread
+        # timing, but they are consumed in order: rows already read survive a later
+        # page that fails or that a short page made unnecessary.
         with ThreadPoolExecutor(max_workers=BOARD_PAGE_BATCH) as pool:
             for first in range(2, COMMENT_PAGE_CAP + 1, BOARD_PAGE_BATCH):
-                for rows in pool.map(fetch, range(first, min(first + BOARD_PAGE_BATCH,
-                                                             COMMENT_PAGE_CAP + 1))):
+                batch = [pool.submit(fetch, page) for page in
+                         range(first, min(first + BOARD_PAGE_BATCH, COMMENT_PAGE_CAP + 1))]
+                for pending in batch:
+                    rows = pending.result()
                     comments.extend(rows)
                     if len(rows) < COMMENT_PAGE:
                         return comments, None
@@ -1884,7 +1891,8 @@ def _post(comment, board: str, end: datetime, trusted, owners,
             or _installed_app(comment) and (entry['structured'] or _WAKE.match(body))):
         return None, None
     header = codec.fields(body) if entry['structured'] else {}
-    bot = (comment.get('user') or {}).get('type') == 'Bot'
+    user = comment.get('user') or {}
+    bot = user.get('type') == 'Bot'
     if entry['structured']:
         role = (entry['from'].split() or [''])[0].strip('`').lstrip('@')
         role = 'owner' if login(role) in owners else role
@@ -1893,14 +1901,20 @@ def _post(comment, board: str, end: datetime, trusted, owners,
     else:
         role = 'owner' if author in owners else ''
     posted = instant(entry['posted_at'])
-    updated = comment.get('updated_at')
-    post = _Post(board, entry['comment_id'], entry['url'] or '', posted, role,
+    updated = instant(comment['updated_at']) if comment.get('updated_at') else None
+    url, native_url = entry['url'] or '', comment.get('html_url')
+    author_id = user.get('id')
+    if not (author and updated and updated >= posted and user.get('type') in ('User', 'Bot')
+            and type(author_id) is int and author_id > 0 and url and isinstance(native_url, str)
+            and url.casefold() == native_url.casefold()):
+        author_id = None
+    post = _Post(board, entry['comment_id'], url, posted, role,
                  entry['to'], entry['type'], header.get('reply_to', ''),
                  header.get('message_id', ''), entry['summary'], body, author,
-                 bool(updated) and instant(updated) > posted, header.get('run', ''), bot,
+                 bool(updated and updated > posted), header.get('run', ''), bot,
                  header.get('from_session', ''), header.get('to_session', ''),
-                 header.get('generation', ''), header.get('seen_through', ''))
-    return post, codec.successor(body, 'successor')
+                 header.get('generation', ''), header.get('seen_through', ''), author_id)
+    return post, None if _void_intervention_body(post, codec) else codec.successor(body, 'successor')
 
 
 def _board_tail(read, board: str) -> list:
@@ -3347,13 +3361,64 @@ def _names_subject(ruling: _Post, record) -> bool:
                if kind == 'card' else target in named for kind, target in record['proofs'])
 
 
+def _void_intervention_body(post: _Post, codec) -> str:
+    """Identify a standalone retirement so it cannot act as an ordinary decision."""
+    if post.type == 'DECISION' and (header := codec.header(post.body)):
+        body = header['body']
+        if body.lstrip().startswith('void-intervention:'):
+            return body
+    return ''
+
+
+_VOID_INTERVENTION = re.compile(r'void-intervention: (\S+)\r?\n'
+                                r'on: (\S[^\r\n]*)\r?\nreason: (\S[^\r\n]*)')
+
+
+def _intervention_retirements(posts, codec):
+    """Read expressly scoped retirements with authenticated human authors."""
+    retired = defaultdict(list)
+    for post in posts:
+        body = _void_intervention_body(post, codec)
+        if not body or post.edited or post.bot or not post.author_id:
+            continue
+        try:
+            message = parse_message(post.body)
+        except BoardFormatError:
+            continue
+        if (message.to_role != 'all' or message.reply_to is not None
+                or message.from_role != post.role):
+            continue
+        match = _VOID_INTERVENTION.fullmatch(body.rstrip('\r\n'))
+        if not match or not is_comment_url(match[1]):
+            continue
+        scopes = tuple(re.split(r'[,\s]+', match[2].rstrip()))
+        if len(set(scopes)) == len(scopes):
+            retired[match[1]].append((post, frozenset(scopes)))
+    return retired
+
+
+def _intervention_retired(post, scopes, retirements, declared_owners) -> bool:
+    """Only the verified author or a workspace-declared owner can retire this record."""
+    if post.edited or not post.author_id:
+        return False
+    return any(marker.board == post.board and marker.run == post.run and marker.at > post.at
+               and named_scopes == frozenset(scopes)
+               and (not post.bot and (marker.author_id, marker.role) == (post.author_id, post.role)
+                    or marker.role == 'owner' and marker.author in declared_owners)
+               for marker, named_scopes in retirements.get(post.url, ()))
+
+
 def _interventions(graph, posts, older, boards, read, since, end, trusted, owners, codec, merged,
-                   pulls, points, known, starts_unread, gaps, workspace) -> list[InterventionRow]:
+                   pulls, points, known, starts_unread, gaps, workspace, *,
+                   declared_owners) -> list[InterventionRow]:
     """One row per stall loop. ``points`` holds only what repositories and task
     events show, so no board post proves itself. ``pulls`` are open at ``end``."""
     reads = _Reads(read)
     posts = [*posts, *_carried_posts(posts, older, boards, reads, end, trusted, owners, codec, gaps)]
     by_url = {post.url: post for post in (*older, *posts)}
+    retirements = _intervention_retirements(by_url.values(), codec)
+    # A retirement is record-specific. Its text cannot be a ruling about other work.
+    posts = [post for post in posts if not _void_intervention_body(post, codec)]
     loops: dict = defaultdict(dict)
     unverified = set()
     malformed: list = []
@@ -3463,6 +3528,8 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     rows = []
     for (run, origin), attempts in loops.items():
         post, record = max(attempts.values(), key=lambda item: (item[0].at, item[0].comment_id or 0))
+        if _intervention_retired(post, record['on'], retirements, declared_owners):
+            continue
         first = by_url.get(origin)
         # A first attempt that was not counted above still happened.
         uncounted = all(p.url != origin for p, _ in attempts.values()) and (
@@ -3566,7 +3633,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         stale_waits = stale.result()
     gaps.extend(comment_gaps)
     # A person's own account posting ``from: owner`` is the owner's, under either name.
-    if spoken := {post.author for post in (*older, *posts) if post.role == 'owner' and not post.bot} - owners:
+    if spoken := {post.author for post in (*older, *posts)
+                  if post.role == 'owner' and not post.bot
+                  and not _void_intervention_body(post, board_codec)} - owners:
         owners |= spoken
 
         def voiced(post):
@@ -3577,8 +3646,10 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         older, posts = list(map(voiced, older)), list(map(voiced, posts))
     # What someone says they are doing about a stall is not the stalled scope
     # speaking, starting a card or keeping a ledger.
-    signals = [post for post in posts if post.type != INTERVENTION_TYPE]
-    history = [post for post in older if post.type != INTERVENTION_TYPE] + signals
+    signals = [post for post in posts if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)]
+    history = [post for post in older if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)] + signals
     if board_codec and board_codec.review_reader:
         board_codec.review_reader(history, whole)
     wakes, heard = _wakes(graph, declared, signals)
@@ -3651,7 +3722,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     if answered and board_codec.intervention:
         interventions = _interventions(graph, posts, older, declared.boards, evidence, since, end,
                                        trusted, owners, board_codec, merged, pulls, points, known,
-                                       starts_unread, gaps, name)
+                                       starts_unread, gaps, name, declared_owners=declared_owners)
     _board_points(graph, declared, signals, index, known, points)
     read_evidence = board_codec and board_codec.evidence
     said = [(post, read_evidence(post.body)) for post in history
@@ -3739,3 +3810,291 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         reheld=frozenset(card for card, at in holds.items()
                          if card in landings and at > landings[card]),
         tool_faults_24h=len(tool_faults))
+
+
+# PRP-5 is an explicitly constructed, in-process read-only candidate. It is
+# deliberately not connected to the CLI, delivery, approval or write paths.
+class IncrementalBoardReader:
+    """Bounded board projection backed by a verified AuthorizedPages broker.
+
+    A read still executes the ordinary continuation and classification walk.
+    The projection only replaces comment pages in that walk. Each caller must
+    provide the broker's current per-endpoint grants; a CLI credential label is
+    never an access decision. Restart simply loses the projection.
+    """
+
+    def __init__(self, pages, *, clock=None, overlap=60, reconcile_after=900,
+                 max_bytes=4 * 1024 * 1024):
+        import math
+        import threading
+        import time
+
+        if (type(overlap) not in (int, float) or not math.isfinite(overlap)
+                or overlap <= 0 or overlap > 900
+                or type(reconcile_after) not in (int, float)
+                or not math.isfinite(reconcile_after) or not 0 < reconcile_after <= 900
+                or type(max_bytes) is not int or not 0 < max_bytes <= 4 * 1024 * 1024):
+            raise ValueError("invalid incremental reader bounds")
+        self.pages = pages
+        self.clock = clock or time.time
+        self.overlap = overlap
+        self.reconcile_after = reconcile_after
+        self.max_bytes = max_bytes
+        self._snapshot = None
+        self._force_sweep = False
+        self._timer = None
+        self._lock = threading.RLock()
+
+    def clear(self):
+        """Discard the rebuildable projection."""
+        with self._lock:
+            self._snapshot = None
+            self._force_sweep = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def consume(self, envelope, *, secret, trusted_senders=None):
+        """Apply a verified broker invalidation; replays conservatively rescan.
+
+        The signed account is the broker's verified partition, never a caller
+        supplied credential label. A hint is not itself a board observation.
+        """
+        from .core.board_reader import BoardReadError
+        from .shared_reads import verify_event
+        with self._lock:
+            event = verify_event(envelope, secret=secret, trusted_senders=trusted_senders)
+            snapshot = self._snapshot
+            if snapshot is None:
+                return event  # duplicate or late hint cannot revive a projection
+            repository = snapshot["identity"][0]
+            if (not event.endpoint.startswith(f"/repos/{repository}/issues/")
+                    or event.representation != _board_representation()):
+                raise BoardReadError("event is outside the projected board repository")
+            grant = self.pages.grant(event.endpoint, event.representation)
+            if grant.partition() != snapshot["partition"] or event.account != grant.partition():
+                raise BoardReadError("event access partition does not match board")
+            self.pages.coordinator.invalidate(event.account, event.endpoint, event.representation)
+            self.clear()
+            return event
+
+    def _install(self, snapshot, grants):
+        import threading
+        from .core.board_reader import BoardReadError
+        now = self.clock()
+        remaining = min([snapshot["swept_at"] + self.reconcile_after - now]
+                        + [grant.expires_at - now for grant in grants.values()])
+        if remaining <= 0:
+            raise BoardReadError("incremental authority expired")
+        if self._timer is not None:
+            self._timer.cancel()
+        self._snapshot = snapshot
+        self._force_sweep = False
+
+        def expire():
+            with self._lock:
+                if self._snapshot is snapshot:
+                    self._snapshot = None
+                    self._force_sweep = True
+                    self._timer = None
+        self._timer = threading.Timer(remaining, expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def read(self, *, repository, root_issue, run, recipient_role, **kwargs):
+        """Return a BoardRead, or raise if complete authorized coverage is unknown.
+
+        The result is observation evidence only. It cannot authorize effects.
+        A failed read does not advance the committed source cutoff.
+        """
+        from .core.board_reader import BoardReadError, read_board
+
+        identity = (repository, root_issue, run, kwargs.get("logical_board"))
+        with self._lock:
+            previous = self._snapshot
+            now = self.clock()
+            if previous and (previous["identity"] != identity
+                             or not 0 <= now - previous["swept_at"] < self.reconcile_after
+                             or not 0 <= now - previous["cutoff"] < self.reconcile_after):
+                previous = None
+                self._force_sweep = True
+            try:
+                if previous:
+                    try:
+                        walk = _IncrementalBoardWalk(self, repository, previous)
+                        walk.check_saved()
+                        result = read_board(walk, repository=repository, root_issue=root_issue,
+                                            run=run, recipient_role=recipient_role, **kwargs)
+                        walk.finish()
+                    except _ProjectionHole:
+                        previous = None
+                        self._force_sweep = True
+                if not previous:
+                    # Invalidate all cached pages in this verified partition before
+                    # the complete walk, including the issue and the tail pages.
+                    issue = f"/repos/{repository}/issues/{root_issue}"
+                    grant = self.pages.grant(issue, _board_representation())
+                    if self._force_sweep:
+                        self.pages.coordinator.reconcile(grant.partition())
+                    walk = _IncrementalBoardWalk(self, repository, None)
+                    result = read_board(walk, repository=repository, root_issue=root_issue,
+                                        run=run, recipient_role=recipient_role, **kwargs)
+                    walk.finish()
+                snapshot = walk.snapshot(identity, previous)
+                self._install(snapshot, walk.grants)
+                return result
+            except Exception:
+                # The last committed cutoff is not advanced; do not serve its
+                # now-uncertain bodies on a later read without reconciliation.
+                self.clear()
+                raise
+
+
+class _ProjectionHole(Exception):
+    """A projection cannot establish complete coverage; rebuild it."""
+
+
+def _board_representation():
+    from .shared_reads import REPRESENTATION
+    return REPRESENTATION
+
+
+class _IncrementalBoardWalk:
+    """Adapter for the existing board walk; no recipient state is stored."""
+
+    def __init__(self, owner, repository, previous):
+        self.owner, self.repository, self.previous = owner, repository, previous
+        self.rows = {}
+        self.issue_counts = {}
+        self.stamps = dict(previous["stamps"]) if previous else {}
+        self.grants = {}
+        self.partition = previous["partition"] if previous else None
+        self.observed = []
+        self._stats = {"requests": 0, "cache_hits": 0, "cache_misses": 0}
+
+    @property
+    def stats(self):
+        return dict(self._stats)
+
+    def _grant(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self.owner.pages.grant(endpoint, _board_representation())
+        partition = grant.partition()
+        if self.partition is None:
+            self.partition = partition
+        if partition != self.partition:
+            raise BoardReadError("board page access partition changed")
+        self.grants[endpoint] = grant
+        return grant
+
+    def _stamp(self, endpoint):
+        coordinator = self.owner.pages.coordinator
+        return (coordinator.generation(self.partition, endpoint, _board_representation()),
+                coordinator.epoch(self.partition))
+
+    def check_saved(self):
+        for endpoint, stamp in self.stamps.items():
+            self._grant(endpoint)
+            if self._stamp(endpoint) != stamp:
+                raise _ProjectionHole()
+
+    def get_json(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self._grant(endpoint)
+        stamp = self._stamp(endpoint)
+        observation = self.owner.pages.observe(endpoint, representation=_board_representation())
+        if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+            raise BoardReadError("board access changed during observation")
+        if self._stamp(endpoint) != stamp:
+            raise BoardReadError("board page invalidated during observation")
+        self.stamps[endpoint] = stamp
+        self.observed.append(observation.observed_at)
+        self._stats["requests"] += 1
+        return observation.value
+
+    def get_issue(self, repository, number):
+        from .core.board_reader import ConditionalBoardReader
+        issue = ConditionalBoardReader.get_issue(self, repository, number)
+        self.issue_counts[number] = issue.get("comments")
+        return issue
+
+    def get_comments_page(self, repository, number, page):
+        from .core.board_reader import ConditionalBoardReader
+        if not self.previous:
+            rows = ConditionalBoardReader.get_comments_page(self, repository, number, page)
+            self.rows.setdefault(number, []).extend(rows)
+            return rows
+        if number not in self.rows:
+            if number not in self.previous["rows"]:
+                raise _ProjectionHole()
+            self.rows[number] = self._delta(number)
+            if len(self.rows[number]) != self.issue_counts.get(number):
+                raise _ProjectionHole()
+        rows = self.rows[number]
+        return rows[(page - 1) * 100:page * 100]
+
+    def _delta(self, number):
+        from datetime import datetime, timezone
+        from urllib.parse import quote
+        from .core.board_reader import BoardReadError, COMMENTS_CAP, _comment_fields, _provider_time
+        since = max(0, self.previous["cutoff"] - self.owner.overlap)
+        instant = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        base = f"/repos/{self.repository}/issues/{number}/comments"
+        merged = {row["id"]: row for row in self.previous["rows"][number]}
+        last = 0
+        for page in range(1, COMMENTS_CAP // 100 + 2):
+            endpoint = (f"{base}?per_page=100&page={page}&since="
+                        + quote(instant, safe=""))
+            rows = self.get_json(endpoint)
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise BoardReadError("incremental comment page is malformed")
+            for row in rows:
+                fields = _comment_fields(row, endpoint)
+                if fields[0] <= last or _provider_time(fields[5]) is None:
+                    raise _ProjectionHole()
+                last = fields[0]
+                merged[fields[0]] = row
+                if len(merged) > COMMENTS_CAP:
+                    raise BoardReadError("incremental comment cap exceeded")
+            if len(rows) < 100:
+                return [merged[key] for key in sorted(merged)]
+        raise BoardReadError("incremental pagination incomplete")
+
+    def finish(self):
+        from .core.board_reader import BoardReadError, _comment_fields, _provider_time
+        # A missing timestamp disables incremental reuse; it must not become a
+        # watermark that skips a later edit.
+        for rows in self.rows.values():
+            for row in rows:
+                fields = _comment_fields(row, "incremental board")
+                if _provider_time(fields[5]) is None:
+                    raise BoardReadError("incremental observation lacks update time")
+        if len(self.stamps) > 128:
+            if self.previous:
+                raise _ProjectionHole()
+            raise BoardReadError("incremental snapshot exceeds page limit")
+        for endpoint, grant in self.grants.items():
+            if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+                raise BoardReadError("board access changed before delivery")
+            if self._stamp(endpoint) != self.stamps[endpoint]:
+                raise BoardReadError("board page invalidated before delivery")
+        if not self.observed:
+            raise BoardReadError("board observation has no source cutoff")
+        age = self.owner.clock() - min(self.observed)
+        if not 0 <= age < self.owner.pages.max_age:
+            raise BoardReadError("board observation is stale")
+
+    def snapshot(self, identity, previous):
+        from .core.board_reader import BoardReadError
+        # Round-trip both isolates the returned rows from caller mutation and
+        # enforces one finite, bounded, versioned in-memory snapshot.
+        data = {"version": 1, "identity": identity, "partition": self.partition,
+                "rows": self.rows, "stamps": self.stamps,
+                "cutoff": min(self.observed),
+                "swept_at": previous["swept_at"] if previous else min(self.observed)}
+        encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > self.owner.max_bytes:
+            raise BoardReadError("incremental snapshot exceeds size limit")
+        # json changes integer keys and tuples; copy rows only.
+        data["rows"] = {n: json.loads(json.dumps(rows)) for n, rows in self.rows.items()}
+        return data

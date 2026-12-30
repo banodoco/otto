@@ -782,6 +782,47 @@ def _concern_lines(row, full):
     return [part for line in lines for part in _wrap_detail(line)]
 
 
+#: Source labels that say where a row came from, not what to check.
+_SCOPE_LABELS = ('lane:', 'permit:', 'schedule:')
+
+
+def _checkable(refs):
+    return next((ref for ref in refs or () if not ref.startswith(_SCOPE_LABELS)), '')
+
+
+def _dispatch_frontier_lines(doc, rows):
+    """The eligible frontier and what became of it, joined from the same document.
+
+    Every row is eligible work before any capacity or transport shortlist. A verified start
+    is an independently witnessed one, even while a blocker is still active. An acceptance is
+    a task whose card has a landed, merged checkpoint; a bound attempt is shown apart, since
+    a handoff nobody took is bound too. The oldest actionable row is the open one that has
+    waited longest, leaving out intentional holds, with the first evidence worth checking.
+    """
+    if not rows:
+        return []
+    started = sum(row['state'] in ('running', 'recovered') or bool(row.get('start_ref')) for row in rows)
+    # A checkpoint names ``project:<project>`` and the bare card; a task scope joins them as
+    # ``task:<project>/<card>`` (a card that already carries its project stands alone).
+    landed = {(point['card'] if '/' in point['card'] else
+               f"{point['project'].partition(':')[2]}/{point['card']}").casefold()
+              for point in doc.get('checkpoints') or ()
+              if point.get('state') == 'landed' and point.get('pr')}
+    accepted = sum(row['scope'].removeprefix('task:').casefold() in landed for row in rows)
+    bound = sum(bool(row.get('binding')) for row in rows)
+    lines = [_field('  frontier', f'{len(rows)} eligible · {accepted} accepted · {started} verified starts'
+                                 f' · {bound} bound')]
+    actionable = [row for row in rows if row['open'] and row['state'] != 'held']
+    if actionable:
+        oldest = min(actionable, key=lambda row: (_instant(row['due_at']) or datetime.max.replace(
+            tzinfo=timezone.utc), row['scope']))
+        proof = _checkable(oldest.get('refs')) or 'none yet'
+        lines.extend(_wrap_detail(_field(
+            '  oldest', f"{oldest['scope'].removeprefix('task:')} · expected by "
+            f"{_stamp(oldest['due_at'])} · proof {proof}")))
+    return lines
+
+
 def _expected_dispatch_lines(doc, full):
     coverage = doc.get('expected_dispatch_coverage')
     rows = doc.get('expected_dispatches') or ()
@@ -801,6 +842,7 @@ def _expected_dispatch_lines(doc, full):
     if len(relevant) > len(shown):
         counts.append(f'{len(relevant) - len(shown)} more with --full')
     lines = [_field('EXPECTED DISPATCH', ' · '.join(counts))]
+    lines.extend(_dispatch_frontier_lines(doc, rows))
     for row in shown:
         scope = row['scope'].removeprefix('task:')
         lines.extend(_wrap_detail(f"  {scope} · {row['state']} · {row['reason']}"))
@@ -932,6 +974,8 @@ def _review_entries(reviews, full):
                 entries.append((_KEEP, _clip(f"  PUBLICATION UNVERIFIED · {fault['owner']} · check receipt"), ''))
     for row in rows:
         entries.append((_KEEP, _review_compact(row), 'review'))
+        if not full and row.get('hold_context'):
+            entries.extend((_KEEP, part, 'review') for part in _wrap_detail('    ' + row['hold_context']))
         if full:
             entries.extend(_entries(_review_detail(row), _DETAIL, 'review', head=0))
     folded = int(reviews.get('folded') or 0)
@@ -955,6 +999,7 @@ def _review_detail(row):
     spec = row.get('spec') or {}
     response = row.get('response') or {}
     fields = [('scope', spec.get('scope')), ('outcome', spec.get('outcome')),
+              ('hold', row.get('hold_context')),
               ('reason', row.get('reason')), ('action', row.get('action')),
               ('proof', row.get('proof')), ('actor', row.get('actor')),
               ('due', _stamp(row.get('due')) if row.get('due') else ''),

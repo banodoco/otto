@@ -250,7 +250,7 @@ def _pulse_load_failure(args, exc: BaseException) -> int:
     return exits.FAILURE
 
 
-def run(args, *, read=None) -> int:
+def run(args, *, read=None, read_dispatch=None) -> int:
     """``otto pulse``: load the workspace, then render one report for one viewer.
 
     A workspace or adapter that will not load is a structured ``LOAD FAILED``
@@ -260,6 +260,9 @@ def run(args, *, read=None) -> int:
 
     ``read`` is the reader the ``cli`` stratum binds to its own ``_read_pulse``
     (the seam tests and callers point at); ``None`` uses this module's reader.
+    ``read_dispatch`` is the host's dispatch review provider, called as ``reader(workspace,
+    run=, assignment=, cutoff=)``; ``None`` means the host has none, and a duty read from
+    the document alone carries no authority.
     """
     from .. import gh
     from ..pulse import render_pulse
@@ -280,7 +283,8 @@ def run(args, *, read=None) -> int:
     if reviewing:
         try:
             return review_command(args, workspace, read=read or read_pulse, progress=progress,
-                                  branch_checks=gh.branch_checks, emit=emitter.out)
+                                  branch_checks=gh.branch_checks, emit=emitter.out,
+                                  read_dispatch=read_dispatch)
         except (OSError, ValueError, RuntimeError) as exc:
             emitter.err(f"otto pulse: {exc}")
             return exits.USAGE

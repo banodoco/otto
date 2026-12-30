@@ -28,7 +28,9 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import math
 import threading
+import time
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -105,6 +107,8 @@ class SharedReadCoordinator:
         self._cache: dict[ReadKey, tuple[tuple[int, int], object]] = {}
         self._inflight: dict[ReadKey, _Flight] = {}
         self._wait_timeout = wait_timeout
+        self._page_deadlines: dict[ReadKey, float] = {}
+        self._eviction: threading.Timer | None = None
         self.fetches = 0
         self.invalidations = 0
         self.sweeps = 0
@@ -128,8 +132,21 @@ class SharedReadCoordinator:
             generation = self._generation.get(key, 0) + 1
             self._generation[key] = generation
             self._cache.pop(key, None)
+            self._page_deadlines.pop(key, None)
             self.invalidations += 1
             return generation
+
+    def expire(self, scope, endpoint, representation, observed):
+        """Drop only this expired fill, preserving the source generation."""
+        key = ReadKey(scope, endpoint, representation)
+        with self._lock:
+            entry = self._cache.get(key)
+            if entry is not None and entry[1] is observed:
+                # Match timer eviction. Elapsed cache lifetime requires a
+                # refetch, but only a real change hint advances the generation
+                # that fences every page of an in-progress board walk.
+                self._cache.pop(key, None)
+                self._page_deadlines.pop(key, None)
 
     def reconcile(self, scope: str) -> int:
         """Staggered sweep: revalidate every read this scope has cached."""
@@ -138,6 +155,7 @@ class SharedReadCoordinator:
             self._epoch[scope] = epoch
             for key in [cached for cached in self._cache if cached.scope == scope]:
                 del self._cache[key]
+                self._page_deadlines.pop(key, None)
             self.sweeps += 1
             return epoch
 
@@ -145,6 +163,7 @@ class SharedReadCoordinator:
              representation: str = REPRESENTATION) -> object:
         """Return one shared value, fetching at most once per observation stamp."""
         key = ReadKey(scope, endpoint, representation)
+        deadline = time.monotonic() + self._wait_timeout
         while True:
             with self._lock:
                 stamp = self._stamp(key)
@@ -161,11 +180,14 @@ class SharedReadCoordinator:
                     owner = True
             if owner:
                 return self._complete(key, flight, fetch)
-            flight.done.wait(self._wait_timeout)
+            if not flight.done.wait(max(0.0, deadline - time.monotonic())):
+                raise BoardReadError("shared read timed out, coverage unknown")
             if flight.stale:
+                if time.monotonic() >= deadline:
+                    raise BoardReadError("shared read timed out, coverage unknown")
                 continue  # an invalidation superseded it; retry at the new stamp
             if flight.error is not None:
-                raise flight.error
+                raise BoardReadError("shared read failed, coverage unknown")
             return flight.value
 
     def _complete(self, key: ReadKey, flight: _Flight,
@@ -174,10 +196,12 @@ class SharedReadCoordinator:
             with self._lock:
                 self.fetches += 1
             value = fetch(flight.stamp[0])
-        except BaseException as exc:
+        except BaseException:
             with self._lock:
                 self._retire(key, flight)
-            flight.error = exc
+            # Only the owner sees transport diagnostics. The leader may be a
+            # different principal from any of its waiting readers.
+            flight.error = BoardReadError("shared read unavailable")
             flight.done.set()
             raise
         with self._lock:
@@ -189,7 +213,10 @@ class SharedReadCoordinator:
                     f"read of {key.endpoint!r} at stamp {flight.stamp} was rejected: "
                     f"an invalidation advanced it to {self._stamp(key)}")
             else:
-                self._cache[key] = (flight.stamp, value)
+                if isinstance(value, PageObservation):
+                    self._retain_page(key, flight.stamp, value)
+                else:
+                    self._cache[key] = (flight.stamp, value)
                 flight.value = value
             flight.done.set()
             error = flight.error
@@ -197,9 +224,242 @@ class SharedReadCoordinator:
             raise error
         return value
 
+    def _retain_page(self, key, stamp, page):
+        """Keep bounded broker data even if a revoked partition is never read again."""
+        if len(self._page_deadlines) >= 128:
+            oldest = min(self._page_deadlines, key=self._page_deadlines.get)
+            self._cache.pop(oldest, None)
+            del self._page_deadlines[oldest]
+        self._page_deadlines[key] = page.discard_at
+        self._cache[key] = (stamp, page)
+        self._schedule_expiry()
+
+    def _schedule_expiry(self):
+        if not self._page_deadlines:
+            return
+        earliest = min(self._page_deadlines.values())
+        if self._eviction is not None:
+            if earliest >= self._scheduled_at:
+                return
+            self._eviction.cancel()
+        self._scheduled_at = earliest
+        self._eviction = threading.Timer(max(0, earliest - time.monotonic()), self._evict)
+        self._eviction.daemon = True
+        try:
+            self._eviction.start()
+        except RuntimeError:
+            # Delivery can still proceed without caching when threads are scarce.
+            for key in self._page_deadlines:
+                self._cache.pop(key, None)
+            self._page_deadlines.clear()
+            self._eviction = None
+
+    def _evict(self):
+        with self._lock:
+            if threading.current_thread() is not self._eviction:
+                return
+            self._eviction = None
+            now = time.monotonic()
+            for key, deadline in tuple(self._page_deadlines.items()):
+                if deadline <= now:
+                    self._cache.pop(key, None)
+                    del self._page_deadlines[key]
+            self._schedule_expiry()
+
     def _retire(self, key: ReadKey, flight: _Flight) -> None:
         if self._inflight.get(key) is flight:
             del self._inflight[key]
+
+
+
+
+@dataclass(frozen=True)
+class PageAccess:
+    """An authenticated broker decision for one caller and one exact GET.
+
+    Only the broker resolves this value. Never infer it from a role label,
+    bearer string, client-supplied group or a host's default gh context.
+    Access and charge identity are different. Rotating a token can leave
+    both stable, but a change of visibility must change the revision.
+    """
+
+    principal: str
+    visibility: str
+    revision: str
+    quota_owner: str
+    expires_at: float
+
+    def validate(self, now: float) -> None:
+        for value in (self.principal, self.visibility, self.revision, self.quota_owner):
+            if (not isinstance(value, str) or not value.strip() or value != value.strip()
+                    or value.startswith("ctx-") or value.lower() in {"unknown", "anonymous"}):
+                raise BoardReadError("unverified shared-read identity")
+        if (type(self.expires_at) not in (int, float) or not math.isfinite(self.expires_at)
+                or not math.isfinite(now) or now >= self.expires_at):
+            raise BoardReadError("expired shared-read authority")
+
+    def partition(self) -> str:
+        # Exact endpoint and API representation are separate ReadKey fields.
+        fields = ["otto-github-page/1", self.visibility, self.revision, self.quota_owner]
+        return hashlib.sha256(json.dumps(fields, separators=(",", ":")).encode()).hexdigest()
+
+
+@dataclass(frozen=True)
+class UpstreamPage:
+    """Evidence from the authenticated GitHub adapter for one exact page."""
+    status: int
+    complete: bool
+    collected_at: float
+    body: list | dict
+
+
+@dataclass(frozen=True)
+class PageObservation:
+    observed_at: float
+    body: bytes
+    discard_at: float
+
+
+@dataclass(frozen=True)
+class PageDelivery:
+    observed_at: float
+    value: list | dict
+
+
+class AuthorizedPages:
+    """Read-only broker boundary. Authenticated transport and grants are supplied
+    by the broker. Keep writes, approval checks and readback on their direct path.
+    """
+
+    def __init__(self, *, authorize, fetch=None, fetch_authorized=None, coordinator=None,
+                 clock=time.time, max_age=60, max_bytes=4 * 1024 * 1024):
+        if type(max_age) not in (int, float) or not math.isfinite(max_age) or not 0 < max_age <= 900:
+            raise ValueError("invalid maximum observation age")
+        if type(max_bytes) is not int or not 0 < max_bytes <= 4 * 1024 * 1024:
+            raise ValueError("invalid maximum observation size")
+        self.coordinator = coordinator or SharedReadCoordinator()
+        self._authorize = authorize
+        self._fetch = fetch
+        self._fetch_authorized = fetch_authorized
+        self._clock = clock
+        self._max_age = max_age
+        self._max_bytes = max_bytes
+
+    @property
+    def max_age(self):
+        return self._max_age
+
+    def grant(self, endpoint, representation=REPRESENTATION):
+        """Verify current scope without disclosing transport diagnostics."""
+        try:
+            return self._grant(endpoint, representation)
+        except Exception:
+            pass
+        raise BoardReadError("authorized page unavailable, coverage unknown")
+
+    def _grant(self, endpoint, representation):
+        grant = self._authorize(endpoint, representation)
+        if not isinstance(grant, PageAccess):
+            raise BoardReadError("page access unavailable")
+        grant.validate(self._clock())
+        return grant
+
+    def read(self, endpoint, *, representation=REPRESENTATION):
+        return self.observe(endpoint, representation=representation).value
+
+    def observe(self, endpoint, *, representation=REPRESENTATION):
+        """No upstream diagnostics or partial bodies cross the broker boundary."""
+        return self._deliver(endpoint, representation, control=False)
+
+    def control(self, endpoint, *, representation=REPRESENTATION):
+        """A trusted caller's independent, authorized control read."""
+        return self._deliver(endpoint, representation, control=True)
+
+    def _deliver(self, endpoint, representation, *, control):
+        try:
+            return self._observe(endpoint, representation, control=control)
+        except StaleRead:
+            stale = True
+        except Exception:
+            stale = False
+        # Raise outside the handler so a caller cannot inspect a chained error.
+        if stale:
+            raise StaleRead("page superseded, coverage unknown")
+        raise BoardReadError("authorized page unavailable, coverage unknown")
+
+    def _observe(self, endpoint, representation, *, control):
+        grant = self._grant(endpoint, representation)
+        scope = grant.partition()
+
+        def current():
+            if self._grant(endpoint, representation) != grant:
+                raise BoardReadError("page access changed during read")
+
+        def stamp():
+            return (self.coordinator.generation(scope, endpoint, representation),
+                    self.coordinator.epoch(scope))
+
+        def collect(_generation):
+            current()
+            started = self._clock()
+            if self._fetch_authorized is not None:
+                reply = self._fetch_authorized(endpoint, representation, grant, current, control)
+            elif not control:
+                reply = self._fetch(endpoint, representation, grant.quota_owner)
+            else:
+                raise BoardReadError("authorized control transport unavailable")
+            current()
+            if (not isinstance(reply, UpstreamPage) or reply.status != 200
+                    or reply.complete is not True or not isinstance(reply.body, (list, dict))
+                    or type(reply.collected_at) not in (float, int)
+                    or not math.isfinite(reply.collected_at)
+                    or reply.collected_at > self._clock()):
+                raise BoardReadError("incomplete upstream page")
+            body = reply.body
+            if isinstance(body, dict) and (
+                    "message" in body or "error" in body or body.get("errors")
+                    or body.get("incomplete_results") or body.get("truncated")):
+                raise BoardReadError("upstream error or incomplete page")
+            observed = min(started, reply.collected_at)
+            data = json.dumps(body, allow_nan=False, separators=(",", ":")).encode()
+            current()
+            now = self._clock()
+            age = now - observed
+            if len(data) > self._max_bytes or not 0 <= age < self._max_age:
+                raise BoardReadError("unusable observation")
+            lifetime = min(self._max_age - age, grant.expires_at - now)
+            return PageObservation(observed, data, time.monotonic() + lifetime)
+
+        def decode(page):
+            if not isinstance(page, PageObservation) or len(page.body) > self._max_bytes:
+                raise BoardReadError("shared page incomplete")
+            value = json.loads(page.body)
+            current()
+            if (0 <= self._clock() - page.observed_at < self._max_age
+                    and time.monotonic() < page.discard_at):
+                return PageDelivery(page.observed_at, value)
+            return None
+
+        if control:
+            delivery = decode(collect(0))
+            if delivery is None:
+                raise StaleRead("no fresh authorized observation")
+            return delivery
+
+        for _ in range(2):
+            current()
+            before = stamp()
+            try:
+                page = self.coordinator.read(scope, endpoint, collect, representation=representation)
+            finally:
+                current()
+            delivery = decode(page)
+            if stamp() != before:
+                raise StaleRead("page invalidated during delivery")
+            if delivery is not None:
+                return delivery
+            self.coordinator.expire(scope, endpoint, representation, page)
+        raise StaleRead("no fresh authorized observation")
 
 
 # --- Signed invalidations -------------------------------------------------

@@ -16,10 +16,15 @@ from collections.abc import Iterable, Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timedelta
 from itertools import groupby
+from typing import TYPE_CHECKING
 
 from .surfaces import instant
 
+if TYPE_CHECKING:
+    from .hosts.attempt_observation import AttemptExecution, AttemptObservation
+
 EXPECTED_DISPATCH_CONDITION = 'expected-dispatch'
+ATTEMPT_OUTCOME_CONDITION = 'attempt-outcome'
 
 
 @dataclass(frozen=True)
@@ -85,6 +90,10 @@ class ReviewEvidence:
     occurred_at: str = ''
     condition: str = ''
     mechanism: str = ''
+    operation_id: str | None = None
+    predecessor_operation: str | None = None
+    observation_ref: str = ''
+    start_ref: str = ''
 
 
 @dataclass(frozen=True)
@@ -163,6 +172,9 @@ class ReviewDelivery:
     revision: str
     required: bool = False
     state: str = ''
+    eligible_at: str = ''
+    due: str = ''
+    miss_eligible: bool = False
 
 
 @dataclass(frozen=True)
@@ -228,6 +240,8 @@ class ReviewFinding:
     deliveries: tuple[ReviewPass, ...] = ()
     as_of: str = ''
     satisfied_responses: tuple[ReviewResponse, ...] = ()
+    historical_misses: tuple[ReviewPass, ...] = ()
+    miss_eligible_at: str = ''
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -431,7 +445,8 @@ def _wire_delivery(row):
         occurrence, revision = _wire_string(row, 'occurrence'), _wire_string(row, 'revision')
         if ident and occurrence and revision:
             return ReviewDelivery(ident, occurrence, revision, row.get('required') is True,
-                                  _wire_string(row, 'state'))
+                                  _wire_string(row, 'state'), _wire_string(row, 'eligible_at'),
+                                  _wire_string(row, 'due'), row.get('miss_eligible') is True)
     return None
 
 
@@ -498,7 +513,7 @@ def review_records(history: Iterable[Mapping]) -> tuple[tuple[ReviewPass, ...],
             if not isinstance(earlier, Mapping):
                 continue
             prior_actor = _carried_actor(earlier.get('binding'), actor)
-            prior = _wire_pass(earlier.get('receipt', earlier), prior_actor, url=url) \
+            prior = _wire_pass(earlier.get('receipt', earlier), prior_actor) \
                 if prior_actor else None
             if prior:
                 passes.add(prior)
@@ -576,9 +591,59 @@ def _fact_source(row):
     return row.source
 
 
+def review_attempt_evidence(
+    spec: ReviewSpec, observation: AttemptObservation, *, cutoff: datetime,
+    execution: AttemptExecution | None = None, trusted_verifiers: Iterable[str] = (),
+    worker_actors: Iterable[str] = (),
+) -> ReviewEvidence | None:
+    """Join checked attempt facts to a dispatch review's independent outcome.
+
+    The provider resolves the current attempt binding and authenticates both
+    sources before calling. A reply, admission, ETA or launch alone cannot
+    settle the outcome. The expected-dispatch reducer handles empty slots.
+    """
+    identity = observation.identity
+    issued = _time(spec.issued_at)
+    if (spec.condition != ATTEMPT_OUTCOME_CONDITION or not spec.dispatch or not spec.authority
+            or not spec.assignment or not identity.attempt or not issued
+            or (spec.workspace, spec.run, spec.target) != (identity.workspace, identity.run, identity.target)
+            or not issued <= observation.observed_at <= cutoff < observation.valid_until):
+        return None
+
+    facts = observation.facts
+    met = None
+    if (facts.process == 'exited' and facts.relay in ('terminal-failed', 'terminal-empty')
+            or facts.process == 'absent' and facts.relay == 'expired-untaken'
+            and observation.deadline <= observation.observed_at):
+        met = False
+    source = observation.source_ref
+    actor, occurred_at = '', ''
+    excluded = _principal_names(spec.role, spec.assignment, identity.holder, *worker_actors)
+    if (met is None and execution and execution.identity == identity
+            and execution.revision == observation.head
+            and issued <= execution.started_at < execution.progressed_at <= observation.observed_at
+            and _principal_names(execution.verifier) <= _principal_names(*trusted_verifiers)
+            and _independent(execution.verifier, excluded)
+            and source not in (execution.start_ref, execution.progress_ref)):
+        met = True
+        source = execution.progress_ref
+        actor, occurred_at = execution.verifier, _iso(execution.progressed_at)
+    return ReviewEvidence(
+        spec.workspace, spec.run, spec.scope, spec.target, spec.outcome, _iso(observation.observed_at),
+        source, met, revision=observation.source_digest, attempt=identity.attempt, actor=actor,
+        authoritative=True, complete=met is not None, occurred_at=occurred_at,
+        condition=ATTEMPT_OUTCOME_CONDITION, operation_id=observation.operation_id,
+        predecessor_operation=observation.predecessor_operation,
+        observation_ref=observation.source_ref,
+        start_ref=execution.start_ref if met is True else '')
+
+
 def _evidence_material(row: ReviewEvidence) -> tuple:
-    return (_fact_source(row), row.revision, row.met, row.actor, row.attempt, row.authoritative,
-            row.complete, row.edited, row.occurred_at, row.condition, row.mechanism)
+    material = (_fact_source(row), row.revision, row.met, row.actor, row.attempt, row.authoritative,
+                row.complete, row.edited, row.occurred_at, row.condition, row.mechanism)
+    if row.operation_id or row.predecessor_operation:
+        return material + (row.operation_id, row.predecessor_operation, row.observation_ref, row.start_ref)
+    return material
 
 
 def _evidence_time(row: ReviewEvidence) -> datetime | None:
@@ -594,12 +659,15 @@ class _Outcome:
     last_change: datetime
     verified_at: datetime | None = None
     fact_changes: tuple[datetime, ...] = ()
+    #: When the last recovery was verified: a duty issued after it belongs to this occurrence.
+    since: datetime | None = None
 
 
 def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
     """Replay definite recovery and regression; an unread interval proves neither."""
-    issued = instant(spec.issued_at)
     first_seen = min(instant(row.issued_at) for row in earlier)
+    issued = (first_seen if spec.condition in (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION)
+              else instant(spec.issued_at))
     excluded = _owner_names(spec, answers)
     rows = []
     for row in evidence:
@@ -611,15 +679,33 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
             rows.append(row)
     occurrence = '1'
     verified_at = None
+    since = None
     retained = ()
     state = 'unknown'
     last_change = first_seen
     material = ()
     known_facts = set()
     fact_changes = []
+    last_attempt_failure = None
     for at, observations in groupby(sorted(rows, key=lambda row: (instant(row.at), _record_key(row))),
                                     key=lambda row: instant(row.at)):
-        unique = {_evidence_material(row): row for row in observations}
+        def eligible(row):
+            if (not last_attempt_failure or spec.condition != ATTEMPT_OUTCOME_CONDITION
+                    or row.met is not True):
+                return True
+            failed_at, failed_operations = last_attempt_failure
+            # A late observation of an older failure can arrive after a
+            # verified successor already progressed. Only the exact successor
+            # has this exception. A same-attempt result must postdate failure.
+            if (row.operation_id and row.operation_id not in failed_operations
+                    and row.predecessor_operation in failed_operations):
+                return True
+            return (_evidence_time(row) > failed_at
+                    and (not failed_operations or row.operation_id in failed_operations))
+
+        unique = {_evidence_material(row): row for row in observations if eligible(row)}
+        if not unique:
+            continue
         retained = tuple(unique[key] for key in sorted(unique, key=_digest))
         current = tuple(_evidence_material(row) for row in retained)
         if current != material:
@@ -628,6 +714,11 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
         definite = tuple(row for row in retained if not row.edited
                          and (row.met is True or row.met is False and row.complete))
         values = {row.met for row in definite}
+        failures = tuple(row for row in definite
+                         if row.condition == ATTEMPT_OUTCOME_CONDITION and row.met is False)
+        if failures:
+            last_attempt_failure = (max(_evidence_time(row) for row in failures),
+                                    {row.operation_id for row in failures if row.operation_id})
         facts = {(_fact_source(row), row.revision, row.met, row.attempt, row.occurred_at) for row in definite}
         if facts and facts != known_facts:
             # A first negative read establishes the baseline for a pending step.
@@ -648,9 +739,9 @@ def _outcome(spec, earlier, evidence, answers, now) -> _Outcome:
             state = 'still-failing'
             if verified_at:
                 occurrence = _digest((occurrence, _iso(verified_at)))
-                first_seen, verified_at = at, None
+                first_seen, since, verified_at = at, verified_at, None
     return _Outcome(occurrence, state, retained, first_seen, last_change, verified_at,
-                    tuple(fact_changes))
+                    tuple(fact_changes), since)
 
 
 def _hold_window(spec, holds, answers, outcome, now):
@@ -761,6 +852,46 @@ def _coverage(finding, passes, *, now, allow_miss, owner=None, required=False, r
     return max(slot_states, key=priority.get), ()
 
 
+def _historical_misses(finding, answers, holds, now):
+    """Replay earlier duties from their own checked pass and answer binding."""
+    if finding.state in ('verified', 'superseded'):
+        return ()
+    misses = {}
+    for delivery in finding.deliveries:
+        finished = _time(delivery.completed_at)
+        if (_pass_state(delivery) != 'completed' or not delivery.url or not finished
+                or not instant(delivery.at) <= finished <= now):
+            continue
+        for item in delivery.items:
+            if (item.id, item.occurrence) != (finding.id, finding.occurrence):
+                continue
+            if (item.revision == finding.revision
+                    and delivery.actor.assignment == finding.spec.assignment):
+                continue
+            eligible, due = _time(item.eligible_at), _time(item.due)
+            if (not item.required or not item.miss_eligible or not eligible
+                    or eligible > instant(delivery.at) or item.due and (not due or due > now)):
+                continue
+            for answer in answers:
+                if ((answer.revision, answer.pass_id, answer.actor) !=
+                        (item.revision, delivery.id, delivery.actor)):
+                    continue
+                if answer.kind in ('follow', 'fixed'):
+                    break
+                if answer.kind == 'explained' and any(
+                        hold.verified and not hold.edited and hold.source == answer.proof
+                        and _time(hold.at) and _time(hold.recheck)
+                        and instant(hold.at) <= instant(answer.at)
+                        and instant(answer.recheck) <= instant(hold.recheck) for hold in holds):
+                    break
+            else:
+                key = delivery.actor.assignment, delivery.actor.slot
+                prior = misses.get(key)
+                if prior is None or (finished, delivery.id) < (instant(prior.completed_at), prior.id):
+                    misses[key] = delivery
+    return tuple(sorted(misses.values(), key=lambda row: (instant(row.completed_at), row.id)))
+
+
 def _proofs(answer, evidence, *, exact_outcome=None):
     excluded = _principal_names(answer.actor.actor, answer.actor.assignment, answer.actor.role)
     cited = review_proof_ref(answer.proof)
@@ -852,8 +983,22 @@ def _effective_specs(specs, now):
         latest = max(instant(spec.issued_at) for spec in history)
         current = {spec for spec in history if instant(spec.issued_at) == latest}
         choices = {(spec.assignment, spec.authority, spec.instruction) for spec in current}
-        effective[ident] = min(current, key=_record_key), tuple(history), len(choices) > 1
+        selected = min(current, key=_record_key)
+        effective[ident] = selected, tuple(history), len(choices) > 1
     return effective
+
+
+def _occurrence_deadline(spec, history, outcome):
+    """The first deadline of the current occurrence: a re-post keeps it, a recurrence earns its own."""
+    if spec.condition not in (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION):
+        return spec
+    # The first duty issued in this occurrence sets the due time, whether a later re-post
+    # moves it earlier or later.
+    first = min((row for row in history if _time(row.deadline)
+                 and (not outcome.since or instant(row.issued_at) > outcome.since)),
+                key=lambda row: (instant(row.issued_at), _time(row.deadline)), default=None)
+    original = _time(first.deadline) if first else None
+    return replace(spec, deadline=_iso(original)) if original else spec
 
 
 def _is_superseded(spec, effective):
@@ -913,8 +1058,9 @@ def reconcile_reviews(specs: Iterable[ReviewSpec], evidence: Iterable[ReviewEvid
     superseded = {ident for ident, (spec, _, _) in effective.items()
                   if _is_superseded(spec, effective)}
     results = []
-    for ident, (spec, _, disputed) in effective.items():
+    for ident, (spec, earlier, disputed) in effective.items():
         outcome = outcomes[ident]
+        spec = _occurrence_deadline(spec, earlier, outcome)
         answers = tuple(sorted((answer for answer in answers_by_id[ident]
                                 if answer.occurrence == outcome.occurrence),
                                key=lambda answer: (instant(answer.at), _record_key(answer))))
@@ -1012,14 +1158,20 @@ def reconcile_reviews(specs: Iterable[ReviewSpec], evidence: Iterable[ReviewEvid
         # Without one, only a fully eligible cycle can establish a miss.
         allow_miss = not (satisfied or pending or guard == 'coverage-gap' or
                           state in ('verified', 'superseded', 'authority-gap', 'contradicted') or
-                          not deadline and (guard or state == 'unknown'))
+                          not deadline and (guard or state == 'unknown') or
+                          outcome.state == 'unknown' and spec.condition in
+                          (EXPECTED_DISPATCH_CONDITION, ATTEMPT_OUTCOME_CONDITION))
         coverage, missed = _coverage(finding, pass_rows, now=now, allow_miss=allow_miss,
                                      revisit=recheck)
         if coverage == 'missed' and state in ('still-failing', 'unknown'):
             state = 'unanswered'
+        history = _historical_misses(finding, answers, holds_by_subject[_subject(spec)], now)
         results.append(replace(finding, state=state, coverage=coverage, response=answer,
                                response_state=response_state, missed_passes=missed,
-                               action=action, reason=reason, satisfied_responses=settled))
+                               action=action, reason=reason, satisfied_responses=settled,
+                               historical_misses=history,
+                               miss_eligible_at=_iso(max(eligible_at, recheck) if recheck else eligible_at)
+                               if allow_miss and eligible_at else ''))
     return tuple(sorted(results, key=lambda row: (
         row.state not in ('contradicted', 'authority-gap'), row.coverage != 'missed',
         row.state in ('verified', 'superseded'), not bool(row.due), row.due, row.id)))
@@ -1077,8 +1229,12 @@ def review_parent(routes: Iterable[ReviewRoute], *, workspace: str, run: str, as
 
 
 def _exception(finding, recipient, reason, detail='', *, owner='', missed=()):
-    ident = 'exception:' + _digest((finding.id, finding.occurrence, recipient, reason))
     owner = owner or finding.spec.assignment
+    family = {'repeated-miss': 'missed', 'parent-repeated-miss': 'parent-missed'}.get(reason, reason)
+    subject = (finding.id, finding.occurrence, recipient, family)
+    if family in ('missed', 'parent-missed') or owner != finding.spec.assignment:
+        subject += (owner,)
+    ident = 'exception:' + _digest(subject)
     times = _miss_times(finding, owner, missed)
     return ReviewException(ident, finding.id, finding.occurrence, owner,
                            recipient, reason, detail, _iso(times[-1]) if times else '')
@@ -1098,7 +1254,8 @@ def review_answered(finding, assignment, latest_miss=''):
 
 def _supervisor_misses(finding, parent):
     """Visibility is passive unless a checked pass explicitly delivers review duty."""
-    misses = _miss_times(finding, finding.spec.assignment, finding.missed_passes)
+    misses = _miss_times(finding, finding.spec.assignment, (
+        *finding.missed_passes, *(row.id for row in finding.historical_misses)))
     if not misses or not finding.as_of or review_answered(finding, parent.assignment, _iso(misses[-1])):
         return ()
     completed = [row for row in finding.deliveries if row.actor.assignment == parent.assignment
@@ -1131,13 +1288,32 @@ def review_routes(findings: Iterable[ReviewFinding], routes: Iterable[ReviewRout
             exception = _exception(finding, '', 'routing-gap', gap)
         if exception:
             exceptions[exception.id] = exception
-        if parent and (finding.state in ('contradicted', 'authority-gap') or finding.missed_passes):
+        old_misses = defaultdict(list)
+        for delivery in finding.historical_misses:
+            old_misses[delivery.actor.assignment].append(delivery.id)
+        owner_ids = {*finding.missed_passes, *old_misses.pop(spec.assignment, ())}
+        owner_misses = {}
+        for delivery in reversed(finding.deliveries):
+            if delivery.actor.assignment == spec.assignment and delivery.id in owner_ids:
+                owner_misses[delivery.actor.slot] = delivery.id
+        owner_misses = tuple(owner_misses.values())
+        for owner, missed in old_misses.items():
+            previous_parent, previous_gap = review_parent(
+                routes, workspace=spec.workspace, run=spec.run, assignment=owner, scope=spec.scope)
+            if not previous_parent and not previous_gap:
+                continue
+            exception = _exception(finding, previous_parent.assignment if previous_parent else '',
+                                   'missed' if previous_parent else 'routing-gap',
+                                   previous_gap or 'An earlier required review remains unanswered',
+                                   owner=owner, missed=missed)
+            exceptions[exception.id] = exception
+        if parent and (finding.state in ('contradicted', 'authority-gap') or owner_misses):
             reason = finding.state if finding.state in ('contradicted', 'authority-gap') else (
-                'repeated-miss' if len(finding.missed_passes) > 1 else 'missed')
+                'repeated-miss' if len(owner_misses) > 1 else 'missed')
             detail = finding.reason
-            if finding.missed_passes and not detail:
+            if owner_misses and not detail:
                 detail = 'Change the holder or follow-up mechanism'
-            exception = _exception(finding, parent.assignment, reason, detail, missed=finding.missed_passes)
+            exception = _exception(finding, parent.assignment, reason, detail, missed=owner_misses)
             exceptions[exception.id] = exception
             missed = _supervisor_misses(finding, parent)
             if missed:
@@ -1191,7 +1367,7 @@ def reviews_for(findings: Iterable[ReviewFinding], routes: Iterable[ReviewRoute]
         if fast and finding.state == 'verified' and _verified_delivered(finding, assignment):
             continue
         if fast and not owner and finding.state not in ('verified', 'authority-gap', 'contradicted') \
-                and finding.coverage != 'missed':
+                and finding.coverage != 'missed' and not finding.historical_misses:
             continue
         result.append(finding)
     return tuple(result)

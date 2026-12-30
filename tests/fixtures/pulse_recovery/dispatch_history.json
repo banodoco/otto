@@ -1,0 +1,78 @@
+{
+  "provenance": {
+    "plan": "https://github.com/banodoco/astrid-dev/blob/22120a027a7684f533b7ad03c839c77c526fe192/plans/154-dispatch-supervisor-hygiene/inputs.md#L69",
+    "release": "https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8195015788",
+    "incident": "https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301",
+    "deferral": "https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8199020560"
+  },
+  "sourced": {
+    "managed_run": "release-19",
+    "mailbox_run": "r18-steerable-motion",
+    "lane_assignment": "steerable-motion-orchestrator",
+    "lane_board": "banodoco/astrid-dev#4869",
+    "task_board": "banodoco/astrid-dev#4871",
+    "task": "task:142/R1.12",
+    "old_holder": "steerable-motion-142-R1.12-1",
+    "handoff_expiry": "2026-12-29T16:50:45Z",
+    "first_selected": "2026-12-29T19:54:57Z",
+    "receipt_archive": "2026-12-29T20:03:45Z",
+    "retry_eta": "2026-12-29T20:16:00Z",
+    "admission": "busy",
+    "original_dispatch_due": null,
+    "schedule_enabled": null,
+    "last_witnessed_fire": null,
+    "independent_eligibility": null,
+    "authoritative_generation": null,
+    "actual_retry_start": null,
+    "actual_progress": null,
+    "last_reported_lane_pass": "2026-12-29T20:19:49Z",
+    "unrelated_admission": "140/SM-10a",
+    "still_unadmitted_at": "2026-12-29T20:35:00Z",
+    "lane_pass_scope": "The lane report and the deferred native-parent pass describe different processes. No independent scheduler fire has been verified."
+  },
+  "hypothetical": {
+    "note": "All eligibility, due, coverage, schedule, grant and execution facts in this replay are synthetic test inputs, not historical assertions. 20:16 is a revised ETA, not the original due. The second card is invented and has no worker row.",
+    "verifier": "independent-fixture-monitor",
+    "observed_at": "2026-12-29T20:04:00Z",
+    "second_at": "2026-12-29T20:16:01Z",
+    "valid_until": "2026-12-29T20:30:00Z",
+    "schedule": {
+      "enabled": true,
+      "last_fire": "2026-12-29T19:54:57Z"
+    },
+    "grant_present": true,
+    "rows": [
+      {
+        "expectation_id": "fixture-142-r112",
+        "scope": "task:142/R1.12",
+        "run": "release-19",
+        "repo": "banodoco/astrid-dev",
+        "dispatcher": "steerable-motion-orchestrator",
+        "issued_at": "2026-12-29T19:40:00Z",
+        "due_at": "2026-12-29T19:50:00Z",
+        "binding": "",
+        "eligible": true,
+        "grant_present": true,
+        "retained_receipt": true,
+        "refs": [
+          "https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301"
+        ]
+      },
+      {
+        "expectation_id": "fixture-separate-no-worker",
+        "scope": "task:142/FIXTURE",
+        "run": "release-19",
+        "repo": "banodoco/astrid-dev",
+        "dispatcher": "steerable-motion-orchestrator",
+        "issued_at": "2026-12-29T19:40:00Z",
+        "due_at": "2026-12-29T19:50:00Z",
+        "binding": "",
+        "eligible": true,
+        "grant_present": true,
+        "refs": [
+          "fixture:independent-eligible-frontier"
+        ]
+      }
+    ]
+  }
+}

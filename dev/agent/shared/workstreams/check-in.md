@@ -45,7 +45,9 @@ A scope that could not be read shows `UNKNOWN`, and `GAPS` names what is missing
 
 Read **MAYBE CONCERNING** before declaring the scope idle. Check new, reopened and overdue findings against the cited evidence. Identify the next step the hold actually prevents and keep independent work moving. Repair stale gates and loop records in the same pass. For an intentional wait, cite specific evidence and a recheck within 24 hours. See [Accountability and concerns](../../../../docs/pulse.md#accountability-and-concerns) for the exact pulse fields and `EXPLAINED:` line.
 
-For a **hold review**, identify the exact step that has to wait and what can proceed safely. Check the latest ruling and verify any promised start. Start authorized independent work, or name the conflict, responsible party, evidence and next check. Use the existing managed response when available. A decision to split the work still needs follow-up. Keep review, deployment and live-use restrictions in force.
+For a **hold review**, name the operation that has to wait. Before parking a lane, the holder and Lead each check the supplier’s decision and landed proof against that operation. A report that repeats the hold cannot verify it. If the supplier split the work, keep the consumer’s own `gate:` and `LOOP:` topic. Link the exact supplier topic with `depends_on=org/repo#12:adapter`. The supplier names that topic, consumer, released capability, proof and exclusions in the existing ruling. Update the consumer task and brief, or route the correction to their holder.
+
+Treat a file reservation separately. Name the files, owner and release condition. When a receipt changes, check both sources. Challenge conflicting orders in the same pass, respect existing restrictions and start independent work within authority. Use the existing managed response when available. For a promised start, record the actor, expected artifact and recheck, then verify the worker, head and result. Keep review, deployment and live-use restrictions in force.
 
 The Lead owns gaps outside any lane. Check **ACCOUNTABILITY** for missing projects or holders, challenge unsupported explanations and correct conflicting instructions, including your own. After a full missed cycle, take over or escalate one level. Sample explained waits against raw evidence during the scheduled Deep Dive.
 
@@ -59,6 +61,8 @@ standalone review post or issue per finding. If no valid route is configured,
 continue with ordinary Pulse and the existing process. See
 [Managed review in the normal check-in](../../../../docs/pulse.md#managed-review-in-the-normal-check-in)
 for response fields, pilot fallback and Deep Dive evidence rules.
+
+If the checked sender cannot publish, keep the staged answers. When an ordinary fallback STATUS is authorized, use the canonical board header and bound session. Mention other recipients in the body. A header field the board format does not declare prevents the review reader from accepting the post. Put `pulse-sender: blocked` alone on one body line, followed by the diagnostic on a separate line. Distinguish a workspace load failure from a sender failure. Verify recovery from a checked post and the supervisor’s `--reviews pending --full` read.
 
 When the Otto Lead needs to check an escalation, run
 `otto --root dev pulse --for otto-lead --reviews pending --full` from the
@@ -102,6 +106,16 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 **Moved deadlines.** The original due time is never moved or replaced: it stays on record beside every later one ([fixed time](#own-the-outcome-delegate-the-engineering)). A new attempt's own deadline needs new evidence, a new holder or a new method. Setting a second one without any of them is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
+
+**Retire an invalid intervention.** If the premise for a recorded intervention was wrong, the original human author in the same role or a human explicitly trusted as the workspace owner can post a separate `DECISION` on the same board and run. Use `to: all` and `reply_to: none`. Give the exact comment URL and the original set of scopes. The body has three lines.
+
+```text
+void-intervention: <full URL of the current intervention comment>
+on: <original scopes>
+reason: <why the premise was wrong>
+```
+
+Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
 
 #### Own the outcome, delegate the engineering
 
@@ -228,7 +242,7 @@ resolved: <repo#N>
 
 - **Write the ref exactly as the `LOOP:` line carried it.** A loop opened against a topic keeps the topic: `resolved: my-org/app#41:deploy` closes `LOOP: my-org/app#41:deploy | …`, while `resolved: my-org/app#41` closes nothing, because the two refs canonicalise to different keys.
 - **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).
-- **Put the ref first and alone on the line.** The pattern takes the first run of non-space characters, so trailing prose is ignored rather than parsed.
+- **Keep the full ref, including spaces.** The first `|` ends the ref, just as on a `LOOP:` line. For `LOOP: my-org/app#41:ship today | …`, write `resolved: my-org/app#41:ship today | verified`. A final receipt URL separated by whitespace is also allowed. Other prose before the first `|` becomes part of the ref and can leave the loop open.
 
 **What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on a `resolved:` line that no confirmed custody transfer has outdated, checking no proof; once the board shows a handover the successor acknowledged, only the holder of record's line (role, session and generation together) clears it, and a former holder's or a stale session's is only a request to verify. A loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.
 

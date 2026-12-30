@@ -2,7 +2,7 @@
 import base64
 import hashlib
 import json
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -446,3 +446,268 @@ success_test = "code"
             with self.subTest(declaration=declaration, corrupt_source=corrupt_source):
                 self.assertEqual(any(e.target == TARGET and e.met
                                      for e in self.collect(read=read)[1]), expected)
+
+
+class DispatchCollectorTest(TestCase):
+    """The actual collector consumes isolated provider inputs, without effects."""
+
+    def setUp(self):
+        from otto.hosts.attempt_observation import AttemptIdentity
+        from otto.pulse_review_dispatch import DispatchReviewSource
+        from otto.pulse_reviews import ATTEMPT_OUTCOME_CONDITION, ReviewCustody, ReviewSpec
+
+        self.tmp = TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.workspace = SimpleNamespace(root=Path(self.tmp.name))
+        self.now = '2026-12-29T20:20:30Z'
+        self.document = {'workspace': 'astrid-dev', 'scope': 'astrid-dev',
+                         'generated_at': self.now, 'concerns': []}
+        self.run = 'release-19'
+        self.assignments = {'dispatcher': 'dispatcher'}
+        examples = json.loads((Path(__file__).parent /
+                               'fixtures/pulse_recovery/attempts.json').read_text())['examples']
+        self.examples = examples
+        sample = examples['untaken-expiry']
+        identity = AttemptIdentity(**sample['observation']['identity'])
+        spec = ReviewSpec(identity.workspace, identity.run, ATTEMPT_OUTCOME_CONDITION,
+                          identity.target, 'task:' + identity.task, 'matching-progress',
+                          'dispatcher', 'fixture:authority', '2026-12-29T19:54:57Z',
+                          deadline=sample['observation']['deadline'], role='dispatcher',
+                          dispatch=True, future_work=True)
+        custody = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                                spec.assignment, '2026-12-29T20:20:00Z', 'fixture:custody',
+                                authorized=True, complete=True, ready=False, held=False,
+                                lease_conflict=False, attempt=identity.attempt, revision='fixture-v1')
+        self.source = DispatchReviewSource(
+            spec, identity, self.raw(sample['observation']), sample['source_ref'],
+            sample['source_digest'], custody, instant('2026-12-29T20:25:00Z'))
+
+    @staticmethod
+    def raw(value):
+        return json.dumps(value, sort_keys=True, separators=(',', ':')).encode()
+
+    def collect(self, rows):
+        return collect_sources(self.workspace, self.document, run=self.run,
+                               assignments=self.assignments, records=[], posts=[], responses=[],
+                               dispatch_rows=rows)
+
+    def test_registered_provider_distinguishes_empty_from_missing(self):
+        from otto.pulse_review_dispatch import read_dispatch_reviews
+
+        workspace = SimpleNamespace(config=SimpleNamespace(name='astrid-dev'))
+        def collect(provider):
+            return read_dispatch_reviews(provider, workspace, run=self.run,
+                                         assignment='dispatcher', cutoff=instant(self.now))
+
+        def offline(*a, **kw):
+            raise TimeoutError('independent source unavailable')
+
+        self.assertIsNone(collect(offline))
+        self.assertIsNone(collect(lambda *a, **kw: None))
+        self.assertIsNone(collect(lambda *a, **kw: [{}]))
+        self.assertEqual(collect(lambda *a, **kw: []), ())
+        self.document['workspace'] = 'workspace:astrid-dev'
+        spec = replace(self.source.spec, workspace=self.document['workspace'])
+        custody = replace(self.source.custody, workspace=spec.workspace)
+        registered = replace(self.source, spec=spec, custody=custody)
+        rows = collect(lambda *a, **kw: [registered])
+        self.assertEqual(rows, (registered,))
+        _, evidence, _, _ = self.collect(rows)
+        self.assertEqual(evidence[0].workspace, spec.workspace)
+        self.assertIs(evidence[0].met, False)
+        self.assertIsNone(collect(lambda *a, **kw: [self.source]))
+
+    def test_astrid_native_exit_joins_independent_registration_and_current_custody(self):
+        from otto.hosts.attempt_observation import AttemptIdentity
+        from otto.pulse_review_dispatch import read_dispatch_reviews, resolve_attempt_export
+
+        # Golden bytes produced by Astrid's real dispatcher inspection. A fresh
+        # reader has its own expected address, attempt and duty, not a worker DB.
+        raw = (Path(__file__).parent / 'fixtures/pulse_recovery/native-exit-v1.json').read_bytes().rstrip(b'\n')
+        digest = '23ec88a2df973d6eaf3acb0bbeac1d3fa481b29959153dba5d6c6b60489c4336'
+        binding = replace(self.source.binding, attempt='cb82b9f663b645ce88bdac560cb50bc1', generation=101)
+        self.assertIsInstance(binding, AttemptIdentity)
+        registered = replace(self.source, source_ref='fixture:registered/native-exit-101',
+                             raw=None, binding=binding, source_digest=digest,
+                             custody=replace(self.source.custody, attempt=binding.attempt))
+        spec = replace(registered.spec, workspace='workspace:astrid-dev')
+        registered = replace(registered, spec=spec, custody=replace(registered.custody, workspace=spec.workspace))
+        self.document['workspace'] = spec.workspace
+        sample = dict(observation=json.loads(raw), source_digest=digest)
+        package = dict(schema=1, complete=True, rows=[sample])
+        report = dict(complete=True, native_attempts=package)
+        workspace = SimpleNamespace(config=SimpleNamespace(name='astrid-dev'))
+
+        def read(bundle, expected=registered):
+            return read_dispatch_reviews(
+                lambda *a, **kw: [resolve_attempt_export(expected, bundle)], workspace,
+                run=self.run, assignment='dispatcher', cutoff=instant(self.now))
+
+        rows = read(report)
+        self.assertEqual(rows[0].raw, raw)
+        specs, evidence, _, custody = self.collect(rows)
+        self.assertIs(evidence[0].met, False)
+        self.assertEqual(evidence[0].operation_id, binding.recovery_operation())
+        finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertEqual(finding.state, 'still-failing')
+        changed = dict(sample, observation=dict(sample['observation'], head='d' * 40))
+        for bad in (dict(package, rows=[changed]), dict(package, rows=[sample, sample]),
+                    dict(package, rows=[]), dict(package, complete=False), dict(package, schema=True)):
+            self.assertIsNone(read(dict(report, native_attempts=bad)))
+        self.assertIsNone(read(dict(report, complete=False)))
+        self.assertIsNone(read(report, replace(registered, source_digest='')))
+        self.assertIsNone(read(report, replace(registered, source_ref='')))
+        for other in (replace(binding, board_run='release-19'), replace(binding, generation=102)):
+            _, invalid, _, _ = self.collect(read(report, replace(registered, binding=other)))
+            self.assertEqual(invalid[0].source, 'gap:unavailable-or-invalid-attempt-observation')
+
+    def test_silent_expiry_is_joined_without_a_worker_post(self):
+        specs, evidence, holds, custody = self.collect([self.source])
+        self.assertEqual(specs, (self.source.spec,))
+        self.assertEqual(custody, (self.source.custody,))
+        self.assertFalse(holds)
+        self.assertEqual(len(evidence), 1)
+        self.assertIs(evidence[0].met, False)
+        finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertEqual(finding.state, 'still-failing')
+        self.assertEqual(finding.reason, 'in-custody')
+
+    def test_verified_successor_needs_separate_matching_execution(self):
+        from otto.hosts.attempt_observation import AttemptExecution, AttemptIdentity
+
+        sample = self.examples['late-predecessor']
+        identity = AttemptIdentity(**sample['observation']['identity'])
+        source = replace(self.source, binding=identity, raw=self.raw(sample['observation']),
+                         source_ref=sample['source_ref'], source_digest=sample['source_digest'],
+                         custody=replace(self.source.custody, attempt=identity.attempt))
+        execution = AttemptExecution(identity, sample['observation']['head'], 'independent-monitor',
+                                     instant('2026-12-29T20:17:00Z'), 'fixture:start',
+                                     instant('2026-12-29T20:19:00Z'), 'fixture:progress')
+        for change in (
+                {'execution': None},
+                {'execution': replace(execution, identity=AttemptIdentity(
+                    **sample['observation']['predecessor']))},
+                {'execution': execution, 'trusted_verifiers': ()},
+                {'execution': execution, 'trusted_verifiers': ('independent-monitor',),
+                 'worker_actors': ('independent-monitor',)}):
+            with self.subTest(change=change):
+                _, evidence, _, _ = self.collect([replace(source, **change)])
+                self.assertFalse(any(item.met is True for item in evidence))
+        source = replace(source, execution=execution, trusted_verifiers=('independent-monitor',))
+        specs, evidence, _, custody = self.collect([source])
+        verified, = [item for item in evidence if item.met is True]
+        self.assertEqual((verified.source, verified.start_ref), ('fixture:progress', 'fixture:start'))
+        self.assertEqual((verified.observation_ref, verified.revision),
+                         (sample['source_ref'], sample['source_digest']))
+        finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertEqual(finding.state, 'verified')
+
+    def test_documented_reply_is_not_execution_progress(self):
+        from otto.hosts.attempt_observation import AttemptIdentity
+
+        sample = self.examples['live-reply']
+        observation = dict(sample['observation'])
+        observation['facts'] = dict(observation['facts'], relay='replied')
+        raw = self.raw(observation)
+        identity = AttemptIdentity(**observation['identity'])
+        source = replace(self.source, binding=identity, raw=raw,
+                         source_ref=sample['source_ref'], source_digest=hashlib.sha256(raw).hexdigest(),
+                         custody=replace(self.source.custody, attempt=identity.attempt))
+        specs, evidence, _, custody = self.collect([source])
+        self.assertTrue(any(item.met is None for item in evidence))
+        self.assertFalse(any(item.met is True for item in evidence))
+        finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertNotEqual(finding.state, 'verified')
+
+    def test_missing_or_untrusted_inputs_leave_specific_gaps(self):
+        cases = (
+            (replace(self.source, spec=replace(self.source.spec, authority='')),
+             'missing-dispatch-authority'),
+            (replace(self.source, binding=None), 'missing-attempt-binding'),
+            (replace(self.source, raw=b'edited'), 'unavailable-or-invalid-attempt-observation'),
+            (replace(self.source, custody=None), 'missing-or-stale-dispatch-custody'),
+            (replace(self.source, custody=replace(self.source.custody, authorized=False)),
+             'missing-dispatch-authority'),
+            (replace(self.source, custody_valid_until=instant(self.now)),
+             'missing-or-stale-dispatch-custody'),
+        )
+        for source, code in cases:
+            with self.subTest(code=code):
+                specs, evidence, _, custody = self.collect([source])
+                self.assertIn('gap:' + code, {item.source for item in evidence})
+                finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+                self.assertNotEqual(finding.state, 'verified')
+        specs, evidence, _, custody = self.collect([self.source, self.source])
+        self.assertFalse(custody)
+        self.assertIn('gap:ambiguous-dispatch-provider', {item.source for item in evidence})
+
+    def test_expected_empty_slot_in_a_nonsoftware_workspace(self):
+        from otto.pulse_review_dispatch import DispatchReviewSource
+        from otto.pulse_reviews import ReviewCustody, review_specs
+
+        self.document = {'workspace': 'workspace:garden', 'scope': 'workspace:garden',
+                         'generated_at': self.now, 'concerns': [], 'expected_dispatches': [{
+                             'run': self.run, 'expectation_id': 'spring-planting',
+                             'scope': 'task:garden/plant', 'repo': 'acme/garden',
+                             'issued_at': '2026-12-29T19:00:00Z',
+                             'due_at': '2026-12-29T20:00:00Z',
+                             'dispatcher': 'dispatcher', 'open': True, 'state': 'open',
+                             'binding': '', 'refs': ['fixture:inventory']}]}
+        original, = review_specs(self.document, run=self.run, assignments=self.assignments)
+        spec = replace(original, authority='fixture:authority', dispatch=True)
+        item = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                             spec.assignment, '2026-12-29T20:20:00Z', 'fixture:custody',
+                             authorized=True, complete=True, ready=False, held=False,
+                             lease_conflict=False, attempt='', revision='inventory-v1')
+        source = DispatchReviewSource(spec, custody=item,
+                                      custody_valid_until=instant('2026-12-29T20:25:00Z'))
+        specs, evidence, _, custody = self.collect([source])
+        self.assertEqual(len(specs), 1)
+        self.assertEqual(specs[0].deadline, original.deadline)
+        self.assertTrue(specs[0].dispatch)
+        self.assertEqual(custody, (item,))
+        self.assertTrue(any(e.met is False for e in evidence))
+        findings = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertEqual(findings[0].reason, 'blocked')
+        specs, evidence, _, custody = self.collect([replace(source, custody=replace(item, attempt='other'))])
+        self.assertFalse(custody)
+        self.assertIn('gap:missing-or-stale-dispatch-custody', {e.source for e in evidence})
+
+    def test_a_rerun_keeps_the_same_duty_when_a_delivered_copy_shares_its_id(self):
+        from otto.pulse_review_dispatch import DispatchReviewSource
+        from otto.pulse_reviews import ReviewCustody, review_specs
+
+        self.document = {'workspace': 'workspace:garden', 'scope': 'workspace:garden',
+                         'generated_at': self.now, 'concerns': [], 'expected_dispatches': [{
+                             'run': self.run, 'expectation_id': 'spring-planting',
+                             'scope': 'task:garden/plant', 'repo': 'acme/garden',
+                             'issued_at': '2026-12-29T19:00:00Z',
+                             'due_at': '2026-12-29T20:00:00Z',
+                             'dispatcher': 'dispatcher', 'open': True, 'state': 'open',
+                             'binding': '', 'refs': ['fixture:inventory']}]}
+        original, = review_specs(self.document, run=self.run, assignments=self.assignments)
+        spec = replace(original, authority='fixture:authority', dispatch=True)
+        item = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                             spec.assignment, '2026-12-29T20:20:00Z', 'fixture:custody',
+                             authorized=True, complete=True, ready=False, held=False,
+                             lease_conflict=False, attempt='', revision='inventory-v1')
+        source = DispatchReviewSource(spec, custody=item,
+                                      custody_valid_until=instant('2026-12-29T20:25:00Z'))
+        first = self.collect([source])
+        # The first managed pass delivered the authorized spec; today's read also derives the
+        # ordinary one from the document, so two specs share the ID.
+        delivered = {'binding': {'workspace': spec.workspace, 'run': spec.run},
+                     'receipt': {'at': '2026-12-29T20:21:00Z', 'items': [{
+                         'spec': asdict(first[0][0]), 'id': spec.id, 'revision': 'r1',
+                         'occurrence': '1'}]}}
+        second = collect_sources(self.workspace, self.document, run=self.run,
+                                 assignments=self.assignments, records=[delivered], posts=[],
+                                 responses=[], dispatch_rows=[source])
+        self.assertEqual(len(second[0]), 1)
+        self.assertEqual((second[0][0].deadline, second[0][0].authority, second[0][0].dispatch),
+                         (original.deadline, 'fixture:authority', True))
+        self.assertEqual(second[3], (item,))
+        self.assertNotIn('gap:ambiguous-dispatch-provider', {e.source for e in second[1]})
+
+    def test_missing_provider_preserves_existing_empty_contract(self):
+        self.assertEqual(self.collect(None), ((), (), (), ()))
