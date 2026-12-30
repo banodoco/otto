@@ -22,6 +22,9 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from otto.controller.fence import ScheduleStore  # noqa: E402
+from otto.controller.runner import ControllerRunner, ShellLauncher  # noqa: E402
+from otto.controller.service import ControllerService  # noqa: E402
 from otto.runtime.directory import parse_liveness_snapshot  # noqa: E402
 
 
@@ -148,6 +151,7 @@ class OutboxDeliveryTests(NotifyCase):
         report = self.drain(transport)  # a "restarted" process: the destination can now be asked
         self.assertEqual(transport.sent, ["a1"], "found at the destination, so not sent again")
         self.assertEqual([d["id"] for d in report["delivered"]], ["a1"])
+        self.assertEqual(report["health"]["state"], "ok")
 
     def test_a_lost_reply_that_cannot_be_looked_up_costs_one_blind_resend_not_a_loop(self):
         self.raise_alert()
@@ -329,6 +333,7 @@ class DrainCliTests(NotifyCase):
         code, report = self.run_cli([{"id": "has spaces", "kind": "schedule"}], Scripted())
         self.assertEqual(code, 0)
         self.assertEqual(report["rejected"][0]["id"], "has spaces")
+        self.assertEqual(report["health"]["state"], "degraded")
         self.assertEqual(report["delivered"], [])
 
 
@@ -528,6 +533,73 @@ class WatchdogTests(unittest.TestCase):
 
     def state(self):
         return json.loads(self.s3.objects[watchdog.DEFAULT_STATE_KEY])
+
+    def test_real_drain_and_published_status_page_despite_fresh_heartbeat_then_recover(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        remote = str(root / "state.git")
+        subprocess.run(["git", "init", "--quiet", "--bare", remote], check=True)
+        moment = NOW
+        store = ScheduleStore(remote, ["future"])
+        self.addCleanup(store.close)
+        launcher = ShellLauncher(host_lock=root / "lock")
+        runner = ControllerRunner([dict(id="future", kind="once", schedule=iso(NOW + timedelta(days=1)),
+                                        command="python -m deploy.aws.controller.tick --host h")],
+                                  store, mode="live", holder="h", clock=lambda: moment, launcher=launcher)
+        runner.bind_pulse_runner(lambda args: {"ok": True})
+        put = FakePut()
+        route = Scripted(ready="no audience; token ghp_" + "a" * 30)
+        notify.enqueue("urgent", "fault", "source", severity="urgent", state_dir=root)
+
+        def hook(module, action, payload, timeout, env):
+            if action == "drain":
+                return notify.drain(payload["pending"], transport=route, directory=root)
+            if action == "publish":
+                return observe.publish(payload, directory=root, put=put, now=moment)
+            return {}
+
+        service = ControllerService(runner, dict(frozen_at=iso(NOW), held_hosts=[], adopted=[], owed=[]),
+                                    adapter=hook)
+        self.addCleanup(service.close)
+
+        def step():
+            service.tick()
+            for future in service.hooks.values():
+                future.result(timeout=5)
+            key, status = put.writes[-1]
+            self.assertTrue(key.endswith("status.json"))
+            self.assertEqual(status["tick_at"], iso(moment))
+            self.put_status(status)
+            return status["delivery"]
+
+        step()
+        health = step()
+        self.assertEqual((health["status"], health["pending"]), ("degraded", 1))
+        self.assertIn("no audience", health["last_error"])
+        self.assertNotIn("ghp_", health["last_error"])
+        self.assertTrue(self.run_at(moment)["verdict"]["healthy"])
+        moment += timedelta(seconds=watchdog.DELIVERY_GRACE_SEC)
+        step()
+        self.assertEqual(self.run_at(moment)["verdict"]["kind"], watchdog.DELIVERY)
+        self.run_at(moment)
+        self.assertEqual([n["kind"] for n in self.pages], ["page"])
+        route.ready = ""
+        with sqlite3.connect(root / notify.OUTBOX_NAME) as c:
+            c.execute("UPDATE alerts SET next_attempt_at = 0, lease_until = 0")
+        step()
+        self.assertEqual(step()["pending"], 0)
+        self.assertTrue(self.run_at(moment)["verdict"]["healthy"])
+        self.assertEqual([n["kind"] for n in self.pages], ["page", "recovery"])
+
+    def test_stuck_or_unconfigured_delivery_is_independent_of_heartbeat(self):
+        for status, pending, oldest in (("unconfigured", 0, 0), ("ok", 1, 900)):
+            delivery = dict(status=status, pending=pending, oldest_pending_age_s=oldest,
+                            degraded_since=iso(NOW - timedelta(hours=1)))
+            doc = observe.build_status(evaluation(delivery=delivery))
+            self.assertEqual(watchdog.evaluate(doc, now=NOW, max_age=600)["kind"], watchdog.DELIVERY)
+            doc["tick_at"] = iso(NOW - timedelta(hours=1))
+            self.assertEqual(watchdog.evaluate(doc, now=NOW, max_age=600)["kind"], watchdog.STALE)
 
     def test_a_fresh_heartbeat_pages_nobody(self):
         self.put_status(good_status(NOW - timedelta(minutes=2)))

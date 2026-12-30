@@ -1045,6 +1045,26 @@ class Ec2FleetTransport:
             command_id=_command_id(command_id),
         )
 
+    def lookup_result(self, job_id: str, instance_id: str) -> Mapping[str, Any]:
+        """Resolve a lost submit reply without sending a run request.
+
+        Only the fleet's explicit, identity-bound negative answer proves absence.
+        A reservation without a command may already have reached SSM.
+        """
+        _matching(job_id, JOB_ID_PATTERN, "job_id", "32 lowercase hexadecimal characters")
+        result = self._call("result", instance_id=_instance_id(instance_id), job_id=job_id)
+        state = result.get("lookup")
+        if (result.get("ok") is not True or result.get("job_id") != job_id
+                or result.get("instance_id") != instance_id
+                or state not in ("absent", "unconfirmed", "in_progress", "terminal")):
+            raise InvocationError("unverified fleet result lookup")
+        if state in ("absent", "unconfirmed"):
+            if result.get("command_id") is not None or result.get("status") is not None:
+                raise InvocationError("conflicting fleet result lookup")
+        else:
+            _command_id(result.get("command_id"))
+        return result
+
     def messages(self, job_id: str) -> Mapping[str, Any]:
         """Read the agent message stream for a job."""
 

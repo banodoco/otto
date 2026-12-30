@@ -17,6 +17,10 @@ import unittest
 from unittest.mock import patch
 
 from otto import shared_reads, wake
+from otto.controller.__main__ import main as controller_main
+from otto.controller.fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAILED, ScheduleStore
+from otto.controller.runner import ControllerRunner, ShellLauncher, _iso
+from otto.controller.service import ControllerService
 from otto.core import board_codec, board_reader
 from otto.core.git_cas import GitCasRefused
 from otto.packs.boards import comms
@@ -108,6 +112,27 @@ class IntakeCase(unittest.TestCase):
         self.cfg = {'owner_id': OWNER, 'self_id': SELF, 'self_login': 'controller',
                     'allowed_repos': {REPO: 123}, 'inbox': dict(INBOX), 'threads': [],
                     'adoptions': [], 'model_route': 'test'}
+
+    def executable(self, name, body):
+        path = self.root / name
+        path.write_text(f'#!{sys.executable}\n' + body)
+        path.chmod(0o700)
+        return path
+
+    def bindings(self):
+        config = self.root / 'controller.toml'
+        config.write_text(f'fence_repo = "{self.remote}"\nledger = "{self.root}/ledger"\nholder = "test"\n')
+        config.chmod(0o600)
+        bindings = self.root / 'intake.json'
+        bindings.write_text(json.dumps(self.cfg))
+        bindings.chmod(0o600)
+        routing = self.root / 'model-routing.yaml'
+        routing.write_text('default_route: test\nroutes:\n  test:\n    model: local/test\n    effort: low\n')
+        env = patch.dict(os.environ, OTTO_CONTROLLER_CONFIG=str(config), OTTO_CONTROLLER_STATE_DIR=str(self.root),
+                         OTTO_MODEL_ROUTING=str(routing), PATH=f"{self.root}:{os.environ['PATH']}")
+        env.start()
+        self.addCleanup(env.stop)
+        return config
 
     def open_journal(self):
         journal = Journal(self.remote)
@@ -253,8 +278,8 @@ class BoardTest(IntakeCase):
 
     def test_tick_refusal_releases_the_claim_and_stays_loud(self):
         self.gh.add(8, 5, envelope(5))
-        with self.assertRaisesRegex(ValueError, 'tick refused'):
-            self.run_board(4)
+        code, result = self.run_board(4)
+        self.assertEqual((code, result['outcome'], result['woke']), (4, 'refused', False))
         (work,) = self.journal.read().pending.values()
         self.assertEqual((work.comment_id, work.phase, work.job_id, work.intent_id), (5, 'queued', '', ''))
         self.restart()
@@ -310,6 +335,191 @@ class BoardTest(IntakeCase):
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [6])
 
 
+class BoardAdapterTest(IntakeCase):
+    """Actual service → intake → tick subprocesses. Only gh and AWS are offline."""
+
+    def setUp(self):
+        super().setUp()
+        self.journal.initialize({EVENT: 4})
+        self.cfg['routes'] = [dict(role='lead', board=ROUTE.board, generation=1, session='lead-seat',
+                                   run='round', binding_id='seat', trusted=['alice'], wake=True,
+                                   wake_owner='controller')]
+        self.config = self.bindings()
+        self.gh.add(8, 5, envelope(5))
+        self.executable('gh', f'''
+import sys, json
+if sys.argv[1] == "auth":
+    print("fixture")
+else:
+    print("HTTP/1.1 200 OK\\n")
+    print(json.dumps({self.gh.issues[8]!r} if "/comments?" in sys.argv[-1] else
+                     {{"number": 8, "comments": 1, "body": "", "state": "open"}}))
+''')
+        aws = self.executable('aws', f'''
+import sys, json, os
+from pathlib import Path
+request = json.loads(Path(sys.argv[-2].removeprefix("fileb://")).read_text())
+action = request["action"]
+with Path(__file__).with_name("calls").open("a") as out:
+    print(json.dumps([action, request.get("job_id"), request.get("command_id")]), file=out)
+mode = os.environ.get("TEST_FLEET")
+if action == "run" or (mode == "busy" and action == "status"):
+    sys.exit(1)  # reply lost
+if action == "result":
+    reply = dict(ok=True, instance_id=request["instance_id"], job_id=request["job_id"])
+    if mode == "legacy" and not request.get("command_id"):
+        reply = dict(error="Unknown action or incorrect fields")
+    elif mode in ("absent", "unconfirmed"):
+        reply.update(lookup=mode, command_id=None)
+    else:
+        failed = mode == "red"
+        reply.update(lookup="terminal", status="Failed" if failed else "Success",
+                     command_id="{COMMAND}", exit_code=int(failed))
+else:
+    reply = {{"status": {{"instance": {{"state": "running"}}}}, "ready": {{"ready": True}},
+             "messages": {{"messages": []}}}}[action]
+Path(sys.argv[-1]).write_text(json.dumps(reply))
+''')
+        self.host = 'i-0123456789abcdef0'
+        os.environ.update(OTTO_AWS_BIN=str(aws), OTTO_AWS_FLEET_FUNCTION='fixture',
+                          OTTO_CONTROLLER_ALLOWED_HOSTS=self.host,
+                          OMP_RELEASE_PREFIX='s3://fixture/workspace/otto-controller/releases/' + 'a' * 40)
+        os.environ.pop('OTTO_AWS_BEARER_FILE', None)
+        self.now = NOW
+        self.clock = lambda: datetime.fromtimestamp(self.now, timezone.utc)
+        self.slot = _iso(self.clock())
+        self.rows = [dict(id='wake', kind='once', schedule=self.slot, command=(
+            f'python -m deploy.aws.controller.intake board --board {ROUTE.board} --wake lead '
+            f'--host {self.host} --role lead --workspace otto --target {ROUTE.board}'))]
+        self.handoff = dict(frozen_at=_iso(datetime.fromtimestamp(NOW - 1, timezone.utc)),
+                            held_hosts=[], adopted=[], owed=[])
+        (self.root / 'handoff.json').write_text(json.dumps(self.handoff))
+        self.store = ScheduleStore(self.remote, ['wake'], clock=self.clock)
+        self.addCleanup(self.store.close)
+        self.start()
+
+    def start(self):
+        launcher = ShellLauncher(host_lock=self.root / 'controller.lock', receipts_dir=self.root / 'receipts',
+                                 clock=self.clock)
+        runner = ControllerRunner(self.rows, self.store, mode='live', holder='test', clock=self.clock,
+                                  launcher=launcher, ledger=self.root / 'ledger')
+        runner.bind_pulse_runner(lambda argv: {'ok': True})
+        self.service = ControllerService(runner, self.handoff, adapter=lambda *args: {})
+        self.addCleanup(self.service.close)
+
+    def run_pass(self, mode):
+        os.environ['TEST_FLEET'] = mode
+        result, = self.service.replay(1)
+        return result
+
+    @property
+    def state(self):
+        return json.loads(self.service.control.read_tree()[1]['control.json'])
+
+    @property
+    def fence(self):
+        return self.store.fence_for('wake').reservation('wake', self.slot)
+
+    @property
+    def calls(self):
+        return [json.loads(row) for row in (self.root / 'calls').read_text().splitlines()]
+
+    def test_refusal_spends_slot_but_releases_ask_and_never_adopts(self):
+        os.environ['OTTO_CONTROLLER_ALLOWED_HOSTS'] = ''
+        result = self.run_pass('refused')
+        self.assertEqual((result['status'], result['returncode'], result['woke']), ('failed', 4, False))
+        self.assertEqual(self.fence.state, FAILED)
+        self.assertEqual(self.state['active'], {})
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['queued'])
+        self.now += 60
+        self.assertEqual(self.service.replay(1), [])
+        self.assertFalse((self.root / 'calls').exists())
+
+    def test_deferral_rearms_then_ambiguous_submission_recovers_without_second_run(self):
+        self.assertEqual(self.run_pass('busy')['returncode'], 75)
+        self.assertEqual(self.fence.state, DEFERRED_NO_LAUNCH)
+        self.assertEqual(self.state['schedules']['wake']['owed'], self.slot)
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['queued'])
+        self.now += 60
+        result = self.run_pass('lost')
+        self.assertEqual(self.fence.state, AMBIGUOUS)
+        self.assertEqual(result['status'], 'unknown')
+        job = result['job_id']
+        self.service.close()
+        self.start()
+        self.now += 60
+        self.assertEqual(self.run_pass('unconfirmed')['status'], 'unknown')
+        self.assertEqual(self.state['active']['wake']['job_id'], job)
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['invoking'])
+        self.now += 60
+        result = self.run_pass('green')
+        self.assertEqual((result['status'], result['adopted'], result['woke']), ('ok', True, False))
+        self.assertEqual(self.fence.state, COMPLETED)
+        self.assertEqual(self.state['active'], {})
+        self.assertFalse(self.journal.read().pending)
+        self.assertEqual([c for c in self.calls if c[0] in ('run', 'result')],
+                         [['run', job, None], ['result', job, None], ['result', job, None]])
+
+    def test_failed_adoption_settles_original_batch(self):
+        self.run_pass('lost')
+        self.now += 60
+        result = self.run_pass('red')
+        self.assertEqual((result['returncode'], result['adopted'], result['woke']), (3, True, False))
+        self.assertEqual(self.fence.state, FAILED)
+        self.assertFalse(self.journal.read().pending)
+        self.assertEqual(self.state['active'], {})
+        self.assertEqual(sum(call[0] == 'run' for call in self.calls), 1)
+
+    def test_fleet_absence_spends_the_slot_without_spending_the_ask(self):
+        self.run_pass('lost')
+        self.now += 60
+        result = self.run_pass('absent')
+        self.assertEqual((result['returncode'], result['outcome']), (4, 'absent'))
+        self.assertEqual(self.fence.state, FAILED)
+        self.assertEqual(self.state['active'], {})
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['queued'])
+        self.assertEqual(sum(call[0] == 'run' for call in self.calls), 1)
+
+    def legacy(self):
+        job = self.run_pass('lost')['job_id']
+        self.now += 60
+        self.assertEqual(self.run_pass('legacy')['status'], 'unknown')
+        report = self.service.tick()
+        self.assertIn('lookup unsupported', report['errors'][0])
+        self.assertEqual(report['held_hosts'], [self.host])
+        self.assertTrue(self.state['pending'])
+        self.service.close()
+        return job
+
+    def operator(self, *args):
+        path = self.root / 'schedules.json'
+        path.write_text(json.dumps({'schedules': self.rows}))
+        pulse = self.executable('pulse', 'print("{}")')
+        out = io.StringIO()
+        with redirect_stdout(out):
+            rc = controller_main(['--mode', 'live', '--config', str(self.config), '--schedules', str(path),
+                                  '--pulse-cmd', str(pulse), '--once', '--json', *args])
+        return rc, json.loads(out.getvalue() or '[]')
+
+    def test_legacy_lambda_manual_command_is_poll_only(self):
+        job = self.legacy()
+        code, results = self.operator('--reconcile-command-id', f'{job}={COMMAND}')
+        self.assertEqual((code, results[0]['adopted']), (0, True))
+        self.assertFalse(self.journal.read().pending)
+        self.assertIn(['result', job, COMMAND], self.calls)
+        self.assertEqual(sum(call[0] == 'run' for call in self.calls), 1)
+
+    def test_legacy_lambda_manual_absence_is_job_bound_and_never_relaunches(self):
+        job = self.legacy()
+        self.assertEqual(self.operator('--confirm-absent', 'f' * 32), (1, []))
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['invoking'])
+        before = self.calls
+        code, results = self.operator('--confirm-absent', job)
+        self.assertEqual((code, results[0]['reason']), (1, 'operator_confirmed_absent'))
+        self.assertEqual([w.phase for w in self.journal.read().pending.values()], ['queued'])
+        self.assertEqual(self.calls, before)
+
+
 class InboxTest(IntakeCase):
     def setUp(self):
         super().setUp()
@@ -353,6 +563,60 @@ class InboxTest(IntakeCase):
         with patch.object(intake.routing, 'resolve_model', return_value='test'):
             return intake.serve_inbox(self.journal, self.reader(), self.cfg, self.authority,
                                       self.root, 'controller', invoke=invoke, post=post)
+
+    def test_private_rendered_binding_runs_one_verified_native_turn_and_confirms_reply(self):
+        sid = 'a4d30a9f-d5a4-4216-9ff7-5845d16407a1'
+        path = self.root / 'prior.jsonl'
+        path.write_text(json.dumps({'type': 'session', 'id': sid, 'cwd': str(self.root)}) + '\n')
+        target = self.cfg['inbox']
+        target.pop('fresh')
+        target.update(session='owner-seat', binding_id='seat', run='round', generation=1,
+                      trusted=['alice'], wake=True, wake_owner='controller',
+                      handoff=dict(session=sid, native_id=sid, native_url=path.resolve().as_uri(),
+                                   trusted=True, predecessor_stopped=False, session_compatible=True))
+        config = self.bindings()
+        self.gh.add(1, 3, 'verified owner question')
+        self.executable('omp', '''
+import json, sys
+prompt = sys.stdin.read()
+assert "verified owner question" in prompt
+with open(sys.argv[sys.argv.index("--resume") + 1], "a") as log:
+    for role, text in [("user", prompt), ("assistant", "verified private answer")]:
+        print(json.dumps(dict(type="message", id=role, message=dict(role=role, content=text))), file=log)
+''')
+        self.executable('gh', '''
+import sys
+from pathlib import Path
+assert sys.argv[1:4] == ["issue", "comment", "1"]
+Path(__file__).with_name("reply").write_text(sys.stdin.read())
+''')
+        reply = self.root / 'reply'
+        original = self.gh.get
+
+        def get(endpoint, etag):
+            if reply.exists() and not self.posts:
+                self.posts.append(reply.read_text())
+                self.gh.add(1, 100, self.posts[0], 'controller', SELF, 'Bot')
+            return original(endpoint, etag)
+
+        self.gh.get = get
+
+        def run():
+            output = io.StringIO()
+            with patch.object(shared_reads, 'shared_board_reader', return_value=self.reader()), redirect_stdout(output):
+                self.assertEqual(intake.main(['inbox', '--config', str(config)]), 0, output.getvalue())
+            return json.loads(output.getvalue())
+
+        self.assertEqual(run()['status'], 'held')
+        self.assertFalse(reply.exists())
+        target['handoff']['predecessor_stopped'] = True
+        (self.root / 'intake.json').write_text(json.dumps(self.cfg))
+        receipt = run()
+        self.assertEqual((receipt['status'], receipt['receipt_id']), ('ok', 100))
+        self.assertEqual(self.posts, [f"<!-- otto:intake:{receipt['operation_id']} -->\nverified private answer"])
+        self.assertFalse(self.journal.read().pending)
+        self.assertEqual(run()['status'], 'idle')
+        self.assertEqual(path.read_text().count('verified owner question'), 1)
 
     def test_adoption_requires_owner_exact_first_line_and_allowlisted_identity(self):
         candidate = dict(INBOX, issue=3, issue_id=203)

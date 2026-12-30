@@ -15,11 +15,13 @@ import io
 import json
 import os
 import re
+import runpy
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 _REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -159,6 +161,13 @@ class FakeFleet:
         index = min(row["polls"], len(self.poll_script) - 1)
         row["polls"] += 1
         return {"job_id": job_id, "command_id": command_id, **self.poll_script[index]}
+
+    def lookup_result(self, job_id, instance_id):
+        self.calls.append("lookup")
+        row = self.jobs.get(job_id)
+        if not row or not row["command_id"]:
+            return {"lookup": "unconfirmed" if row else "absent"}
+        return {"lookup": "in_progress", "command_id": row["command_id"]}
 
     def messages(self, job_id):
         self.calls.append("messages")
@@ -483,7 +492,7 @@ class RecoveryTests(TickCase):
         self.assertTrue(second["adopted"])
         self.assertEqual(len(fleet.submits), 1, "recovery must not submit a second time")
 
-    def test_lost_reply_after_the_fleet_stored_the_command_resubmits_byte_identically(self):
+    def test_lost_reply_after_the_fleet_stored_the_command_reattaches_read_only(self):
         fleet = self.fleet()
         fleet.fault = "lost_after_command"
         code, first = self.run_tick(fleet)
@@ -494,7 +503,10 @@ class RecoveryTests(TickCase):
         code, second = self.run_tick(fleet)
         self.assertEqual((code, second["status"]), (0, "ok"))
         self.assertEqual(len(fleet.jobs), 1, "one job, ever")
-        self.assertEqual(fleet.submits[0], fleet.submits[1], "the resubmission is byte-identical")
+        self.assertEqual(len(fleet.submits), 1)
+        self.assertTrue(second["adopted"])
+        self.assertFalse(second["launched"])
+        self.assertEqual(fleet.calls[-3:], ["lookup", "poll", "messages"])
 
     def test_unknown_submission_is_never_launched_a_second_time(self):
         fleet = self.fleet()
@@ -503,7 +515,8 @@ class RecoveryTests(TickCase):
         self.assertEqual((code, first["status"]), (1, "unknown"))
         fleet.fault = None
         code, second = self.run_tick(fleet)
-        # The fleet itself answers `Unconfirmed submission`; that is still unknown.
+        self.assertEqual(len(fleet.submits), 1)
+        self.assertEqual(fleet.calls[-1], "lookup")
         self.assertEqual((code, second["status"], second["reason"]), (1, "unknown", "submission_unconfirmed"))
         self.assertEqual(len(fleet.jobs), 1)
         self.assertEqual(second["job_id"], first["job_id"])
@@ -618,6 +631,58 @@ class RealTransportTests(TickCase):
         return Ec2FleetTransport(config, invoker=invoker, sleeper=lambda s: None,
                                  retry=RetryPolicy(max_attempts=2, base_delay=0, max_delay=0, jitter=0))
 
+    def test_result_patch_resolves_only_the_bound_fleet_record_and_never_issues_a_command(self):
+        # Apply the deployment delta to a private copy, never the captured baseline.
+        source = self.tmp / "index.py"
+        shutil.copyfile(BUNDLE.parent / "fleet-baseline/controller/index.py", source)
+        subprocess.run(["git", "apply", str(BUNDLE / "fleet-result.patch")], cwd=self.tmp, check=True)
+        aws = mock.MagicMock()
+        modules = {"boto3": aws, "botocore.config": mock.MagicMock(),
+                   "botocore.exceptions": mock.MagicMock(ClientError=OSError, BotoCoreError=RuntimeError)}
+        env = dict(TEMPLATE="t", DOCUMENT="v1", DOCUMENT_V2="v2", BUCKET="b", TABLE="jobs")
+        with mock.patch.dict(os.environ, env), mock.patch.dict(sys.modules, modules):
+            handler = runpy.run_path(str(source))["handler"]
+        table = aws.resource.return_value.Table.return_value
+        ssm = aws.client.return_value
+        job = "e" * 32
+        fleet = self.transport(lambda request: handler(request, None))
+        table.get_item.return_value = {}
+        self.assertEqual(fleet.lookup_result(job, HOST)["lookup"], "absent")
+        table.get_item.assert_called_once_with(Key={"key": "job#" + job}, ConsistentRead=True)
+        row = {"instance_id": HOST}
+        table.get_item.return_value = {"Item": row}
+        self.assertEqual(fleet.lookup_result(job, HOST)["lookup"], "unconfirmed")
+        with self.assertRaises(FleetRefused):
+            fleet.lookup_result(job, OTHER_HOST)
+        ssm.get_command_invocation.assert_not_called()
+        row["command_id"] = COMMAND
+        invocation = dict(DocumentName="v2", DocumentVersion="1", InstanceId=HOST,
+                          CommandId=COMMAND, Status="InProgress")
+        ssm.get_command_invocation.return_value = invocation
+        pending = fleet.lookup_result(job, HOST)
+        self.assertEqual((pending["lookup"], pending["command_id"]), ("in_progress", COMMAND))
+        invocation.update(Status="Success", ResponseCode=0)
+        final = fleet.lookup_result(job, HOST)
+        self.assertEqual((final["lookup"], final["status"], final["command_id"]), ("terminal", "Success", COMMAND))
+        ssm.get_command_invocation.assert_called_with(CommandId=COMMAND, InstanceId=HOST, PluginName="RunJob")
+        ssm.send_command.assert_not_called()
+        self.assertTrue(all(call.kwargs["Item"]["key"] == "lock" for call in table.put_item.call_args_list))
+
+    def test_legacy_or_unbound_lookup_is_not_absence(self):
+        for response, reason in [
+                ({"error": "Unknown action or incorrect fields"}, "lookup_unsupported"),
+                ({"error": "command_id required"}, "lookup_unsupported"),
+                ({"ok": True, "lookup": "absent", "instance_id": OTHER_HOST, "job_id": "e" * 32}, "lookup_failed"),
+                ({"ok": True, "lookup": "absent", "instance_id": HOST, "job_id": "f" * 32}, "lookup_failed"),
+                ({"ok": True, "lookup": "absent", "instance_id": HOST, "job_id": "e" * 32,
+                  "command_id": COMMAND}, "lookup_failed")]:
+            with self.subTest(response=response):
+                calls = []
+                transport = self.transport(lambda req: calls.append(req) or response)
+                code, receipt = self.run_tick(transport, "--adopt-only", env=self.env(OTTO_CONTROLLER_JOB_ID="e" * 32))
+                self.assertEqual((code, receipt["status"], receipt["reason"]), (1, "unknown", reason))
+                self.assertEqual(calls, [{"action": "result", "instance_id": HOST, "job_id": "e" * 32}])
+
     def test_full_lifecycle_over_the_real_transport(self):
         seen: list[dict] = []
 
@@ -693,12 +758,13 @@ class AdoptOnlyTests(TickCase):
             env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1", OTTO_CONTROLLER_JOB_ID=job))
         self.assertEqual((code, receipt["status"], receipt["outcome"]), (3, "failed", "red"))
 
-    def test_adopt_only_without_a_command_id_is_unknown_and_submits_nothing(self):
+    def test_adopt_only_without_a_command_id_requires_explicit_absence(self):
         fleet = self.fleet()
         code, receipt = self.run_tick(
             fleet, env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1", OTTO_CONTROLLER_JOB_ID="e" * 32))
-        self.assertEqual((code, receipt["status"], receipt["reason"]), (1, "unknown", "adopt_unreachable"))
-        self.assertEqual(fleet.calls, [])
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (4, "failed", "absent"))
+        self.assertFalse(receipt["launched"])
+        self.assertEqual(fleet.calls, ["lookup"])
 
     def test_adopt_only_finds_the_command_in_the_local_intent(self):
         fleet = self.fleet()

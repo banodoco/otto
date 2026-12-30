@@ -148,7 +148,7 @@ Resources:
   ControllerSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
-      GroupDescription: otto-controller: SSM-only, no inbound
+      GroupDescription: "otto-controller: SSM-only, no inbound"
       VpcId: !Ref VpcId
       SecurityGroupIngress: []
       SecurityGroupEgress:
@@ -174,7 +174,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: otto-controller-role
-      Description: otto-controller host role: SSM, its own prefixes, approved invocations.
+      Description: "otto-controller host role: SSM, its own prefixes, approved invocations."
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -189,13 +189,24 @@ Resources:
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: OwnPrefixReadWrite
+              - Sid: OwnPrefixRead
                 Effect: Allow
                 Action:
                   - s3:GetObject
-                  - s3:PutObject
                 Resource:
                   - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/*"
+              # The controller writes exactly the three objects observe.py
+              # publishes. releases/* is the immutable bundle prefix and
+              # status/watchdog-state.json is the independent watchdog's own
+              # state: neither is ever a controller write.
+              - Sid: OwnOutputsWrite
+                Effect: Allow
+                Action:
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/status/status.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/status/liveness.json"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/fleet-owners.json"
               - Sid: ReleasePrefixReadOnly
                 Effect: Allow
                 Action:
@@ -215,6 +226,7 @@ Resources:
                 Effect: Allow
                 Action:
                   - sns:Publish
+                  - sns:GetTopicAttributes
                 Resource:
                   - !Ref AlertTopicArn
               - Sid: FleetReadOnly
@@ -271,11 +283,18 @@ Resources:
           - |
             #!/bin/bash
             set -euo pipefail
-            install -d -m 0700 -o ec2-user -g ec2-user /var/lib/otto-controller
-            install -d -m 0755 -o root -g root /opt/otto/releases /etc/otto
             export DEBIAN_FRONTEND=noninteractive
+            # Ubuntu ships `ubuntu`, not `ec2-user`: create the one service account
+            # the unit, install.sh and these directories all name.
+            id -u ec2-user >/dev/null 2>&1 || useradd --create-home --shell /bin/bash --user-group ec2-user
+            install -d -m 0700 -o ec2-user -g ec2-user /var/lib/otto-controller
+            install -d -m 0755 -o root -g root /opt/otto/releases
+            install -d -m 0750 -o root -g ec2-user /etc/otto
             apt-get update -y
             apt-get install -y --no-install-recommends ca-certificates git jq unzip
+            snap wait system seed.loaded
+            snap install aws-cli --classic
+            ln -sf /snap/bin/aws /usr/local/bin/aws
             echo "otto-controller bootstrap complete: release ${ReleaseSha}"
           - ReleaseSha: !Ref ReleaseSha
 
@@ -291,7 +310,7 @@ Resources:
     Type: AWS::IAM::Role
     Properties:
       RoleName: otto-controller-watchdog-role
-      Description: otto-controller watchdog: the status object, its own state, one alert.
+      Description: "otto-controller watchdog: the status object, its own state, one alert."
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
