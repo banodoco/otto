@@ -13,7 +13,7 @@ Every row was resolved against its pull request or commit on 30 December 2026. T
 | Card | Home | Revision | State |
 | --- | --- | --- | --- |
 | PER-1 | `banodoco/otto#1266` | `9500b7ddeb2b44b36771d866cd3de4623fa71e46` | merged; ancestor of base |
-| PER-2 | `~/Documents/personal-relay`, branch `per-2/reproducible-candidate` (supersedes `per-2-durable-alert-path`) | `b7e4839517f0bc94b8f324d6a912dcb626450a67` | committed, **not** a pull request; reproducible from a clean checkout (§6, §7); **live deploy held** (§2, §6) |
+| PER-2 | `~/Documents/personal-relay`, branch `per-2/r-remediated` (supersedes `per-2/reproducible-candidate` `b7e4839517f0bc94b8f324d6a912dcb626450a67` and `per-2-durable-alert-path`) | `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d` | committed, **not** a pull request; a brand-new clean clone passes `1403 / 1403` tests with no failure; **live deploy held** (§2, §6) |
 | PER-3 | `banodoco/otto#1271` | `add3ae70c583384b0311695856da6c0705157439` | merged; **is** the base |
 | PER-4a | `banodoco/otto#1270` | `17f6d2b8d1e2844c230a27b60b130fc42a6fbb78` | merged; ancestor of base; **Lambda deploy held** |
 | PER-4b | `banodoco/astrid-dev#6675` | `427c261f48e9b6af6cba038afb2c4c76fde33f9a` | merged (head `6bc6e8743540ed0bfa0ff41bcc082bf04e7c4c8a`, merge commit as shown) |
@@ -94,9 +94,9 @@ Only after `R` returns `ACCEPT` and each surface's owner authorizes its deploy:
 
 ## 6. Limits and findings carried to `R`
 
-- **`PER-2` reproducibility — repaired, then re-proved from a clean checkout.** This record first carried `PER-2` as the owner's `388/388` report, and the commit it named was **not** reproducible. `b886f1809863487f08a0f9e421f99f94b958e693` shipped `PER-2`'s own files but left their prerequisites uncommitted in `~/Documents/personal-relay`, so a clean clone of it runs **303 tests, 16 failures and 7 errors**: the relay baseline imports `otto_tools.host_setup_alerts`, which no commit contained, and the commit's own test constants name a `relay/otto_routing.py` it does not ship. The repair is **`b7e4839517f0bc94b8f324d6a912dcb626450a67`** on `per-2/reproducible-candidate` (parent `b886f18…`), which commits exactly the tree the owner measures. A **second, separate clone of that SHA with nothing overlaid** runs the seven target modules as `Ran 388 tests` / `OK` — 0 failures, 0 errors (§7) — and its full `discover`, `1363 tests, 13 failures`, carries **no failure in any of those seven modules**.
-- **`PER-2`'s remaining red is not `PER-2`'s.** The four full-suite failures an earlier pass flagged against `PER-2` (`test_the_shipped_canaries_name_distinct_cursors`, `test_the_roster_folds_the_rows_into_the_documented_ladder`, and `test_cli`'s orphan-check pair) already fail at the **pre-`PER-2` base** `ed8a63e` and assert shipped-manifest and orphan-check expectations `PER-2` does not touch; the fifth, `test_the_two_sides_share_a_ref_namespace_and_a_document_shape`, exercises `relay/controller_fence.py`, an **uncommitted** module absent from `PER-2`'s commit. The eight `test_progress` failures sit in files byte-identical to the base and pass in isolation. None is caused by `PER-2`, so none was “fixed” here.
-- **`PER-2` still has no hosted run.** `~/Documents/personal-relay` configures no git remote, so neither SHA has a CI result; the reproducible branch is kept locally in that repository. `R` should read `PER-2` as machine-verified from a clean checkout and hosted-unverified.
+- **`PER-2` reproducibility — repaired, then re-proved from a clean checkout.** This record first carried `PER-2` as the owner's `388/388` report, and the commit it named (`b886f1809863487f08a0f9e421f99f94b958e693`) was **not** reproducible: it left its prerequisites uncommitted, so a clean clone runs 303 tests with 16 failures and 7 errors. An intermediate repair, `b7e4839517f0bc94b8f324d6a912dcb626450a67`, committed the measured tree, and `R` then returned five relay findings (#8–#12) against it. The remediated candidate is **`dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d`** on `per-2/r-remediated`: a **brand-new clean clone of that SHA with nothing overlaid** passes **`1403 / 1403` tests, 0 failures** (§7), the launch `UserData` is `2,762` bytes (was `28,447`), and `relay/controller_fence.py` is **committed** and in sync with Otto's copy.
+- **`PER-2`'s earlier full-suite red is gone, not explained away.** Earlier passes flagged `test_the_shipped_canaries_name_distinct_cursors`, `test_the_roster_folds_the_rows_into_the_documented_ladder`, `test_cli`'s orphan-check pair, `test_the_two_sides_share_a_ref_namespace_and_a_document_shape` (which exercised `relay/controller_fence.py`, then **uncommitted** — that statement is withdrawn: the module is now committed and synced with Otto) and eight `test_progress` cases against the earlier commits. The remediated commit's full discovery has **no failure**.
+- **`PER-2` still has no hosted run.** `~/Documents/personal-relay` configures no git remote, so the remediated SHA has no CI result; the `per-2/r-remediated` branch is kept locally in that repository. `R` should read `PER-2` as machine-verified from a clean checkout and hosted-unverified.
 - **`R` remediation (this record, after `HOLD`).** The verifier now judges every record on its own evidence before it deduplicates (only an exact replay is ignored, so `clean A → failed A → clean B` is `unproven` 1 of 2), requires a named worker distinct from a named witness, and certifies nothing live without a complete deployed identity. A window that starts after a loop's handover keeps the loop open instead of reverting to "any line closes it", and a stale same-role whole-ledger `STATUS` can neither replace nor drop the holder's entry. `host_healthy` is a narrow host observation carried by the dispatcher snapshot Pulse already reads (no extra read) and read by no task judgment. The `PER-4a` verified-rerun supersession rule is frozen in `plan.md`.
 - **Not claimed.** No live SNS/Discord delivery, schedule restore, Lambda or `host-ops` behaviour is claimed; each needs its held deployment. The invariants `OA-1`…`OA-7` are a candidate for acceptance at `R`, not accepted by this record.
 - **No second mechanism.** The verifier is a pure rule over records in `scripts/`; it adds no authority, lifecycle or persistence, and imports nothing from `otto/` (the strata DAG is unchanged).
@@ -107,17 +107,16 @@ Recorded in the pull request description with the exact head SHA and the full CI
 
 ### `PER-2` fresh-checkout proof
 
-Two independent clean clones of `b7e4839517f0bc94b8f324d6a912dcb626450a67` — the second made with `git clone --branch per-2/reproducible-candidate`, working tree clean, nothing overlaid:
+A brand-new clean clone of `dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d` (`git clone --branch per-2/r-remediated`, working tree clean, nothing overlaid), reported by the `PER-2` remediation owner:
 
 ```console
 $ git rev-parse HEAD && git status --porcelain | wc -l
-b7e4839517f0bc94b8f324d6a912dcb626450a67
+dea4ab83d5fccc7dd0b6b473276cdbf5634ab14d
 0
-$ python3 -m unittest tests.test_alert_outbox tests.test_daemon tests.test_scheduler \
-      tests.test_durability_guards tests.test_controller_status tests.test_lanes tests.test_relay
-Ran 388 tests in 35.186s
+$ python3 -m unittest discover -s tests
+Ran 1403 tests
 
 OK
 ```
 
-The same tree under full discovery is `Ran 1363 tests` / `FAILED (failures=13)`, with none of the thirteen inside those seven modules (§6). A clean clone of the superseded `b886f18…`, by contrast, is `Ran 303 tests` / `FAILED (failures=16, errors=7)`.
+The earlier intermediate commit `b7e4839517f0bc94b8f324d6a912dcb626450a67` ran `Ran 388 tests` / `OK` on seven modules and `Ran 1363 tests` / `FAILED (failures=13)` under full discovery; the superseded `b886f18…` ran `Ran 303 tests` / `FAILED (failures=16, errors=7)`. Neither is the joined revision.

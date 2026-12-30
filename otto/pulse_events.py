@@ -199,7 +199,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
                           'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
-                          'expected_dispatches', 'expected_dispatch_coverage')
+                          'expected_dispatches', 'expected_dispatch_coverage', 'host_healthy')
 
 
 @dataclass(frozen=True)
@@ -753,10 +753,9 @@ class PulseV2:
                     del row[key]
             _drop_unsaid(row)
         for key in OPTIONAL_DOCUMENT_KEYS:
-            if not document[key]:
+            # An observed ``False`` says something: the host was seen down.
+            if not document[key] and document[key] is not False:
                 del document[key]
-        if document['host_healthy'] is None:
-            del document['host_healthy']
         return document
 
     def to_json(self, *, full: bool = False) -> str:
