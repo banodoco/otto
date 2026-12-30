@@ -3,19 +3,22 @@ AWSTemplateFormatVersion: "2010-09-09"
 # otto-host-ops — deterministic, broker-only host operations for the Astrid
 # fleet (design #1 + #2).
 #
-# One Lambda ("the broker") that owns three fixed, non-negotiable operations:
+# One Lambda ("the broker") that owns four fixed, non-negotiable operations:
 #   * expand a host's root volume 50 -> 100 -> 150 GiB with a recorded step,
-#   * stop a genuinely orphaned host, after a double sweep 24h apart, and
+#   * stop a genuinely orphaned host, after a double sweep 24h apart,
+#   * move the Chairman's own host onto the one approved immutable pin
+#     (`/otto/fleet/approved-pin`, a full 40-hex commit SHA — never a ref a
+#     caller supplies), and
 #   * report numbers/enums only about the fleet.
 #
 # The broker is deliberately narrow. It is granted only Describe*, a
 # tag-conditioned ModifyVolume, a tag+launch-template-version-conditioned
-# StopInstances, the ability to run two pinned SSM documents, the receipts
-# table and the kill switch. It can NEVER RunInstances, TerminateInstances,
-# CreateTags, PassRole, run AWS-RunShellScript or invoke the fleet controller —
-# those are denied explicitly below. Nothing here names an account, region or
-# secret: every ARN is composed from AWS::Partition / AWS::Region /
-# AWS::AccountId, and every input arrives as a parameter.
+# StopInstances, the ability to run three pinned SSM documents, the receipts
+# table, the kill switch and the approved pin. It can NEVER RunInstances,
+# TerminateInstances, CreateTags, PassRole, run AWS-RunShellScript or invoke the
+# fleet controller — those are denied explicitly below. Nothing here names an
+# account, region or secret: every ARN is composed from AWS::Partition /
+# AWS::Region / AWS::AccountId, and every input arrives as a parameter.
 #
 # Deploy with `aws cloudformation package` (the broker's `Code` is packaged
 # from this directory) followed by `aws cloudformation deploy`; see the deploy
@@ -23,9 +26,10 @@ AWSTemplateFormatVersion: "2010-09-09"
 
 Description: >-
   otto-host-ops broker: a least-privilege Lambda that expands Astrid host root
-  volumes through fixed steps and stops only double-swept orphans, with an SSM
-  kill switch, a receipts/reservations table and two parameterless SSM
-  documents. No provisioning, no termination, no privilege passing.
+  volumes through fixed steps, stops only double-swept orphans and moves the
+  Chairman's own host onto the one approved immutable pin, with an SSM kill
+  switch, a receipts/reservations table and three pinned SSM documents. No
+  provisioning, no termination, no privilege passing.
 
 Metadata:
   AWS::CloudFormation::Interface:
@@ -101,11 +105,14 @@ Resources:
       Value: "false"
       Description: >-
         otto-host-ops kill switch. Set to "true" to refuse every mutating
-        action (expand, stop-orphan). Read actions keep working.
+        action (expand, stop-orphan, host-repin). Read actions keep working.
 
   # -------------------------------------------------------- pinned documents #
-  # Parameterless. OttoHostProbe runs as ec2-user and returns compact JSON
-  # counts/enums only; OttoHostGrowRoot grows the root partition and verifies.
+  # OttoHostProbe runs as ec2-user and returns compact JSON counts/enums only;
+  # OttoHostGrowRoot grows the root partition and verifies; OttoHostRepin moves
+  # one authorised host onto the pin the broker was given. None of the three
+  # accepts a command, a size, a ref or a force flag from a caller: the broker
+  # supplies the repin pin from the approved parameter and nothing else.
 
   ProbeDocument:
     Type: AWS::SSM::Document
@@ -226,6 +233,44 @@ Resources:
                   size="$(df -BG --output=size / | tail -1 | tr -dc '0-9')"
                   printf '{"df_gib": %s}\n' "$size"
 
+  RepinDocument:
+    Type: AWS::SSM::Document
+    Properties:
+      Name: OttoHostRepin
+      DocumentType: Command
+      DocumentFormat: YAML
+      UpdateMethod: Replace
+      Content:
+        schemaVersion: "2.2"
+        description: >-
+          Move one authorised host onto the approved immutable pin. The pin is
+          the document's only parameter, it must be a full 40-hex commit SHA
+          (an SSM parameter constraint as well as the broker's own), and the
+          document prints the head it landed on so the broker can refuse a
+          repin that did not take. No fetch of a branch, no force, no install.
+        parameters:
+          pin:
+            type: String
+            description: The approved 40-hex commit SHA to check out.
+            allowedPattern: "^[0-9a-f]{40}$"
+        mainSteps:
+          - action: aws:runShellScript
+            name: Repin
+            inputs:
+              runCommand:
+                - |
+                  set -eu
+                  export TMPDIR=/run
+                  pin="{{ pin }}"
+                  case "$pin" in (*[!0-9a-f]*|"") exit 2;; esac
+                  [ "${#pin}" -eq 40 ] || exit 2
+                  cd /srv/otto
+                  git fetch --depth=1 origin "$pin"
+                  git checkout --detach "$pin"
+                  head="$(git rev-parse HEAD)"
+                  [ "$head" = "$pin" ] || exit 3
+                  printf '{"pin": "%s", "head": "%s"}\n' "$pin" "$head"
+
   # ------------------------------------------------------------- broker role #
 
   BrokerRole:
@@ -261,6 +306,14 @@ Resources:
                 Effect: Allow
                 Action: ["ssm:GetParameter"]
                 Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/otto/fleet/paused"
+              # The one approved pin. Read-only, and the parameter is written
+              # under the owner's own authority (like fleet-owners.json), not by
+              # this stack: an unwritten pin refuses every host-repin. Keep this
+              # ARN in lockstep with APPROVED_PIN_PARAMETER in handler.py.
+              - Sid: ReadApprovedPin
+                Effect: Allow
+                Action: ["ssm:GetParameter"]
+                Resource: !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:parameter/otto/fleet/approved-pin"
               # Only ever grows an *Astrid* volume. Fixed target sizes of 100
               # and 150 GiB live in the broker code (GROW_STEPS_GIB), so the
               # caller cannot name a size. Precondition: the launch template
@@ -299,6 +352,7 @@ Resources:
                 Resource:
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${ProbeDocument}"
                   - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${GrowDocument}"
+                  - !Sub "arn:${AWS::Partition}:ssm:${AWS::Region}:${AWS::AccountId}:document/${RepinDocument}"
               - Sid: OnlyAstridTargets
                 Effect: Allow
                 Action: ["ssm:SendCommand"]
@@ -511,9 +565,17 @@ Outputs:
   KillSwitchParameter:
     Description: Set this to "true" to pause every mutating action.
     Value: /otto/fleet/paused
+  ApprovedPinParameter:
+    Description: >-
+      The one approved immutable pin host-repin may move an authorised host
+      onto; a full 40-hex commit SHA. The parameter is written under the
+      owner's own authority, not by this stack.
+    Value: /otto/fleet/approved-pin
   ProbeDocumentName:
     Value: !Ref ProbeDocument
   GrowDocumentName:
     Value: !Ref GrowDocument
+  RepinDocumentName:
+    Value: !Ref RepinDocument
   ChairmanHostProfileName:
     Value: !Ref ChairmanHostProfile

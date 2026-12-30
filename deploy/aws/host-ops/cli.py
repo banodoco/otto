@@ -10,6 +10,7 @@ is the single source of authority. Nothing is deployed or resized locally.
     otto-host inventory
     otto-host expand <i-...>
     otto-host stop-orphan <i-...>
+    otto-host host-repin <i-...>
 
 Configuration comes from the environment:
 
@@ -29,7 +30,7 @@ import os
 import sys
 
 READ_ACTIONS = ("status", "receipts", "inventory")
-HOST_ACTIONS = ("expand", "stop-orphan")
+HOST_ACTIONS = ("expand", "stop-orphan", "host-repin")
 
 
 def build_parser():
