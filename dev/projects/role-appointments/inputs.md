@@ -18,7 +18,7 @@
 
 **Review rounds:** One independent RS1 on ownership and one independent R on the integrated candidate, limited to one round each on the review route. [Registration #1247](https://github.com/banodoco/otto/pull/1247) uses the [standing approval for equivalent registrations](https://github.com/banodoco/otto/pull/1215). The planning critique consumes neither.
 
-**Run start:** Queued — placement prepared, no start. This project is placed in the [transitions-and-dispatch lane](https://github.com/banodoco/otto/issues/175) (`#175`, alongside P4 Track X) off the accepted base `origin/main@9e33fa33`. `AP-D1`, the accountable manager and the cleanup owner stay **pending Owner confirmation and an operator-host launch receipt**; no holder, dispatch, spend or deployment is authorized by this record.
+**Run start:** `AP-D1` **approved** (owner, 30 December 2026, [`#174/8206695931`](https://github.com/banodoco/otto/issues/174#issuecomment-8206695931)): home and run authorized — one dedicated, time-bounded `t3.medium` EC2 Codex manager to start `AP-1`, within fleet limits, off base `origin/main@4fa1e789` — **awaiting the operator-host `omp-fleet` launch receipt before the `AP-1` claim**. `#175` tracks the lease and the Lead owns cleanup follow-through (verify state, reconcile work/ownership and preserve recoverable work before any reuse or replacement, tracked through completion). No local `AP-1` worker starts on `#175`'s host. `AP-D2` and production rollout stay **held**.
 
 **Phase:** planning
 
@@ -39,7 +39,7 @@ Read the task evidence and latest ruling alongside the project header. This snap
 Until each holder merges, these files stay with their current owner ([placement direction](https://github.com/banodoco/otto/issues/175#issuecomment-8204858881)):
 
 - `#1222` retains exclusive custody of `otto/cli/__init__.py`, `otto/runtime/quick_chat.py`, `otto/wake.py` and `tests/test_unified_thread_contract.py`.
-- `P3-F1m` holds `otto/config.py`, `otto/checks.py`, `otto/__init__.py` and `tests/test_strata_dag.py` while in flight.
+- `P3-F1o` holds `otto/config.py`, `otto/checks.py`, `otto/__init__.py` and `tests/test_strata_dag.py` while in flight.
 - `#422` (`fleet-operations`) retains `deploy/aws/**`.
 
 `AP-1` is a read-only specification and fixture card and collides with none of these. `AP-D2` rollout, production changes, live AWS qualification and other release openings stay held.
@@ -92,7 +92,7 @@ Seven offline previews of the unpublished trial confirmed the three defaults, a 
 
 ## Owner decisions
 
-- [ ] [actor: owner, blocks: project:role-appointments, status: open] AP-D1 — Select a home and authorize a run when ready. Prefer integration alongside P4 and Stateless role jobs under the existing controller owner. Keep the parked Fleet lane and historical Controller proposal unchanged. Registration leaves the project queued.
+- [x] [actor: owner, blocks: project:role-appointments, status: resolved] AP-D1 — **Approved** ([`#174/8206695931`](https://github.com/banodoco/otto/issues/174#issuecomment-8206695931), 30 December 2026): home and run authorized — one dedicated, time-bounded `t3.medium` EC2 Codex manager to start `AP-1` within fleet limits, awaiting the operator-host `omp-fleet` launch receipt before the `AP-1` claim. `#175` tracks the lease; the Lead owns cleanup follow-through. Integration stays alongside P4 and Stateless role jobs under the existing controller owner; the parked Fleet lane and historical Controller proposal are unchanged.
 - [ ] [actor: owner, blocks: phase:rollout, status: open] AP-D2 — Decide the first enabled workspace, approved private remote, disposable pool, cost ceiling and automatic termination policy. Recommend local rehearsal, manual retirement, then preview verified close events before enabling a dedicated pool.
 
 ## Source identities
