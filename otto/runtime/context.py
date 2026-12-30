@@ -36,8 +36,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ..core.resources import PACKS_ROOT
-from ..pack_manifest import contribution_entries, load_pack
+from ..inventory import ComposedInventory, activated_entries, compose_roots, wheel_default
 
 __all__ = [
     "CONTEXT_SCHEMA_VERSION",
@@ -98,9 +97,12 @@ CONTEXT_SCHEMA_VERSION = "execution-context/1"
 #: role briefs (the name ``ladder`` is historical).
 #:
 #: What is true today: Core holds no role id, alias, cadence, route letter,
-#: lane set or role prose of its own, but the base table is read once, from the
-#: wheel's own packs, and cached. A selected pack passed to
-#: :func:`declared_role_ladder` can shadow or add a role; it cannot drop one.
+#: lane set or role prose of its own. The base table is the activated entries of
+#: the one default PK-S selection (:func:`otto.inventory.wheel_default`), read
+#: once and cached; a workspace's own composition is read by
+#: :func:`effective_role_ladder`, which honours its filters and refuses a
+#: conflicting role id. Pack directories passed to :func:`declared_role_ladder`
+#: are a discovery overlay that shadows by role id and activates nothing.
 #: ``otto launch`` still hardcodes its five ``--role`` names and
 #: ``otto/runtime/launch.py`` still branches on ``leader``/``orchestrator``/
 #: ``manager``; closing that gap (so a workspace can rename or drop a role with
@@ -112,9 +114,6 @@ ROLE_LADDER_CAPABILITY = "role_ladder"
 ROLE_LADDER_KEYS = frozenset({"id", "canonical", "cadence", "scope", "lane", "lane_always",
                               "coordinates", "route", "release_rubric", "default_role",
                               "authors", "read_only", "escalation", "lane_orientation", "prose"})
-# ``PACKS_ROOT`` (``otto/packs``) is imported above from ``otto.core.resources``
-# so the shipped pack directory has one home: this module, the template walk and
-# the inventory resolver all read the same path.
 
 
 @dataclass(frozen=True)
@@ -177,31 +176,48 @@ def _ladder_entry(body: Any, where: str) -> RoleLadderEntry:
 
 
 def declared_role_ladder(*packs: Any) -> Mapping[str, RoleLadderEntry]:
-    """Every role the named packs declare, in declaration order.
+    """Every role the shipped selection activates, in declaration order.
 
-    The wheel's own packs (:data:`PACKS_ROOT`) are the base layer and a caller's
-    composed pack directories shadow them, the compose order every reader uses;
-    each pack directory is read through the loader
-    (:func:`otto.pack_manifest.load_pack`), so there is no second loader and no
-    Core special case. A caller that names no pack still reads the shipped
-    ``guidance`` declaration, so Core always renders a complete vocabulary.
+    The base is the one PK-S selection (:func:`otto.inventory.wheel_default`):
+    the wheel's default packs composed once, a conflicting role id refused
+    rather than overwritten, and only the entries that selection activates read
+    (:func:`otto.inventory.activated_entries`). A caller that names no pack still
+    reads the shipped ``guidance`` declaration, so Core always renders a
+    complete vocabulary.
+
+    ``packs`` are pack directories a *discovery* caller wants the vocabulary of
+    (``otto packs``-style previews and the vocabulary-neutrality proofs). They
+    are composed by the same composer (:func:`otto.inventory.compose_roots`) and
+    laid over the base by role id; they activate nothing, because no workspace
+    selected them -- a workspace's own ``[[packs]]`` reaches a reader only as a
+    composed inventory (:func:`effective_role_ladder`).
     """
-    entries: dict[str, RoleLadderEntry] = {}
-    roots = [*sorted(PACKS_ROOT.glob("*/")), *(Path(pack).resolve() for pack in packs)]
-    for root in roots:
-        manifest = load_pack(root)
-        declaration = manifest.contributes.get(ROLE_LADDER_CAPABILITY)
-        if declaration is None:
-            continue
-        for name, body, where in contribution_entries(ROLE_LADDER_CAPABILITY, declaration):
-            entry = _ladder_entry(body, f"{manifest.root.name}/pack.toml contributes."
-                                        f"{ROLE_LADDER_CAPABILITY}.{where}")
-            if name != entry.id:
-                raise ValueError(f"{manifest.root.name}/pack.toml contributes."
-                                 f"{ROLE_LADDER_CAPABILITY}.{where}: declared id "
-                                 f"{entry.id!r} does not name the entry")
-            entries[entry.id] = entry
+    entries = dict(_ladder(wheel_default()))
+    if packs:
+        entries.update(_ladder(compose_roots(packs)))
     return MappingProxyType(entries)
+
+
+def effective_role_ladder(composed: ComposedInventory) -> Mapping[str, RoleLadderEntry]:
+    """The roles a workspace's own PK-S composition activates -- the activation path.
+
+    ``composed`` is the inventory of the workspace's ``[[packs]]`` (see
+    :func:`otto.pack_cli.compose_workspace`). A selection that filters a role out
+    drops it, two selected packs declaring one role id are refused as a name
+    collision, and a workspace that selects no role-declaring pack has an empty
+    ladder: nothing here falls back to the shipped base.
+    """
+    return MappingProxyType(_ladder(composed))
+
+
+def _ladder(composed: ComposedInventory) -> dict[str, RoleLadderEntry]:
+    entries: dict[str, RoleLadderEntry] = {}
+    for _pack, name, body, where in activated_entries(composed, ROLE_LADDER_CAPABILITY):
+        entry = _ladder_entry(body, where)
+        if name != entry.id:
+            raise ValueError(f"{where}: declared id {entry.id!r} does not name the entry")
+        entries[entry.id] = entry
+    return entries
 
 
 #: The declared ladder itself, keyed by brief role id, in declaration order —

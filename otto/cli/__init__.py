@@ -34,16 +34,10 @@ import subprocess
 import traceback
 import re
 import json
-from ..bootstrap import board_watch, host_control, pin_instructions, task_dispatch, workspace_setup
+from ..bootstrap import (board_watch, host_control, pin_instructions, providers, task_dispatch,
+                         workspace_setup)
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
-# §2: ``engine`` (``declarations``) may not import ``packs``, but a workspace's
-# ``[transitions].rules = "packaged:<name>"`` must resolve to the pack-composed
-# factory. The composition root hands the factories over at import, exactly as
-# the workspace check registry above is handed over — never from ``otto/__init__``,
-# which stays a leaf so ``otto.controller``/``otto.cadence`` keep their
-# stdlib-only import closures.
-from ..bootstrap import packaged_rules as _packaged_rules  # noqa: F401
 # Names tests and older callers import from ``otto.cli``; the implementations are
 # the setup library's (``otto.engine.repo_setup``, via the setup use cases).
 from ..bootstrap.workspace_setup import (
@@ -59,10 +53,8 @@ from . import graph as graph_handler
 from . import schedule as schedule_handler
 from . import transitions as transitions_handler
 from .. import __version__, checks, exits, transitions, views
-from ..packs.guidance import agent_tests
 from ..pack_cli import compose_workspace
 from ..config import load_skill_config, load_workspace
-from ..packs.guidance.workstreams import render_workstreams, search_workstreams
 from ..pipelines import list_pipelines, show_pipeline
 from ..skills.builder import build_packages
 from ..skills.installer import install_packages
@@ -791,7 +783,9 @@ def _dispatch(args, workspace) -> int:
 def _guidance(args, composed=None) -> int:
     from ..skills.documents import discover_documents, document_provenance, _lookup, qualified_source_target
     from ..skills.builder import _real_anchors
-    from ..packs.guidance.workstreams import guidance_uses, render_guidance, selected_settings
+    workstreams = providers.guidance_workstreams()
+    guidance_uses, render_guidance, selected_settings = (
+        workstreams.guidance_uses, workstreams.render_guidance, workstreams.selected_settings)
 
     config = load_skill_config(args.root)
     inventory = discover_documents(args.root, config, composed=composed, include_replaced=True)
@@ -2423,7 +2417,7 @@ def main(argv: list[str] | None = None) -> int:
                 emitter.err("no otto.toml found")
                 return exits.OK
         if args.command == "agent-test":
-            return agent_tests.run(args.root, args,
+            return providers.guidance_agent_tests().run(args.root, args,
                                    composed=compose_workspace(
                                        load_workspace(args.root, validate_registrations=False),
                                        package_root=PACKAGE_ROOT))
@@ -2435,14 +2429,15 @@ def main(argv: list[str] | None = None) -> int:
                 load_workspace(args.root, validate_registrations=False),
                 package_root=PACKAGE_ROOT))
         if args.command == "workstreams":
+            workstreams = providers.guidance_workstreams()
             workspace = load_workspace(args.root, validate_registrations=False)
-            result = search_workstreams(args.root, workspace.skill_config,
-                                        role=args.role, query=args.search,
-                                        all_roles=args.all_roles, shared_only=args.shared,
-                                        include_shared=not args.no_shared,
-                                        composed=compose_workspace(workspace,
-                                                                   package_root=PACKAGE_ROOT))
-            emitter.out(render_workstreams(result, args.format), end="")
+            result = workstreams.search_workstreams(
+                args.root, workspace.skill_config,
+                role=args.role, query=args.search,
+                all_roles=args.all_roles, shared_only=args.shared,
+                include_shared=not args.no_shared,
+                composed=compose_workspace(workspace, package_root=PACKAGE_ROOT))
+            emitter.out(workstreams.render_workstreams(result, args.format), end="")
             return exits.OK
         if args.command == "ci":
             from .. import project_ci

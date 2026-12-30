@@ -1,10 +1,24 @@
 # ``guidance`` — the first-party guidance pack (P3-4).
 #
 # The role vocabulary, the workstream procedures and the operating guidance an
-# organisation names live *here*, never in Core (philosophy §1, RS0-4). The pack
-# ships in the wheel, is inert until a workspace names it in its own ``[[packs]]``
-# selection, and holds no executable authority: every declaration below is data
-# the one PK-S loader (``otto/pack_manifest.py`` + ``otto/inventory.py``) reads.
+# organisation names live *here*, never in Core (philosophy §1, RS0-4).
+#
+# The boundary as it stands (P3 closing review R, finding 3):
+#   * The pack ships in the wheel and is part of the default PK-S selection
+#     (``otto.inventory.wheel_default``), read by the one PK-S loader
+#     (``otto/pack_manifest.py`` + ``otto/inventory.py``). It is not inert until a
+#     workspace names it: the shipped role briefs and the ``projects`` template are
+#     the default vocabulary every workspace starts from, and a workspace's own
+#     ``[[packs]]`` entry can narrow what it contributes with ``select``.
+#   * Importing a ``guidance`` module registers nothing. The renderer Core calls
+#     (``workstreams.activate``) is handed over by the composition root
+#     (``otto._compose_guidance``) on first use, and only for a pack in the
+#     effective selection; ``import otto`` and ``import otto.cli`` import no
+#     ``guidance`` module -- the ``agent-test`` and ``workstreams`` verbs reach it
+#     through ``otto.bootstrap.providers``.
+#   * Some Core readers still import ``guidance`` modules directly
+#     (``otto/impact.py``, ``otto/calibration/card.py``); that boundary is a later
+#     card's work.
 # Nothing here starts a host, reads the network or spends money.
 version = 1
 id = "guidance"
@@ -39,9 +53,13 @@ description = "Keeps the operating contract, the role directory and the workstre
 # the launch prose it falls back to live *here* as data (philosophy §1, RS0-4);
 # ``otto.runtime.context`` derives its taxonomies from it.
 #
-# What is true today: the base table is read once, from the wheel's own packs,
-# and cached. A selected pack that declares the same capability can shadow or
-# add a role, but cannot drop one. It is NOT yet true that a workspace can
+# What is true today: the base table is the activated entries of the default
+# PK-S selection (``otto.inventory.wheel_default``), read once and cached. A
+# workspace's own composition is read by ``otto.runtime.context.
+# effective_role_ladder``: a ``select`` that leaves a role out drops it and two
+# selected packs declaring one role id are refused as a name collision. Pack
+# directories handed to ``declared_role_ladder`` are a discovery overlay that
+# shadows by id and activates nothing. It is NOT yet true that a workspace can
 # rename or drop a role with zero Core change: ``otto launch`` still hardcodes
 # its five ``--role`` names (``otto/cli/__init__.py``) and
 # ``otto/runtime/launch.py`` still branches on "leader"/"orchestrator"/"manager".

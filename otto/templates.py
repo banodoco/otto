@@ -31,7 +31,7 @@ from .checks import Context
 from .config import Workspace, _path_reason, _read_validator, load_workspace, read_declaration
 from .core.documents import matches as _matches
 from .core.records import Record
-from .core.resources import PACKAGE_ROOT, PACKS_ROOT, packs_root, resource_root
+from .core.resources import PACKAGE_ROOT, PACKS_ROOT, packs_root, resource_root  # noqa: F401
 from .core.workspace import EffectiveSetting, OrganisationSelection, RecordKind
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
@@ -39,9 +39,9 @@ from .core.task_text import (
 )
 from .git import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .inventory import (ComposedInventory, PackSelection, ResolvedPack, compose,
-                        compose_workspace)
-from .pack_manifest import contribution_entries, load_pack, pack_digest
+from .inventory import (ComposedInventory, ResolvedPack, compose_roots, compose_workspace,
+                        wheel_default)
+from .pack_manifest import contribution_entries
 from .records import RecordBatch, _read_source, load_records
 from .task_events import STATUS_COLUMN, refuse_committed_execution_projections
 
@@ -1598,43 +1598,19 @@ def _selected_templates(composed: ComposedInventory) -> dict[str, DeclaredTempla
     return entries
 
 
-def _wheel_base(wheel_packs_root: Path | None = None) -> ComposedInventory:
-    """Every pack the wheel ships, composed as the default selection.
-
-    The wheel's own packs are the base every workspace starts from; composing
-    them through the one composer (rather than walking their directories and
-    parsing each manifest here) keeps the shipped catalogue and a workspace's
-    own selection on the same loader. The wheel is identified by the release
-    version, so no tree digest is computed for the base.
-    """
-    roots = sorted((wheel_packs_root or PACKS_ROOT).glob("*/"))
-    if any(root.is_symlink() for root in roots):
-        raise ValueError("a wheel pack directory is a symlink")
-    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "") for root in roots)
-    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
-                       for pack in packs)
-    return ComposedInventory(compose(selections), packs)
-
-
 def _composed(packs) -> ComposedInventory | None:
     """The caller's effective composition, or ``None`` for the wheel base alone.
 
     ``packs`` is the composed inventory a workspace's ``[[packs]]`` produced
     (see :func:`workspace_packs`). Pack directories are still accepted for a
-    caller that has none: each is composed as an unfiltered ``local`` selection,
+    caller that has none: PK-S composes them (:func:`otto.inventory.compose_roots`),
     so the same refusals apply, but only the composed inventory carries a
     workspace's item filters.
     """
     if isinstance(packs, ComposedInventory):
         return packs
-    roots = [Path(pack).resolve() for pack in packs]
-    if not roots:
-        return None
-    resolved = tuple(ResolvedPack("local", load_pack(root), "local", pack_digest(root))
-                     for root in roots)
-    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
-                       for pack in resolved)
-    return ComposedInventory(compose(selections), resolved)
+    roots = list(packs)
+    return compose_roots(roots) if roots else None
 
 
 def _layered(base: Mapping[str, DeclaredTemplate], packs) -> dict[str, DeclaredTemplate]:
@@ -1669,13 +1645,13 @@ def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
     ``[[packs]]``). Nothing is written or pinned until a workspace declares
     ``[organisation]`` naming one.
     """
-    base = _selected_templates(_wheel_base())
+    base = _selected_templates(wheel_default(PACKS_ROOT))
     if len(packs) == 1 and isinstance(packs[0], ComposedInventory):
         packs = packs[0]
     return MappingProxyType({name: value.entry for name, value in _layered(base, packs).items()})
 
 
-_TEMPLATE_ENTRIES = _selected_templates(_wheel_base())
+_TEMPLATE_ENTRIES = _selected_templates(wheel_default())
 #: The pack that publishes each shipped template, so a declared path resolves
 #: against its own bytes before the wheel's resource root, and its identity can
 #: name the exact revision those bytes came from.
@@ -2026,7 +2002,7 @@ def previous_organisation_bundle(root: Path, name: str, version: str, *, package
                                  assets: Path) -> OrganisationBundle:
     """Resolve a historical selection using only the supplied package's data."""
     wheel = packs_root(package)
-    catalogue = _selected_templates(_wheel_base(wheel))
+    catalogue = _selected_templates(wheel_default(wheel))
     if name == "projects" and version == "1":
         # A pre-conversion package supplied the assets but had no pack entry.
         # Treat that one known description as a guidance default, so an
