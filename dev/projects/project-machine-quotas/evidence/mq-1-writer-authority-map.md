@@ -55,6 +55,8 @@ MQ-7 must import known hosts and fence every gated writer before enabling this p
 
 - Machine-hours are one total for the whole store. They accumulate and never reset. A larger total needs a new policy version.
 - A released machine settles to the hours it was held once termination is confirmed. A pooled machine stays charged at its full lifetime or longer until it is deleted.
+- A run reassigned to another lane or release gets no machine until its old allocation is released. The old scope keeps the charge. Transfer belongs to MQ-3 and MQ-4.
+- An unresolved launch is never repeated after its approved lifetime ends or while the provider inventory is incomplete. It stays charged.
 - Storage is limited in GiB. Dollar figures are for display and use the configured rates.
 - If a delegating actor loses the broader role, grants that depend on it stop allowing new machines. Existing machines are unaffected.
 - Lease renewal, reuse of pooled machines, transfer between scopes and lending are not implemented. They belong to MQ-3 to MQ-5.

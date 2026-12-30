@@ -476,6 +476,105 @@ class StaleAuthority(QuotaCase):
         self.assert_refused(request, "stale-generation")
 
 
+class SupersededDelegation(QuotaCase):
+    """RS1-3: one newer session retires everything read under the older one."""
+
+    def setUp(self):
+        super().setUp()
+        self.elsewhere = {"rita": ("release-lead", ScopePath("acme", "studio", "r2")),
+                          "ines": ("initiative-lead", ScopePath("acme", "lab")),
+                          "orla": ("orchestrator", LANE_B)}
+        active = policy(workspace=9, release=9, lanes={"A": 9, "B": 9})
+        self.open(replace(active, ceilings={**active.ceilings, "release:studio/r2": 9, "workspace:lab": 9}))
+
+    def advance(self, actor, *, session="s2", generation=2):
+        """The actor's newer session completes a request in an unrelated role slot."""
+
+        role, scope = self.elsewhere[actor]
+        self.authority.appoint(actor, (role, scope, 1, None), session=session, generation=generation)
+        self.grant(actor, f"run-{actor}-elsewhere", scope)
+
+    def test_a_lagging_controller_cannot_use_a_retired_sponsor(self):
+        for sponsor in ("rita", "ines"):        # orla's direct sponsor, then the one above it.
+            with self.subTest(sponsor=sponsor):
+                self.setUp()
+                self.authority.assign("run-1", LANE_A)
+                lagging = self.controller(self.authority.copy())
+                self.advance(sponsor)
+                self.assertNotIn(f"release-lead@{RELEASE.key}", self.store.snapshot().holders)
+                view = self.assert_refused(self.ask("orla", "run-1"), "stale-generation", by=lagging)
+                self.assertIn(sponsor, view.decision.detail)
+
+    def test_a_second_session_at_one_generation_cannot_sponsor(self):
+        self.authority.assign("run-1", LANE_A)
+        lagging = self.controller(self.authority.copy())
+        self.advance("rita", session="s9", generation=1)
+        self.assert_refused(self.ask("orla", "run-1"), "stale-session", by=lagging)
+
+    def test_a_sponsor_in_its_current_session_still_delegates(self):
+        self.grant("rita", "run-1")
+        self.authority.appoint("rita", ("release-lead", RELEASE, 1, "ines"), session="s2", generation=2)
+        self.grant("rita", "run-2")
+        self.grant("orla", "run-3")
+
+    def test_a_retired_recipient_cannot_be_handed_a_machine(self):
+        held = self.grant("rita", "run-1")
+        lagging = self.controller(self.authority.copy())
+        self.advance("orla")
+        before = self.fingerprint()
+        with self.assertRaises(QuotaRefused) as caught:
+            lagging.hand_over(self.claim("rita"), held.reservation_id, "orla")
+        self.assertEqual(caught.exception.code, "stale-generation")
+        self.assertEqual(self.fingerprint(), before)
+
+
+class MovedProject(QuotaCase):
+    """RS1-1: an allocation serves only the scope it is charged to."""
+
+    def move(self, run, scope, held):
+        """Reassign ``run`` and check that no caller in the new scope can reach ``held``."""
+
+        self.authority.assign(run, scope)
+        usage = self.usage()
+        for request in (self.ask("omar", run, scope), self.ask("ines", run, scope, op="op-new", attempt="a9")):
+            view = self.assert_refused(request, "scope-moved", by=self.two)
+            self.assertEqual(view.limiting_scope, held.scope.key)
+            text = " ".join(render_preview(view).split())
+            self.assertIn("existing allocation must be settled first", text)
+            self.assertIn("Do not use or launch it for the new scope.", text)
+            self.assertNotIn("Retry the request", text)
+        self.assertEqual(self.store.snapshot().reservations[held.reservation_id], held)
+        self.assertEqual(self.usage(), usage)
+
+    def test_an_active_allocation_stays_with_its_original_lane(self):
+        self.open(policy(lanes={"A": 2, "B": 1}))
+        self.grant("omar", "run-b", LANE_B)
+        held = self.grant("orla", "run-1")
+        self.move("run-1", LANE_B, held)
+        self.assertIn("A 1/2, B 1/1", self.usage())
+        self.assertEqual(self.provider.launch_calls, 2)
+
+        self.assertTrue(self.release(held, "orla").freed)       # Its own holder can still settle it.
+        self.assert_refused(self.ask("omar", "run-1", LANE_B, attempt="a2"), "ceiling-reached",
+                            outcome="waiting")
+
+    def test_an_uncertain_allocation_is_not_launched_for_the_new_lane(self):
+        self.open(policy(lanes={"A": 2, "B": 1}))
+        self.grant("omar", "run-b", LANE_B)
+        self.provider.inject("lost_before_launch")
+        held = self.one.request(self.ask("orla", "run-1")).reservation
+        self.assertEqual(held.state, "uncertain")
+        self.move("run-1", LANE_B, held)
+        self.assertIn("A 1/2, B 1/1", self.usage())
+        self.assertEqual((self.provider.launch_calls, self.provider.purchases), (2, 1))
+
+    def test_a_new_release_is_a_new_scope(self):
+        active = policy()
+        self.open(replace(active, ceilings={**active.ceilings, "release:studio/r2": 9}))
+        held = self.grant("omar", "run-1", LANE_B)
+        self.move("run-1", replace(LANE_B, release="r2"), held)
+
+
 class FabricatedScope(QuotaCase):
     """RS1 challenge: a caller, or a record, naming a scope the run does not have."""
 
@@ -694,6 +793,68 @@ class LostReplies(QuotaCase):
         self.assertEqual((self.provider.launch_calls, self.provider.purchases), (2, 1))
 
 
+class WithheldRecovery(QuotaCase):
+    """RS1-2: a retry may record the original machine, but buys only what is still approved."""
+
+    def lifetime_over(self):
+        self.clock.advance(8 * HOUR)
+
+    def pages_missing(self):
+        self.provider.inventory_complete = False
+
+    CASES = (("lifetime_over", "lifetime-over"), ("pages_missing", "inventory-incomplete"))
+
+    def lose(self, fault):
+        self.provider = FakeMachineProvider()
+        self.open(policy())
+        self.provider.inject(fault)
+        request = self.ask("orla", "run-1")
+        return request, self.one.request(request).reservation
+
+    def test_the_original_machine_is_adopted(self):
+        for change, _ in self.CASES:
+            with self.subTest(change):
+                request, lost = self.lose("crash_after_launch_lost_reply")
+                getattr(self, change)()
+                self.assertIsNone(self.two.inspect(request).limiting_reason)
+                found = self.two.request(request)
+                self.assertEqual((found.code, found.reservation.state), (None, "active"))
+                self.assertEqual(found.reservation.provider_token, lost.provider_token)
+                self.assertEqual((self.provider.launch_calls, self.provider.purchases), (1, 1))
+
+    def test_nothing_new_is_bought(self):
+        for change, code in self.CASES:
+            with self.subTest(change):
+                request, lost = self.lose("lost_before_launch")
+                getattr(self, change)()
+                before = self.fingerprint()
+                view = self.two.inspect(request)
+                held = self.two.request(request)
+                self.assertEqual((held.outcome, held.code, held.reservation), ("existing", code, lost))
+                self.assertEqual(view.decision, held)
+                self.assertEqual(self.fingerprint(), before)
+                self.assertEqual((self.provider.launch_calls, self.provider.purchases), (1, 0))
+                self.assertIn("A 1/2", self.usage())
+                self.assertEqual(self.one.inspect().machine_hours_committed, 8)
+                text = render_preview(view)
+                self.assertIn(f"[{code}]", text)
+                self.assertNotIn("settle the launch", text)
+
+    def test_a_reservation_that_never_launched_obeys_the_same_limits(self):
+        for change, code in self.CASES:
+            with self.subTest(change):
+                self.provider = FakeMachineProvider()
+                self.open(policy())
+                request = self.ask("orla", "run-1")
+                self.one._settle = lambda reservation, *_: reservation      # Died after reserving.
+                self.one.request(request)
+                getattr(self, change)()
+                self.assertEqual(self.two.inspect(request).limiting_reason, code)
+                held = self.two.request(request)
+                self.assertEqual((held.code, held.reservation.state), (code, "reserved"))
+                self.assertEqual(self.provider.launch_calls, 0)
+
+
 class Lifecycle(QuotaCase):
     def test_only_a_verified_release_frees_the_slot_and_only_once(self):
         held = self.grant("orla", "run-1")
@@ -863,6 +1024,57 @@ class Preview(QuotaCase):
                          "draining, release not verified; ask ines", "16 of 400 machine-hours",
                          "100 of 4000 GiB"):
             self.assertIn(expected, text)
+
+    def test_an_expired_lease_is_not_offered_for_use(self):
+        held = self.grant("orla", "run-1", cleanup_owner="rita")
+        self.clock.advance(2 * HOUR)
+        self.grant("omar", "run-b", LANE_B)
+        view = self.one.inspect(self.ask("orla", "run-1"))
+        self.assertEqual(view.next_action, "Its lease ended at 2027-01-15 10:00Z. Do not start new work. "
+                                           "Ask rita to settle it.")
+        self.assertEqual([c.reservation_id for c in view.pending_cleanup], [held.reservation_id])
+        text = render_preview(view)
+        self.assertIn("active, lease EXPIRED 2027-01-15 10:00Z", text)
+        self.assertIn("Next check  now: 1 lease expired; then 2027-01-15 12:00Z", text)
+        self.assertNotIn("Use the existing machine", text)
+        self.assertIn("A 1/2", view.usage_summary)
+
+    def test_a_machine_the_provider_contradicts_is_flagged_and_stays_charged(self):
+        for reported in ("terminated", "stopped", "missing"):
+            with self.subTest(reported):
+                self.provider = FakeMachineProvider()
+                self.open(policy())
+                held = self.grant("orla", "run-1", cleanup_owner="rita")
+                if reported == "missing":
+                    del self.provider._hosts[held.provider_token]
+                else:
+                    self.provider.set_state(held.provider_token, reported)
+                before = self.fingerprint()
+                view = self.one.inspect(self.ask("orla", "run-1"))
+                self.assertEqual([(c.reservation_id, c.owner, c.reason) for c in view.pending_cleanup], [(
+                    held.reservation_id, "rita", f"recorded active; provider reports {reported}. "
+                                                 "Slot held until release is confirmed")])
+                self.assertTrue(view.next_action.startswith(
+                    "Do not start new work. Ask rita to confirm its release"), view.next_action)
+                self.assertIn(f"provider reports {reported}", render_preview(view))
+                self.assertIn(f"confirm the release with the provider: {held.reservation_id} (rita)",
+                              self.one.inspect().next_action)
+                self.assertIn("A 1/2", view.usage_summary)
+                self.assertEqual(self.fingerprint(), before)
+
+    def test_consistent_or_unreadable_records_are_not_contradicted(self):
+        held = self.grant("orla", "run-1")
+        self.assertEqual(self.one.inspect().pending_cleanup, ())
+        del self.provider._hosts[held.provider_token]
+        self.provider.inventory_complete = False        # Absence from a partial list proves nothing.
+        self.assertEqual(self.one.inspect().pending_cleanup, ())
+
+    def test_a_launch_in_progress_is_left_to_its_owner(self):
+        held = self.grant("orla", "run-1")
+        self.store.transact(lambda s: s.put(replace(held, state="booting", host_id=None, lease_expires_at=None,
+                                                    launch_deadline=START + LAUNCH_WINDOW_SECONDS)))
+        self.assertEqual(self.one.inspect(self.ask("orla", "run-1")).next_action,
+                         "The launch is in progress. If it has not settled by 2027-01-15 08:05Z, retry.")
 
     def test_cleanup_elsewhere_is_not_offered_as_the_way_forward(self):
         self.open(policy(release=9, lanes={"A": 2, "B": 1}))

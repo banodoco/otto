@@ -84,8 +84,8 @@ LAUNCH_WINDOW_SECONDS = 300
 # Refusals. One table: the class of a refusal and what the operator does next.
 # --------------------------------------------------------------------------- #
 
-AUTHORITY, PROJECT, POLICY, CAPACITY, BUDGET, IDENTITY, EVIDENCE = (
-    "authority", "project", "policy", "capacity", "budget", "identity", "evidence")
+AUTHORITY, PROJECT, POLICY, CAPACITY, BUDGET, IDENTITY, EVIDENCE, CUSTODY = (
+    "authority", "project", "policy", "capacity", "budget", "identity", "evidence", "custody")
 
 _ASK = ("post one addressed REQUEST to {approver} with run {run}, the shortfall, duration, reason "
         "and operation {operation}; {approver} consults {consult}")
@@ -130,6 +130,10 @@ REFUSALS: Mapping[str, tuple[str, str]] = MappingProxyType({
     "operation-conflict": (IDENTITY, "Use a new operation ID for a different run or machine."),
     "attempt-finished": (IDENTITY, "That attempt is closed. If a replacement is intended, use a new attempt ID."),
     "inventory-incomplete": (EVIDENCE, "Restore a complete provider inventory, then retry."),
+    "scope-moved": (CUSTODY, "Do not use or launch it for the new scope. Have its cleanup owner release it in "
+                             "{scope}, or get an authorised transfer. Then request again."),
+    "lifetime-over": (CUSTODY, "Do not launch it again. Have its cleanup owner establish with the provider what "
+                               "became of the original launch. The slot and cost stay held until then."),
     "disposition-unverified": (EVIDENCE, "Get a provider readback of the machine's final state. "
                                          "The slot stays held until then."),
     "operation-pending": (EVIDENCE, "Retry the original request to settle the launch first."),
@@ -625,6 +629,17 @@ class Reservation:
     def charged_storage_gib(self) -> int:
         return self.ask.storage_gib if self.counted else self.retained_storage_gib
 
+    def lease_ended(self, now: float) -> bool:
+        """True while a slot is held past its lease. Expiry itself frees nothing."""
+
+        return self.counted and self.lease_expires_at is not None and now >= self.lease_expires_at
+
+    def launch_unsettled(self, now: float) -> bool:
+        """True when a retry should settle the launch: no other caller currently owns that step."""
+
+        return self.state in ("reserved", "uncertain") or (
+            self.state == "booting" and (self.host_id is not None or now >= self.launch_deadline))
+
     def cleanup_reason(self, now: float) -> str | None:
         """Why someone still has to act on this allocation, or ``None``."""
 
@@ -632,7 +647,7 @@ class Reservation:
             return "launch outcome unknown"
         if self.state == "draining":
             return "draining, release not verified"
-        if self.counted and self.lease_expires_at is not None and now >= self.lease_expires_at:
+        if self.lease_ended(now):
             return "lease expired, machine still held"
         if self.state == "released" and self.retained_storage_gib:
             return f"released, {self.retained_storage_gib} GiB still charged"
@@ -1059,12 +1074,11 @@ class QuotaController:
         binding = self._authority.binding(claim.actor_id)
         _allow(binding is not None and binding.actor_id == claim.actor_id, "unknown-actor",
                f"{claim.actor_id} has no recorded appointment")
-        seen_session, seen_generation = state.sessions.get(claim.actor_id, [claim.session_id, 0])
-        _allow(claim.generation == binding.generation and claim.generation >= seen_generation,
-               "stale-generation", f"generation {claim.generation} is not {claim.actor_id}'s current one")
-        _allow(claim.session_id == binding.session_id
-               and (claim.generation > seen_generation or claim.session_id == seen_session),
-               "stale-session", f"session {claim.session_id} is not {claim.actor_id}'s current one")
+        _allow(claim.generation == binding.generation, "stale-generation",
+               f"generation {claim.generation} is not {claim.actor_id}'s current one")
+        _allow(claim.session_id == binding.session_id, "stale-session",
+               f"session {claim.session_id} is not {claim.actor_id}'s current one")
+        self._require_current(state, binding)
 
         held = [g for g in binding.roles if g.role == claim.role and claim.level in (None, g.scope.level)]
         _allow(bool(held), "fabricated-role", f"{claim.actor_id} does not hold {claim.role}"
@@ -1076,6 +1090,21 @@ class QuotaController:
         _allow(claim.holder_epoch == grant.holder_epoch and not self._superseded(state, claim.actor_id, grant),
                "stale-holder-epoch", f"epoch {claim.holder_epoch} no longer holds {grant.slot}")
         return binding, grant
+
+    @staticmethod
+    def _require_current(state: QuotaState, binding: ActorRoleBinding) -> None:
+        """Refuse a binding older than the newest session this store has served for that actor.
+
+        Applies to everyone a decision relies on: the caller, each delegating
+        actor and the recipient of a handover. One newer session retires every
+        grant read under the older one, whichever role it acted in.
+        """
+
+        seen_session, seen_generation = state.sessions.get(binding.actor_id, [binding.session_id, 0])
+        _allow(binding.generation >= seen_generation, "stale-generation",
+               f"{binding.actor_id}'s generation {binding.generation} has been replaced by {seen_generation}")
+        _allow(binding.generation > seen_generation or binding.session_id == seen_session, "stale-session",
+               f"{binding.actor_id}'s session {binding.session_id} is not the one in use")
 
     @staticmethod
     def _superseded(state: QuotaState, actor_id: str, grant: RoleGrant) -> bool:
@@ -1092,6 +1121,8 @@ class QuotaController:
         _allow(rule.allowance > 0, "role-zero-allowance", f"{grant.role} may not provision independently")
         if grant.delegated_by is not None:
             sponsor = self._authority.binding(grant.delegated_by)
+            if sponsor is not None:
+                self._require_current(state, sponsor)
             broader = [g for g in (sponsor.roles if sponsor else ())
                        if LEVELS.index(g.scope.level) < LEVELS.index(grant.scope.level)
                        and g.scope.key in grant.scope.keys().values()
@@ -1125,7 +1156,12 @@ class QuotaController:
 
     @staticmethod
     def _find(state: QuotaState, request: QuotaRequest) -> Reservation | None:
-        """The live allocation for this demand. Refuses a closed attempt or a reused operation."""
+        """The live allocation for this demand.
+
+        Refuses a closed attempt, a reused operation, and an allocation charged
+        to a scope the run has since left. ``request.scope`` is already verified
+        against the assignment.
+        """
 
         live, closed = None, False
         for r in state.reservations.values():
@@ -1141,22 +1177,37 @@ class QuotaController:
                f"attempt {request.identity} for {request.demand} is already closed")
         _allow(live is None or request.identity != live.identity or request.ask == live.ask,
                "operation-conflict", f"{request.identity} was already used for a different machine")
+        if live is not None and live.scope != request.scope:
+            raise QuotaRefused(
+                "scope-moved", f"{live.reservation_id} ({live.state.replace('_', ' ')}) is still charged to "
+                f"{' / '.join(map(_place, live.scope.keys().values()))}, but the run is now assigned to "
+                f"{' / '.join(map(_place, request.scope.keys().values()))}; held by {live.holder}, "
+                f"cleanup by {live.cleanup_owner}", scope=live.scope.key)
         return live
 
-    def _effect_allowed(self, state: QuotaState, assignment: ProjectAssignment, now: float) -> None:
-        """What must hold at the moment of any billable call, first or repeated."""
+    @staticmethod
+    def _effect_allowed(state: QuotaState, assignment: ProjectAssignment, inventory: InventoryReading,
+                        now: float, reservation: Reservation | None = None) -> None:
+        """What must hold at the moment of any billable call, first or repeated.
+
+        Recording a machine the provider already has is not a billable call and
+        needs none of this.
+        """
 
         policy = state.policy
+        _allow(reservation is None or now < reservation.lifetime_expires_at, "lifetime-over",
+               "the approved lifetime ended before a machine was confirmed")
         _allow(policy.enabled, "policy-disabled", f"policy {policy.version} has new starts disabled")
         _allow(now < policy.expires_at, "policy-expired", f"policy {policy.version} has expired")
         _allow(assignment.state != "blocked", "project-blocked",
                f"{assignment.project_slug} is blocked: {assignment.blocked_reason or 'no reason recorded'}")
+        _allow(inventory.complete, "inventory-incomplete", "the provider inventory is incomplete")
 
     def _admit(self, state: QuotaState, request: QuotaRequest, assignment: ProjectAssignment,
                grant: RoleGrant, rule: RoleRule, inventory: InventoryReading, now: float) -> None:
         """Every condition for one *new* reservation, at every applicable level, or a refusal."""
 
-        self._effect_allowed(state, assignment, now)
+        self._effect_allowed(state, assignment, inventory, now)
         policy, cost, ask, keys = state.policy, state.policy.cost, request.ask, assignment.scope.keys()
         _allow(request.demand.slot_name in policy.slots, "unknown-slot",
                f"the policy defines no slot {request.demand.slot_name!r}")
@@ -1176,7 +1227,6 @@ class QuotaController:
                f"a lease may last {_duration(cost.max_lease_seconds)} at most")
         _allow(ask.lifetime_seconds <= cost.max_total_lifetime_seconds, "lifetime-too-long",
                f"a machine may live {_duration(cost.max_total_lifetime_seconds)} at most")
-        _allow(inventory.complete, "inventory-incomplete", "the provider inventory is incomplete")
 
         # The tightest level is the one to report; on a tie the broadest, since
         # freeing room below it would not help.
@@ -1227,7 +1277,7 @@ class QuotaController:
         except QuotaRefused as refusal:
             return _refusal(refusal)
         try:
-            reservation = self._settle(reservation, request)
+            reservation = self._settle(reservation, request, inventory)
         except QuotaRefused as refusal:
             # The slot is safely held; only the billable step was withheld.
             current = self._store.snapshot().reservations[reservation.reservation_id]
@@ -1253,14 +1303,12 @@ class QuotaController:
             lifetime_expires_at=now + request.ask.lifetime_seconds,
             history=((now, "reserved", actor, "slot, cost and provider token reserved"),))
 
-    def _settle(self, reservation: Reservation, request: QuotaRequest) -> Reservation:
+    def _settle(self, reservation: Reservation, request: QuotaRequest,
+                inventory: InventoryReading) -> Reservation:
         """Bring a reservation to a known provider state, buying at most one machine."""
 
         rid, token, actor = reservation.reservation_id, reservation.provider_token, request.claim.actor_id
-        now = self._clock()
-        in_flight = (reservation.state == "booting" and reservation.host_id is None
-                     and now < reservation.launch_deadline)
-        if in_flight or reservation.state not in ("reserved", "booting", "uncertain"):
+        if not reservation.launch_unsettled(self._clock()):
             return reservation
         if reservation.launch_tries:
             host = self._provider.describe(token)
@@ -1274,7 +1322,8 @@ class QuotaController:
             if (current.state, current.launch_tries) != (reservation.state, reservation.launch_tries):
                 return current, False   # Another caller took or finished this step.
             assignment, *_ = self._authorise(state, request)
-            self._effect_allowed(state, assignment, at)
+            self._find(state, request)
+            self._effect_allowed(state, assignment, inventory, at, current)
             return state.put(_moved(
                 current, at, actor, "launch requested", state="booting",
                 launch_tries=current.launch_tries + 1,
@@ -1395,6 +1444,7 @@ class QuotaController:
                    f"{r.reservation_id} is {r.state}; its launch is not settled")
             recipient = self._authority.binding(to_actor)
             _allow(recipient is not None, "unknown-actor", f"{to_actor} has no recorded appointment")
+            self._require_current(state, recipient)
             grants = [g for g in recipient.roles if g.scope.key in r.scope.keys().values()
                       and not self._superseded(state, to_actor, g)]
             _allow(bool(grants), "outside-role-scope",
@@ -1463,23 +1513,43 @@ class QuotaController:
                 live = self._find(state, request)
                 if live is None:
                     self._admit(state, request, assignment, grant, rule, inventory, now)
-                decision = QuotaDecision("granted" if live is None else "existing", live)
+                    decision = QuotaDecision("granted")
+                else:
+                    decision = QuotaDecision("existing", live)
+                    try:
+                        if (live.launch_unsettled(now) and live.host_id is None
+                                and (not live.launch_tries
+                                     or self._provider.describe(live.provider_token) is None)):
+                            self._effect_allowed(state, assignment, inventory, now, live)
+                    except QuotaRefused as refusal:
+                        decision = QuotaDecision("existing", live, refusal.code, refusal.detail, refusal.scope)
             except QuotaRefused as refusal:
-                decision, code = _refusal(refusal), refusal.code
+                decision = _refusal(refusal)
+            code = decision.code
+
+        hosts = {host.token: host for host in inventory.hosts}
+        mismatches = {key: found for key, r in state.reservations.items()
+                      if (found := _mismatch(r, hosts.get(r.provider_token), inventory.complete))}
+
+        def pending(r: Reservation) -> str | None:
+            if r.reservation_id not in mismatches:
+                return r.cleanup_reason(now)
+            return (f"recorded {r.state.replace('_', ' ')}; provider reports {mismatches[r.reservation_id]}. "
+                    "Slot held until release is confirmed")
 
         limiting = decision.limiting_scope if decision else None
         shown = tuple(sorted(
             (r for r in state.reservations.values()
-             if (r.counted or r.cleanup_reason(now))
+             if (r.counted or pending(r))
              and (workspace in (None, r.scope.workspace) or limiting in r.scope.keys().values())),
             key=lambda r: (r.scope.key, r.reserved_at, r.reservation_id)))
         cleanup = tuple(CleanupItem(r.reservation_id, r.cleanup_owner, reason)
-                        for r in shown if (reason := r.cleanup_reason(now)))
+                        for r in shown if (reason := pending(r)))
         by_state = {name: sum(1 for r in shown if r.state == name) for name in COUNTED_STATES}
         everything = state.reservations.values()
         gib = sum(r.charged_storage_gib for r in everything)
         leases = [r.lease_expires_at for r in shown
-                  if r.counted and r.lease_expires_at is not None and r.lease_expires_at > now]
+                  if r.counted and r.lease_expires_at is not None and not r.lease_ended(now)]
         ours = {r.provider_token for r in everything}
         return InspectionView(
             at=now, store_revision=state.revision,
@@ -1500,8 +1570,8 @@ class QuotaController:
             unmanaged_hosts=sum(1 for h in inventory.hosts
                                 if h.token not in ours and h.state != "terminated"),
             inventory_complete=inventory.complete,
-            next_action=self._next_action(policy, request, decision, code, tuple(
-                r for r in shown if r.cleanup_reason(now)
+            next_action=self._next_action(policy, request, decision, now, mismatches, tuple(
+                r for r in shown if pending(r)
                 and (limiting is None or (r.counted and limiting in r.scope.keys().values())))))
 
     @staticmethod
@@ -1524,10 +1594,11 @@ class QuotaController:
 
     @staticmethod
     def _next_action(policy: QuotaPolicy | None, request: QuotaRequest | None,
-                     decision: QuotaDecision | None, code: str | None,
+                     decision: QuotaDecision | None, now: float, mismatches: Mapping[str, str],
                      cleanup: tuple[Reservation, ...]) -> str:
         """``cleanup`` is the pending work that could make room at the limiting scope."""
 
+        code = decision.code if decision else None
         if code is not None:
             advice = REFUSALS[code][1].format(
                 approver=policy.approver if policy else "", consult=policy.consult if policy else "",
@@ -1538,16 +1609,54 @@ class QuotaController:
                 advice = f"Check pending cleanup with {owners} first. {advice}"
             return advice
         if decision is None:
-            return ("Resolve pending cleanup with its owner." if cleanup else "None.")
+            disputed = [f"{r.reservation_id} ({r.cleanup_owner})" for r in cleanup
+                        if r.reservation_id in mismatches]
+            if disputed:
+                return ("Have each cleanup owner confirm the release with the provider: "
+                        f"{', '.join(disputed)}. The slots stay held until then.")
+            return "Resolve pending cleanup with its owner." if cleanup else "None."
         if decision.outcome == "existing":
-            state, holder = decision.reservation.state, decision.reservation.holder
-            if state in ("reserved", "booting", "uncertain"):
+            r = decision.reservation
+            reported = mismatches.get(r.reservation_id)
+            if reported in ("pending", "running"):
+                return (f"Do not start new work. The provider reports this machine {reported}. "
+                        f"Ask {r.cleanup_owner} to stop it or confirm its release.")
+            if reported is not None:
+                return (f"Do not start new work. Ask {r.cleanup_owner} to confirm its release with the "
+                        "provider. The slot stays held until then.")
+            if r.lease_ended(now):
+                return (f"Its lease ended at {_stamp(r.lease_expires_at)}. Do not start new work. "
+                        f"Ask {r.cleanup_owner} to settle it.")
+            if r.launch_unsettled(now):
                 return "Retry the request to settle the launch. It cannot buy a second machine."
-            if state == "active":
-                return f"Use the existing machine. Its holder is {holder}."
-            return (f"Ask its holder, {holder}, whether to keep or release it. "
+            if r.state == "booting":
+                return f"The launch is in progress. If it has not settled by {_stamp(r.launch_deadline)}, retry."
+            if r.state == "active":
+                return f"Use the existing machine. Its holder is {r.holder}."
+            return (f"Ask its holder, {r.holder}, whether to keep or release it. "
                     "It holds this run's slot until a verified release.")
         return "Submit the request. The limits are checked again at that moment."
+
+
+_EXPECTED_HOST = MappingProxyType({
+    "reserved": ("pending", "running", "stopped"), "booting": ("pending", "running", "stopped"),
+    "uncertain": ("pending", "running", "stopped"), "active": ("running",),
+    "stopped_assigned": ("stopped",), "draining": ("running", "stopped")})
+"""Provider states consistent with each open record. A retry can settle the unlaunched ones."""
+
+
+def _mismatch(reservation: Reservation, host: ProviderHost | None, complete: bool) -> str | None:
+    """What the provider reports, when it contradicts an open record; otherwise ``None``.
+
+    Absence means something only for a machine that was once seen, in an
+    inventory with no pages missing.
+    """
+
+    if not reservation.counted:
+        return None
+    if host is None:
+        return "missing" if complete and reservation.host_id is not None else None
+    return None if host.state in _EXPECTED_HOST[reservation.state] else host.state
 
 
 def _refusal(refusal: QuotaRefused) -> QuotaDecision:
@@ -1567,6 +1676,7 @@ _HEADINGS = MappingProxyType({
     BUDGET: "WAITING FOR BUDGET",
     IDENTITY: "REFUSED: this operation ID cannot be used here",
     EVIDENCE: "REFUSED: the current state cannot be verified",
+    CUSTODY: "REFUSED: this run's existing allocation must be settled first",
 })
 
 
@@ -1598,7 +1708,7 @@ def render_preview(view: InspectionView) -> str:
         lines.append("A MACHINE IS AVAILABLE")
     elif decision.outcome == "existing":
         r = decision.reservation
-        lines.append(f"THIS RUN ALREADY HAS A MACHINE: {r.reservation_id} ({r.state.replace('_', ' ')})")
+        lines.append(f"THIS RUN ALREADY HOLDS A SLOT: {r.reservation_id} (recorded {r.state.replace('_', ' ')})")
     else:
         lines.append(_HEADINGS[view.kind])
     lines.append("Preview only. Nothing was reserved, started or sent.")
@@ -1609,7 +1719,7 @@ def render_preview(view: InspectionView) -> str:
                      f"from {claim.actor_id} as {claim.role}")
         lines.append(f"Operation   {request.identity}")
         if decision.outcome == "existing":
-            lines.append("Would cost  nothing more: the existing machine is already charged")
+            lines.append("Would cost  nothing more: the existing allocation is already charged")
         else:
             price = "" if view.ask_usd is None else f" (${view.ask_usd:.2f})"
             lines.append(f"Would cost  up to {_hours(ask.lifetime_seconds)} machine-hours{price} and "
@@ -1633,6 +1743,8 @@ def render_preview(view: InspectionView) -> str:
             status = f"released {_stamp(r.released_at)}, holds no slot"
         elif r.lease_expires_at is None:
             status += ", no lease yet"
+        elif r.lease_ended(view.at):
+            status += f", lease EXPIRED {_stamp(r.lease_expires_at)}"
         else:
             status += f", lease ends {_stamp(r.lease_expires_at)}"
         lines.append(f"  {r.reservation_id}  {_place(r.scope.key)}, run {r.demand.project_run}, {status}")
@@ -1651,8 +1763,12 @@ def render_preview(view: InspectionView) -> str:
                      f"machine-hours committed (${view.compute_committed_usd:.2f})")
         lines.append(f"            {view.storage_gib_committed} of {view.storage_gib_limit} GiB committed "
                      f"(${view.storage_month_usd:.2f} a month)")
-    lines.append(f"Next check  {_stamp(view.next_wake)}"
-                 + (", when the next lease ends" if view.next_wake is not None else ""))
+    expired = sum(1 for r in view.allocations if r.lease_ended(view.at))
+    upcoming = None if view.next_wake is None else f"{_stamp(view.next_wake)}, when the next lease ends"
+    if expired:
+        now = f"now: {expired} {'lease' if expired == 1 else 'leases'} expired"
+        upcoming = now if upcoming is None else f"{now}; then {upcoming}"
+    lines.append(f"Next check  {upcoming or 'none'}")
     inventory = "complete" if view.inventory_complete else "INCOMPLETE"
     lines.append(f"Inventory   {inventory}; machines outside this quota: {view.unmanaged_hosts}")
     policy = ("none active" if view.policy_version is None
