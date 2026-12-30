@@ -52,6 +52,7 @@
 "pulse-recovery" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 "pulse-read-performance" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 "role-appointments" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"project-machine-quotas" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
 
 # Workspace practices, 29 December 2026. Setup only (banodoco/otto#1237).
 # One round after the contract and one after all receiver evidence.
