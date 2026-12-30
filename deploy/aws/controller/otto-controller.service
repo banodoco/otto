@@ -31,9 +31,17 @@ UMask=0077
 # Adapter settings the schedule rows need in their own environment live here,
 # never in this unit and never as a committed default: notably
 # OTTO_AWS_FLEET_FUNCTION, which the 30-minute fleet observation row requires,
-# and the notify destination the digest row reads. The file is 0600 root —
-# install.sh creates it empty if it is missing and never overwrites it.
+# and the notify destination the digest row reads. `convert.py env` renders it
+# whole; install.sh refuses to install until every required variable is present.
+# The file is root:ec2-user 0640 (systemd reads it as root; the service user can
+# read it too) and install.sh never overwrites an existing one.
 EnvironmentFile=/etc/otto/controller.env
+# The runtime contract is pinned here, not inherited from a login shell: bare
+# `otto` and `aws` resolve through this PATH, and `python -m
+# deploy.aws.controller.*` imports from the staged repo tree (the wheel carries
+# `otto`, not `deploy.aws`) at /opt/otto/current/src.
+Environment="PATH=/opt/otto/current/venv/bin:/usr/local/bin:/usr/bin:/bin"
+Environment="PYTHONPATH=/opt/otto/current/src"
 Environment=OTTO_CONTROLLER_CONFIG=/etc/otto/controller.toml
 Environment=OTTO_CONTROLLER_STATE_DIR=/var/lib/otto-controller
 Environment=OTTO_CONTROLLER_HANDOFF=/var/lib/otto-controller/handoff.json

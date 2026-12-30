@@ -32,14 +32,17 @@ an account or a network.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
 import json
+import os
 import re
 import shutil
 import sqlite3
 import stat
 import subprocess
 import sys
+import tarfile
 import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
@@ -678,10 +681,48 @@ class HandoffTest(unittest.TestCase):
         deferred = by_name["otto-lead-1h"]
         self.assertEqual([{"schedule_id": deferred["id"],
                            "canonical_utc_slot": "2026-12-30T14:00:11Z"}], record["owed"])
-        self.assertEqual(sorted(unresolved_hosts | {"i-08f6c995931bfd254",
-                                                    converted[deferred["id"]].host}),
-                         record["held_hosts"])
+        # A host is held only for an adopted job whose submission identity is
+        # unknown. The reconciled job and the owed (deferred, never launched)
+        # slot are tracked without holding anything, so nothing is held forever.
+        self.assertEqual(sorted(unresolved_hosts), record["held_hosts"])
+        reconciled_host = converted[by_name["astrid-r18-fixes-1h"]["id"]].host
+        self.assertNotIn(converted[deferred["id"]].host,
+                         record["held_hosts"] + [reconciled_host]
+                         if converted[deferred["id"]].host not in unresolved_hosts else [])
         self.assertEqual(1, summary["owed"])
+        # Every held host has an adopted entry that explains it.
+        for host in record["held_hosts"]:
+            self.assertTrue([entry for entry in unresolved if entry["target_instance"] == host])
+
+    def _orphan(self, schedule: str):
+        row = {row.name: row for row in convert.load_conversion(
+            self.source, owners=OWNERS).rows}["otto-lead-1h"]
+        (self.intents / "orphan.json").write_text(json.dumps({"intents": [{
+            "job_id": "e" * 32, "host": row.host, "schedule": schedule,
+            "obligation": "slot:otto-lead@2026-12-30T14:10:00Z", "command_id": "cmd-0009",
+            "terminal": None}]}), encoding="utf-8")
+        return row
+
+    def test_a_live_job_the_frozen_rows_do_not_show_is_adopted_with_its_identity(self):
+        row = self._orphan("otto-lead-1h")
+        record = json.loads(read(Path(json.loads(self._run())["handoff"])))
+        entry = next(item for item in record["adopted"] if item["schedule_id"] == row.schedule_id)
+        self.assertEqual({"canonical_utc_slot": "2026-12-30T14:10:00Z", "job_id": "e" * 32,
+                          "command_id": "cmd-0009", "intent_id": "e" * 32,
+                          "target_instance": row.host, "schedule_id": row.schedule_id}, entry)
+        self.assertEqual(6, len(record["adopted"]))
+        # Known identity: it is tracked to a terminal state, never held for.
+        self.assertEqual(sorted({item["target_instance"] for item in record["adopted"]
+                                 if not item["job_id"] or not item["command_id"]}),
+                         record["held_hosts"])
+
+    def test_a_live_job_that_maps_to_no_schedule_is_refused_not_held_forever(self):
+        self._orphan("no-such-row")
+        code, _, stderr = run_convert(
+            "handoff", "--source", self.source, "--state-dir", self.directory / "state",
+            "--cut-line", self.CUT, "--bindings", BINDINGS, "--intents-dir", self.intents)
+        self.assertEqual(2, code)
+        self.assertIn("matches no frozen in-flight row or converted schedule", stderr)
 
     def test_every_route_and_monitor_gets_a_cursor(self):
         summary = json.loads(self._run())
@@ -763,9 +804,9 @@ class HandoffTest(unittest.TestCase):
 class DeploymentSurfaceTest(unittest.TestCase):
     """The stack, the installer and the unit — checked structurally, offline.
 
-    PyYAML is not a dependency of this repository (see ``tests/aws``), so the
-    template is read as lines: every assertion names the exact line shape it
-    needs, and a template that drifts fails loudly instead of being skipped.
+    Syntax and structure are proven by :class:`TemplateSyntaxTest` on the parsed
+    tree; the assertions here name the exact line shape each rule needs, so a
+    template that drifts fails loudly instead of being skipped.
     """
 
     @classmethod
@@ -819,7 +860,8 @@ class DeploymentSurfaceTest(unittest.TestCase):
                           "s3:DeleteObject", "s3:*", "ssm:SendCommand"):
             self.assertNotIn(forbidden, role, forbidden)
         self.assertIn("AmazonSSMManagedInstanceCore", role)
-        for granted in ("lambda:InvokeFunction", "sns:Publish", "ec2:DescribeInstances"):
+        for granted in ("lambda:InvokeFunction", "sns:Publish", "sns:GetTopicAttributes",
+                        "ec2:DescribeInstances"):
             self.assertIn(granted, role, granted)
 
     def test_userdata_is_compact(self):
@@ -841,8 +883,14 @@ class DeploymentSurfaceTest(unittest.TestCase):
             payload.append(line)
         self.assertGreaterEqual(len(payload), 5)
         self.assertLess(sum(len(line) + 1 for line in payload), 4096)
-        self.assertIn('echo "otto-controller bootstrap complete: release ${ReleaseSha}"',
-                      "\n".join(payload))
+        script = "\n".join(payload)
+        self.assertIn('echo "otto-controller bootstrap complete: release ${ReleaseSha}"', script)
+        # The unit's, install.sh's and the bootstrap's service account is one, and
+        # Ubuntu does not ship it: it is created before anything is chowned to it.
+        self.assertIn("useradd --create-home --shell /bin/bash --user-group ec2-user", script)
+        self.assertLess(script.index("useradd"), script.index("-o ec2-user"))
+        self.assertIn("install -d -m 0750 -o root -g ec2-user /etc/otto", script)
+        self.assertIn("ln -sf /snap/bin/aws /usr/local/bin/aws", script)
 
     def test_no_deployable_names_a_private_noun_or_a_credential(self):
         for path in (TEMPLATE, INSTALL, UNIT, CONVERT):
@@ -864,6 +912,10 @@ class DeploymentSurfaceTest(unittest.TestCase):
             "--mode live --config /etc/otto/controller.toml", text)
         self.assertIn("Restart=on-failure", text)
         self.assertIn("EnvironmentFile=/etc/otto/controller.env", text)
+        # The runtime contract is pinned in the unit, not inherited from a shell.
+        self.assertIn('Environment="PATH=/opt/otto/current/venv/bin:/usr/local/bin:/usr/bin:/bin"',
+                      text)
+        self.assertIn('Environment="PYTHONPATH=/opt/otto/current/src"', text)
         self.assertNotIn("\nExecStartPre", text)
         for forbidden in ("git ", "origin/", "refs/heads", "latest"):
             self.assertNotIn(forbidden, text, forbidden)
@@ -919,10 +971,993 @@ class DeploymentSurfaceTest(unittest.TestCase):
         self.assertIn("systemctl enable --now", text)
         # The unit's EnvironmentFile must exist before it starts, and an existing
         # one is never overwritten.
-        self.assertIn('install -m 0600 -o root -g "$SERVICE_GROUP" /dev/null "$env_file"',
-                      text)
-        self.assertIn('if [ ! -f "$env_file" ]; then', text)
+        # The runtime contract must be complete, and the authority files handed to
+        # the service user, before the unit is installed.
         self.assertIn('die "$config must be mode 0600', text)
+        self.assertIn('die "$intake must be mode 0600', text)
+        self.assertIn('[ -f "$env_file" ] || die', text)
+        self.assertIn('chown "$service_user:$service_group" "$file"', text)
+        self.assertIn('chown "$admin_user:$service_group" "$env_file"', text)
+        self.assertIn('chmod 0640 "$env_file"', text)
+        self.assertIn('useradd --create-home --shell /bin/bash --user-group "$service_user"', text)
+        self.assertIn("DEFAULT_SERVICE_USER=ec2-user", text)
+        self.assertNotIn('-o root -g "$SERVICE_GROUP"', text)
+
+
+# --------------------------------------------------------------------------- #
+# A strict reader for the CloudFormation YAML subset ``template.yaml`` uses.
+#
+# PyYAML is not a dependency of this repository and CI runs without it, so the
+# template is parsed here by a small reader that refuses what a real YAML parser
+# refuses (a plain scalar holding ``: `` or `` #``, a tab, a duplicate key, an
+# ambiguous ``yes``/``null``) and returns CloudFormation intrinsic tags as
+# ``{"!Ref": ...}``. When PyYAML *is* importable the two parsers must agree
+# exactly, so the reader is itself proven against the reference.
+
+
+class YamlError(ValueError):
+    pass
+
+
+_AMBIGUOUS = {"yes", "no", "on", "off", "null", "~", "y", "n"}
+
+
+class _Reader:
+    def __init__(self, text: str):
+        self.lines = text.split("\n")
+        self.i = 0
+
+    def fail(self, message: str):
+        raise YamlError(f"line {min(self.i, len(self.lines) - 1) + 1}: {message}")
+
+    def peek(self):
+        while self.i < len(self.lines):
+            raw = self.lines[self.i]
+            stripped = raw.strip()
+            if not stripped or stripped.startswith("#"):
+                self.i += 1
+                continue
+            lead = raw[: len(raw) - len(raw.lstrip(" \t"))]
+            if "\t" in lead:
+                self.fail("tabs cannot indent")
+            return len(lead), stripped
+        return None
+
+    # ---- block structure
+    def document(self):
+        first = self.peek()
+        if first is None:
+            return None
+        value = self.block(-1)
+        if self.peek() is not None:
+            self.fail("unexpected content after the document")
+        return value
+
+    def block(self, floor: int, *, allow_flush_sequence: bool = False):
+        found = self.peek()
+        if found is None:
+            return None
+        indent, content = found
+        flush = allow_flush_sequence and indent == floor and (content == "-" or content.startswith("- "))
+        if indent <= floor and not flush:
+            return None
+        if content == "-" or content.startswith("- "):
+            return self.sequence(indent)
+        return self.mapping(indent)
+
+    def sequence(self, indent: int):
+        items = []
+        while True:
+            found = self.peek()
+            if found is None or found[0] != indent or not (found[1] == "-" or found[1].startswith("- ")):
+                if found is not None and found[0] > indent:
+                    self.fail("bad indentation inside a sequence")
+                return items
+            content = found[1]
+            rest = content[1:].lstrip(" ")
+            column = indent + (len(content) - len(rest))
+            if not rest or rest.startswith("#"):
+                self.i += 1
+                items.append(self.block(indent))
+            elif rest[0] in "|>":
+                self.i += 1
+                items.append(self.block_scalar(indent, rest))
+            elif rest[0] in "!\"'[" or ": " not in rest and not rest.endswith(":"):
+                self.i += 1
+                items.append(self.inline(rest, indent))
+            else:  # "- key: value": the mapping starts at the item's own column
+                self.lines[self.i] = " " * column + rest
+                items.append(self.mapping(column))
+
+    def mapping(self, indent: int):
+        result: dict = {}
+        while True:
+            found = self.peek()
+            if found is None or found[0] < indent:
+                return result
+            if found[0] > indent:
+                self.fail("bad indentation inside a mapping")
+            content = found[1]
+            if content == "-" or content.startswith("- "):
+                return result
+            key, rest = self.split_key(content)
+            if key in result:
+                self.fail(f"duplicate key {key!r}")
+            self.i += 1
+            if not rest or rest.startswith("#"):
+                result[key] = self.block(indent, allow_flush_sequence=True)
+            elif rest[0] in "|>":
+                result[key] = self.block_scalar(indent, rest)
+            else:
+                result[key] = self.inline(rest, indent)
+
+    def split_key(self, content: str):
+        if content[0] in "\"'":
+            key, end = self.quoted(content, 0)
+            tail = content[end:].lstrip(" ")
+            if not tail.startswith(":"):
+                self.fail("a quoted key must be followed by ':'")
+            return key, tail[1:].lstrip(" ")
+        marker = content.find(": ")
+        if marker < 0:
+            if not content.endswith(":"):
+                self.fail(f"expected a mapping entry, found {content!r}")
+            marker = len(content) - 1
+        key = content[:marker]
+        if not key or key[0] in "![{&*|>%@`#" :
+            self.fail(f"cannot use {key!r} as a mapping key")
+        return key, content[marker + 1:].lstrip(" ")
+
+    # ---- scalars
+    def block_scalar(self, parent: int, header: str):
+        if not re.fullmatch(r"[|>]-?", header.split("#")[0].strip()):
+            self.fail(f"unsupported block scalar header {header!r}")
+        header = header.split("#")[0].strip()
+        collected: list[str] = []
+        width = None
+        while self.i < len(self.lines):
+            raw = self.lines[self.i]
+            if raw.strip() == "":
+                collected.append("")
+                self.i += 1
+                continue
+            lead = len(raw) - len(raw.lstrip(" "))
+            if lead <= parent:
+                break
+            if width is None:
+                width = lead
+            if lead < width:
+                break
+            collected.append(raw[width:])
+            self.i += 1
+        while collected and collected[-1] == "":
+            collected.pop()
+        if header[0] == "|":
+            text = "\n".join(collected)
+        else:
+            text, previous_blank = "", False
+            for index, line in enumerate(collected):
+                if line == "":
+                    text += "\n"
+                    previous_blank = True
+                else:
+                    text += ("" if index == 0 or previous_blank else " ") + line
+                    previous_blank = False
+        return text if header.endswith("-") else text + "\n"
+
+    def quoted(self, text: str, start: int):
+        quote, out, index = text[start], [], start + 1
+        while index < len(text):
+            char = text[index]
+            if quote == '"' and char == "\\":
+                escape = text[index + 1:index + 2]
+                mapped = {"n": "\n", "t": "\t", '"': '"', "\\": "\\", "/": "/"}.get(escape)
+                if mapped is None:
+                    self.fail(f"unsupported escape \\{escape}")
+                out.append(mapped)
+                index += 2
+                continue
+            if char == quote:
+                if quote == "'" and text[index + 1:index + 2] == "'":
+                    out.append("'")
+                    index += 2
+                    continue
+                return "".join(out), index + 1
+            out.append(char)
+            index += 1
+        self.fail("unterminated quoted scalar")
+
+    def plain(self, text: str, flow: bool = False):
+        if not flow and " #" in text:
+            text = text.split(" #")[0].rstrip()
+        if ": " in text or text.endswith(":"):
+            self.fail(f"mapping values are not allowed here: {text!r} (quote the scalar)")
+        if text[0] in "&*|>%@`{" or text.startswith(("- ", "? ")):
+            self.fail(f"a plain scalar cannot start with {text[0]!r}: {text!r}")
+        lowered = text.lower()
+        if lowered in _AMBIGUOUS or lowered in ("true", "false"):
+            if lowered in ("true", "false"):
+                return lowered == "true"
+            self.fail(f"ambiguous plain scalar {text!r} (quote it)")
+        if re.fullmatch(r"[-+]?[0-9]+", text):
+            if len(text.lstrip("+-")) > 1 and text.lstrip("+-").startswith("0"):
+                self.fail(f"ambiguous number {text!r}")
+            return int(text)
+        if re.fullmatch(r"[-+]?[0-9]+\.[0-9]*", text) or re.fullmatch(r"\d{4}-\d\d-\d\d", text):
+            self.fail(f"ambiguous number or date {text!r} (quote it)")
+        return text
+
+    def inline(self, text: str, floor: int):
+        text = text.strip()
+        if text.startswith("!"):
+            tag, _, rest = text.partition(" ")
+            rest = rest.strip()
+            if not re.fullmatch(r"![A-Za-z][A-Za-z0-9]*", tag):
+                self.fail(f"bad tag {tag!r}")
+            if not rest or rest.startswith("#"):
+                return {tag: self.block(floor, allow_flush_sequence=True)}
+            if rest[0] in "|>":
+                return {tag: self.block_scalar(floor, rest)}
+            return {tag: self.inline(rest, floor)}
+        if text[0] in "\"'":
+            value, end = self.quoted(text, 0)
+            tail = text[end:].strip()
+            if tail and not tail.startswith("#"):
+                self.fail(f"unexpected {tail!r} after a quoted scalar")
+            return value
+        if text[0] == "[":
+            value, end = self.flow(text, 0)
+            tail = text[end:].strip()
+            if tail and not tail.startswith("#"):
+                self.fail(f"unexpected {tail!r} after a flow sequence")
+            return value
+        return self.plain(text)
+
+    def flow(self, text: str, start: int):
+        assert text[start] == "["
+        items, index = [], start + 1
+        while True:
+            while index < len(text) and text[index] == " ":
+                index += 1
+            if index >= len(text):
+                self.fail("unterminated flow sequence")
+            if text[index] == "]":
+                return items, index + 1
+            tag = None
+            if text[index] == "!":
+                end = index
+                while end < len(text) and text[end] not in " ,]":
+                    end += 1
+                tag, index = text[index:end], end
+                while index < len(text) and text[index] == " ":
+                    index += 1
+            if text[index] == "[":
+                value, index = self.flow(text, index)
+            elif text[index] in "\"'":
+                value, index = self.quoted(text, index)
+            else:
+                end = index
+                while end < len(text) and text[end] not in ",]":
+                    end += 1
+                value = self.plain(text[index:end].strip(), flow=True)
+                index = end
+            items.append({tag: value} if tag else value)
+            while index < len(text) and text[index] == " ":
+                index += 1
+            if index < len(text) and text[index] == ",":
+                index += 1
+
+
+def parse_cfn_yaml(text: str):
+    return _Reader(text).document()
+
+
+def reference_cfn_yaml(text: str):
+    """PyYAML's ``safe_load`` with the intrinsic tags kept as ``{"!Tag": value}``."""
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    def tagged(loader, suffix, node):
+        if isinstance(node, yaml.ScalarNode):
+            value = loader.construct_scalar(node)
+        elif isinstance(node, yaml.SequenceNode):
+            value = loader.construct_sequence(node, deep=True)
+        else:
+            value = loader.construct_mapping(node, deep=True)
+        return {"!" + suffix: value}
+
+    Loader.add_multi_constructor("!", tagged)
+    return yaml.load(text, Loader)  # noqa: S506 - SafeLoader subclass
+
+
+# --------------------------------------------------------------------------- #
+# Structural CloudFormation validation of the parsed tree.
+
+PSEUDO = {"AWS::Region", "AWS::Partition", "AWS::AccountId", "AWS::StackName", "AWS::StackId",
+          "AWS::URLSuffix", "AWS::NoValue"}
+TOP_LEVEL = {"AWSTemplateFormatVersion", "Description", "Metadata", "Parameters", "Conditions",
+             "Resources", "Outputs", "Mappings", "Transform"}
+PARAMETER_TYPES = {"String", "Number", "List<Number>", "CommaDelimitedList", "AWS::EC2::VPC::Id",
+                   "AWS::EC2::Subnet::Id", "AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>"}
+INTRINSICS = {"!Ref", "!Sub", "!GetAtt", "!Join", "!If", "!Equals", "!Not", "!And", "!Or",
+              "!Select", "!Split", "!Base64", "!FindInMap", "!ImportValue", "!Condition"}
+SUB_NAME = re.compile(r"\$\{([^}!][^}]*)\}")
+
+
+def validate_cfn(template) -> list[str]:
+    """Every structural problem ``aws cloudformation validate-template`` would catch offline."""
+    problems: list[str] = []
+    if not isinstance(template, dict):
+        return ["the template is not a mapping"]
+    for key in template:
+        if key not in TOP_LEVEL:
+            problems.append(f"unknown top-level section {key!r}")
+    if template.get("AWSTemplateFormatVersion") != "2010-09-09":
+        problems.append("AWSTemplateFormatVersion must be '2010-09-09'")
+    parameters = template.get("Parameters") or {}
+    resources = template.get("Resources")
+    conditions = template.get("Conditions") or {}
+    if not isinstance(resources, dict) or not resources:
+        return problems + ["the template declares no Resources"]
+    for name, spec in parameters.items():
+        if not isinstance(spec, dict) or spec.get("Type") not in PARAMETER_TYPES:
+            problems.append(f"parameter {name}: unsupported Type {getattr(spec, 'get', dict)('Type')!r}")
+            continue
+        default = spec.get("Default")
+        if "AllowedValues" in spec and default is not None and default not in spec["AllowedValues"]:
+            problems.append(f"parameter {name}: Default is not an AllowedValue")
+        if "AllowedPattern" in spec:
+            try:
+                re.compile(spec["AllowedPattern"])
+            except re.error as exc:
+                problems.append(f"parameter {name}: AllowedPattern does not compile ({exc})")
+        if spec["Type"] == "Number":
+            for bound in ("MinValue", "MaxValue", "Default"):
+                if bound in spec and not isinstance(spec[bound], int):
+                    problems.append(f"parameter {name}: {bound} must be a number")
+
+    known = set(parameters) | set(resources) | PSEUDO
+
+    def walk(node, where: str, local: frozenset = frozenset()):
+        if isinstance(node, list):
+            for index, item in enumerate(node):
+                walk(item, f"{where}[{index}]", local)
+            return
+        if not isinstance(node, dict):
+            return
+        tags = [key for key in node if isinstance(key, str) and key.startswith("!")]
+        if tags:
+            if len(node) != 1 or tags[0] not in INTRINSICS:
+                problems.append(f"{where}: unsupported intrinsic {sorted(node)}")
+                return
+            tag, value = tags[0], node[tags[0]]
+            if tag == "!Ref":
+                if not isinstance(value, str) or value not in known | local:
+                    problems.append(f"{where}: !Ref {value!r} names nothing")
+            elif tag == "!GetAtt":
+                target = value.split(".")[0] if isinstance(value, str) else None
+                if target not in resources or "." not in str(value):
+                    problems.append(f"{where}: !GetAtt {value!r} names no resource attribute")
+            elif tag == "!Sub":
+                text, mapping = (value, {}) if isinstance(value, str) else (
+                    (value[0], value[1]) if isinstance(value, list) and len(value) == 2
+                    and isinstance(value[0], str) and isinstance(value[1], dict) else (None, {}))
+                if text is None:
+                    problems.append(f"{where}: !Sub needs a string or [string, mapping]")
+                    return
+                bound = frozenset(mapping) | local
+                for variable in SUB_NAME.findall(text):
+                    if variable.split(".")[0] not in known | bound:
+                        problems.append(f"{where}: !Sub variable ${{{variable}}} is not defined")
+                for key, item in mapping.items():
+                    walk(item, f"{where}.{key}", local)
+                return
+            elif tag == "!If":
+                if not (isinstance(value, list) and len(value) == 3 and value[0] in conditions):
+                    problems.append(f"{where}: !If needs [known condition, then, else]")
+            elif tag in ("!Equals",):
+                if not (isinstance(value, list) and len(value) == 2):
+                    problems.append(f"{where}: !Equals needs two operands")
+            elif tag == "!Join":
+                if not (isinstance(value, list) and len(value) == 2 and isinstance(value[1], (list, dict))):
+                    problems.append(f"{where}: !Join needs [delimiter, list]")
+            walk(value, where, local)
+            return
+        for key, item in node.items():
+            walk(item, f"{where}.{key}", local)
+
+    for name, condition in conditions.items():
+        walk(condition, f"Conditions.{name}")
+    for name, resource in resources.items():
+        where = f"Resources.{name}"
+        if not isinstance(resource, dict) or not re.fullmatch(r"AWS::[A-Za-z0-9]+::[A-Za-z0-9]+",
+                                                              str(resource.get("Type"))):
+            problems.append(f"{where}: missing or malformed Type")
+            continue
+        if not isinstance(resource.get("Properties"), dict):
+            problems.append(f"{where}: no Properties")
+        depends = resource.get("DependsOn") or []
+        for dependency in [depends] if isinstance(depends, str) else depends:
+            if dependency not in resources:
+                problems.append(f"{where}: DependsOn {dependency!r} names no resource")
+        if "Condition" in resource and resource["Condition"] not in conditions:
+            problems.append(f"{where}: Condition {resource['Condition']!r} is not defined")
+        walk(resource.get("Properties"), f"{where}.Properties")
+    for name, output in (template.get("Outputs") or {}).items():
+        if not isinstance(output, dict) or "Value" not in output:
+            problems.append(f"Outputs.{name}: no Value")
+        else:
+            walk(output["Value"], f"Outputs.{name}")
+    return problems
+
+
+# --------------------------------------------------------------------------- #
+# A small IAM evaluator over the parsed role policies.
+
+PARAMETER_VALUES = {
+    "ArtifactBucketName": "artifacts-bucket",
+    "ArtifactPrefix": "workspace/otto-controller",
+    "BrokerFunctionName": "github-broker",
+    "FleetFunctionArn": "arn:aws:lambda:us-east-1:111111111111:function:fleet",
+    "AlertTopicArn": "arn:aws:sns:us-east-1:111111111111:alerts",
+}
+PSEUDO_VALUES = {"AWS::Partition": "aws", "AWS::Region": "us-east-1", "AWS::AccountId": "111111111111"}
+
+
+def concrete(node) -> str:
+    """A ``!Sub``/``!Ref`` resource string with this stack's parameters filled in."""
+    if isinstance(node, str):
+        return node
+    if "!Ref" in node:
+        return PARAMETER_VALUES[node["!Ref"]]
+    if "!Sub" in node:
+        return SUB_NAME.sub(lambda match: {**PARAMETER_VALUES, **PSEUDO_VALUES}[match.group(1)],
+                            node["!Sub"])
+    if node == {"!GetAtt": "WatchdogLogGroup.Arn"}:
+        return "arn:aws:logs:us-east-1:111111111111:log-group:/aws/lambda/otto-controller-watchdog:*"
+    raise AssertionError(f"not a concrete resource: {node!r}")
+
+
+def role_statements(template, role: str) -> list[dict]:
+    statements = []
+    for policy in template["Resources"][role]["Properties"]["Policies"]:
+        for statement in policy["PolicyDocument"]["Statement"]:
+            actions = statement["Action"]
+            statements.append({
+                "sid": statement["Sid"], "effect": statement["Effect"],
+                "actions": [actions] if isinstance(actions, str) else list(actions),
+                "resources": [concrete(item) for item in
+                              ([statement["Resource"]] if not isinstance(statement["Resource"], list)
+                               else statement["Resource"])],
+            })
+    return statements
+
+
+def iam_allows(statements, action: str, resource: str) -> bool:
+    import fnmatch
+
+    return any(statement["effect"] == "Allow"
+               and any(fnmatch.fnmatchcase(action, pattern) for pattern in statement["actions"])
+               and any(fnmatch.fnmatchcase(resource, pattern) for pattern in statement["resources"])
+               for statement in statements)
+
+
+
+class TemplateSyntaxTest(unittest.TestCase):
+    """The template is real YAML and a structurally valid CloudFormation document."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.text = read(TEMPLATE)
+        cls.tree = parse_cfn_yaml(cls.text)
+
+    def test_the_template_parses_as_yaml_and_matches_the_reference_parser(self):
+        try:
+            import yaml  # noqa: F401
+        except ImportError:
+            self.skipTest("PyYAML is not installed; the strict reader above is the parser here")
+        self.assertEqual(reference_cfn_yaml(self.text), self.tree)
+
+    def test_the_strict_reader_refuses_what_a_yaml_parser_refuses(self):
+        for bad in ("Description: otto-controller: SSM-only\n",
+                    "Resources:\n\tA: 1\n",
+                    "A: 1\nA: 2\n",
+                    "A: yes\n",
+                    "A: [one, two\n",
+                    "A: b # fine\nB: c: d\n"):
+            with self.assertRaises(YamlError, msg=bad):
+                parse_cfn_yaml(bad)
+        self.assertEqual({"A": {"!Ref": "B"}, "C": "x # y", "D": "a: b"},
+                         parse_cfn_yaml('A: !Ref B\nC: "x # y"\nD: "a: b"\n'))
+
+    def test_every_description_with_a_colon_is_quoted(self):
+        for line in self.text.splitlines():
+            stripped = line.strip()
+            if stripped.startswith("#") or ": " not in stripped:
+                continue
+            value = stripped.split(": ", 1)[1]
+            if value[:1] in "\"'!>|[{" or not value:
+                continue
+            self.assertNotIn(": ", value, line)
+
+    def test_the_template_is_a_valid_cloudformation_document(self):
+        self.assertEqual([], validate_cfn(self.tree))
+        self.assertEqual({"ControllerSecurityGroup", "ControllerRole", "ControllerInstanceProfile",
+                          "ControllerInstance", "WatchdogLogGroup", "WatchdogRole",
+                          "WatchdogFunction", "WatchdogRule", "WatchdogPermission"},
+                         set(self.tree["Resources"]))
+
+    def test_the_validator_catches_a_broken_template(self):
+        broken = parse_cfn_yaml(self.text)
+        broken["Resources"]["ControllerInstance"]["Properties"]["ImageId"] = {"!Ref": "NoSuchParameter"}
+        broken["Resources"]["WatchdogFunction"]["DependsOn"] = "NoSuchResource"
+        broken["Resources"]["WatchdogRule"]["Properties"]["Targets"][0]["Arn"] = {
+            "!GetAtt": "Nowhere.Arn"}
+        broken["Outputs"]["StatusKey"]["Value"] = {"!Sub": "${Missing}/status"}
+        problems = "\n".join(validate_cfn(broken))
+        for expected in ("NoSuchParameter", "NoSuchResource", "Nowhere.Arn", "${Missing}"):
+            self.assertIn(expected, problems)
+
+    @unittest.skipUnless(os.environ.get("OTTO_CFN_VALIDATE") == "1" and shutil.which("aws"),
+                         "set OTTO_CFN_VALIDATE=1 with AWS credentials to ask CloudFormation itself")
+    def test_cloudformation_itself_accepts_the_template(self):
+        result = subprocess.run(
+            ["aws", "cloudformation", "validate-template", "--template-body", f"file://{TEMPLATE}"],
+            capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+
+
+class LeastPrivilegeTest(unittest.TestCase):
+    """The parsed IAM policies, evaluated: what the controller can and cannot touch."""
+
+    BUCKET = "arn:aws:s3:::artifacts-bucket/workspace/otto-controller"
+    TOPIC = PARAMETER_VALUES["AlertTopicArn"]
+
+    @classmethod
+    def setUpClass(cls):
+        tree = parse_cfn_yaml(read(TEMPLATE))
+        cls.controller = role_statements(tree, "ControllerRole")
+        cls.watchdog = role_statements(tree, "WatchdogRole")
+
+    def test_the_controller_writes_only_the_three_objects_it_owns(self):
+        for key in ("status/status.json", "status/liveness.json", "fleet-owners.json"):
+            self.assertTrue(iam_allows(self.controller, "s3:PutObject", f"{self.BUCKET}/{key}"), key)
+
+    def test_the_controller_can_never_write_releases_or_the_watchdog_state(self):
+        for key in ("releases/" + "a" * 40 + "/tick-prelude.sh", "releases/x", "watchdog/state.json",
+                    "watchdog/anything", "status/watchdog-state.json", "status/other.json",
+                    "journal/x", "other-prefix.json"):
+            self.assertFalse(iam_allows(self.controller, "s3:PutObject", f"{self.BUCKET}/{key}"), key)
+        self.assertFalse(iam_allows(self.controller, "s3:PutObject",
+                                    "arn:aws:s3:::artifacts-bucket/other/status/status.json"))
+        for statement in self.controller:
+            if "s3:PutObject" in statement["actions"]:
+                self.assertFalse([item for item in statement["resources"] if "*" in item],
+                                 statement["sid"])
+        for forbidden in ("s3:DeleteObject", "s3:PutObjectAcl", "s3:*"):
+            self.assertFalse(iam_allows(self.controller, forbidden, f"{self.BUCKET}/status/status.json"))
+
+    def test_the_controller_still_reads_its_own_prefix_and_releases(self):
+        self.assertTrue(iam_allows(self.controller, "s3:GetObject", f"{self.BUCKET}/status/status.json"))
+        self.assertTrue(iam_allows(self.controller, "s3:GetObject",
+                                   f"{self.BUCKET}/releases/{'a' * 40}/gh-overlay.sh"))
+
+    def test_the_controller_reads_the_topic_audience_it_publishes_to(self):
+        """``notify`` refuses to publish until ``get-topic-attributes`` proves a subscriber."""
+        for action in ("sns:Publish", "sns:GetTopicAttributes"):
+            self.assertTrue(iam_allows(self.controller, action, self.TOPIC), action)
+            self.assertFalse(iam_allows(self.controller, action,
+                                        "arn:aws:sns:us-east-1:111111111111:other"), action)
+        self.assertFalse(iam_allows(self.controller, "sns:Subscribe", self.TOPIC))
+        self.assertFalse(iam_allows(self.controller, "sns:SetTopicAttributes", self.TOPIC))
+
+    def test_the_watchdog_keeps_its_own_state_and_cannot_write_the_status(self):
+        self.assertTrue(iam_allows(self.watchdog, "s3:PutObject",
+                                   f"{self.BUCKET}/status/watchdog-state.json"))
+        self.assertFalse(iam_allows(self.watchdog, "s3:PutObject", f"{self.BUCKET}/status/status.json"))
+        self.assertFalse(iam_allows(self.watchdog, "s3:PutObject", f"{self.BUCKET}/releases/x"))
+
+
+class EnvRenderTest(unittest.TestCase):
+    """``convert env`` renders the one complete runtime environment the unit reads."""
+
+    SHA = "c" * 40
+    ARGS = ("--fleet-function", "arn:aws:lambda:us-east-1:111111111111:function:fleet",
+            "--release-prefix", f"s3://artifacts-bucket/workspace/otto-controller/releases/{'c' * 40}",
+            "--bucket", "artifacts-bucket", "--fleet-bindings", "/etc/otto/fleet-bindings.json",
+            "--notify-destination", "sns",
+            "--notify-sns-topic-arn", "arn:aws:sns:us-east-1:111111111111:alerts")
+
+    def _env(self, directory, *extra, args=None):
+        return run_convert("env", "--source", SCHEDULES, "--bindings", BINDINGS,
+                           "--out", directory, "--json", *(args if args is not None else self.ARGS),
+                           *extra)
+
+    @staticmethod
+    def _parse(path):
+        values = {}
+        for line in read(Path(path)).splitlines():
+            if line and not line.startswith("#"):
+                name, _, value = line.partition("=")
+                values[name] = value
+        return values
+
+    def test_the_env_names_exactly_the_eighteen_converted_hosts_and_every_adapter_variable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            code, stdout, stderr = self._env(directory)
+            self.assertEqual(0, code, stderr)
+            path = Path(directory) / "controller.env"
+            self.assertEqual(0o640, stat.S_IMODE(path.stat().st_mode))
+            values = self._parse(path)
+            hosts = convert.load_conversion(SCHEDULES, owners=OWNERS).counts["hosts"]
+            self.assertEqual(18, len(hosts))
+            self.assertEqual(hosts, values["OTTO_CONTROLLER_ALLOWED_HOSTS"].split(","))
+            for name in ("OTTO_AWS_FLEET_FUNCTION", "OMP_RELEASE_PREFIX", "OTTO_CONTROLLER_BUCKET",
+                         "OMP_BUCKET", "OTTO_FLEET_BINDINGS", "OTTO_NOTIFY_DESTINATION",
+                         "OTTO_NOTIFY_SNS_TOPIC_ARN"):
+                self.assertTrue(values.get(name), name)
+            self.assertEqual(values["OTTO_CONTROLLER_BUCKET"], values["OMP_BUCKET"])
+            self.assertEqual(18, json.loads(stdout)["hosts"])
+
+    def test_the_prefix_the_env_names_is_the_one_the_tick_adapter_accepts(self):
+        tick_pattern = re.compile(
+            r"\As3://[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]/workspace/otto-controller/releases/[0-9a-f]{40}\Z")
+        # The pattern above is tick.RELEASE_PREFIX's; the adapter's source must still carry it.
+        self.assertIn(tick_pattern.pattern, read(PACKAGE / "tick.py"))
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(0, self._env(directory)[0])
+            self.assertRegex(self._parse(Path(directory) / "controller.env")["OMP_RELEASE_PREFIX"],
+                             tick_pattern)
+
+    def test_each_destination_renders_only_its_own_variables(self):
+        base = list(self.ARGS[:8])
+        cases = {
+            "github": (["--notify-github-repo", "owner/private", "--notify-github-issue", "7"],
+                       {"OTTO_NOTIFY_GITHUB_REPO", "OTTO_NOTIFY_GITHUB_ISSUE"}),
+            "discord": (["--notify-discord-webhook-file", "/etc/otto/discord.url"],
+                        {"OTTO_NOTIFY_DISCORD_WEBHOOK_URL_FILE"}),
+        }
+        for destination, (extra, names) in cases.items():
+            with tempfile.TemporaryDirectory() as directory:
+                code, _, stderr = self._env(directory, args=[*base, "--notify-destination",
+                                                               destination, *extra])
+                self.assertEqual(0, code, stderr)
+                values = self._parse(Path(directory) / "controller.env")
+                self.assertTrue(names <= set(values), destination)
+                self.assertNotIn("OTTO_NOTIFY_SNS_TOPIC_ARN", values)
+
+    def test_a_missing_or_malformed_value_is_refused_and_writes_nothing(self):
+        def without(flag):
+            args = list(self.ARGS)
+            index = args.index(flag)
+            return args[:index] + args[index + 2:]
+
+        def changed(flag, value):
+            args = list(self.ARGS)
+            args[args.index(flag) + 1] = value
+            return args
+
+        cases = [
+            (without("--fleet-function"), "--fleet-function"),
+            (without("--release-prefix"), "--release-prefix"),
+            (without("--bucket"), "--bucket"),
+            (without("--fleet-bindings"), "--fleet-bindings"),
+            (without("--notify-destination"), "--notify-destination"),
+            (without("--notify-sns-topic-arn"), "--notify-sns-topic-arn"),
+            (changed("--release-prefix", "s3://artifacts-bucket/latest"), "--release-prefix must be"),
+            (changed("--release-prefix",
+                     f"s3://another-bucket/workspace/otto-controller/releases/{'c' * 40}"),
+             "different bucket"),
+            (changed("--fleet-bindings", "relative.json"), "absolute"),
+            (changed("--notify-sns-topic-arn", "not-an-arn"), "SNS topic ARN"),
+            (changed("--fleet-function", "has space"), "--fleet-function is neither"),
+        ]
+        for args, message in cases:
+            with tempfile.TemporaryDirectory() as directory:
+                code, _, stderr = self._env(directory, args=args)
+                self.assertEqual(2, code, message)
+                self.assertIn(message, stderr)
+                self.assertFalse((Path(directory) / "controller.env").exists(), message)
+
+    def test_a_rerun_is_idempotent_and_never_overwrites_operator_changes(self):
+        with tempfile.TemporaryDirectory() as directory:
+            self.assertEqual(0, self._env(directory)[0])
+            code, stdout, _ = self._env(directory)
+            self.assertEqual((0, False), (code, json.loads(stdout)["written"]))
+            path = Path(directory) / "controller.env"
+            path.write_text(read(path) + "OTTO_EXTRA=operator\n", encoding="utf-8")
+            code, _, stderr = self._env(directory)
+            self.assertEqual(2, code)
+            self.assertIn("--force", stderr)
+            self.assertIn("OTTO_EXTRA=operator", read(path))
+
+
+class ContinuityTest(unittest.TestCase):
+    """A bound thread must say how its session continues; intake holds one that does not."""
+
+    HANDOFF = {"session": "a4d30a9f-d5a4-4216-9ff7-5845d16407a1",
+               "native_id": "a4d30a9f-d5a4-4216-9ff7-5845d16407a1",
+               "native_url": "file:///var/lib/otto-controller/sessions/prior.jsonl",
+               "trusted": True, "predecessor_stopped": True, "session_compatible": True}
+
+    def _intake(self, mutate=None):
+        bindings = json.loads(read(BINDINGS))
+        if mutate:
+            mutate(bindings)
+        conversion = convert.load_conversion(SCHEDULES, owners=OWNERS)
+        return convert.build_intake(conversion, bindings, json.loads(read(REGISTRY)))
+
+    def test_every_rendered_bound_session_declares_how_it_continues(self):
+        rendered = self._intake()
+        for entry in (rendered["inbox"], *rendered["threads"]):
+            self.assertIs(True, entry["fresh"])
+            self.assertNotIn("handoff", entry)
+        for entry in rendered["adoptions"]:
+            self.assertNotIn("handoff", entry)
+
+    def test_a_trusted_handoff_is_carried_whole_in_the_shape_intake_reads(self):
+        def bind(bindings):
+            bindings["inbox"].pop("fresh")
+            bindings["inbox"]["handoff"] = dict(self.HANDOFF)
+
+        rendered = self._intake(bind)
+        self.assertEqual(self.HANDOFF, rendered["inbox"]["handoff"])
+        self.assertNotIn("fresh", rendered["inbox"])
+
+    def test_a_bound_session_with_no_continuity_is_refused(self):
+        for target in ("inbox", "thread"):
+            def bind(bindings, target=target):
+                entry = bindings["inbox"] if target == "inbox" else bindings["threads"][0]
+                entry.pop("fresh")
+
+            with self.assertRaises(convert.ConvertRefused) as caught:
+                self._intake(bind)
+            self.assertIn("neither", str(caught.exception))
+
+    def test_an_ambiguous_or_inexact_handoff_is_refused(self):
+        variants = {
+            "both": lambda entry: entry.update(handoff=dict(self.HANDOFF)),
+            "bare bool": lambda entry: (entry.pop("fresh"), entry.update(handoff=True)),
+            "missing key": lambda entry: (entry.pop("fresh"), entry.update(
+                handoff={k: v for k, v in self.HANDOFF.items() if k != "trusted"})),
+            "id mismatch": lambda entry: (entry.pop("fresh"), entry.update(
+                handoff={**self.HANDOFF, "native_id": "other"})),
+            "not a file url": lambda entry: (entry.pop("fresh"), entry.update(
+                handoff={**self.HANDOFF, "native_url": "/var/lib/prior.jsonl"})),
+            "string flag": lambda entry: (entry.pop("fresh"), entry.update(
+                handoff={**self.HANDOFF, "trusted": "yes"})),
+            "fresh false": lambda entry: entry.update(fresh=False),
+        }
+        for name, change in variants.items():
+            with self.assertRaises(convert.ConvertRefused, msg=name):
+                self._intake(lambda bindings, change=change: change(bindings["inbox"]))
+
+
+def _intake_harness():
+    """``tests/controller/test_intake.py`` loaded by path under a private name.
+
+    Nothing is added to the discovered module namespace, so its tests are never
+    collected twice, and the file works whether discovery names it
+    ``controller.test_intake`` or ``tests.controller.test_intake``.
+    """
+    import importlib.util
+
+    name = "otto_p4_rs4_intake_harness"
+    module = sys.modules.get(name)
+    if module is None:
+        spec = importlib.util.spec_from_file_location(
+            name, Path(__file__).with_name("test_intake.py"))
+        module = importlib.util.module_from_spec(spec)
+        sys.modules[name] = module
+        try:
+            spec.loader.exec_module(module)
+        except BaseException:
+            del sys.modules[name]
+            raise
+    return module
+
+
+class RenderedBindingsIntakeTest(unittest.TestCase):
+    """The converter's own ``intake.json``, driven through the real intake adapter."""
+
+    def _run(self, handoff_for_inbox: bool):
+        harness = _intake_harness()
+        converter = convert
+        owner = self
+
+        class Rendered(harness.InboxTest):
+            def render(self):
+                bindings = json.loads(read(BINDINGS))
+                bindings["owner_id"], bindings["self_id"] = harness.OWNER, harness.SELF
+                bindings["self_login"], bindings["model_route"] = "controller", "test"
+                bindings["allowed_repos"] = {harness.REPO: 123}
+                bindings["threads"], bindings["adoptions"] = [], []
+                inbox = bindings["inbox"]
+                inbox.update(repository=harness.REPO, repo_id=123, issue=1, issue_id=201)
+                if handoff_for_inbox:
+                    sid = "a4d30a9f-d5a4-4216-9ff7-5845d16407a1"
+                    log = self.root / "prior.jsonl"
+                    log.write_text(json.dumps({"type": "session", "id": sid,
+                                               "cwd": str(self.root)}) + "\n")
+                    inbox.pop("fresh")
+                    inbox["handoff"] = dict(session=sid, native_id=sid, trusted=True,
+                                            native_url=log.resolve().as_uri(),
+                                            predecessor_stopped=True, session_compatible=True)
+                conversion = converter.load_conversion(SCHEDULES, owners=OWNERS)
+                rendered = converter.build_intake(conversion, bindings, json.loads(read(REGISTRY)))
+                # Through the file the adapter reads: the canonical JSON, not the dict.
+                return json.loads(converter.canonical_json(rendered))
+
+            def test_rendered_binding_to_confirmed_reply(self):
+                self.cfg = self.render()
+                self.gh.add(1, 3, "confidential question")
+                self.assertEqual(1, self.poll())
+                self.assertEqual(100, self.serve()["receipt_id"])
+                self.assertEqual(1, len(self.invocations))
+                self.assertEqual(1, len(self.posts))
+                self.assertFalse(self.journal.read().pending)
+                owner.assertEqual("--resume" if handoff_for_inbox else "--session-dir",
+                                  self.invocations[0][0][0])
+
+        result = unittest.TestResult()
+        Rendered("test_rendered_binding_to_confirmed_reply").run(result)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+        self.assertEqual(1, result.testsRun)
+
+    def test_a_freshly_rendered_thread_answers_the_owner_in_its_own_session(self):
+        self._run(handoff_for_inbox=False)
+
+    def test_a_rendered_trusted_handoff_resumes_the_native_session(self):
+        self._run(handoff_for_inbox=True)
+
+
+@unittest.skipUnless(sys.platform.startswith("linux"), "install.sh uses GNU stat and mv -T")
+class InstallProofTest(unittest.TestCase):
+    """Run the real installer offline: ownership, readability and the staged tree."""
+
+    SHA = "d" * 64
+
+    def setUp(self):
+        self.directory = Path(tempfile.mkdtemp(prefix="otto-install-"))
+        self.addCleanup(shutil.rmtree, self.directory, ignore_errors=True)
+        self.root, self.etc = self.directory / "opt", self.directory / "etc"
+        self.state, self.units = self.directory / "state", self.directory / "units"
+        for path in (self.root, self.etc, self.state, self.units):
+            path.mkdir()
+        # The handoff and ledger are written by `convert handoff` as whoever ran it.
+        (self.state / "handoff.json").write_text("{}", encoding="utf-8")
+        os.chmod(self.state / "handoff.json", 0o600)
+        self.user = pwd_name(os.getuid())
+        self.group = grp_name(os.getgid())
+        code, _, stderr = run_convert("render", "--source", SCHEDULES, "--bindings", BINDINGS,
+                                      "--registry", REGISTRY, "--out", self.etc,
+                                      "--holder", "h", "--workspace", "/w", "--fence-repo", "/r")
+        self.assertEqual(0, code, stderr)
+        code, _, stderr = run_convert("env", "--source", SCHEDULES, "--bindings", BINDINGS,
+                                      "--out", self.etc, *EnvRenderTest.ARGS)
+        self.assertEqual(0, code, stderr)
+        # A `chown` that records every call, then performs it.
+        self.shims = self.directory / "shims"
+        self.shims.mkdir()
+        self.chown_log = self.directory / "chown.log"
+        real = shutil.which("chown")
+        shim = self.shims / "chown"
+        shim.write_text(f'#!/bin/sh\necho "$@" >> "{self.chown_log}"\nexec "{real}" "$@"\n',
+                        encoding="utf-8")
+        shim.chmod(0o755)
+
+    def bundle(self, *, drop=(), add=()):
+        stage = self.directory / "bundle"
+        shutil.rmtree(stage, ignore_errors=True)
+        (stage / "venv" / "bin").mkdir(parents=True)
+        python = stage / "venv" / "bin" / "python"
+        python.write_text(f'#!/bin/sh\nexec "{sys.executable}" "$@"\n', encoding="utf-8")
+        python.chmod(0o755)
+        target = stage / "src" / "deploy" / "aws"
+        for part in ("controller", "driver"):
+            shutil.copytree(ROOT / "deploy" / "aws" / part, target / part,
+                            ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+        for relative in drop:
+            (stage / "src" / "deploy" / "aws" / relative).unlink()
+        for relative in add:
+            (stage / "src" / relative).write_text("", encoding="utf-8")
+        archive = self.directory / "release.tar.gz"
+        with tarfile.open(archive, "w:gz") as handle:
+            handle.add(stage, arcname=".")
+        digest = hashlib.sha256(archive.read_bytes()).hexdigest()
+        return archive, digest
+
+    def install(self, archive, digest, *extra):
+        env = {**os.environ, "PATH": f"{self.shims}:{os.environ['PATH']}", "PYTHONPATH": str(ROOT)}
+        return subprocess.run(
+            ["bash", str(INSTALL), "--bundle", str(archive), "--sha256", digest,
+             "--root", str(self.root), "--etc", str(self.etc), "--state", str(self.state),
+             "--unit-dir", str(self.units), "--service-user", self.user,
+             "--service-group", self.group, "--admin-user", self.user, "--admin-group", self.group,
+             "--no-systemctl", *extra], capture_output=True, text=True, env=env, cwd=self.directory)
+
+    def test_install_hands_the_authority_files_to_the_service_user(self):
+        archive, digest = self.bundle()
+        result = self.install(archive, digest)
+        self.assertEqual(0, result.returncode, result.stderr)
+        calls = self.chown_log.read_text(encoding="utf-8")
+        owner = f"{self.user}:{self.group}"
+        for path in (self.etc / "controller.toml", self.etc / "intake.json"):
+            # A 0600 file must be *owned* by the service user: root's would be unreadable.
+            self.assertIn(f"{owner} {path}", calls)
+            self.assertEqual(0o600, stat.S_IMODE(path.stat().st_mode))
+            self.assertTrue(os.access(path, os.R_OK))
+        self.assertIn(f"{self.user}:{self.group} {self.etc / 'controller.env'}", calls)
+        self.assertEqual(0o640, stat.S_IMODE((self.etc / "controller.env").stat().st_mode))
+        self.assertEqual(0o750, stat.S_IMODE(self.etc.stat().st_mode))
+        self.assertEqual(0o700, stat.S_IMODE(self.state.stat().st_mode))
+        self.assertTrue(os.access(self.state / "handoff.json", os.R_OK))
+        self.assertIn(str(self.state), calls)
+        self.assertTrue((self.units / "otto-controller.service").is_file())
+        self.assertNotIn("enable", result.stderr.split("Next,")[0])
+
+    def test_install_stages_the_repo_tree_the_unit_puts_on_pythonpath(self):
+        archive, digest = self.bundle()
+        self.assertEqual(0, self.install(archive, digest).returncode)
+        current = self.root / "current"
+        self.assertEqual((self.root / "releases" / digest).resolve(), current.resolve())
+        self.assertTrue((current / "src" / "deploy" / "aws" / "controller" / "tick.py").is_file())
+        unit = read(UNIT)
+        self.assertIn('Environment="PYTHONPATH=/opt/otto/current/src"', unit)
+        self.assertIn('Environment="PATH=/opt/otto/current/venv/bin:/usr/local/bin:/usr/bin:/bin"',
+                      unit)
+
+    def test_install_refuses_an_incomplete_runtime_environment(self):
+        archive, digest = self.bundle()
+        env_file = self.etc / "controller.env"
+        full = read(env_file)
+        for name in ("OTTO_CONTROLLER_ALLOWED_HOSTS", "OTTO_AWS_FLEET_FUNCTION",
+                     "OMP_RELEASE_PREFIX", "OMP_BUCKET", "OTTO_FLEET_BINDINGS",
+                     "OTTO_NOTIFY_DESTINATION", "OTTO_NOTIFY_SNS_TOPIC_ARN"):
+            env_file.write_text("\n".join(line for line in full.splitlines()
+                                          if not line.startswith(name + "=")) + "\n",
+                                encoding="utf-8")
+            result = self.install(archive, digest)
+            self.assertEqual(2, result.returncode, name)
+            self.assertIn(f"does not set {name}", result.stderr)
+            self.assertFalse((self.root / "current").exists(), name)
+        env_file.unlink()
+        self.assertIn("convert env", self.install(archive, digest).stderr)
+
+    def test_install_refuses_a_release_without_the_adapter_tree_or_with_a_shadowing_init(self):
+        archive, digest = self.bundle(drop=("controller/tick.py",))
+        result = self.install(archive, digest)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("controller/tick.py", result.stderr)
+        shutil.rmtree(self.root / "releases", ignore_errors=True)
+        archive, digest = self.bundle(add=("deploy/aws/controller/__init__.py",))
+        result = self.install(archive, digest)
+        self.assertEqual(2, result.returncode)
+        self.assertIn("namespace package", result.stderr)
+
+    def test_the_plan_names_the_one_service_user_and_the_required_variables(self):
+        archive, digest = self.bundle()
+        result = subprocess.run(
+            ["bash", str(INSTALL), "--bundle", str(archive), "--sha256", digest, "--print"],
+            capture_output=True, text=True)
+        self.assertEqual(0, result.returncode, result.stderr)
+        self.assertIn("ec2-user:ec2-user (created if absent)", result.stdout)
+        self.assertIn("OTTO_CONTROLLER_ALLOWED_HOSTS", result.stdout)
+
+
+def pwd_name(uid: int) -> str:
+    import pwd
+
+    return pwd.getpwuid(uid).pw_name
+
+
+def grp_name(gid: int) -> str:
+    import grp
+
+    return grp.getgrgid(gid).gr_name
+
 
 
 def _resource(template: str, logical_id: str) -> str:

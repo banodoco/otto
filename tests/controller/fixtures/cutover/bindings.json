@@ -31,6 +31,7 @@
   ],
   "session": "owner-inbox",
   "binding_id": "owner-inbox",
+  "fresh": true,
   "generation": 1,
   "wake": true,
   "wake_owner": "controller"
@@ -47,6 +48,7 @@
    ],
    "session": "thread-991",
    "binding_id": "thread-991",
+   "fresh": true,
    "generation": 1,
    "wake": true,
    "wake_owner": "controller"
