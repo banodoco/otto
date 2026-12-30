@@ -6,9 +6,11 @@ import sys
 import tempfile
 import unittest
 import venv
+from dataclasses import replace
 from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +19,9 @@ bump = module_from_spec(SPEC)
 # Its ``@dataclass`` resolves annotations through ``sys.modules``.
 sys.modules[SPEC.name] = bump
 SPEC.loader.exec_module(bump)
+
+from otto import config as otto_config
+from otto import templates
 
 REPO = "someone/hub"
 HEAD = "a" * 40
@@ -642,6 +647,66 @@ class EffectiveComparisonTests(PinBumpCase):
         calls = iter((before, after))
         return bump.prepare(request, github, install=lambda otto, target, scratch: scratch / "venv",
                             effective=lambda venv, root: next(calls))
+
+    def declaration_with_catalogue(self, pin, selection):
+        """A pin selecting ``software`` behind a pack, so the comparison runs."""
+        return ('version = 1\n\n[otto]\ncommit = "%s"\n'
+                '\n[organisation]\nname = "software"\nversion = "%s"\nsha256 = "%s"\n'
+                '\n[workspace]\nname = "hub"\nskill_namespace = "hub-"\n'
+                '\n[[packs]]\nid = "boards"\norigin = "wheel"\nselect = ["board-reader"]\n'
+                % (pin, selection.version, selection.sha256))
+
+    def test_the_target_pin_reads_the_declaration_the_bump_writes(self):
+        # astrid-dev#6663: a target Otto that moved the ``software`` catalogue
+        # digest must be read against the *updated* declaration, not the stale
+        # pin still on disk. The comparison reads the old pin first, the bump
+        # writes ``otto.toml``, and only then may the target pin read it.
+        installed = templates.organisation_bundle("software").selection
+        landed = replace(templates.organisation_templates()["software"], version="2")
+        target_catalogue = {**templates.ORGANISATION_CATALOGUE, "software": landed}
+        with mock.patch.object(templates, "ORGANISATION_CATALOGUE", target_catalogue):
+            proposed = templates.organisation_bundle("software").selection
+        self.assertNotEqual(installed.sha256, proposed.sha256)
+        self.commit_workspace(self.declaration_with_catalogue(self.old, installed))
+
+        reads = []
+
+        def effective(venv, root):
+            # One venv stands for one catalogue generation: validate the real
+            # declaration on disk with the real loader, exactly as the pin's own
+            # subprocess does, and refuse a stale pin the way it does.
+            catalogue = (target_catalogue if venv.name == "target"
+                         else dict(templates.ORGANISATION_CATALOGUE))
+            try:
+                with mock.patch.object(templates, "ORGANISATION_CATALOGUE", catalogue):
+                    otto_config.load_workspace(root, validate_registrations=False)
+            except Exception as exc:
+                raise bump.PinBumpError(f"cannot read the effective selection: {exc}") from exc
+            reads.append((venv.name, (root / "otto.toml").read_text(encoding="utf-8")))
+            return pack_effect(items=["profiles:x"])
+
+        request = bump.Request(
+            workspace=self.workspace, workspace_root=".", otto=self.otto, repository=REPO,
+            default_branch="main", commit="", prove="true", checks=CHECKS,
+            out=self.tmp / "out", actor="peter")
+        plan = bump.prepare(
+            request, FakeGitHub({self.new: green()}),
+            install=lambda otto, target, scratch: scratch / (
+                "target" if target == self.new else "current"),
+            organisation=lambda venv, name, root: (
+                (proposed.version, proposed.sha256) if venv.name == "target"
+                else (installed.version, installed.sha256)),
+            effective=effective)
+
+        # The old pin read the pre-bump declaration; the target pin read the
+        # one this run wrote. Ordering is the whole fix.
+        self.assertEqual([name for name, _ in reads], ["current", "target"])
+        self.assertIn(f'sha256 = "{installed.sha256}"', reads[0][1])
+        self.assertIn(f'sha256 = "{proposed.sha256}"', reads[1][1])
+        self.assertEqual(plan["status"], "bump")
+        self.assertEqual((self.workspace / "otto.toml").read_text(encoding="utf-8"), reads[1][1])
+        self.assertIn(f'sha256 = "{proposed.sha256}"',
+                      (self.patched() / "otto.toml").read_text(encoding="utf-8"))
 
     def test_a_new_duty_blocks_even_when_prove_passes(self):
         self.setup_pack_workspace()
