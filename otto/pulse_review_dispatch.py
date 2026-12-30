@@ -8,7 +8,9 @@ providers. The operator supplies the provider. A workspace cannot select one.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+import hashlib
+import json
+from dataclasses import dataclass, replace
 from datetime import datetime
 
 from .hosts.attempt_observation import AttemptExecution, AttemptIdentity
@@ -34,6 +36,36 @@ class DispatchReviewSource:
     execution: AttemptExecution | None = None
     trusted_verifiers: tuple[str, ...] = ()
     worker_actors: tuple[str, ...] = ()
+
+
+def resolve_attempt_export(source: DispatchReviewSource, snapshot: dict) -> DispatchReviewSource:
+    """Supply bytes for a registration authenticated outside the report.
+
+    The operator pins the source reference, digest and current binding. Never
+    infer any of them from the export. The collector checks the canonical
+    bytes against the binding, validity window, and independent custody.
+    """
+    if (not isinstance(source, DispatchReviewSource) or not isinstance(source.binding, AttemptIdentity)
+            or not source.source_ref or not source.source_digest or source.raw is not None):
+        raise ValueError("Missing independent attempt registration")
+    batch = snapshot.get("native_attempts") if isinstance(snapshot, dict) else None
+    if (not isinstance(batch, dict) or type(batch.get("schema")) is not int or batch["schema"] != 1
+            or snapshot.get("complete") is not True or batch.get("complete") is not True
+            or not isinstance(batch.get("rows"), list)):
+        raise ValueError("Native attempt coverage unavailable")
+    matched = None
+    for entry in batch["rows"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("observation"), dict):
+            raise ValueError("Malformed attempt export")
+        if entry.get("source_digest") != source.source_digest:
+            continue
+        raw = json.dumps(entry["observation"], sort_keys=True, separators=(",", ":")).encode()
+        if matched is not None or hashlib.sha256(raw).hexdigest() != source.source_digest:
+            raise ValueError("Ambiguous or changed attempt export")
+        matched = raw
+    if matched is None:
+        raise ValueError("Registered attempt export unavailable")
+    return replace(source, raw=matched)
 
 
 def read_dispatch_reviews(reader, workspace, *, run, assignment, cutoff):

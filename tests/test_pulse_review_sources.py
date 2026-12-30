@@ -517,6 +517,50 @@ class DispatchCollectorTest(TestCase):
         self.assertIs(evidence[0].met, False)
         self.assertIsNone(collect(lambda *a, **kw: [self.source]))
 
+    def test_astrid_native_exit_joins_independent_registration_and_current_custody(self):
+        from otto.hosts.attempt_observation import AttemptIdentity
+        from otto.pulse_review_dispatch import read_dispatch_reviews, resolve_attempt_export
+
+        # Golden bytes produced by Astrid's real dispatcher inspection. A fresh
+        # reader has its own expected address, attempt and duty, not a worker DB.
+        raw = (Path(__file__).parent / 'fixtures/pulse_recovery/native-exit-v1.json').read_bytes().rstrip(b'\n')
+        digest = '23ec88a2df973d6eaf3acb0bbeac1d3fa481b29959153dba5d6c6b60489c4336'
+        binding = replace(self.source.binding, attempt='cb82b9f663b645ce88bdac560cb50bc1', generation=101)
+        self.assertIsInstance(binding, AttemptIdentity)
+        registered = replace(self.source, source_ref='fixture:registered/native-exit-101',
+                             raw=None, binding=binding, source_digest=digest,
+                             custody=replace(self.source.custody, attempt=binding.attempt))
+        spec = replace(registered.spec, workspace='workspace:astrid-dev')
+        registered = replace(registered, spec=spec, custody=replace(registered.custody, workspace=spec.workspace))
+        self.document['workspace'] = spec.workspace
+        sample = dict(observation=json.loads(raw), source_digest=digest)
+        package = dict(schema=1, complete=True, rows=[sample])
+        report = dict(complete=True, native_attempts=package)
+        workspace = SimpleNamespace(config=SimpleNamespace(name='astrid-dev'))
+
+        def read(bundle, expected=registered):
+            return read_dispatch_reviews(
+                lambda *a, **kw: [resolve_attempt_export(expected, bundle)], workspace,
+                run=self.run, assignment='dispatcher', cutoff=instant(self.now))
+
+        rows = read(report)
+        self.assertEqual(rows[0].raw, raw)
+        specs, evidence, _, custody = self.collect(rows)
+        self.assertIs(evidence[0].met, False)
+        self.assertEqual(evidence[0].operation_id, binding.recovery_operation())
+        finding, = reconcile_reviews(specs, evidence, custody=custody, now=self.now)
+        self.assertEqual(finding.state, 'still-failing')
+        changed = dict(sample, observation=dict(sample['observation'], head='d' * 40))
+        for bad in (dict(package, rows=[changed]), dict(package, rows=[sample, sample]),
+                    dict(package, rows=[]), dict(package, complete=False), dict(package, schema=True)):
+            self.assertIsNone(read(dict(report, native_attempts=bad)))
+        self.assertIsNone(read(dict(report, complete=False)))
+        self.assertIsNone(read(report, replace(registered, source_digest='')))
+        self.assertIsNone(read(report, replace(registered, source_ref='')))
+        for other in (replace(binding, board_run='release-19'), replace(binding, generation=102)):
+            _, invalid, _, _ = self.collect(read(report, replace(registered, binding=other)))
+            self.assertEqual(invalid[0].source, 'gap:unavailable-or-invalid-attempt-observation')
+
     def test_silent_expiry_is_joined_without_a_worker_post(self):
         specs, evidence, holds, custody = self.collect([self.source])
         self.assertEqual(specs, (self.source.spec,))
