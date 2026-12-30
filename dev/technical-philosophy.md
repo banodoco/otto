@@ -171,6 +171,88 @@ Lens 0 runs all nine at design time, naming the exact future check and its basel
 
 ---
 
+## 4A. Operational Accountability: The Golden Path (Custody, Verification & Escalation)
+
+**Standing:** an owner-approved **target amendment** (30 December 2026). Each invariant below names what holds today and the seam still to build; a rule becomes binding on a surface when that seam lands. Until then, a change that touches custody, authority, external effects, closure, escalation or supervision must not widen a named gap.
+
+**Governing rule.** *Unify identity, authority and evidence, not observation, custody, execution or verification. No stage implies the next.*
+
+### The general approach: five stages from detection to resolution
+
+1. **Observe honestly (read-only).** Surface facts, coverage and unknowns with no side effect. `otto pulse` and the other readers use the same deterministic checks that execution uses.
+2. **Hold single custody.** Every accepted obligation has one verifiable outcome, one stable identity, one accountable holder and one holder generation. Commitments may tighten; they do not silently loosen. A first miss changes the holder or the mechanism. A second miss transfers custody one level up the declared reporting graph and fences the predecessor.
+3. **Act through bounded capabilities.** Execution needs a grant that a host or broker enforces and checks at the moment of effect. Prose, a workspace declaration or a shared bot login never supplies it.
+4. **Verify the outcome independently.** A completion claim is a request to verify. Closure needs fresh, applicable proof on the exact target revision **and** proof that the underlying condition cleared.
+5. **Escalate and surface durably.** A pending human decision or alert is persisted in a durable outbox before the intake cursor advances past it. An independent detector, outside the failure domain it watches, verifies capability, delivery and outcomes.
+
+### How it works
+
+```text
+ authoritative records              independent provider evidence
+ (custody, generations, claims)     (revisions, runs, provider reads)
+              └──────────────┬───────────────┘
+                             ▼
+                shared deterministic checks
+              ┌──────────────┴───────────────┐
+              ▼                              ▼
+   Pulse view, read-only          authorized headless evaluation
+   facts · coverage · UNKNOWN                │ authority + expected revision
+   (never writes)                            ▼
+                                   application.apply(...)
+                                             ▼
+                              checked effect → reconciliation
+                                             ▼
+                             subsequent independent evidence
+                                             ▼
+                           verified transition  |  stays open
+```
+
+The model stays six nouns: an obligation is a **Kind/Record**; holder and dependency are **Relations**; the outcome predicate is a **Check**; Pulse is a **View**; assignment, transfer and settlement are **Transitions**.
+
+| Layer | Owns in the Golden Path | Never owns |
+| --- | --- | --- |
+| `core/` | Identities, typed record and receipt contracts | Org vocabulary, providers, clocks of its own |
+| `workspace/` | Resolution of declared obligations, relations and provenance | Authority to execute |
+| `engine/` | Predicates, views, transition planning, the commit boundary | Provider I/O, a named consumer |
+| `application/` | `apply` with authority and expected revision; typed refusals | A second commit path |
+| Selected packs | Obligation kinds, roles, cadences, thresholds, escalation graph shape | Core semantics; authority by mere selection |
+| Headless runtime / controller | Scheduled evaluation, custody transitions, effect intent and reconciliation | A second durable authority for the same fact |
+| Adapters / external infrastructure | Scheduling, delivery, provider reads and bounded actuators behind ports | Custody, verdicts or orchestration meaning |
+| Organisation workspace / hub | Who holds which decision, notification policy, reporting graph | Runtime mechanism |
+| Host / operator trust boundary | Credentials, capability grants, ceilings, promotion, emergency stop | Anything an agent-writable tree can widen |
+
+**How to check and refine against the Golden Path.** For any change, plan or incident:
+
+1. Name the stage that failed or is being changed, the seam that enforces it, and the next stage it must not imply.
+2. Answer `OA-1`–`OA-7`: show the falsifier cannot happen, or record the gap with its holder and the seam that will close it.
+3. Feed both sense-check lenses: `plan_judgment` tries the falsifiers against the design; `architecture_taste` rejects a second authority, a second commit path or ceremony no invariant needs.
+
+### Seven falsifiable invariants
+
+- **`OA-1` Observation confers no authority.** Reading, listing or reporting a condition never claims, moves, settles or repairs it.
+  *Seam:* the read views ([Pulse contract](../docs/pulse.md)). *Today:* the contract holds; **target:** a test that the read path holds no write port.
+  *Falsifier:* running a read-only view changes a record, launches work or satisfies an obligation.
+- **`OA-2` One outcome, one identity, one accountable holder.** Each obligation is one independently verifiable outcome with one holder per generation; a transfer is a compare-and-swap that fences the predecessor.
+  *Seam:* headless runtime over one durable authority. *Today:* generation-fenced custody leases (`otto/coordination.py`, `GitHubBackedAuthority`); **target:** the obligation record and its miss transitions.
+  *Falsifier:* two holders can each act on one obligation, or one record bundles outcomes that can settle separately.
+- **`OA-3` Authority, capability and reachability are distinct.** Permission to decide, a grant that can perform and a live route to the holder are checked separately. A vacant or expired holder cannot receive custody.
+  *Seam:* commit authority and pack boundary (invariant 7), then host/broker grants. *Today:* `application.apply` separates permission from custody; **target:** effect-time grant checks on every actuator and a liveness check before transfer.
+  *Falsifier:* a role, a declaration or a shared login causes an effect with no enforced grant, or an obligation is assigned to nobody who can receive it.
+- **`OA-4` Commitments cannot be laundered.** The original due time and miss count are immutable. Re-posting, bundling, bouncing or replacing a record resets neither; only the accountable parent's verified grant extends a due time, with history kept.
+  *Seam:* custody transitions. *Today:* managed reviews keep their original deadline (`otto/pulse_reviews.py`), but a carried loop ledger lets the newest entry replace an earlier date (`otto/pulse_events.py`); **target:** one immutable clock for every obligation.
+  *Falsifier:* an overdue obligation reads on time without a verified extension or a proved outcome.
+- **`OA-5` Every external effect is durable and reconcilable.** Intent is persisted before the effect and the receipt after it; an ambiguous outcome is reconciled or stays fail-closed, never blindly retried.
+  *Seam:* the commit boundary (invariant 4) and every adapter. *Today:* the checked board-send journal (`otto/send.py`); **target:** the same discipline for schedules, hosts, deliveries and promotions.
+  *Falsifier:* a crash or lost acknowledgement loses an effect, duplicates it or leaves no record to reconcile.
+- **`OA-6` Closure requires the right proof and the actual condition to clear.** Proof is typed to the outcome, fresh, bound to the exact target revision and produced independently of the claimant. Unreadable proof is `UNKNOWN` and stays open.
+  *Seam:* checks and settlement transitions. *Today:* an intervention reads `WORKED` only when its proof holds and the stall is gone (`otto/pulse_events.py`), for a narrow proof set; **target:** typed proofs for each obligation kind.
+  *Falsifier:* prose such as "resolved", a stale revision, the holder's own assertion or an unchanged condition closes an obligation.
+- **`OA-7` No subsystem is its own sole witness.** Supervision of capability, delivery and outcomes runs outside the failure domain it watches, and a missing or unreadable signal is a failure to report.
+  *Seam:* host/operator trust boundary. *Today:* **target only;** Otto enforces none of this.
+  *Falsifier:* a component that has stopped reading, delivering or repairing still reads healthy because the evidence is its own receipt or its own silence.
+
+---
+
 ## 5. Six owner-only philosophical forks
 
 These are not pre-decided. Every default below is **proposal-only — it is not self-ratifying.** A non-default choice must name the exact cards it changes and trigger a mandatory replan/review gate before `Go`. Each fork names its options, the project it blocks, and nothing else; the rationale for each recommendation lives in the [release master](releases/architecture-consolidation.md#rulings-and-readiness).
