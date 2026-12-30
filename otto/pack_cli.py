@@ -38,10 +38,12 @@ review) and routes the due obligations to one owner each
 """
 from __future__ import annotations
 
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from functools import partial
 from pathlib import Path
 import argparse
+import fcntl
 import hashlib
 import io
 import json
@@ -1660,8 +1662,11 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     the reviewed preview token: a plan made against any other state is refused
     *without writing*, because the tree it described is not the tree in front
     of us. The commit itself is ``commit_boundary.apply``'s, so the revision is
-    checked atomically at commit, competing writers serialize on the one
-    ledger, and a replayed ``ChangeSet`` reconciles instead of re-applying.
+    checked atomically at commit, a replayed ``ChangeSet`` reconciles instead of
+    re-applying, and competing writers serialize on the workspace's one
+    transaction lock (``_one_writer``) — which is what keeps a transaction that
+    reads the tree and the ledger together from reading the unacknowledged
+    fence of a commit still in flight.
     """
     root = Path(root)
     if transaction.refusals:
@@ -1671,10 +1676,6 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
             "stale-preview",
             f"the workspace changed since that preview (reviewed {expect[:12]}, "
             f"now {transaction.preview[:12]}); review it again and apply the new plan")
-    pending = transaction.pending(root)
-    if not pending:
-        return 0, _payload(transaction, "no-op", committed=[],
-                           detail="every step is already applied")
     name = getattr(workspace, "name", None) or "workspace"
     writer = f"workspace:{name}"
     keys = _transaction_keys(name, transaction.pack, transaction.steps, commit_boundary)
@@ -1683,8 +1684,13 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
         map=commit_boundary.AuthorityMap(
             [(key, commit_boundary.ResourceGrant(writer)) for key in keys]))
     ledger = journal if journal is not None else commit_boundary.workspace_journal(workspace)
-    revision = (ledger.revision(authority.key) if expected_revision is None
-                else expected_revision)
+    # One writer per workspace for the whole transaction: the steps the tree
+    # still owes and the revision they commit against are read *inside* the
+    # lock, so a competing writer reads the settled tree rather than the fence
+    # of a commit still in flight -- which is what makes two identical removals
+    # serialise onto one commit instead of the loser fencing a revision above
+    # the winner's and then refusing over it (``_one_writer``).
+    #
     # Every step of the plan is a bound effect, but only the ones the live tree
     # still owes are ``pending``. A resumed transaction therefore re-fences the
     # *whole* plan — an attempt that failed part-way is superseded on every key
@@ -1704,16 +1710,23 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
     # recorded outcome, work the tree already holds is a satisfaction rather
     # than a write, and an out-of-band edit still trips a step's ``verify``
     # before the commit mutates anything.
-    change_set = commit_boundary.ChangeSet(
-        transition=f"packs.{transaction.operation}:{transaction.pack}",
-        effects=tuple(_effect(name, root, step, commit_boundary)
-                      for step in transaction.steps),
-        arguments=(("operation", transaction.operation), ("pack", transaction.pack),
-                   ("revision", str(revision))),
-        pending=tuple(step.name for step in pending),
-        satisfied=tuple(step.name for step in transaction.landed(root)),
-        root=root)
-    result = commit_boundary.apply(change_set, authority, revision, journal=ledger)
+    with _one_writer(root):
+        pending = transaction.pending(root)
+        if not pending:
+            return 0, _payload(transaction, "no-op", committed=[],
+                               detail="every step is already applied")
+        revision = (ledger.revision(authority.key) if expected_revision is None
+                    else expected_revision)
+        change_set = commit_boundary.ChangeSet(
+            transition=f"packs.{transaction.operation}:{transaction.pack}",
+            effects=tuple(_effect(name, root, step, commit_boundary)
+                          for step in transaction.steps),
+            arguments=(("operation", transaction.operation), ("pack", transaction.pack),
+                       ("revision", str(revision))),
+            pending=tuple(step.name for step in pending),
+            satisfied=tuple(step.name for step in transaction.landed(root)),
+            root=root)
+        result = commit_boundary.apply(change_set, authority, revision, journal=ledger)
     payload = _payload(transaction, result.status, committed=list(result.committed),
                        errors=list(result.errors),
                        findings=[{"code": finding.code, "message": finding.message}
@@ -1724,6 +1737,38 @@ def run_pack_transaction(root: Path, workspace, transaction: PackTransaction, *,
                              "transaction from the tree")
         return 1, payload
     return 0, payload
+
+
+@contextmanager
+def _one_writer(root: Path):
+    """Hold the workspace's exclusive transaction lock for one whole transaction.
+
+    The ledger's own check-and-set serialises the *reservation*, but a
+    transaction also reads the workspace tree, re-probes every target and then
+    writes many files. A writer that interleaves those reads with another's
+    writes plans on top of a commit still in flight: it reads the other
+    attempt's unacknowledged fence as its base, fences a revision above it, and
+    its own probe then refuses — leaving a fence that outranks, and so hides,
+    the commit that did land. One exclusive lock per workspace makes the second
+    writer read a settled tree, so it reconciles or no-ops instead of fencing
+    over live work.
+
+    The workspace root directory is the mutex: it is the one thing every writer
+    of this workspace shares and no transaction creates or replaces, and an
+    advisory lock on a directory leaves no file behind for a removal's "a
+    removal leaves no file the pre-adoption tree did not have" to find. The
+    lock is released by the OS when its holder dies, so a crashed attempt's
+    fence is still superseded by the tree-derived retry.
+    """
+    handle = os.open(root, os.O_RDONLY)
+    try:
+        fcntl.flock(handle, fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
+    finally:
+        os.close(handle)
 
 
 def _payload(transaction: PackTransaction, status: str, *, committed, errors=(), findings=(),

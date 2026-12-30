@@ -20,6 +20,7 @@ import sqlite3
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 from unittest import mock
 
@@ -33,6 +34,16 @@ from otto.pack_manifest import PackRefused, pack_digest, plan_remove, verify_sel
 ROOT = Path(__file__).resolve().parents[1]
 BASE = 'version = 1\n[workspace]\nname = "demo"\nskill_namespace = "demo-"\n'
 SHA = "a" * 64
+#: A second writer that holds the workspace's transaction lock while it works.
+#: It announces itself from *inside* the lock, so the waiting writer's clock
+#: starts while the lock is provably taken.
+LOCK_HOLDER = (
+    "import sys, time\n"
+    "from pathlib import Path\n"
+    "from otto.pack_cli import _one_writer\n"
+    "with _one_writer(Path(sys.argv[1])):\n"
+    "    print('held', flush=True)\n"
+    "    time.sleep(1.0)\n")
 
 
 class TransactionCase(unittest.TestCase):
@@ -505,6 +516,26 @@ class RemoveTransactionTests(TransactionCase):
         self.assert_released(root, "one")
         self.assertTrue((root / ".otto" / "packs" / "two" / "pack.toml").is_file())
         self.assert_one_commit(root)
+
+    def test_a_second_writer_waits_for_the_workspace_lock_before_it_reads_the_tree(self):
+        root = self.workspace(("one",))
+        holder = subprocess.Popen([sys.executable, "-B", "-c", LOCK_HOLDER, str(root)],
+                                  cwd=str(ROOT), stdout=subprocess.PIPE, text=True)
+        self.addCleanup(holder.wait)
+        self.assertEqual(holder.stdout.readline().strip(), "held")
+
+        started = time.monotonic()
+        status, out, err = self.invoke(root, "remove", "one", "--apply", "--json")
+        waited = time.monotonic() - started
+
+        # The reading half of the transaction -- which steps the tree still
+        # owes, and the revision they commit against -- waits for the writer
+        # that already holds the workspace, so it can never fence a revision
+        # above a commit still in flight and then hide it.
+        self.assertEqual(status, 0, err)
+        self.assertGreaterEqual(waited, 0.5,
+                               "the tree was read while another writer held it")
+        self.assert_released(root, "one")
 
     def test_a_removal_refuses_while_another_selection_requires_the_pack(self):
         root = self.workspace(("one",))
