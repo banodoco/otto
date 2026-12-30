@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from .cas import ControllerGit, ControllerRefused, canonical_utc_slot
-from .fence import COMPLETED, DEFERRED_NO_LAUNCH, FAILED, ScheduleSlotKey
+from .fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAILED, RESERVED, ScheduleSlotKey
 from .runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _flag_value, _iso,
                      _notification, _parse_ts, job_id_for)
 
@@ -199,6 +199,52 @@ class ControllerService:
                 raise ControllerRefused("active target binding changed")
         return sha, state
 
+    def _recover_observations(self, state, now, selected, results):
+        """Close orphaned local effects before charging capacity for the next admission.
+
+        A digest may already have been delivered. Neither observation starts
+        a remote job, so there is nothing to poll and no safe reason to replay.
+        """
+        for sid, spec in self.specs.items():
+            job = state["active"].get(sid)
+            if (not job or sid in self.jobs or job.get("imported") or job["target"]
+                    or (selected is not None and sid not in selected) or spec.adapter != "observe"):
+                continue
+            key = ScheduleSlotKey(sid, job["slot"])
+            fence = self.runner.fence_for(sid)
+            existing = fence.reservation(key)
+            if not existing or existing.intent_id != job["intent_id"]:
+                continue
+            if existing.state in (RESERVED, AMBIGUOUS):
+                receipt = dict(key.to_dict(), status="failed", outcome="interrupted", returncode=1,
+                               reason="interrupted", finished_at=_iso(now), job_id=job["job_id"],
+                               intent_id=existing.intent_id)
+                _notification(receipt, spec.raw.get("notify_on"))
+                owner = fence.ownership()
+                if owner.expired(now):
+                    owner = fence.take_over(self.runner.holder, expected_generation=owner.generation)
+                elif owner.holder != self.runner.holder:
+                    continue
+                fence.interrupt_observation(existing, self.runner.holder, owner.generation, receipt)
+            elif existing.state == FAILED and (existing.receipt or {}).get("outcome") == "interrupted":
+                # The fence CAS landed but the control CAS did not.
+                receipt = existing.receipt
+            else:
+                continue
+            self._record_status(state, sid, receipt)
+            state["schedules"][sid]["last_run_at"] = receipt["finished_at"]
+            del state["active"][sid]
+            if results is not None:
+                results.append(receipt)
+
+    @staticmethod
+    def _record_status(state, sid, receipt):
+        if event := receipt.get("pending_notify"):
+            if event["id"] not in state["delivered"]:
+                state["pending"][event["id"]] = event
+        state["schedules"][sid]["last_status"] = (
+            "interrupted" if receipt.get("outcome") == "interrupted" else receipt["status"])
+
     def _collect(self, state: dict, now: datetime) -> list[str]:
         # Keep completed futures until the control CAS succeeds. A write with
         # a lost reply is resolved by reading the ref on the next pass.
@@ -218,10 +264,7 @@ class ControllerService:
                 continue
             row = state["schedules"][sid]
             status = receipt["status"]
-            if event := receipt.get("pending_notify"):
-                if event["id"] not in state["delivered"]:
-                    state["pending"][event["id"]] = event
-            row["last_status"] = status
+            self._record_status(state, sid, receipt)
             if status == "unknown":
                 job["retry_at"] = _iso(now + timedelta(seconds=RETRY_SECONDS))
                 job["reason"] = receipt.get("reason", "unconfirmed")
@@ -465,7 +508,7 @@ class ControllerService:
     def tick(self) -> dict:
         return self._pass(maintain=True)
 
-    def _pass(self, *, maintain: bool, selected=None, since=None, resolution=None) -> dict:
+    def _pass(self, *, maintain: bool, selected=None, since=None, resolution=None, results=None) -> dict:
         if not self.runner.launcher._acquire_host_lock():
             raise ControllerRefused("another controller holds the host lock")
         now = self.runner._clock().replace(microsecond=0)
@@ -479,6 +522,7 @@ class ControllerService:
             # Operator recovery cannot admit any job, including unrelated debt.
             selected, admitted = {_resolve_active(state["active"], resolution)}, set()
         else:
+            self._recover_observations(state, now, selected, results)
             admitted = self._admit(state, now, selected, since)
         # Read all candidate fences before advancing *any* watermark. These
         # short reads run in parallel in the still-free job slots.
@@ -524,7 +568,7 @@ class ControllerService:
             since = _iso(start)
         results = []
         for _ in range(max_ticks):
-            self._pass(maintain=False, selected=selected, since=since, resolution=resolution)
+            self._pass(maintain=False, selected=selected, since=since, resolution=resolution, results=results)
             if not self.jobs:
                 break
             wait(self.jobs.values())
