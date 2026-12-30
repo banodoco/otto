@@ -33,10 +33,12 @@ from test_dispatch_events import CASES, EXTRA, NativeTransport, REPO, RUN, TASK
 import test_sw5_release as software
 
 SOURCE = Path(__file__).resolve().parents[1]
-PROJECTS = ("organisation-templates", "software-development-template",
-            "structured-sense-checks", "lead-work-supply",
-            "workspace-operating-practices")
-# Setup checks the whole lane, including queued projects. The budget assertions
+LANE_PROJECTS = {
+    "templates": ("organisation-templates", "software-development-template",
+                  "structured-sense-checks", "lead-work-supply"),
+    "workspace-practices": ("workspace-operating-practices",),
+}
+# Setup checks both lanes, including queued projects. The budget assertions
 # below exercise only the two original template projects. SC-D4 and WOP-D3
 # remain separate owner decisions.
 REVIEWED_PROJECTS = ("organisation-templates", "software-development-template")
@@ -244,12 +246,19 @@ class AdoptionTests(unittest.TestCase):
         with patch.object(cli, "_verify_release_pin",
                           side_effect=lambda commit, tag: self.assertEqual(
                               (commit, tag), (pin["commit"], None))):
-            preview = delivery.delivery_setup(
-                self.repo, self.root, release="organisations", lane="templates", projects=PROJECTS,
-                owner="README.md", intake="agent/shared/workstreams/triage.md", candidate=True, **config["delivery"])
-        self.assertEqual(preview["refusals"], [])
-        self.assertEqual(preview["effects"], [])
-        self.assertEqual(preview["package"]["qualification"], "candidate")
+            for lane, projects in LANE_PROJECTS.items():
+                with self.subTest(lane=lane):
+                    preview = delivery.delivery_setup(
+                        self.repo, self.root, release="organisations", lane=lane, projects=projects,
+                        owner="README.md", intake="agent/shared/workstreams/triage.md",
+                        candidate=True, **config["delivery"])
+                    self.assertEqual(preview["refusals"], [])
+                    self.assertEqual(preview["effects"], [])
+                    self.assertEqual(preview["package"]["qualification"], "candidate")
+        paths = self.otto("pipeline", "show", "delivery",
+                          "project:workspace-operating-practices").splitlines()
+        self.assertEqual(len(paths), 1)
+        self.assertIn("lane:workspace-practices", paths[0])
         views, errors = load_views(workspace)
         self.assertEqual(errors, [])
         # Navigation is built in. There is still no local view adapter.

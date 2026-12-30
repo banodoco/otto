@@ -23,7 +23,7 @@ This map follows the recorded relationships. Read the [project directory](projec
 | [Extend an organisation with packs](releases/extensions.md) (active) | [Cost accounting](releases/extensions/briefs/accounting.md) (draft) · [Pack integration](releases/extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](releases/managed-workers.md) (active) | [Fleet operations](releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](releases/operational-control.md) (draft) | No lanes declared |
-| [Organisations from Otto](releases/organisations.md) (active) | [Multi-repo delivery](releases/organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md) (running) · [Templates](releases/organisations/briefs/templates.md) (active) |
+| [Organisations from Otto](releases/organisations.md) (active) | [Multi-repo delivery](releases/organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md) (running) · [Templates](releases/organisations/briefs/templates.md) (active) · [Workspace practices](releases/organisations/briefs/workspace-practices.md) (queued) |
 | [Reliability](releases/reliability.md) (active) | [Reliability](releases/reliability/briefs/reliability.md) (active) |
 | [Complete workspace delivery](releases/workspace-delivery.md) (done) | [Workspace delivery](releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](releases/workspace-independence.md) (draft) | [Workspace portability](releases/workspace-independence/briefs/workspace-portability.md) (draft) |

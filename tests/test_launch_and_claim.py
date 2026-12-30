@@ -908,14 +908,21 @@ class LeadLaunchRubricTests(LaunchCase):
         self.assertEqual(rubric["brief_path"], "releases/organisations.md")
         self.assertEqual(rubric["machine_type"], "t3.small")
         self.assertEqual({lane["lane"] for lane in rubric["lanes"]},
-                         {"templates", "multi-repo-delivery", "runtime-and-allocation"})
+                         {"templates", "workspace-practices", "multi-repo-delivery",
+                          "runtime-and-allocation"})
         self.assertEqual(
             {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
             {"templates": "programmatic-dispatcher",
+             "workspace-practices": "programmatic-dispatcher",
              "multi-repo-delivery": "frozen/read-only",
              "runtime-and-allocation": "programmatic-dispatcher"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
-        self.assertIn("declared; not started yet", text)
+        # Dispatch mode describes future routing. Check the start decision and pending state on this lane.
+        practices, = (line for line in text.splitlines()
+                      if line.startswith("| `workspace-practices` |"))
+        self.assertIn("queued, start authorised", practices)
+        self.assertIn("`releases/organisations/briefs/workspace-practices.md`", practices)
+        self.assertIn("declared; not started yet", practices)
         self.assertIn("owner hold: no migration", text)
         self.assertIn("the template model, inheritance and upgrade", text)
         self.assertIn("otto-organisations-lead-3h", text)

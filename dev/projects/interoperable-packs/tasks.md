@@ -70,7 +70,7 @@ For the amendment, PK-19 owns the inventory and selection interface. PK-20 owns 
 
 ## Portable check handoff
 
-The [requirements](plan.md#checks-supplied-by-a-pack) feed the [Templates cards](../workspace-operating-practices/tasks.md#file-custody). At handoff confirm the actual revisions, reservations and tests with [Pack integration](https://github.com/banodoco/otto/issues/863). Do not assign the same change to two holders. Retain the accepted PK proofs and the current Stage B join.
+The [requirements](plan.md#checks-supplied-by-a-pack) feed the [Workspace practices cards](../workspace-operating-practices/tasks.md#file-custody). At handoff confirm the actual revisions, reservations and tests with [Pack integration](https://github.com/banodoco/otto/issues/863). Do not assign the same change to two holders. Retain the accepted PK proofs and the current Stage B join.
 
 | Existing surface | Receiving owner | Required replay |
 | --- | --- | --- |
