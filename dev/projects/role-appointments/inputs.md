@@ -18,7 +18,7 @@
 
 **Review rounds:** One independent RS1 on ownership and one independent R on the integrated candidate, limited to one round each on the review route. [Registration #1247](https://github.com/banodoco/otto/pull/1247) uses the [standing approval for equivalent registrations](https://github.com/banodoco/otto/pull/1215). The planning critique consumes neither.
 
-**Run start:** Pending — no holder, lane, dispatch, spend or deployment is authorized by this record. Record the approved scope, exact revisions, limits and accountable session before starting.
+**Run start:** Queued — placement prepared, no start. This project is placed in the [transitions-and-dispatch lane](https://github.com/banodoco/otto/issues/175) (`#175`, alongside P4 Track X) off the accepted base `origin/main@9e33fa33`. `AP-D1`, the accountable manager and the cleanup owner stay **pending Owner confirmation and an operator-host launch receipt**; no holder, dispatch, spend or deployment is authorized by this record.
 
 **Phase:** planning
 
@@ -33,6 +33,16 @@ Read the task evidence and latest ruling alongside the project header. This snap
 | [Controller proposal](../otto-controller/plan.md) | Its header still says queued. [P4-5a and P4-6b](../p4-headless-runtime-and-relay-boundary/tasks.md) already cover CT-1/2/4. [Communications](../comms-lines-and-cli/inputs.md) records where CT-3/7 moved. | Work with [the controller owner](https://github.com/banodoco/otto/issues/175) through P4’s versioned process interface. Preserve the isolated controller and its schedule fence. Use a fixture for missing events pending an agreed extension. Do not revive the old loop. |
 | [Stateless role jobs](../stateless-role-jobs/plan.md) | Queued and unallocated in the [Operational control proposal](../../releases/operational-control.md). | Consume occurrence, attempt, placement and accepted-effect IDs when approved. Bind them to the appointment across jobs. Preserve capability isolation and dedicated Lead pools. |
 | [Dispatch](../task-dispatch-and-flow/plan.md) and [Astrid adoption](../astrid-dev-adoption/plan.md) | Astrid uses a marked [MERGED comment](https://github.com/banodoco/astrid-dev/blob/baa5ad71d18f4a499f8c42a20ad144030a7df4e4/scripts/otto_dev.py#L3768-L3786) for an individual card. Otto dev uses task events. | Consume verified outcomes from each workspace. The Astrid plan-complete transition, or an authorized standalone completion, controls project closure. Keep Astrid changes and release placement in that workspace. |
+
+## Path reservations
+
+Until each holder merges, these files stay with their current owner ([placement direction](https://github.com/banodoco/otto/issues/175#issuecomment-8204858881)):
+
+- `#1222` retains exclusive custody of `otto/cli/__init__.py`, `otto/runtime/quick_chat.py`, `otto/wake.py` and `tests/test_unified_thread_contract.py`.
+- `P3-F1m` holds `otto/config.py`, `otto/checks.py`, `otto/__init__.py` and `tests/test_strata_dag.py` while in flight.
+- `#422` (`fleet-operations`) retains `deploy/aws/**`.
+
+`AP-1` is a read-only specification and fixture card and collides with none of these. `AP-D2` rollout, production changes, live AWS qualification and other release openings stay held.
 
 ## Operating contract
 
