@@ -62,11 +62,12 @@ Parameters:
       canary / protected flags). Learn this name from the OMP stack.
   OwnersKey:
     Type: String
-    Default: workspace/personal-relay/fleet-owners.json
+    Default: workspace/otto-controller/fleet-owners.json
     Description: >-
       Object key of the owners document inside OwnersBucketName. Kept in
-      lockstep with the OWNERS_KEY fallback in handler.py; the live fleet
-      writes its stewards here.
+      lockstep with the OWNERS_KEY fallback in handler.py; the otto-controller
+      publishes its stewards here, under its own `ArtifactPrefix` in the
+      controller stack (deploy/aws/controller/template.yaml).
   ReservedConcurrency:
     Type: Number
     Default: 2
@@ -619,14 +620,21 @@ Resources:
                 Effect: Allow
                 Action: ["sts:AssumeRole"]
                 Resource: !Sub "arn:${AWS::Partition}:iam::${AWS::AccountId}:role/OttoVertexFederationRole"
-        - PolicyName: DenyPersonalRelayWrites
+        # The Chairman's own host must never be able to WRITE the controller's
+        # workspace. The controller publishes its own state — status.json,
+        # liveness.json, watchdog-state.json and fleet-owners.json — under
+        # `workspace/otto-controller/`, and a write from this identity would be a
+        # Chairman forging controller state. The deny is the guarantee rather
+        # than the mere absence of a grant: an allow statement widened later
+        # still cannot reach it.
+        - PolicyName: DenyControllerWrites
           PolicyDocument:
             Version: "2012-10-17"
             Statement:
-              - Sid: DenyPersonalRelayWrites
+              - Sid: DenyControllerWrites
                 Effect: Deny
                 Action: ["s3:PutObject", "s3:DeleteObject", "s3:AbortMultipartUpload"]
-                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/personal-relay/*"
+                Resource: !Sub "arn:${AWS::Partition}:s3:::${OwnersBucketName}/workspace/otto-controller/*"
         - PolicyName: InvokeHostOpsBrokerOnly
           PolicyDocument:
             Version: "2012-10-17"
