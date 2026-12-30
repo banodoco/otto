@@ -17,8 +17,9 @@ from unittest.mock import patch
 from otto.controller.cas import ControllerRefused, FenceConflict
 from otto.controller.fence import (AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, GitCasScheduleFence,
                                    ScheduleSlotKey, ScheduleStore)
-from otto.controller.runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _iso, job_id_for,
-                                    pulse_command)
+from otto.controller.__main__ import build_parser, main as controller_main
+from otto.controller.runner import (DEFAULT_MAX_IN_FLIGHT, MAX_IN_FLIGHT, ControllerRunner, ScheduleSpec,
+                                    ShellLauncher, _iso, job_id_for, pulse_command)
 from otto.controller.service import ControllerService, _resolution
 
 NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
@@ -177,6 +178,50 @@ class ServiceTest(unittest.TestCase):
         self.assertEqual(f"a@{SLOT}", self.launched[-1])
         # observe.py resolves a launch to its role by the schedule *name* it publishes.
         self.assertEqual({"b", "otto-c-clock"}, {j["schedule_id"] for j in report["launches"]})
+
+    def test_board_wakes_take_free_slots_ahead_of_cron_ticks(self):
+        # The ids sort the clocks first, so only the class decides who runs.
+        rows = [clock_row("a0", "h0"), clock_row("a1", "h1"), board("z0", "h2"), board("z1", "h3")]
+        service = self.service(rows, cap=2)
+        service.tick()
+        self.finish(service)
+        self.assertCountEqual([f"z0@{SLOT}", f"z1@{SLOT}"], self.launched)
+        service.tick()
+        self.finish(service)
+        self.assertCountEqual([f"a0@{SLOT}", f"a1@{SLOT}"], self.launched[2:])
+
+    def test_a_due_clock_still_holds_its_host_against_a_board_wake(self):
+        service = self.service([board("a", "host"), clock_row("b", "host")], cap=4)
+        service.tick()
+        self.finish(service)
+        self.assertEqual([f"b@{SLOT}"], self.launched)
+
+    def test_a_higher_cap_never_puts_two_jobs_on_one_target(self):
+        rows = [clock_row(f"s{i}", "same") for i in range(6)] + [clock_row("o1", "other1"),
+                                                                  clock_row("o2", "other2")]
+        service = self.service(rows, cap=MAX_IN_FLIGHT)
+        service.tick()
+        self.finish(service)
+        self.assertEqual(3, len(self.launched), self.launched)
+        self.assertEqual(1, len([key for key in self.launched if key.startswith("s")]))
+
+    def test_the_in_flight_cap_is_configurable_from_one_to_sixteen(self):
+        self.assertEqual(16, MAX_IN_FLIGHT)
+        self.assertEqual(12, DEFAULT_MAX_IN_FLIGHT)
+        self.assertEqual(12, ShellLauncher().max_in_flight)
+        for cap in (1, 12, 16):
+            self.assertEqual(cap, ShellLauncher(max_in_flight=cap).max_in_flight)
+        for cap in (0, -1, 17, True):
+            with self.subTest(cap=cap), self.assertRaises(ControllerRefused):
+                ShellLauncher(max_in_flight=cap)
+        with patch.dict("os.environ", {"OTTO_CONTROLLER_MAX_IN_FLIGHT": ""}):
+            self.assertEqual(12, build_parser().parse_args([]).max_in_flight)
+        with patch.dict("os.environ", {"OTTO_CONTROLLER_MAX_IN_FLIGHT": "16"}):
+            self.assertEqual(16, build_parser().parse_args([]).max_in_flight)
+            self.assertEqual(3, build_parser().parse_args(["--max-in-flight", "3"]).max_in_flight)
+        for bad in ("0", "17"):
+            with self.subTest(bad=bad), patch("sys.stderr"):
+                self.assertEqual(2, controller_main(["--max-in-flight", bad]))
 
     def test_adoption_occupies_capacity_and_only_polls_original_job(self):
         seen = []
@@ -579,8 +624,6 @@ class ServiceTest(unittest.TestCase):
         for command in ("", "   ", "python -m deploy.aws.controller.tick --host wrong"):
             with self.subTest(command=command), self.assertRaises(ControllerRefused):
                 self.service([clock_row("s", "h", target_instance="h", command=command)])
-        with self.assertRaises(ControllerRefused):
-            ShellLauncher(max_in_flight=5)
         spec = ScheduleSpec.from_mapping(clock_row("s", "h", timeout_seconds=5400))
         self.assertEqual(1800, ShellLauncher(timeout_s=1800).timeout_for(spec))
 

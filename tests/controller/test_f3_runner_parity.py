@@ -189,7 +189,7 @@ class EnvelopeAndReceiptTest(_Base):
 
 class AdmissionTest(_Base):
     def test_admission_is_bounded_at_max_in_flight(self):
-        launcher = self.launcher(max_in_flight=MAX_IN_FLIGHT, admission_wait_s=30.0)
+        launcher = self.launcher(max_in_flight=3, admission_wait_s=30.0)
         spec = self.spec(command=_sleep_command(0.4))
         threads = []
         for index in range(8):
@@ -199,7 +199,7 @@ class AdmissionTest(_Base):
             thread.start()
         for thread in threads:
             thread.join(timeout=30)
-        self.assertLessEqual(launcher._inflight_peak, MAX_IN_FLIGHT)
+        self.assertLessEqual(launcher._inflight_peak, 3)
         self.assertGreaterEqual(launcher._inflight_peak, 2, "jobs should overlap")
 
     def test_a_full_host_defers_rather_than_queueing(self):

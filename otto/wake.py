@@ -1381,7 +1381,7 @@ ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
                           "board", "trusted", "wake", "wake_owner", "reports_to",
-                          "repo_id"})
+                          "repo_id", "session_aliases"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
 
@@ -1409,9 +1409,12 @@ class WakeRoute:
 
     A route is the mailbox (``session``), the trust set and the board of one
     ``binding_id``+``generation``, plus -- for a Quick-chat thread -- the
-    immutable ``repo_id`` its identity is keyed by. It carries no instance id,
-    account or credential: a route that named one would tie a role to one machine
-    again.
+    immutable ``repo_id`` its identity is keyed by. It carries no account or
+    credential and its ``session`` is never an instance id. A controller-owned
+    route may additionally list ``session_aliases``: the EC2 instance ids of the
+    machines that serve it, accepted as *addresses* of the same mailbox (an agent
+    that writes ``to_session: i-...`` reaches the owning route). An alias is an
+    inbound address only; it never identifies the route and never launches there.
     """
 
     role: str
@@ -1428,6 +1431,10 @@ class WakeRoute:
     #: repository can never bind to ``#12`` in another; a role route that names
     #: none is not a Quick-chat thread.
     repo_id: int | None = None
+    #: EC2 instance ids that also address this route's mailbox. Never the
+    #: route's identity (``identity`` ignores them) and never a wildcard: an id
+    #: not listed here matches no route.
+    session_aliases: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1435,6 +1442,16 @@ class WakeRoute:
         if _INSTANCE_ID.match(self.session):
             raise WakeRefused("a route's session is a mailbox label, never the "
                               f"instance id {self.session!r}")
+        aliases = self.session_aliases
+        if isinstance(aliases, (str, bytes)) or not isinstance(aliases, (list, tuple)):
+            raise WakeRefused("a route's session_aliases must be a list of instance ids")
+        aliases = tuple(aliases)
+        for alias in aliases:
+            if not isinstance(alias, str) or not _INSTANCE_ID.match(alias):
+                raise WakeRefused(f"a route's session alias must be an EC2 instance id, not {alias!r}")
+        if len(set(aliases)) != len(aliases):
+            raise WakeRefused("a route's session_aliases must not repeat an instance id")
+        object.__setattr__(self, "session_aliases", aliases)
         if type(self.generation) is not int or self.generation < 1:
             raise WakeRefused("a route's generation must be an integer >= 1")
         if not isinstance(self.wake, bool):
@@ -1477,7 +1494,8 @@ class WakeRoute:
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
                    wake=route.get("wake", True),
                    wake_owner=str(route.get("wake_owner") or "relay"),
-                   repo_id=route.get("repo_id"))
+                   repo_id=route.get("repo_id"),
+                   session_aliases=route.get("session_aliases") or ())
 
     @property
     def repository(self) -> str:
@@ -1497,11 +1515,19 @@ class WakeRoute:
     def identity(self) -> tuple[str, int, str]:
         return (self.binding_id, self.generation, self.session)
 
+    @property
+    def addresses(self) -> tuple[str, ...]:
+        """Every ``to_session`` / ``from_session`` value that names this route."""
+        return (self.session, *self.session_aliases)
+
     def to_dict(self) -> dict[str, Any]:
-        return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
-                "generation": self.generation, "session": self.session,
-                "board": self.board, "trusted": list(self.trusted),
-                "wake": self.wake, "repo_id": self.repo_id}
+        row = {"role": self.role, "run": self.run, "binding_id": self.binding_id,
+               "generation": self.generation, "session": self.session,
+               "board": self.board, "trusted": list(self.trusted),
+               "wake": self.wake, "repo_id": self.repo_id}
+        if self.session_aliases:
+            row["session_aliases"] = list(self.session_aliases)
+        return row
 
 
 class JobObservation(Protocol):

@@ -1344,6 +1344,20 @@ class WakeRouteTests(unittest.TestCase):
         # A projection round-trips: the adapter reads nothing the row does not carry.
         self.assertEqual(wake.WakeRoute.from_route(parsed.to_dict()), parsed)
 
+    def test_a_route_may_list_instance_ids_as_session_aliases_and_nothing_else(self):
+        alias = "i-0a04cbb936d0732fe"
+        parsed = wake.WakeRoute.from_route(route_row(session_aliases=[alias]))
+        self.assertEqual(parsed.session_aliases, (alias,))
+        self.assertEqual(parsed.addresses, (MAILBOX, alias))
+        # An alias addresses the mailbox; it is never the route's identity.
+        self.assertEqual(parsed.identity, (BINDING, 1, MAILBOX))
+        self.assertEqual(wake.WakeRoute.from_route(parsed.to_dict()), parsed)
+        self.assertNotIn("session_aliases", wake.WakeRoute.from_route(route_row()).to_dict())
+        for bad in ("lead-seat", "i-123", alias, [alias, alias], [""], [None], [5]):
+            with self.subTest(bad=bad):
+                with self.assertRaises(wake.WakeRefused):
+                    wake.WakeRoute.from_route(route_row(session_aliases=bad))
+
     def test_a_route_refuses_a_field_the_adapter_does_not_read(self):
         for field in ("instance_id", "native_id", "secret_id"):
             with self.subTest(field=field):

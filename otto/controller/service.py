@@ -355,10 +355,15 @@ class ControllerService:
                 _owe(row, slot)
             row["last_classified_utc"] = stamp
             if row.get("owed") and sid not in active and (not since or row["owed"] > since):
-                due.append((spec.adapter == "intake", row["owed"], sid))
-        clock_targets = {self.specs[sid].target for board, _, sid in due if not board}
+                due.append((spec.adapter != "intake", row["owed"], sid))
+        clock_targets = {self.specs[sid].target for clock, _, sid in due if clock}
         admitted = set()
-        for board, slot, sid in sorted(due):
+        # Urgent intake (board/inbox) wakes take the free job slots ahead of cron
+        # ticks, so a backlog of scheduled ticks can never starve a wake; the oldest
+        # owed slot, then the id, still break ties inside each class. A board still
+        # yields its *host* to a due clock on the same target (below).
+        for clock, slot, sid in sorted(due):
+            board = not clock
             if len(active) + int(self.invocation is not None) >= self.cap:
                 break
             row = rows[sid]

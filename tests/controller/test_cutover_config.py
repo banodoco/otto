@@ -497,10 +497,14 @@ class RenderTest(unittest.TestCase):
             self.assertEqual("banodoco/otto#174",
                              next(route["board"] for route in intake["routes"]
                                   if route["role"] == "otto-lead"))
+            hosts = {row.board: row.host for row in convert.load_conversion(
+                SCHEDULES, owners=OWNERS).rows if row.route == "board"}
             for route in intake["routes"]:
                 parsed = WakeRoute.from_route(route)
                 self.assertEqual("controller", parsed.wake_owner)
                 self.assertEqual(route["board"], parsed.board)
+                # The wake's own instance addresses its mailbox, and only that one.
+                self.assertEqual((hosts[route["board"]],), parsed.session_aliases)
             self.assertEqual(12, len(intake["monitors"]))
             self.assertEqual(2, len([monitor for monitor in intake["monitors"]
                                      if monitor["kind"] == "session"]))
@@ -922,7 +926,8 @@ class DeploymentSurfaceTest(unittest.TestCase):
 
     def test_the_instance_is_the_approved_shape(self):
         block = _resource(self.template, "ControllerInstance")
-        self.assertIn('Default: t3.small', _parameters(self.template))
+        self.assertIn('Default: t3.medium', _parameters(self.template))
+        self.assertNotIn('t3.small', _parameters(self.template))
         self.assertIn("Default: vpc-0b78ede4372903e1c", _parameters(self.template))
         self.assertIn("Default: subnet-0d122f803370329ef", _parameters(self.template))
         self.assertIn("ImageId: !Ref AmiId", block)
@@ -983,7 +988,21 @@ class DeploymentSurfaceTest(unittest.TestCase):
         self.assertIn("useradd --create-home --shell /bin/bash --user-group ec2-user", script)
         self.assertLess(script.index("useradd"), script.index("-o ec2-user"))
         self.assertIn("install -d -m 0750 -o root -g ec2-user /etc/otto", script)
-        self.assertIn("ln -sf /snap/bin/aws /usr/local/bin/aws", script)
+        # AWS CLI v2 comes from the vendor zip, never the snap (refused under systemd).
+        self.assertIn("https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip", script)
+        self.assertIn("./aws/install --update", script)
+        self.assertNotIn("snap", script)
+        # 4 GiB of swap, created once, before the first install.
+        self.assertIn("fallocate -l 4G /swapfile", script)
+        self.assertIn("swapon /swapfile", script)
+        self.assertLess(script.index("swapon /swapfile"), script.index("apt-get update"))
+
+    def test_the_security_group_allows_apt_on_port_80_and_nothing_inbound(self):
+        group = _resource(self.template, "ControllerSecurityGroup")
+        self.assertIn("SecurityGroupIngress: []", group)
+        egress = re.findall(r"IpProtocol: (\w+)\n\s+FromPort: (\d+)\n\s+ToPort: (\d+)", group)
+        self.assertEqual({("tcp", "443", "443"), ("tcp", "80", "80"), ("udp", "53", "53")},
+                         set(egress))
 
     def test_no_deployable_names_a_private_noun_or_a_credential(self):
         for path in (TEMPLATE, INSTALL, UNIT, CONVERT):
@@ -1018,6 +1037,8 @@ class DeploymentSurfaceTest(unittest.TestCase):
                      "OTTO_CONTROLLER_TIMEOUT_SECONDS", "OTTO_CONTROLLER_CONFIG",
                      "OTTO_AWS_FLEET_FUNCTION"):
             self.assertIn(name, text, name)
+        self.assertIn("Environment=OTTO_CONTROLLER_MAX_IN_FLIGHT=12", text)
+        self.assertIn("Environment=OTTO_MODEL_ROUTING=/etc/otto/model-routing.yaml", text)
 
     def test_the_unit_names_only_systemd_directives(self):
         known = {
@@ -1689,8 +1710,9 @@ class EnvRenderTest(unittest.TestCase):
             self.assertEqual(hosts, values["OTTO_CONTROLLER_ALLOWED_HOSTS"].split(","))
             for name in ("OTTO_AWS_FLEET_FUNCTION", "OMP_RELEASE_PREFIX", "OTTO_CONTROLLER_BUCKET",
                          "OMP_BUCKET", "OTTO_FLEET_BINDINGS", "OTTO_NOTIFY_DESTINATION",
-                         "OTTO_NOTIFY_SNS_TOPIC_ARN"):
+                         "OTTO_NOTIFY_SNS_TOPIC_ARN", "OTTO_MODEL_ROUTING"):
                 self.assertTrue(values.get(name), name)
+            self.assertEqual("/etc/otto/model-routing.yaml", values["OTTO_MODEL_ROUTING"])
             self.assertEqual(values["OTTO_CONTROLLER_BUCKET"], values["OMP_BUCKET"])
             self.assertEqual(18, json.loads(stdout)["hosts"])
 
@@ -1928,8 +1950,11 @@ class InstallProofTest(unittest.TestCase):
                                       "--registry", REGISTRY, "--out", self.etc,
                                       "--holder", "h", "--workspace", "/w", "--fence-repo", "/r")
         self.assertEqual(0, code, stderr)
+        self.routing = self.etc / "model-routing.yaml"
+        self.routing.write_text("default_route: test\n", encoding="utf-8")
         code, _, stderr = run_convert("env", "--source", SCHEDULES, "--bindings", BINDINGS,
-                                      "--out", self.etc, *EnvRenderTest.ARGS)
+                                      "--out", self.etc, *EnvRenderTest.ARGS,
+                                      "--model-routing", str(self.routing))
         self.assertEqual(0, code, stderr)
         # A `chown` that records every call, then performs it.
         self.shims = self.directory / "shims"
@@ -2008,7 +2033,8 @@ class InstallProofTest(unittest.TestCase):
         full = read(env_file)
         for name in ("OTTO_CONTROLLER_ALLOWED_HOSTS", "OTTO_AWS_FLEET_FUNCTION",
                      "OMP_RELEASE_PREFIX", "OMP_BUCKET", "OTTO_FLEET_BINDINGS",
-                     "OTTO_NOTIFY_DESTINATION", "OTTO_NOTIFY_SNS_TOPIC_ARN"):
+                     "OTTO_NOTIFY_DESTINATION", "OTTO_NOTIFY_SNS_TOPIC_ARN",
+                     "OTTO_MODEL_ROUTING"):
             env_file.write_text("\n".join(line for line in full.splitlines()
                                           if not line.startswith(name + "=")) + "\n",
                                 encoding="utf-8")
@@ -2018,6 +2044,16 @@ class InstallProofTest(unittest.TestCase):
             self.assertFalse((self.root / "current").exists(), name)
         env_file.unlink()
         self.assertIn("convert env", self.install(archive, digest).stderr)
+
+    def test_install_refuses_a_model_routing_file_that_is_not_there(self):
+        archive, digest = self.bundle()
+        self.routing.unlink()
+        result = self.install(archive, digest)
+        self.assertEqual(2, result.returncode, result.stderr)
+        self.assertIn("OTTO_MODEL_ROUTING names", result.stderr)
+        self.assertFalse((self.root / "current").exists())
+        self.routing.write_text("default_route: test\n", encoding="utf-8")
+        self.assertEqual(0, self.install(archive, digest).returncode)
 
     def test_install_refuses_a_release_without_the_adapter_tree_or_with_a_shadowing_init(self):
         archive, digest = self.bundle(drop=("controller/tick.py",))
