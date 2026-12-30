@@ -17,7 +17,7 @@ The mechanical allowlist checks the full current parser.
 | Verb | Positionals | Flags | Notes |
 | --- | --- | --- | --- |
 | `(root)` | — | `--root`, `--version` | — |
-| `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state |
+| `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pack-source`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state; `--pack-source` (P3-R1.4) carries an existing workspace's declared `[[packs]]` selection into the fresh workspace |
 | `setup` | — | `--apply`, `--candidate`, `--ci`, `--context`, `--intake`, `--owner`, `--protect-path`, `--repo-root` | role/actor, path/state |
 | `settings` | — | — | — |
 | `pin-instructions` | — | `--ack`, `--actor-session`, `--for`, `--json` | role/actor, output, local acknowledgement |

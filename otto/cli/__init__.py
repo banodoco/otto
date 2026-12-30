@@ -298,7 +298,7 @@ _PROJECT_MODE = "project"
 # Workspace creation options a project pack cannot honour. Silently ignoring one
 # would make a preview write or a pin quietly inert.
 _WORKSPACE_ONLY_OPTIONS = (
-    ("name", "--name"), ("without_vision", "--without-vision"),
+    ("name", "--name"), ("pack_source", "--pack-source"), ("without_vision", "--without-vision"),
     ("repo_root", "--repo-root"), ("pin_commit", "--pin-commit"),
     ("pin_tag", "--pin-tag"), ("ci", "--ci"),
     ("preview", "--preview"), ("apply", "--apply"),
@@ -2395,7 +2395,7 @@ def main(argv: list[str] | None = None) -> int:
                 raise ValueError("a project pack takes the literal 'project' first: "
                                  "otto new project <slug> [--template standard|loop]")
             return _new_workspace(args.directory, args.name, vision=not args.without_vision,
-                                  template=args.template,
+                                  template=args.template, pack_source=args.pack_source,
                                   preview_only=args.preview, preview_id=args.apply,
                                   repo_root=args.repo_root, pin_commit=args.pin_commit,
                                   pin_tag=args.pin_tag, ci=args.ci)
