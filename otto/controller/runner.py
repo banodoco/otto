@@ -755,6 +755,8 @@ class ShellLauncher:
         timeout = self.timeout_for(spec)
         env = {**os.environ, **self._envelope(spec, key, intent_id, job_id), **extra_env,
                "OTTO_CONTROLLER_TIMEOUT_SECONDS": str(timeout)}
+        if "OTTO_CONTROLLER_CONFIRMED_ABSENT" not in extra_env:
+            env.pop("OTTO_CONTROLLER_CONFIRMED_ABSENT", None)
         cwd = self._cwd(spec)
         started = self._now()
         stdout = ""
@@ -797,12 +799,20 @@ class ShellLauncher:
             if isinstance(payload, dict):
                 adapter = payload
             reported = adapter.get("status")
-            if spec.adapter == "tick":
+            adopting = extra_env.get("OTTO_CONTROLLER_ADOPT_ONLY") == "1"
+            woke = adapter.get("woke", adapter.get("launched"))
+            if adopting:
+                # A failed poll/config refusal is not a failed remote job.
+                confirmed = (adapter.get("job_id") == job_id and reported == status and woke is False
+                             and ((returncode in (0, 3) and adapter.get("adopted") is True)
+                                  or (returncode == 4 and adapter.get("outcome") == "absent")))
+            elif spec.adapter == "tick":
                 confirmed = reported == status and adapter.get("job_id") in (None, job_id)
             else:
-                woke = adapter.get("woke")
                 confirmed = ((returncode == 0 and isinstance(woke, bool))
                              or (returncode == 3 and reported == "failed" and woke is True)
+                             or (returncode == 4 and reported == "failed" and woke is False
+                                 and adapter.get("outcome") == "refused" and adapter.get("job_id") == job_id)
                              or (returncode == DEFERRED_EXIT_CODE and reported == "deferred"
                                  and woke is False))
             if (timed_out or not confirmed or reported in ("unknown", "ambiguous")
@@ -827,6 +837,11 @@ class ShellLauncher:
             "timeout_s": timeout,
             "timed_out": timed_out,
         }
+        if adapter.get("outcome") in ("refused", "absent") and returncode == 4:
+            receipt["outcome"] = adapter["outcome"]
+        if adapter.get("reason") in ("lookup_unsupported", "lookup_failed", "submission_unconfirmed",
+                                     "operator_confirmed_absent", "fleet_confirmed_absent"):
+            receipt["reason"] = adapter["reason"]
         if spawn_error:
             receipt["error"] = spawn_error
         notify_on = spec.raw.get("notify_on") if isinstance(spec.raw, Mapping) else None

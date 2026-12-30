@@ -102,6 +102,10 @@ def _replace(state, work, **changes):
     return state.pending[key]
 
 
+class _TickUnknown(Exception):
+    """The batch stays claimed; expose only a bounded recovery diagnosis."""
+
+
 # Board: the controller owns host exclusion and gives clock work priority.
 # No comment text crosses the tick process boundary.
 def _launch_tick(args, batch, adopting, submitted):
@@ -124,15 +128,20 @@ def _launch_tick(args, batch, adopting, submitted):
                 submitted(match[2])
         result = json.loads(child.stdout.read())
         code = child.wait()
-    require(result['intent_id'] == work.intent_id, 'wrong tick intent')
-    if code == 75 and result['status'] == 'deferred' and not result['launched']:
+    require(result['intent_id'] == work.intent_id and result['job_id'] == work.job_id,
+            'wrong tick identity')
+    if code == 1 and result['status'] == 'unknown':
+        reason = result.get('reason')
+        raise _TickUnknown(reason if reason in ('lookup_unsupported', 'lookup_failed',
+                                                 'submission_unconfirmed') else 'unconfirmed_tick')
+    if not adopting and code == 75 and result['status'] == 'deferred' and result['launched'] is False:
         return 75
-    if (code == TICK_REFUSED and not adopting and result['status'] == 'failed'
-            and result.get('outcome') == 'refused' and not result['launched']
-            and result['job_id'] == work.job_id):
+    if (code == TICK_REFUSED and result['status'] == 'failed' and result['launched'] is False
+            and result.get('outcome') == ('absent' if adopting else 'refused')):
         return TICK_REFUSED
-    require((code, result['status']) in ((0, 'ok'), (3, 'failed')) and result['launched']
-            and result['job_id'] == work.job_id, 'unconfirmed tick')
+    require((code, result['status']) in ((0, 'ok'), (3, 'failed'))
+            and result['launched'] is (not adopting) and result['adopted'] is adopting,
+            'unconfirmed tick')
     return code
 
 
@@ -140,6 +149,21 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
           launch=_launch_tick):
     require(route.wake and route.wake_owner == 'controller', 'route is not controller-owned')
     stream = f'board:{route.role}'
+    recovering = env.get('OTTO_CONTROLLER_ADOPT_ONLY') == '1'
+    if recovering:
+        # A journal CAS may have beaten the service's receipt write. Recovery
+        # only ever touches that batch, not a later ask on the same board.
+        job = env['OTTO_CONTROLLER_JOB_ID']
+        state = journal.read()
+        outcome = state.progress.get(digest(stream, 'terminal', job))
+        if outcome is not None:
+            return outcome, {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
+                             'outcome': 'absent' if outcome == TICK_REFUSED else 'reconciled'}
+        batch = [w for w in state.pending.values() if w.stream == stream and w.kind == 'wake'
+                 and w.phase == 'invoking' and w.job_id == job]
+        require(batch and all(w.intent_id == env['OTTO_CONTROLLER_INTENT_ID'] for w in batch),
+                'no recoverable job evidence')
+        return _run_batch(journal, stream, args, batch, True, launch, clock)
     trusted = {name for name in route.trusted if name.lower() != self_login.lower()}
     read = board_reader.read_board(
         reader, repository=route.repository, root_issue=route.issue, run=route.run,
@@ -165,14 +189,6 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
             env['OTTO_CONTROLLER_LAST_CLOCK_SLOT'])).timestamp()
     last_wake = digest(stream, 'wake')
     now = int(clock())
-    recovering = env.get('OTTO_CONTROLLER_ADOPT_ONLY') == '1'
-    if recovering:
-        # A terminal journal CAS may have beaten the service's receipt write.
-        # A later ask must never borrow that job's success on reconciliation.
-        job = env['OTTO_CONTROLLER_JOB_ID']
-        outcome = journal.read().progress.get(digest(stream, 'terminal', job))
-        if outcome is not None:
-            return outcome, {'woke': True, 'job_id': job}
 
     def admit(state):
         for cid, item in asks.items():
@@ -199,7 +215,6 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
             require(all(w.job_id and w.job_id == active[0].job_id and w.intent_id
                         and w.intent_id == active[0].intent_id for w in active), 'mixed jobs')
             return active, True, 0
-        require(not recovering, 'no recoverable job evidence')
         if not waiting:
             return [], False, 0
         previous = max(last_clock, state.progress.get(last_wake, 0))
@@ -213,7 +228,10 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
     batch, adopting, code = journal.update(admit)
     if not batch:
         return code, {'woke': False}
+    return _run_batch(journal, stream, args, batch, adopting, launch, clock)
 
+
+def _run_batch(journal, stream, args, batch, adopting, launch, clock):
     def submitted(command_id):
         batch[:] = journal.update(lambda state: [
             _replace(state, item, command_id=command_id) for item in batch])
@@ -224,20 +242,22 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
     def settle(state):
         for work in batch:
             if code in (TICK_REFUSED, 75):
-                require(not adopting and not work.command_id, 'cannot unclaim submission')
+                require((not adopting or code == TICK_REFUSED) and not work.command_id,
+                        'cannot unclaim submission')
                 _replace(state, work, phase='queued', intent_id='', job_id='')
             else:
                 state.confirm(work, work.job_id)
         if code not in (TICK_REFUSED, 75):
-            state.progress[last_wake] = int(clock())
-            state.progress[digest(stream, 'terminal', batch[0].job_id)] = code
+            state.progress[digest(stream, 'wake')] = int(clock())
+        state.progress[digest(stream, 'terminal', batch[0].job_id)] = code
 
     journal.update(settle)
-    # A refusal is not a deferral: it stays loud (exit 1) until the cause is fixed,
-    # but the released claim lets the next slot retry instead of adopting nothing.
-    require(code != TICK_REFUSED, 'tick refused before submitting')
-    return code, {'woke': code != 75, 'job_id': batch[0].job_id,
-                  'command_id': batch[0].command_id, 'event_comment_ids': [w.comment_id for w in batch]}
+    result = {'woke': not adopting and code in (0, 3), 'adopted': adopting and code in (0, 3),
+              'job_id': batch[0].job_id, 'command_id': batch[0].command_id,
+              'event_comment_ids': [w.comment_id for w in batch]}
+    if code == TICK_REFUSED:
+        result['outcome'] = 'absent' if adopting else 'refused'
+    return code, result
 
 
 # Owner intake. Adoption targets are explicitly configured candidates, never a
@@ -324,6 +344,10 @@ def poll_inbox(journal, reader, cfg):
 def _session(target, state_dir, stream, *, fresh, used):
     handoff = target.get('handoff')
     if handoff is not None:
+        # A handoff is evidence, never a boolean grant or permission to
+        # silently start fresh when the predecessor might still be running.
+        if not isinstance(handoff, dict):
+            return None
         plan = quick_chat.plan_resume(handoff=handoff,
             predecessor_stopped=handoff.get('predecessor_stopped') is True,
             session_compatible=handoff.get('session_compatible') is True)
@@ -632,7 +656,7 @@ def main(argv=None):
                           if row['role'] == args.wake and row['board'] == args.board]
                 require(len(routes) == 1 and '--host' in tick_args, 'unbound route')
                 code, result = board(journal, reader, routes[0], cfg['self_login'], tick_args)
-                result['status'] = {0: 'ok', 3: 'failed', 75: 'deferred'}[code]
+                result['status'] = {0: 'ok', 3: 'failed', TICK_REFUSED: 'failed', 75: 'deferred'}[code]
             elif args.action == 'inbox':
                 slots = os.environ.get('OTTO_CONTROLLER_AVAILABLE_SLOTS')
                 require(not tick_args and slots in (None, '0', '1'), 'bad admission')
@@ -649,6 +673,8 @@ def main(argv=None):
                 fleet = Ec2FleetTransport(Ec2FleetConfig.from_env())
                 with closing(coordination.CoordinationStore(remote, ref=coordination.DOCUMENT_REF)) as store:
                     result = monitor(journal, reader, cfg, fleet, notify, store=store)
+    except _TickUnknown as exc:
+        code, result = 1, {'status': 'unknown', 'reason': str(exc)}
     except board_reader.BoardReadError as exc:
         # All board observation happens before we reserve or contact tick.
         code = 75 if args.action == 'board' else 1

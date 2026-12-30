@@ -2,8 +2,8 @@
 
 One AWS Lambda, run every five minutes by EventBridge, that reads
 ``workspace/otto-controller/status/status.json`` and pages a human when the
-controller's heartbeat is **missing, unreadable, malformed or stale**, then sends
-one recovery notice when it is fresh again. It is the only thing that can notice
+controller's heartbeat is missing, unreadable, malformed or stale, or alert
+delivery has been impaired for ten minutes. It is the only thing that can notice
 a controller that is not running, so it shares nothing with it but the S3 object:
 no controller code, no SQLite outbox, no GitHub credential.
 
@@ -37,6 +37,8 @@ from typing import Any, Callable, Mapping
 DEFAULT_STATUS_KEY = "workspace/otto-controller/status/status.json"
 DEFAULT_STATE_KEY = "workspace/otto-controller/status/watchdog-state.json"
 DEFAULT_MAX_AGE_SEC = 600
+DELIVERY_GRACE_SEC = 600
+DELIVERY = "delivery"
 DEFAULT_REMINDER_SEC = 21600
 #: A heartbeat stamped further ahead than this is malformed, not fresh.
 FUTURE_SKEW_SEC = 120
@@ -114,6 +116,20 @@ def evaluate(status: Any, *, now: datetime, max_age: int) -> dict:
     if age > max_age:
         return {"kind": STALE, "healthy": False, "age": age,
                 "reasons": [f"tick_at is {age}s old (> {max_age}s)"]}
+    if "delivery" in status:
+        delivery = status["delivery"]
+        if (not isinstance(delivery, dict) or delivery.get("status") not in ("ok", "degraded", "unconfigured")
+                or any(type(delivery.get(k)) is not int or delivery[k] < 0
+                       for k in ("pending", "oldest_pending_age_s"))):
+            return {"kind": MALFORMED, "healthy": False, "age": age, "reasons": ["invalid delivery health"]}
+        since = _parse_ts(delivery.get("degraded_since"))
+        oldest = delivery["oldest_pending_age_s"]
+        pending = delivery["pending"]
+        if ((pending and oldest + age >= DELIVERY_GRACE_SEC)
+                or (delivery["status"] != "ok" and
+                    (since is None or (now - since).total_seconds() >= DELIVERY_GRACE_SEC))):
+            return {"kind": DELIVERY, "healthy": False, "age": age,
+                    "reasons": [f"Alert delivery {delivery['status']}: {pending} pending, oldest {oldest}s"]}
     return {"kind": HEALTHY, "healthy": True, "age": age, "reasons": []}
 
 
@@ -133,7 +149,7 @@ def plan(state: Mapping[str, Any], verdict: Mapping[str, Any], *, now: datetime,
         if base["outage"] and base["paged_at"]:
             return [{"kind": "recovery", "severity": "info", "key": f"otto-watchdog-recovery:{base['first_bad_at']}",
                      "title": "Otto controller recovered",
-                     "body": f"The controller heartbeat is fresh again (outage began {base['first_bad_at']})."}]
+                     "body": f"Controller health restored (outage began {base['first_bad_at']})."}]
         return []
     first = base["first_bad_at"] if base["outage"] and base["first_bad_at"] else _iso(now)
     paged_at = _parse_ts(base["paged_at"]) if base["outage"] else None
@@ -141,7 +157,8 @@ def plan(state: Mapping[str, Any], verdict: Mapping[str, Any], *, now: datetime,
         return []
     window = "initial" if paged_at is None else _iso(now)
     return [{"kind": "page", "severity": "urgent", "key": f"otto-watchdog-page:{first}:{window}",
-             "title": f"Otto controller heartbeat {verdict['kind']}",
+             "title": ("Otto controller alert delivery impaired" if verdict["kind"] == DELIVERY
+                       else f"Otto controller heartbeat {verdict['kind']}"),
              "body": "; ".join(verdict["reasons"]) or verdict["kind"]}]
 
 

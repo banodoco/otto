@@ -21,10 +21,9 @@ One invocation is one durable wake, in this order:
 5. poll to a terminal state, read the host's own evidence, record adherence, and
    apply the stay-warm policy.
 
-The request is idempotent on its job id: the fleet answers a byte-identical
-resubmission with the original command, so a restart re-attaches to the same job
-instead of launching a second. A refusal the fleet gives *before* it reserves the
-job id proves nothing was sent; anything else (a timeout, a lost reply,
+A restart re-attaches by job id, never by repeating a run request. A refusal
+the fleet gives *before* it reserves the job id proves nothing was sent;
+anything else (a timeout, a lost reply,
 ``Unconfirmed submission``) may have launched, keeps the intent and is reported
 ``unknown`` — never silently resubmitted as new work.
 
@@ -47,7 +46,7 @@ status      exit  meaning
 ==========  ====  ==========================================================
 ok          0     the job reached a terminal state and passed (or a dry run)
 failed      3     the job ran and did not pass (``outcome: red``)
-failed      4     refused before anything was sent (``outcome: refused``)
+failed      4     refused before sending, or confirmed absent during adoption
 unknown     1     a submission may exist, or the poll gave up: re-run with the
                   same intent id, never as new work
 deferred    75    PROVEN non-launch (host busy, another job in flight, fleet
@@ -141,7 +140,7 @@ DEFAULT_MINUTES = 60
 DEFAULT_TOOLS = "on"
 DEFAULT_READY_TIMEOUT = 900.0
 DEFAULT_POLL_INTERVAL = 15.0
-#: Slack past a job's own budget before an unconfirmed intent stops blocking its host.
+#: Slack past a job's own budget. A deadline alone never proves non-launch.
 JOB_TIMEOUT_SLACK = 600.0
 #: How long a terminal intent is kept so a restart that lost its receipt finds it.
 INTENT_RETENTION = timedelta(hours=24)
@@ -376,8 +375,7 @@ class IntentStore:
     One JSON document per host, rewritten atomically (tempfile, ``fsync``,
     ``os.replace``). A record is written **before** the fleet is asked for
     anything, carrying the job id and the exact request, so a killed tick never
-    loses the identity of a job it may have started, and a resubmission is
-    byte-identical.
+    loses the identity of a job it may have started.
     """
 
     def __init__(self, state_dir: Path, host: str) -> None:
@@ -769,7 +767,7 @@ class Tick:
     def run(self) -> dict:
         q = self.q
         try:
-            if q.adopt_only:
+            if q.adopt_only or (not q.dry_run and self._intent_persisted()):
                 return self._adopt_only()
             return self._run()
         except Refused as exc:
@@ -790,14 +788,7 @@ class Tick:
             return True
 
     # -- planning --------------------------------------------------------
-    def _plan(self, existing: Mapping[str, Any] | None) -> dict[str, Any]:
-        """The exact request for this wake: stored byte-for-byte on a recovery."""
-        if existing and existing.get("submit"):
-            self.receipt.update(model=existing.get("model"), route=existing.get("route"),
-                                brief_sha256=existing.get("brief_sha256"),
-                                prompt_sha256=existing.get("prompt_sha256"),
-                                routing_sha256=existing.get("routing_sha256"))
-            return dict(existing["submit"]) | {"_stored": True, "_meta": dict(existing)}
+    def _plan(self) -> dict[str, Any]:
         q = self.q
         verify_bundle()
         if not q.release_prefix:
@@ -846,17 +837,12 @@ class Tick:
                              ("model", "route", "routing_sha256", "brief_sha256",
                               "prompt_sha256", "prompt_bytes")})
         return {"prompt": prompt, "model": model, "minutes": minutes, "workspace": FLEET_WORKSPACE,
-                "tools": q.tools, "_stored": False, "_meta": meta}
+                "tools": q.tools, "_meta": meta}
 
     # -- the locked wake ---------------------------------------------------
     def _run(self) -> dict:
         q = self.q
-        own = next((r for r in self.store.read() if r.get("intent_id") == self.intent_id), None) \
-            if self.store.path.exists() else None
-        if own is not None:
-            self.job_id = own["job_id"]
-            self.receipt["job_id"] = self.job_id
-        plan = self._plan(own)
+        plan = self._plan()
         self.receipt["minutes"] = plan["minutes"]
         self.receipt["timeout_seconds"] = self.budget()
         if q.dry_run:
@@ -881,7 +867,9 @@ class Tick:
         if not lock.acquire():
             return self.deferred("host_locked", str(lock.path))
         try:
-            return self._locked(plan, own)
+            if self._intent_persisted():
+                return self.unknown("concurrent_intent")
+            return self._locked(plan)
         finally:
             lock.release()
 
@@ -911,47 +899,31 @@ class Tick:
                     record["terminal"] = self._terminal_summary(polled)
                     self.store.put(record)
                     continue
-            if expiry is None or moment >= expiry:
-                self.store.drop(record["intent_id"])
-                continue
             blocker = record
         return blocker
 
-    def _locked(self, plan: dict, own: dict | None) -> dict:
+    def _locked(self, plan: dict) -> dict:
         q = self.q
-        record = own
-        submitted = bool(record and record.get("command_id"))
-        if not submitted:
-            blocker = self._blocker()
-            if blocker is not None:
-                return self.deferred(
-                    "job_in_flight", f"job {blocker['job_id']} may still run until {blocker.get('expires_at')}")
-            err = self._bring_up()
-            if err is not None:
-                return err
-            if record is None:
-                record = {
-                    "intent_id": self.intent_id, "job_id": self.job_id, "host": q.host,
-                    "slot_ob": q.slot, "state": "submitting", "command_id": None,
-                    "started_at": self.started_at, "expires_at": self._expiry(plan["minutes"]),
-                    "submit": {key: plan[key] for key in ("prompt", "model", "minutes", "workspace", "tools")},
-                    "terminal": None, "adherence_recorded": False,
-                    **{key: plan["_meta"].get(key) for key in
-                       ("model", "route", "routing_sha256", "brief_sha256", "prompt_sha256",
-                        "prompt_bytes", "slot", "markers", "brief_bytes")},
-                }
-                # The job id and the exact request are durable BEFORE the fleet hears of it.
-                self.store.put(record)
-                first = True
-            else:
-                first = False
-            outcome = self._submit(record, first)
-            if outcome is not None:
-                return outcome
-        else:
-            self.receipt["adopted"] = True
-            self.receipt["command_id"] = record["command_id"]
-        return self._poll_and_settle(record)
+        blocker = self._blocker()
+        if blocker is not None:
+            return self.deferred("job_in_flight", f"job {blocker['job_id']} is unresolved")
+        err = self._bring_up()
+        if err is not None:
+            return err
+        record = {
+            "intent_id": self.intent_id, "job_id": self.job_id, "host": q.host,
+            "slot_ob": q.slot, "state": "submitting", "command_id": None,
+            "started_at": self.started_at, "expires_at": self._expiry(plan["minutes"]),
+            "submit": {key: plan[key] for key in ("prompt", "model", "minutes", "workspace", "tools")},
+            "terminal": None, "adherence_recorded": False,
+            **{key: plan["_meta"].get(key) for key in
+               ("model", "route", "routing_sha256", "brief_sha256", "prompt_sha256",
+                "prompt_bytes", "slot", "markers", "brief_bytes")},
+        }
+        # The job id and the exact request are durable BEFORE the fleet hears of it.
+        self.store.put(record)
+        outcome = self._submit(record)
+        return outcome if outcome is not None else self._poll_and_settle(record)
 
     # -- bring-up ----------------------------------------------------------
     def _bring_up(self) -> dict | None:
@@ -983,7 +955,7 @@ class Tick:
             self.sleep(min(5.0, max(0.1, deadline - self.monotonic())))
 
     # -- submit ------------------------------------------------------------
-    def _submit(self, record: dict, first: bool) -> dict | None:
+    def _submit(self, record: dict) -> dict | None:
         q, fleet = self.q, self.fleet
         submit = record["submit"]
         try:
@@ -994,15 +966,10 @@ class Tick:
             return self.refused("request_invalid", exc.message)
         except Exception as exc:  # noqa: BLE001 - classified below, never swallowed
             detail = f"{type(exc).__name__}: {getattr(exc, 'message', exc)}"
-            moment = self.started + timedelta(seconds=self.elapsed())
-            expired = (parse_stamp(record.get("expires_at")) or moment) <= moment
-            if first and _definitive(exc):
+            if _definitive(exc):
                 # A refusal of the first send proves no job exists.
                 self.store.drop(record["intent_id"])
                 return self.deferred("submit_refused", detail)
-            if not first and expired:
-                self.store.drop(record["intent_id"])
-                return self.deferred("submit_expired", detail)
             return self.unknown("submission_unconfirmed", detail)
         command_id = job.get("command_id")
         if command_id is None:
@@ -1044,21 +1011,20 @@ class Tick:
                 return None, "deadline", {"polls": polls, **{k: last.get(k) for k in ("status",)}}
             self.sleep(self.q.poll_interval)
 
-    def _poll_and_settle(self, record: dict) -> dict:
-        command_id = record["command_id"]
+    def _poll_and_settle(self, record: dict, polled: Mapping[str, Any] | None = None) -> dict:
         terminal = record.get("terminal")
         polls = 0
-        why = ""
         if terminal is None:
-            deadline = self.t0 + self.budget()
-            polled, why, last = self._poll(record["job_id"], command_id, deadline)
-            polls = last.get("polls", 0)
             if polled is None:
-                return self.unknown(why, f"job {record['job_id']} has no terminal result yet")
+                polled, why, last = self._poll(record["job_id"], record["command_id"], self.t0 + self.budget())
+                polls = last.get("polls", 0)
+                if polled is None:
+                    return self.unknown(why, f"job {record['job_id']} has no terminal result yet")
             terminal = self._terminal_summary(polled)
             record["state"] = "terminal"
             record["terminal"] = terminal
-            self.store.put(record)
+            if record.get("submit"):
+                self.store.put(record)
             evidence, worker_text = collect_evidence(self.fleet, record["job_id"], polled)
         else:
             evidence, worker_text = collect_evidence(self.fleet, record["job_id"], {})
@@ -1074,7 +1040,7 @@ class Tick:
             owes_check_in=bool(record.get("slot_ob") or q.slot), evidence=evidence,
             job_id=record["job_id"], require_dispatch=q.require_dispatch)
         facts = host_evidence(evidence)
-        keep_warm = not q.stop_after_tick
+        keep_warm = self.receipt["adopted"] or not q.stop_after_tick
         policy = STOP_POLICY_WARM if keep_warm else STOP_POLICY_AFTER_TICK
         adherence["stop_policy"] = policy
         self.receipt.update(adherence=adherence, host_evidence=facts or None,
@@ -1089,9 +1055,9 @@ class Tick:
         self._record_adherence(record, terminal, adherence, evidence)
         self.receipt["stopped"] = self._stop(adherence, keep_warm)
         if adherence["verdict"] == "GREEN":
-            return self.finish(STATUS_OK, "green", "green", launched=True)
+            return self.finish(STATUS_OK, "green", "green")
         self.note("red", adherence["red_reason"] or "")
-        return self.finish(STATUS_FAILED, "red", adherence["red_reason"] or "red", launched=True)
+        return self.finish(STATUS_FAILED, "red", adherence["red_reason"] or "red")
 
     def _stop(self, adherence: Mapping[str, Any], keep_warm: bool) -> dict:
         """The host's own fate. The default is warm: only an explicit opt-in ever stops it."""
@@ -1138,42 +1104,67 @@ class Tick:
     # -- adopt only ----------------------------------------------------------
     def _adopt_only(self) -> dict:
         q = self.q
-        self.receipt["adopted"] = True
-        if not q.dry_run and self.fleet is None:
-            try:
-                self.fleet = Ec2FleetTransport(Ec2FleetConfig.from_env(q.env), env=dict(q.env))
-            except FleetError as exc:
-                return self.refused("fleet_config", exc.message)
+        if q.dry_run:
+            return self.unknown("adopt_dry_run")
+        lock = HostLock(q.state_dir, q.host)
+        if not lock.acquire():
+            return self.unknown("host_locked")
+        try:
+            return self._recover()
+        finally:
+            lock.release()
+
+    def _recover(self) -> dict:
+        q = self.q
         record = next((r for r in self.store.read()
-                       if r.get("job_id") == self.job_id or r.get("intent_id") == q.intent_id), None) \
-            if self.store.path.exists() else None
-        if record is not None:
-            self.job_id = record["job_id"]
-            self.receipt["job_id"] = self.job_id
-        command_id = (record or {}).get("command_id") or q.command_id
-        if not command_id:
-            return self.unknown("adopt_unreachable", "no command id for this job: pass --command-id")
-        self.receipt["command_id"] = command_id
-        self.receipt["launched"] = False
-        record = record or {"intent_id": self.intent_id, "job_id": self.job_id, "command_id": command_id,
-                            "slot_ob": q.slot}
+                       if r.get("job_id") == self.job_id or r.get("intent_id") == self.intent_id), None)
+        if record and (record["job_id"] != self.job_id or record["host"] != q.host):
+            return self.unknown("intent_mismatch")
+        record = record or {"intent_id": self.intent_id, "job_id": self.job_id, "slot_ob": q.slot}
+        command_id = record.get("command_id") or q.command_id
+        if q.command_id and command_id != q.command_id:
+            return self.unknown("command_mismatch")
+        if (record.get("terminal") or {}).get("status") == "Absent":
+            return self.finish(STATUS_FAILED, "absent", record["reason"])
+        if q.adopt_only and q.env.get("OTTO_CONTROLLER_CONFIRMED_ABSENT") == self.job_id:
+            if command_id or record.get("terminal"):
+                return self.unknown("command_mismatch")
+            return self._absent(record, "operator_confirmed_absent")
+        polled = None
+        try:
+            if self.fleet is None:
+                self.fleet = Ec2FleetTransport(Ec2FleetConfig.from_env(q.env), env=dict(q.env))
+            if not command_id:
+                lookup = self.fleet.lookup_result(self.job_id, q.host)
+                if lookup["lookup"] == "absent":
+                    return self._absent(record, "fleet_confirmed_absent")
+                if lookup["lookup"] == "unconfirmed":
+                    return self.unknown("submission_unconfirmed")
+                command_id = lookup["command_id"]
+                if lookup["lookup"] == "terminal":
+                    if lookup.get("status") not in TERMINAL_STATES:
+                        return self.unknown("lookup_failed")
+                    polled = lookup
+        except FleetError as exc:
+            # Old functions require a command id. A refusal is not an absent job.
+            if isinstance(exc, FleetRefused) and (
+                    "incorrect fields" in exc.message.lower() or "command_id" in exc.message.lower()):
+                return self.unknown("lookup_unsupported")
+            return self.unknown("lookup_failed")
+        # A supplied command is only a hint until verified by the fleet.
+        # A typo must not permanently pin an unverified ID to the intent.
+        if record.get("submit") and not record.get("command_id") and not q.command_id:
+            record.update(command_id=command_id, state="submitted")
+            self.store.put(record)
         record["command_id"] = command_id
-        if record.get("terminal") is None:
-            deadline = self.t0 + self.budget()
-            polled, why, last = self._poll(self.job_id, command_id, deadline)
-            if polled is None:
-                return self.unknown(why, f"job {self.job_id} has no terminal result yet")
-            record["terminal"] = self._terminal_summary(polled)
-            record["state"] = "terminal"
-            if record.get("submit"):
-                self.store.put(record)
-            evidence, worker_text = collect_evidence(self.fleet, self.job_id, polled)
-        else:
-            evidence, worker_text = collect_evidence(self.fleet, self.job_id, {})
-        self.receipt["terminal"] = dict(record["terminal"])
-        result = self._settle(record, record["terminal"], evidence, worker_text)
-        result["launched"] = False
-        return result
+        self.receipt.update(command_id=command_id, adopted=True)
+        return self._poll_and_settle(record, polled)
+
+    def _absent(self, record: dict, reason: str) -> dict:
+        if record.get("submit"):
+            record.update(state="terminal", terminal={"status": "Absent"}, reason=reason)
+            self.store.put(record)
+        return self.finish(STATUS_FAILED, "absent", reason)
 
 
 # --------------------------------------------------------------------------- #
