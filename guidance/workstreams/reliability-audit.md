@@ -1,21 +1,21 @@
 ---
-description: Run one independent reliability pass over every declared active lane and its remediation chain, and prove the dispatcher on real tasks.
+description: Run the independent six-hour deep dive over stalled lanes, diagnose why the accountable role did not unblock them, equip that role, and prove the dispatcher on real tasks.
 skill: true
 parent: otto:workstreams/coordination
 applies_to: mr-backstop, chairman
 ---
 
-# Reliability audit
+# Unblocking deep dive
 
-One **independent** read of whether the fleet is genuinely moving and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault.
+One **independent** read of whether the fleet is genuinely moving, **why the role accountable for a stalled lane did not unblock it**, and whether each problem was truly recovered. [Mr. Backstop](../roles/mr-backstop.md) runs it; the [Chairman](../roles/chairman.md) runs it over shared machinery it owns. It is triggered by the clock, not by a fault, and it is the only pass that diagnoses a stall.
 
 ## When to use
 
-Every `3h` ([check-in cadence](../settings.md#check-in-cadence)), as its own read-only pass: never merged into a lane's check-in or either [Backstop watchdog](../roles/mr-backstop.md#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split), because a pass that supervises itself is not independent. It adds no [writer authority](../roles/mr-backstop.md#the-two-3h-passes).
+Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock) give it.
 
 ## Outcome
 
-Every declared active lane has a verdict from machine facts or is `UNKNOWN`; every genuine problem has its remediation chain recorded; each new failure has a root-cause read and a named owner; and the dispatcher is proven on two successive real tasks or named as unproven.
+Every declared active lane has a verdict from machine facts or is `UNKNOWN`; every genuine problem has its remediation chain recorded; each new failure has a root-cause read, **the one missing thing that let it stall**, and the role that will be equipped to close that class; and the dispatcher is proven on two successive real tasks or named as unproven.
 
 ## Inputs
 
@@ -27,10 +27,28 @@ The workspace's declared lanes, releases and boards; task tables, reservations, 
 2. **Sweep each lane.** Is dependency-free eligible work actually starting? Are there dead or stalled workers (a stopped session, or `did=0` for two consecutive cycles), stale reservations, expired permits, failed handoffs, check-ins with no progress between them, unnecessary holds blocking independent work, technical failures or outdated Otto pins? Judge each expected task on its own evidence: **unrelated work moving, even in the same lane, never clears a missed task.** Keep the original due time and first miss across retries and handoffs.
 3. **Overlay Pulse and history.** Compare the raw facts with the snapshot, the interventions and your prior findings. A stall Pulse missed is itself a finding.
 4. **Record the chain for every genuine problem**, each step separately with its evidence or `not shown`: (1) **detection**; (2) **receipt** by the responsible agent; (3) its **response** (explained, fixed or escalated); (4) the **record** of that response; (5) **actual recovery** of the original condition. When recovery is overdue, also check (6) that the **supervisor noticed** and acted. An acknowledgement, a revised deadline, unrelated progress or a former holder's [`resolved:`](check-in.md#closed-loop-carry-over) never satisfies step 5.
-5. **Diagnose what the sweep found.** Parallel read-only route `N` scouts gather one narrow fact each; a `plan_judgment` read (route `S` where a design decision is load-bearing) finds the root cause and the smallest general repair, independent of the gathering ([sense-check a proposal](sense-check.md#choose-the-check)). Classify it: **agent behaviour**, **configuration**, **rollout failure**, **product defect**, or **a legitimate wait** (a declared external gate, `QUIET` by contract).
+5. **Diagnose what the sweep found, and why it was not unblocked.** Parallel read-only route `N` scouts gather one narrow fact each; a `plan_judgment` read (route `S` where a design decision is load-bearing) finds the root cause and the smallest general repair, independent of the gathering ([sense-check a proposal](sense-check.md#choose-the-check)). Classify it — **agent behaviour**, **configuration**, **rollout failure**, **product defect**, or **a legitimate wait** (a declared external gate, `QUIET` by contract) — and name the accountable role. Then name **which one thing was missing** for that role:
+
+   | Missing | The role could not | The remedy is |
+   | --- | --- | --- |
+   | **authority** | decide — it had no grant covering this move | the exact grant, from the authority that owns it |
+   | **actuator** | act — the tool, verb, permission or host it needed did not exist or failed | the shared-machinery repair, commissioned by the Chairman |
+   | **instruction** | know what to do — its own rules did not cover this case | a role or workstream rule change, through the Behaviour Improver |
+   | **signal** | know — nothing detected or addressed the stall to it | the detector, route or escalation that was silent |
+
 6. **Prove the dispatcher separately.** Configuration is not proof. Each real task needs machine evidence of an **assignment**, an **authorized launch**, an **actual worker process**, a returned **result**, an **independent verification** and a **released reservation**. Require two successive **distinct** tasks on the same dispatcher revision and binding; a failure or a material change (revision, binding, configuration or host) resets the streak ([programmatic dispatch](../settings.md#programmatic-dispatch)). Shared dispatcher proof goes to the Chairman.
-7. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).
+7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).
+8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).
+
+## Where you may act now
+
+You may act directly on the **condition** — never on the lane's own work — only while one of these two conditions holds:
+
+- an **explicit standing or owner grant** names the scope of what you may change and who may merge it; or
+- the **machinery is broken for everyone** — the scheduler, relay, dispatcher or host path every role stands on — and your action is the smallest step that restores the declared path, taken inside a scope that already authorizes it and recorded as such with its evidence.
+
+Outside those two, a request and a proof of recovery are the whole of your action, and the repair belongs to its owner. A second direct action on the same class is itself a system gap: raise it through step 7 and stop acting on it.
 
 ## Completion
 
-Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain or an open finding, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.
+Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain, its missing thing and the role to be equipped, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.

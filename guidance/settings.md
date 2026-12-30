@@ -17,11 +17,26 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 | Initiative Lead | `board_wake` event + 6h fallback | 12h |
 | Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |
 
-**Mr. Backstop's clocks are not rows in this table.** Its two watchdogs keep their own `6h` and `12h` clocks ([the split](roles/mr-backstop.md#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split)); its [reliability audit](workstreams/reliability-audit.md) runs every `3h`; its [owner report](workstreams/backstop-report.md) runs every `3h` only under a grant naming its writer and channel. None replaces another or the Chairman's `3h` pass.
+**Mr. Backstop's clocks are not rows in this table.** Its three passes read one **Backstop tick** (default `3h`) taken at `1×`, `2×` and `4×` ([the three passes](roles/mr-backstop.md#the-three-passes-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.
 
 **The Deep Dive cadences are not inverted, and they are not per-orchestrator.** The **Release Lead `6h`** and the **Initiative Lead `12h`** are the two top-level dives, and they run as their own scheduled sessions — never a soft clause inside a pulse. There are **no per-orchestrator Opus Deep Dives** — one dive per lane would waste roughly 128 Opus sessions a day for a level the Release Lead's `6h` dive already covers.
 
 **The Chairman's clock is one `3h` scheduled pass, plus a conditional `1h` loop-carry pulse.** The `3h` pass (`30 */3 * * *`) is the machine-bound portfolio clock that notices dead roles and machinery faults, and the `24h` Deep Dive is the systemic pass, so a slow pulse is never read as a wide window. The `1h` figure is **not a second, competing schedule**: it fires **only while the Chairman holds open unblock loops**, which it carries hourly in the fixed [closed-loop format](workstreams/check-in.md#closed-loop-carry-over). With zero open loops the Chairman wakes on the `3h` pass and nothing else — an earlier revision listed both intervals as if both were unconditional, and this is the one reading that resolves it.
+
+## Backstop cadences
+
+Mr. Backstop's three passes are **defaults, not laws**. A workspace declares one **Backstop tick** — its base interval — and each pass takes that tick at a fixed multiple, so the clocks move in one place and no workstream is rewritten: the [owner report](workstreams/backstop-report.md) at `1×`, the [unblocking deep dive](workstreams/reliability-audit.md) with its [system fix](workstreams/backstop-system-fix.md) at `2×`, and the [speed and throughput audit](workstreams/backstop-throughput.md) at `4×`. The tick and the start offsets come from the workspace's schedule grant, the same third source as any other cadence ([override precedence](#override-precedence)); where a grant is silent, the table below is the default.
+
+| Pass | Default | Multiple | Start offset | Audits | It answers |
+| --- | --- | --- | --- | --- | --- |
+| [Owner report](workstreams/backstop-report.md) | `3h` | `1×` | `+10m` | every declared lane | did the fleet move this window? |
+| [Unblocking deep dive](workstreams/reliability-audit.md) | `6h` | `2×` | `+40m` | a stalled lane and its accountable role | why was it not unblocked, and what equips that role? |
+| [Speed and throughput audit](workstreams/backstop-throughput.md) | `12h` | `4×` | `+70m` | a lane that is moving | why is it not moving faster? |
+
+- **One tick, distinct offsets.** Each pass starts at its own offset inside its tick, so no two passes start in the same minute and each reads a finished pass rather than racing one. A workspace may move the offsets; it may not make two of them the same.
+- **A moving lane and a stalled lane are different objects.** The deep dive owns a lane that is stuck; the throughput audit owns a lane that is running too slowly. Neither audits the other's lane, and a pass reporting on the wrong one has drifted out of its window.
+- **Separate failure domains.** The three passes must not share one host: at least one runs where a dead relay, a stopped scheduler or a silent Chairman is still visible, and none posts under the owner's credentials — a pass that posts as the owner is indistinguishable from an owner comment.
+- **Intervals are overridable; laws never are.** Widening or narrowing a multiple moves no authority: the deep dive's two [conditions for acting directly](workstreams/reliability-audit.md#where-you-may-act-now), the report's grant and every writer rule are unchanged by any schedule.
 
 ## Role ownership of the check-in collector
 <!-- applies_to: chairman, leader, orchestrator -->

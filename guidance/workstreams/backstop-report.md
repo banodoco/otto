@@ -5,13 +5,15 @@ parent: otto:workstreams/coordination
 applies_to: mr-backstop
 ---
 
-# Owner Pulse report
+# Owner report
 
-Every three hours, turn `otto pulse` and the latest audit findings into **one short, exceptions-first read** the owner can act on in seconds. [Mr. Backstop](../roles/mr-backstop.md) runs it. It reports movement and exceptions, never a restatement of the board.
+Every three hours by default, turn the pulse snapshot and the latest audit findings into **one short, exceptions-first read** the owner can act on in seconds. [Mr. Backstop](../roles/mr-backstop.md) runs it. It reports movement and exceptions, never a restatement of the board, and it is the **observe-and-report** pass: it diagnoses no cause, requests no repair and takes no action.
 
 ## When to use
 
-Every `3h` ([check-in cadence](../settings.md#check-in-cadence)), and on demand before the owner's next decision. It is its own obligation: not either [Backstop watchdog](../roles/mr-backstop.md#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split), not the Chairman's portfolio pass, and never folded into a lane's check-in.
+Every `3h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `1×` — and on demand before the owner's next decision. It is its own obligation: not the [unblocking deep dive](reliability-audit.md), not the [speed and throughput audit](backstop-throughput.md) and not the Chairman's portfolio pass, and never folded into a lane's check-in.
+
+**What this pass does not do.** A cause, a chain walk or a repair belongs to the deep dive; a cycle-time measurement belongs to the throughput audit. Report the symptom and hand the diagnosis on — a report that starts diagnosing has drifted into another pass's window and duplicated its work.
 
 **It runs on a clock only under an explicit grant** naming its schedule, its non-owner writer identity and its one channel. Post only there, only under that identity, never with the owner's credentials or an owner header, and write no lane board or `REQUEST`. This page grants no scheduled writer: without a grant, ask for it once and report only when the owner asks, in that conversation.
 
@@ -36,7 +38,7 @@ Read the table by four rules:
 
 ## Inputs
 
-`otto pulse` output for the window; the latest [reliability audit](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.
+The pulse snapshot for the window; the latest [deep-dive](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.
 
 ## Procedure
 
