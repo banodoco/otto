@@ -188,3 +188,19 @@ def pipeline_conformance(context: Context) -> list[str]:
 PIPELINE_CONFORMANCE = Check(
     "pipeline-conformance", "always", "Check declared pipeline constraints", pipeline_conformance
 )
+
+
+def _register_engine_callables() -> None:
+    """Hand the pipeline-conformance check to the engine's declared seam.
+
+    ``checks`` runs it as one of its own through ``PIPELINE_CONFORMANCE`` /
+    ``check_pipeline_conformance``.  §2 keeps the ``engine`` stratum
+    one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``checks → conformance`` import.
+    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_conformance_callables
+    register_conformance_callables(PIPELINE_CONFORMANCE, check_pipeline_conformance)
+
+
+_register_engine_callables()

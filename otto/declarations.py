@@ -443,7 +443,7 @@ def _validate_inputs(inputs, key, fail, **ctx):
 
 
 def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
 
     errors: list[LocatedError] = []
 
@@ -1769,7 +1769,7 @@ def _field_value(handle, field):
 
 
 def _builtin_effects(workspace, decl, entry, bound, env, source):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     authority = None if decl is None else decl.authority
     who = None if authority is None else _actor(_resolve(authority.get("actor"), env))
     effects = _builtins.effect_for(
@@ -1913,8 +1913,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own for a declaration resolved from packaged code; see
     :func:`validate_declarations`.
     """
-    from . import builtins as _builtins
     from .checks import Context as CheckContext
+    from .core.engine_seams import builtins_module as _builtins
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
     reg_errors = validate_declarations(workspace, (decl,), fallback_rules=fallback_rules)
@@ -2395,12 +2395,12 @@ def _run_effects(item, workspace, handles, env, changed, posted, skipped, result
 
 
 def _record_effects(workspace, target, values, description):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     return _builtins.record_result(workspace.root, target, values, description)
 
 
 def _builtin_guard(name, bound, source, actor=None, root=None):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     return _builtins.guard(name, bound, source, actor, root=root)
 
 
@@ -2466,3 +2466,24 @@ def _register_rule_factory() -> None:
 
 
 _register_rule_factory()
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``templates`` composes the workspace reader (``discover`` /
+    ``validate_declarations``), ``transitions`` the declared rule resolver and
+    ``checks`` the handle/evidence types (``RecordHandle`` etc.).  §2 keeps the
+    ``engine`` stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``templates → declarations`` /
+    ``transitions → declarations`` / ``checks → declarations`` import.  The
+    composition root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_declaration_callables
+    register_declaration_callables(
+        discover, validate_declarations, discover_declarations, declaration_stems,
+        resolve_declared, invoke_declared, packaged_rule_fallback, Invocation,
+        load_rule_registry, RecordHandle, DecisionEvidence, StateRead)
+
+
+_register_engine_callables()

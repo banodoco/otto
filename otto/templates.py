@@ -270,11 +270,12 @@ class _TemplateBindings:
 
     @cached_property
     def commands(self):
-        from . import declarations, transitions
-        names = {entry.name for entry in transitions.workspace_registry(self.workspace)}
-        declared, _ = declarations.discover(self.workspace)
+        from .core.engine_seams import (discover, validate_declarations,
+                                        workspace_registry)
+        names = {entry.name for entry in workspace_registry(self.workspace)}
+        declared, _ = discover(self.workspace)
         if declared:
-            errors = declarations.validate_declarations(self.workspace, declared)
+            errors = validate_declarations(self.workspace, declared)
             paths = {entry.path for entry in declared}
             invalid = set()
             for error in errors:
@@ -2421,3 +2422,22 @@ def _register_organisation_services() -> None:
 
 
 _register_organisation_services()
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``checks`` reads ``_git`` / ``_base_commit`` / ``COMMON`` /
+    ``check_pack_shape`` while it compares a workspace against a pinned base and
+    ``views`` composes the engine's own ``vision_summary_view``.  §2 keeps the
+    ``engine`` stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``checks → templates`` /
+    ``views → templates`` import.  The composition root reconciles it on first
+    use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_template_callables
+    register_template_callables(_git, _base_commit, COMMON, check_pack_shape,
+                                vision_summary_view)
+
+
+_register_engine_callables()

@@ -473,17 +473,18 @@ def _removed_sources(workspace, kind, tracked, subjects):
 
 def _software_changes(workspace, base, batch, name):
     """Yield the affected canonical records and the two document versions."""
-    from . import records, templates
+    from . import records
+    from .core.engine_seams import COMMON, _git
     from .core.records import Record
     from .ids import RecordRef, SourceLocation, identity_from_path
 
     root = workspace.root
     # Compare against a pinned tree, never executing an adapter from history.
     # Include additions outside the index and records absent from the candidate.
-    tracked = set(templates._git(root, "ls-tree", "-r", "--name-only", "-z",
-                                 base, "--", ".").split("\0"))
-    changed = set(templates._git(root, "diff", "--relative", "--no-renames",
-                                 "--name-only", "-z", base, "--", ".").split("\0"))
+    tracked = set(_git(root, "ls-tree", "-r", "--name-only", "-z",
+                       base, "--", ".").split("\0"))
+    changed = set(_git(root, "diff", "--relative", "--no-renames",
+                       "--name-only", "-z", base, "--", ".").split("\0"))
     kind = "gap" if name == "gap-boundary" else "project"
     subjects = [item for item in batch.records if item.ref.kind == kind]
     declaration = next((k for k in workspace.record_kinds if k.name == kind), None)
@@ -498,25 +499,25 @@ def _software_changes(workspace, base, batch, name):
 
     for record in subjects:
         path = record.source.path
-        files = templates.COMMON if kind == "project" else (Path(path).name,)
+        files = COMMON if kind == "project" else (Path(path).name,)
         paths = {file: Path(path).with_name(file).as_posix() for file in files}
         if path not in removed and all(p in tracked and p not in changed for p in paths.values()):
             continue
         after = {} if path in removed else {
             file: records._read_source(workspace, p) for file, p in paths.items()}
-        before = {file: templates._git(root, "cat-file", "blob", f"{base}:./{p}")
+        before = {file: _git(root, "cat-file", "blob", f"{base}:./{p}")
                   for file, p in paths.items() if p in tracked}
         yield declaration, record, before, after
 
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
-    from . import records, templates
+    from . import records
     from .core import lifecycle
     from .core.delivery import _state
+    from .core.engine_seams import _base_commit, _project_done
     from .core.records import Record
-    from .transitions import _project_done
 
-    base = templates._base_commit(workspace.root, context.base)
+    base = _base_commit(workspace.root, context.base)
     context = replace(context, base=base)
     batch = records.load_records(workspace)
     if name == "current-approval":
@@ -595,7 +596,7 @@ def _previous_project(kind, record, before):
 
 
 def _planning_changed(kind, record, before, after):
-    from .templates import read_task_rows
+    from .core.task_text import read_task_rows
 
     def scope(documents):
         return tuple(replace(row, progress="", line=0)
@@ -616,16 +617,15 @@ def _planning_changed(kind, record, before, after):
 
 
 def _require_evidence(record, required):
-    from .builtins import guard
     from .core.delivery import PLACEHOLDERS
-    from .declarations import RecordHandle
+    from .core.engine_seams import RecordHandle, builtins_module
     from .markdown import is_placeholder
 
     source = record.source.path
     handle = RecordHandle("evidence", record.ref, source, "", record)
     for field in required:
         value = record.fields.get(field)
-        if (guard("field-present", {"record": handle, "field": field}, source)
+        if (builtins_module.guard("field-present", {"record": handle, "field": field}, source)
                 or not isinstance(value, str)
                 or is_placeholder(value, PLACEHOLDERS | {"todo", "placeholder"})):
             raise ValueError(f"supply verified {field} evidence")
@@ -673,10 +673,8 @@ def _review_amended(ref, before, after, reviews):
 
 
 def _approval_errors(workspace, context, batch, approvals, required=None):
-    from .builtins import guard
     from .core.delivery import _present, _sha
-    from .declarations import DecisionEvidence, StateRead
-    from .templates import COMMON
+    from .core.engine_seams import COMMON, DecisionEvidence, StateRead, builtins_module
 
     def observe():
         # Capture immutable identities before resolving any approved content.
@@ -690,7 +688,7 @@ def _approval_errors(workspace, context, batch, approvals, required=None):
             if (not isinstance(decision, DecisionEvidence) or decision.found is not True
                     or not _present(decision.evidence) or values.get("subject") != ref
                     or not _present(purpose) or values.get("purpose") != purpose
-                    or not _present(actor) or guard("actor-allowed", values, str(ref))
+                    or not _present(actor) or builtins_module.guard("actor-allowed", values, str(ref))
                     or not _sha(head)):
                 raise ValueError(f"{ref}: obtain current authorised {purpose} approval "
                                  "on the exact head")
@@ -2111,7 +2109,7 @@ def prose_floor(context, parser):
     The composition root builds the tree, since §2 forbids ``engine`` from
     importing ``bootstrap``; this reads only the shipped prose sources.
     """
-    from .templates import PACKAGE_ROOT
+    from .core.resources import PACKAGE_ROOT
     verbs = _subcommands(parser)
     global_options = _options(parser)
     root = Path(PACKAGE_ROOT)
@@ -2202,7 +2200,7 @@ def coverage_floor_findings(root):
 
 def coverage_floor(context):
     """Fail closed when coverage regresses below the committed floor."""
-    from .templates import PACKAGE_ROOT
+    from .core.resources import PACKAGE_ROOT
     return coverage_floor_findings(PACKAGE_ROOT)
 
 
@@ -2444,8 +2442,8 @@ def _pack_bytes_root(root: Path, selection) -> Path:
     vendored under its recorded workspace-relative path. ``<otto package
     dir>/otto/packs/<id>`` names nothing and is never consulted.
     """
+    from .core.resources import PACKAGE_ROOT
     from .inventory import resolve_pack
-    from .templates import PACKAGE_ROOT
 
     return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
@@ -2475,11 +2473,11 @@ def _base_ratchet(root: Path, base: str) -> dict[str, float]:
     """
     if not base:
         return {}
-    from . import templates
+    from .core.engine_seams import _git
     from .pack_manifest import parse_ratchet_state
 
     try:
-        text = templates._git(root, "show", f"{base}:{RATCHET_PATH}")
+        text = _git(root, "show", f"{base}:{RATCHET_PATH}")
     except (OSError, ValueError):
         return {}
     state, _ = parse_ratchet_state(text)
@@ -2496,10 +2494,10 @@ def _workspace_prefix(root: Path) -> str:
     outside any repository, or a broken Git, degrades to ``""`` — the
     repository-root case — so nothing here can crash a check.
     """
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        return templates._git(root, "rev-parse", "--show-prefix").strip()
+        return _git(root, "rev-parse", "--show-prefix").strip()
     except (OSError, ValueError):
         return ""
 
@@ -2514,10 +2512,10 @@ def _changed_paths(root: Path, base: str) -> "set[str] | None":
     """
     if not base:
         return None
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
+        diff = _git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
     except (OSError, ValueError):
         return None
     prefix = _workspace_prefix(root)
@@ -2663,10 +2661,10 @@ def _base_text(root: Path, base: str, path: str) -> str:
     ``path`` is workspace-relative, so the workspace prefix is restored before
     Git resolves the blob in the repository.
     """
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        return templates._git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
+        return _git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
     except (OSError, ValueError):
         return ""
 
@@ -2888,10 +2886,10 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     Isolated check selection can opt in to its own prerequisite diagnostics.
     """
     from . import views
-    from .conformance import PIPELINE_CONFORMANCE, check_pipeline_conformance
+    from .core.engine_seams import (PIPELINE_CONFORMANCE, check_pack_shape,
+                                    check_pipeline_conformance)
     from .records import load_records
     from .relationships import RelationshipIndex, RelationshipSchema
-    from .templates import check_pack_shape
 
     provider = getattr(workspace, "_declared_provider", None)
     if provider is not None and (declared_tables or grandfather_boundary is not None):
@@ -3098,11 +3096,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         (``tests/test_strata_dag``)."""
         if not context.base:
             return []
-        from . import templates
+        from .core.engine_seams import _git
         from .shrinkage import analyze_diff
         try:
-            diff = templates._git(context.root, "diff", "--no-color", "--no-ext-diff",
-                                  f"{context.base}...HEAD")
+            diff = _git(context.root, "diff", "--no-color", "--no-ext-diff",
+                        f"{context.base}...HEAD")
         except ValueError as exc:
             return [f"shrinkage: cannot read the diff against {context.base!r}: {exc}"]
         report = analyze_diff(diff)
@@ -3161,8 +3159,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         generic = _grandfather_registry(generic, grandfather_boundary)
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
-    from . import transitions
-    from .transitions import delivery_selected, inactive_checks, register_checks
+    from .core.engine_seams import (delivery_selected, inactive_checks,
+                                    register_checks, workspace_registry as transitions_registry)
     if not delivery_selected(workspace):
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in inactive_checks(workspace)
@@ -3176,8 +3174,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
-        transitions.workspace_registry(workspace, composed=composed,
-                                       _check_ids={entry.id for entry in entries})
+        transitions_registry(workspace, composed=composed,
+                             _check_ids={entry.id for entry in entries})
     return entries
 
 

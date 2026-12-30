@@ -1823,7 +1823,7 @@ def load_views(workspace, *, composed=None, inventory=None,
         workspace.root, workspace.skill_config,
         marker_prefix=registration.marker_prefix if registration else None,
         composed=composed)
-    from .templates import vision_summary_view
+    from .core.engine_seams import vision_summary_view
     builtins = (_builtin_views(workspace) + indexes + vision_summary_view(workspace)
                 + delivery_views(workspace)
                 + pack_views(workspace, inventory=inventory, dispatch=dispatch))
