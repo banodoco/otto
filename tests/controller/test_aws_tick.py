@@ -10,6 +10,7 @@ throw-away ``HOME`` with every scratch path redirected.
 from __future__ import annotations
 
 import hashlib
+import importlib
 import io
 import json
 import os
@@ -25,15 +26,29 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
-from deploy.aws.controller import tick  # noqa: E402
-from deploy.aws.driver.ec2_fleet_transport import (  # noqa: E402
-    Ec2FleetConfig,
-    Ec2FleetTransport,
-    FleetRefused,
-    InvocationError,
-    RetryPolicy,
-)
 from otto import adherence  # noqa: E402
+
+# ``deploy.*`` is imported for the duration of this module only. Other suites assert
+# that no ``deploy`` module is loaded in the shared test process (they model a wheel
+# without it), so the import happens in ``setUpModule`` and is purged afterwards.
+tick = Ec2FleetConfig = Ec2FleetTransport = FleetRefused = InvocationError = RetryPolicy = None
+
+
+def setUpModule() -> None:
+    global tick, Ec2FleetConfig, Ec2FleetTransport, FleetRefused, InvocationError, RetryPolicy
+    tick = importlib.import_module("deploy.aws.controller.tick")
+    transport = importlib.import_module("deploy.aws.driver.ec2_fleet_transport")
+    Ec2FleetConfig = transport.Ec2FleetConfig
+    Ec2FleetTransport = transport.Ec2FleetTransport
+    FleetRefused = transport.FleetRefused
+    InvocationError = transport.InvocationError
+    RetryPolicy = transport.RetryPolicy
+
+
+def tearDownModule() -> None:
+    for name in [name for name in sys.modules if name == "deploy" or name.startswith("deploy.")]:
+        del sys.modules[name]
+
 
 BUNDLE = _REPO_ROOT / "deploy" / "aws" / "controller"
 HOST = "i-0123456789abcdef0"
@@ -160,6 +175,7 @@ class TickCase(unittest.TestCase):
         self.routing = self.tmp / "model-routing.yaml"
         self.routing.write_text(ROUTING, encoding="utf-8")
         self.clock = Clock()
+        self.logs: list[str] = []
 
     def args(self, *extra: str, host: str = HOST, workspace: str = "otto") -> list[str]:
         return ["--host", host, "--role", "lead", "--target", "banodoco/otto#174",
@@ -177,7 +193,7 @@ class TickCase(unittest.TestCase):
         out = io.StringIO()
         code = tick.main(self.args(*extra, host=host, workspace=workspace),
                          env=self.env() if env is None else env, fleet=fleet,
-                         sleep=self.clock.sleep, monotonic=self.clock.monotonic, out=out, log=lambda line: None)
+                         sleep=self.clock.sleep, monotonic=self.clock.monotonic, out=out, log=self.logs.append)
         lines = out.getvalue().splitlines()
         self.assertEqual(len(lines), 1, "exactly one receipt line on stdout")
         return code, json.loads(lines[0])

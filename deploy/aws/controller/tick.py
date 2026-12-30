@@ -68,6 +68,7 @@ import re
 import sys
 import tempfile
 import time
+import traceback
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -86,6 +87,12 @@ from deploy.aws.driver.ec2_fleet_transport import (
     FleetRefused,
     ValidationError,
 )
+from otto import adherence as adherence_mod
+from otto.bootstrap.composition import compose
+from otto.packs.boards.checkin import CHECK_IN, parse_checkin
+from otto.runtime import brief as brief_mod
+from otto.runtime import routing as routing_mod
+from otto.runtime.launch import discover_reference_docs
 
 VERSION = 1
 
@@ -475,8 +482,6 @@ def collect_evidence(fleet, job_id: str, terminal: Mapping[str, Any]) -> tuple[s
 
 def find_checkin(text: str, slot: str | None) -> dict | None:
     """The last ``check-in:`` line in the worker's own text that answers ``slot``."""
-    from otto.packs.boards.checkin import CHECK_IN, parse_checkin
-
     found = None
     for match in CHECK_IN.finditer(text or ""):
         parsed = parse_checkin(match.group(0))
@@ -771,6 +776,7 @@ class Tick:
             return self.refused(exc.reason, exc.detail)
         except Exception as exc:  # noqa: BLE001 - the controller always gets a receipt
             detail = f"{type(exc).__name__}: {exc}"
+            self.log("tick: internal error\n" + traceback.format_exc().rstrip())
             # A crash after the intent was persisted may have left a submission
             # behind, so it is unknown; before that, nothing could have been sent.
             if self.receipt["launched"] or self._intent_persisted():
@@ -793,11 +799,6 @@ class Tick:
                                 routing_sha256=existing.get("routing_sha256"))
             return dict(existing["submit"]) | {"_stored": True, "_meta": dict(existing)}
         q = self.q
-        from otto.bootstrap.composition import compose
-        from otto.runtime import brief as brief_mod
-        from otto.runtime import routing as routing_mod
-        from otto.runtime.launch import discover_reference_docs
-
         verify_bundle()
         if not q.release_prefix:
             raise Refused("no_release_prefix", f"set --release-prefix or ${RELEASE_PREFIX_ENV}")
@@ -1112,8 +1113,6 @@ class Tick:
         """One executed-window record in :mod:`otto.adherence`, written at most once per intent."""
         if record.get("adherence_recorded") or not record.get("submit"):
             return
-        from otto import adherence as adherence_mod
-
         q = self.q
         window = str(record.get("slot_ob") or record["intent_id"])
         detail = json.dumps({
