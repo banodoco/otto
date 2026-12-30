@@ -251,6 +251,17 @@ class BoardTest(IntakeCase):
         self.assertEqual(self.launches, [[5], [5], [6]])
         self.assertFalse(self.journal.read().pending)
 
+    def test_tick_refusal_releases_the_claim_and_stays_loud(self):
+        self.gh.add(8, 5, envelope(5))
+        with self.assertRaisesRegex(ValueError, 'tick refused'):
+            self.run_board(4)
+        (work,) = self.journal.read().pending.values()
+        self.assertEqual((work.comment_id, work.phase, work.job_id, work.intent_id), (5, 'queued', '', ''))
+        self.restart()
+        self.run_board(env=dict(ENV, OTTO_CONTROLLER_INTENT_ID='e' * 32, OTTO_CONTROLLER_JOB_ID='f' * 32))
+        self.assertEqual(self.launches, [[5], [5]])
+        self.assertFalse(self.journal.read().pending)
+
     def test_reconciling_spent_slot_cannot_attach_next_ask_to_previous_job(self):
         self.gh.add(8, 5, envelope(5))
         self.run_board()

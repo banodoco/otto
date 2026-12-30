@@ -41,6 +41,9 @@ from ..driver.ec2_fleet_transport import Ec2FleetConfig, Ec2FleetTransport, Flee
 from .journal import Journal, Work, digest
 
 COOLDOWN = 180
+# tick's exit 4: refused before anything was sent (host not allowed, fleet not
+# configured, ...). Nothing exists to adopt, so the claim must be released.
+TICK_REFUSED = 4
 EXTRA_TYPES = {name: name for name in (*INTERRUPT_TYPES, 'ACK')
                if name not in board_codec.DEFAULT_BOARD_TYPES}
 MACHINERY = re.compile(r'<!--\s*(?:personal-relay:bot|issue-channel:bot|chairman-adherence|otto[: -](?:bot|intake|alert|controller|notify|watchdog))', re.I)
@@ -124,6 +127,10 @@ def _launch_tick(args, batch, adopting, submitted):
     require(result['intent_id'] == work.intent_id, 'wrong tick intent')
     if code == 75 and result['status'] == 'deferred' and not result['launched']:
         return 75
+    if (code == TICK_REFUSED and not adopting and result['status'] == 'failed'
+            and result.get('outcome') == 'refused' and not result['launched']
+            and result['job_id'] == work.job_id):
+        return TICK_REFUSED
     require((code, result['status']) in ((0, 'ok'), (3, 'failed')) and result['launched']
             and result['job_id'] == work.job_id, 'unconfirmed tick')
     return code
@@ -212,20 +219,23 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
             _replace(state, item, command_id=command_id) for item in batch])
 
     code = launch(args, batch, adopting, submitted)
-    require(code in (0, 3, 75), 'unknown tick outcome')
+    require(code in (0, 3, TICK_REFUSED, 75), 'unknown tick outcome')
 
     def settle(state):
         for work in batch:
-            if code == 75:
+            if code in (TICK_REFUSED, 75):
                 require(not adopting and not work.command_id, 'cannot unclaim submission')
                 _replace(state, work, phase='queued', intent_id='', job_id='')
             else:
                 state.confirm(work, work.job_id)
-        if code != 75:
+        if code not in (TICK_REFUSED, 75):
             state.progress[last_wake] = int(clock())
             state.progress[digest(stream, 'terminal', batch[0].job_id)] = code
 
     journal.update(settle)
+    # A refusal is not a deferral: it stays loud (exit 1) until the cause is fixed,
+    # but the released claim lets the next slot retry instead of adopting nothing.
+    require(code != TICK_REFUSED, 'tick refused before submitting')
     return code, {'woke': code != 75, 'job_id': batch[0].job_id,
                   'command_id': batch[0].command_id, 'event_comment_ids': [w.comment_id for w in batch]}
 
