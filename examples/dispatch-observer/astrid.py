@@ -208,7 +208,39 @@ def _scope(dispatch, workspace, *, lane, state_dir, permit, brief, now):
                     f'dispatch-receipt:{conflict["holder"]}' if conflict else None)
                     if ref and not str(ref).startswith(('/', '~'))))
                 observations.append((key, repo, route, binding, holder, take, retained, stale_reservation, refs, True))
-    return observations, complete
+    return observations, complete, receipts
+
+
+def _native_attempts(dispatch, args, receipts, now, until):
+    """Observe each guarded native producer even if its card left READY.
+
+    Keep this coverage distinct from eligibility. A missing or ambiguous
+    attempt must not erase a no-worker obligation from the frontier.
+    """
+    result = dict(schema=1, complete=False, rows=[])
+    inspect = getattr(dispatch, 'observe_attempt', None)
+    if inspect is None:
+        return result
+    seen = set()
+    complete = True
+    for row in receipts:
+        if (row.get('lane') != args.lane or row.get('transport') != 'native'
+                or row.get('status') not in ('RUNNING', 'RECONCILE')):
+            continue
+        try:
+            key = (str(row['plan']), row['card'])
+            if key in seen:
+                complete = False
+                continue
+            seen.add(key)
+            export = inspect(args.state_dir, row, lane=args.lane, run=args.run,
+                             observed_at=now, valid_until=until)
+            result['rows'].append(export)
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
+            # Do not publish private diagnostics, paths or partly read receipts.
+            complete = False
+    result['complete'] = complete
+    return result
 
 
 def _busy_pass(args, now):
@@ -268,8 +300,12 @@ def observe(dispatch, args, *, now):
         if not args.state_dir.parent.is_dir():
             raise ValueError('dispatch state parent is unavailable') from None
     workspace = dispatch.load_workspace(dispatch.ROOT, validate_registrations=False)
-    rows, complete = _scope(dispatch, workspace, lane=args.lane, state_dir=args.state_dir,
-                            permit=permit, brief=brief, now=now)
+    with dispatch.dev._dev_reads_once():
+        rows, complete, receipts = _scope(dispatch, workspace, lane=args.lane, state_dir=args.state_dir,
+                                          permit=permit, brief=brief, now=now)
+        if getattr(args, 'include_attempts', False):
+            snapshot['native_attempts'] = _native_attempts(
+                dispatch, args, receipts, now, _moment(snapshot['valid_until']))
     current_permit = _object(args.permit)
     if dispatch.permit_identity(current_permit) != dispatch.permit_identity(permit):
         complete = False
@@ -311,6 +347,8 @@ def observe(dispatch, args, *, now):
             refs=[f'lane:{args.lane}', f'permit:{permit["brief_sha256"]}',
                   f'schedule:{selected}', *refs]))
     snapshot['complete'] = complete
+    if 'native_attempts' in snapshot and not complete:
+        snapshot['native_attempts']['complete'] = False
     return snapshot
 
 
@@ -330,6 +368,8 @@ def main(argv=None):
     parser.add_argument('--schedules', type=Path, required=True)
     parser.add_argument('--schedule-id', required=True)
     parser.add_argument('--native-schedule-id', help='separate schedule for native routes')
+    parser.add_argument('--include-attempts', action='store_true',
+                        help='also export guarded native receipts for a separately authorized reader')
     parser.add_argument('--latest-pass', type=Path, help='latest matching detached controller log')
     parser.add_argument('--pass-schedule-id', help='schedule that generated the supplied log')
     parser.add_argument('--lane', required=True)

@@ -10,7 +10,7 @@ execute imported shell, does not resolve a legacy path, and does not import
 ``python -m deploy.aws.controller.intake board`` — one board poll (12 rows)
 ``python -m deploy.aws.controller.observe digest|fleet`` — the two interval rows
 
-Three subcommands, all offline and deterministic:
+Four subcommands, all offline and deterministic:
 
 ``plan``
     Read-only map and diff. Nothing is written; every live row is classified,
@@ -20,6 +20,12 @@ Three subcommands, all offline and deterministic:
     the five keys :data:`otto.controller.config.KNOWN_KEYS` allows), the schedule
     document it binds, and the protected ``intake.json`` the intake adapter
     reads (mode ``0600``).
+``env``
+    The unit's ``/etc/otto/controller.env``: the runtime variables every adapter
+    reads (``OTTO_CONTROLLER_ALLOWED_HOSTS`` derived from the converted hosts,
+    the fleet function, release prefix, buckets, fleet bindings and exactly one
+    notify destination). A missing or malformed value is fatal, and
+    ``install.sh`` refuses to install without every one of them.
 ``handoff``
     The frozen cut-line import: ``handoff.json`` with the adopted/held/owed
     record the controller seeds its Git control ref from, plus the journal cursor
@@ -56,6 +62,8 @@ __all__ = [
     "build_handoff",
     "plan_command",
     "render_command",
+    "env_command",
+    "build_env",
     "handoff_command",
     "main",
 ]
@@ -85,6 +93,8 @@ CONFIG_KEYS = ("holder", "workspace", "fence_repo", "schedules", "ledger")
 BOARD_REF = re.compile(r"^(?:(?P<owner>[A-Za-z0-9][A-Za-z0-9._-]*)/)?"
                        r"(?P<repo>[A-Za-z0-9][A-Za-z0-9._-]*)#(?P<issue>[1-9][0-9]*)$")
 INSTANCE_ID = re.compile(r"^i-[0-9a-f]{17}$")
+JOB_ID = re.compile(r"[0-9a-f]{32}")
+COMMAND_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 ROLE_NAME = re.compile(r"^[a-z][a-z0-9-]*$")
 WORKSPACE_NAME = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 DURATION = re.compile(r"^(?P<amount>[0-9]+)(?P<unit>[smhd])$")
@@ -139,8 +149,14 @@ class ConvertRefused(Exception):
 
 
 def read_json(path: str | os.PathLike[str]) -> Any:
+    def unique_fields(pairs):
+        record = dict(pairs)
+        if len(record) != len(pairs):
+            raise ConvertRefused(f"{path} carries duplicate JSON fields")
+        return record
+
     try:
-        return json.loads(Path(path).read_text(encoding="utf-8"))
+        return json.loads(Path(path).read_text(encoding="utf-8"), object_pairs_hook=unique_fields)
     except OSError as exc:
         raise ConvertRefused(f"cannot read {path}: {exc}") from exc
     except ValueError as exc:
@@ -173,6 +189,10 @@ def parse_instant(text: Any, what: str) -> str:
     """Validate ``YYYY-MM-DDTHH:MM:SSZ`` and return it unchanged."""
     if not isinstance(text, str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z", text):
         raise ConvertRefused(f"{what} must be a canonical UTC instant, not {text!r}")
+    try:
+        datetime.fromisoformat(text)
+    except ValueError as exc:
+        raise ConvertRefused(f"{what} is not a real UTC instant: {text!r}") from exc
     return text
 
 
@@ -669,8 +689,43 @@ def require_bindings(path: str | os.PathLike[str] | None) -> dict:
     return dict(bindings)
 
 
+#: The exact fields ``otto.runtime.quick_chat.plan_resume`` reads from a trusted
+#: native-session handoff. ``intake.py`` resumes the session only when all three
+#: proofs hold, so the converter carries the record whole or not at all.
+HANDOFF_KEYS = ("session", "native_id", "native_url", "trusted", "predecessor_stopped",
+                "session_compatible")
+
+
+def _continuity(entry: Mapping[str, Any], what: str) -> dict:
+    """How a bound thread's session continues: a trusted ``handoff`` or ``fresh``.
+
+    ``intake.py`` holds an owner request on a bound thread that has neither, so a
+    binding that declares neither is refused here instead of rendering a thread
+    that silently never answers.
+    """
+    handoff, fresh = entry.get("handoff"), entry.get("fresh")
+    if handoff is not None and fresh is not None:
+        raise ConvertRefused(f"{what} declares both 'handoff' and 'fresh'; it continues one way")
+    if handoff is not None:
+        if not isinstance(handoff, Mapping) or set(handoff) != set(HANDOFF_KEYS):
+            raise ConvertRefused(f"{what}: 'handoff' must carry exactly {', '.join(HANDOFF_KEYS)}")
+        text = ("session", "native_id", "native_url")
+        flags = ("trusted", "predecessor_stopped", "session_compatible")
+        if any(not isinstance(handoff[key], str) or not handoff[key] for key in text) \
+                or any(not isinstance(handoff[key], bool) for key in flags):
+            raise ConvertRefused(f"{what}: 'handoff' needs non-empty session ids and boolean flags")
+        if handoff["session"] != handoff["native_id"] or not handoff["native_url"].startswith("file://"):
+            raise ConvertRefused(f"{what}: 'handoff' must name one native session (file:// url)")
+        return {"handoff": {key: handoff[key] for key in HANDOFF_KEYS}}
+    if fresh is True:
+        return {"fresh": True}
+    raise ConvertRefused(
+        f"{what} declares neither a trusted 'handoff' nor \"fresh\": true; the owner's "
+        "requests on it would be held forever")
+
+
 def _binding_ref(entry: Mapping[str, Any], what: str, *, repository: str | None = None,
-                 issue: int | None = None) -> dict:
+                 issue: int | None = None, bound_session: bool = False) -> dict:
     where = repository or str(entry.get("repository") or "")
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*", where):
         raise ConvertRefused(f"{what} names no repository")
@@ -698,7 +753,44 @@ def _binding_ref(entry: Mapping[str, Any], what: str, *, repository: str | None 
             raise ConvertRefused(f"{what} ({where}#{issue}) is missing {key!r}")
     if bound["wake_owner"] != "controller":
         raise ConvertRefused(f"{what} ({where}#{issue}) must carry wake_owner=controller")
+    if bound_session:
+        bound.update(_continuity(entry, f"{what} ({where}#{issue})"))
     return bound
+
+
+def _fleet_identity(record: Mapping[str, Any], what: str, *, require_command=False) -> None:
+    job, command = record.get("job_id"), record.get("command_id")
+    if not isinstance(job, str) or not JOB_ID.fullmatch(job):
+        raise ConvertRefused(f"{what}: missing or invalid fleet job_id")
+    if require_command or command is not None:
+        if not isinstance(command, str) or not COMMAND_ID.fullmatch(command):
+            raise ConvertRefused(f"{what}: missing or invalid SSM command_id")
+
+
+def _session_monitor(entry: Mapping, binding: Mapping, sessions: Mapping, monitor_id: str) -> dict:
+    what = f"monitor {monitor_id}"
+    session_id = entry.get("session_id")
+    session = sessions.get(session_id, {})
+    instance = binding.get("instance_id")
+    target = binding.get("target", entry.get("target"))
+    if not isinstance(instance, str) or (instance != "local" and not INSTANCE_ID.fullmatch(instance)):
+        raise ConvertRefused(f"{what}: missing or invalid instance_id")
+    if session:
+        kind = "local" if instance == "local" else "ec2"
+        if (session.get("kind") != kind or (session.get("instance_id") or session.get("host")) != instance
+                or any(session.get(k) is not None and session[k] != binding.get(k)
+                       for k in ("job_id", "command_id"))):
+            raise ConvertRefused(f"{what}: binding conflicts with archived session")
+    # The frozen registry includes finished sessions that never obtained a
+    # fleet job. Observe that final status once; never poll a legacy path.
+    if (target in (None, "archived") and session.get("status") in ("done", "failed")
+            and binding.get("job_id") is None and binding.get("command_id") is None):
+        return {"target": "archived", "session_id": session_id, "status": session["status"]}
+    if instance == "local" or target not in (None, "ec2"):
+        raise ConvertRefused(f"{what}: unsupported session; verify terminal disposition before transfer")
+    _fleet_identity(binding, what, require_command=True)
+    return {"target": "ec2", "instance_id": instance,
+            "job_id": binding["job_id"], "command_id": binding["command_id"]}
 
 
 def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
@@ -739,14 +831,23 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
         })
 
     monitor_bindings = bindings.get("monitors") or {}
+    sessions = {}
+    for session in (registry or {}).get("sessions") or []:
+        sid = session.get("session_id") or session.get("id")
+        if (not isinstance(sid, str) or not re.fullmatch(r"[a-zA-Z0-9_-]+", sid)
+                or sid in sessions or session.get("id", sid) != sid):
+            raise ConvertRefused("invalid or duplicate archived session id")
+        sessions[sid] = session
     monitors: list[dict] = []
+    monitor_ids = set()
     rows = (registry or {}).get("monitors")
     if rows is not None and not isinstance(rows, list):
         raise ConvertRefused("the archived registry does not carry a monitor list")
     for entry in rows or []:
         monitor_id = str(entry.get("id") or entry.get("monitor_id") or "")
-        if not monitor_id:
-            raise ConvertRefused("an archived monitor carries no id")
+        if not monitor_id or monitor_id in monitor_ids:
+            raise ConvertRefused("missing or duplicate archived monitor id")
+        monitor_ids.add(monitor_id)
         binding = monitor_bindings.get(monitor_id)
         if binding is None:
             raise ConvertRefused(f"no monitor binding for {monitor_id} "
@@ -773,21 +874,15 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
             monitors.append({**common, "repository": reference.split("#")[0],
                              "issue": int(match.group("issue")),
                              "repo_id": binding.get("repo_id")})
+        elif kind == "session":
+            monitors.append({**common, **_session_monitor(entry, binding, sessions, monitor_id)})
         else:
-            # A session monitor is either a fleet job on one host or a session on
-            # the controller itself; ``local`` is the controller host, which is
-            # never named in the frozen document.
-            instance = str(binding.get("instance_id") or entry.get("instance_id") or "")
-            if instance != "local" and not INSTANCE_ID.match(instance):
-                raise ConvertRefused(f"monitor {monitor_id}: {instance!r} is neither an "
-                                     f"instance id nor 'local'")
-            monitors.append({**common, "instance_id": instance,
-                             "job_id": binding.get("job_id"),
-                             "command_id": binding.get("command_id")})
+            raise ConvertRefused(f"monitor {monitor_id}: unsupported kind {kind!r}")
 
-    threads = [_binding_ref(entry, "thread") for entry in bindings.get("threads") or []]
+    threads = [_binding_ref(entry, "thread", bound_session=True)
+               for entry in bindings.get("threads") or []]
     adoptions = [_binding_ref(entry, "adoption") for entry in bindings.get("adoptions") or []]
-    inbox = _binding_ref(bindings["inbox"], "inbox")
+    inbox = _binding_ref(bindings["inbox"], "inbox", bound_session=True)
     return {
         "owner_id": int(bindings["owner_id"]),
         "self_id": int(bindings["self_id"]),
@@ -883,6 +978,141 @@ def _render_text(summary: Mapping[str, Any]) -> str:
 
 
 # --------------------------------------------------------------------------- #
+# env: the unit's runtime contract
+
+#: ``OTTO_NOTIFY_DESTINATION`` → the variables that destination cannot run without.
+NOTIFY_DESTINATIONS = ("github", "sns", "discord")
+
+#: A value a systemd ``EnvironmentFile`` reads back unchanged and the adapters can
+#: take as one token: no whitespace, quote, ``$`` or backslash.
+ENV_VALUE = re.compile(r"^[A-Za-z0-9._:/@#,+=-]+$")
+BUCKET = re.compile(r"^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$")
+#: ``tick.RELEASE_PREFIX``: the one immutable prefix a wake downloads Step 0 from.
+RELEASE_PREFIX = re.compile(
+    r"^s3://(?P<bucket>[a-z0-9][a-z0-9.-]{1,61}[a-z0-9])/workspace/otto-controller/"
+    r"releases/[0-9a-f]{40}$")
+FLEET_FUNCTION = re.compile(r"^(?:arn:aws[a-z-]*:lambda:[a-z0-9-]+:\d{12}:function:)?"
+                            r"[A-Za-z0-9_-]{1,64}$")
+SNS_TOPIC = re.compile(r"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]+$")
+GITHUB_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
+
+
+def build_env(hosts: Sequence[str], *, fleet_function: str | None, release_prefix: str | None,
+              bucket: str | None, fleet_bindings: str | None, notify_destination: str | None,
+              notify_github_repo: str | None = None, notify_github_issue: str | None = None,
+              notify_sns_topic_arn: str | None = None,
+              notify_discord_webhook_file: str | None = None,
+              region: str | None = None) -> dict[str, str]:
+    """The complete ``controller.env`` mapping, or a refusal naming what is missing.
+
+    ``hosts`` are the converted rows' fleet instances: the only hosts the tick
+    adapter may start or stop. Every other value is operator input, validated
+    against the shape the adapter that reads it accepts, so a typo stops the
+    render instead of the first scheduled launch.
+    """
+    wanted = {
+        "--fleet-function": fleet_function, "--release-prefix": release_prefix,
+        "--bucket": bucket, "--fleet-bindings": fleet_bindings,
+        "--notify-destination": notify_destination,
+    }
+    if notify_destination == "github":
+        wanted.update({"--notify-github-repo": notify_github_repo,
+                       "--notify-github-issue": notify_github_issue})
+    elif notify_destination == "sns":
+        wanted["--notify-sns-topic-arn"] = notify_sns_topic_arn
+    elif notify_destination == "discord":
+        wanted["--notify-discord-webhook-file"] = notify_discord_webhook_file
+    missing = sorted(flag for flag, value in wanted.items() if not value)
+    if missing:
+        raise ConvertRefused(f"env needs {', '.join(missing)}")
+    if not hosts:
+        raise ConvertRefused("the conversion names no fleet host to allow")
+    if any(not INSTANCE_ID.match(host) for host in hosts):
+        raise ConvertRefused("a converted host is not an EC2 instance id")
+    if notify_destination not in NOTIFY_DESTINATIONS:
+        raise ConvertRefused(f"--notify-destination must be one of {', '.join(NOTIFY_DESTINATIONS)}")
+    if not FLEET_FUNCTION.match(fleet_function):
+        raise ConvertRefused("--fleet-function is neither a Lambda ARN nor a function name")
+    if not BUCKET.match(bucket):
+        raise ConvertRefused("--bucket is not an S3 bucket name")
+    match = RELEASE_PREFIX.match(release_prefix)
+    if match is None:
+        raise ConvertRefused("--release-prefix must be "
+                             "s3://<bucket>/workspace/otto-controller/releases/<40-hex sha>")
+    if match.group("bucket") != bucket:
+        raise ConvertRefused("--release-prefix names a different bucket than --bucket")
+    if not fleet_bindings.startswith("/"):
+        raise ConvertRefused("--fleet-bindings must be an absolute path")
+    values = {
+        "OTTO_CONTROLLER_ALLOWED_HOSTS": ",".join(sorted(hosts)),
+        "OTTO_AWS_FLEET_FUNCTION": fleet_function,
+        "OMP_RELEASE_PREFIX": release_prefix,
+        # observe.py publishes through OTTO_CONTROLLER_BUCKET; OMP_BUCKET is the
+        # name the fleet's own setup scripts read. One bucket, both names.
+        "OTTO_CONTROLLER_BUCKET": bucket,
+        "OMP_BUCKET": bucket,
+        "OTTO_FLEET_BINDINGS": fleet_bindings,
+        "OTTO_NOTIFY_DESTINATION": notify_destination,
+    }
+    if region:
+        values.update({"OTTO_AWS_REGION": region, "AWS_REGION": region})
+    if notify_destination == "github":
+        if not GITHUB_REPO.match(notify_github_repo or ""):
+            raise ConvertRefused("--notify-github-repo must be owner/name")
+        if not str(notify_github_issue).isdigit() or int(str(notify_github_issue)) < 1:
+            raise ConvertRefused("--notify-github-issue must be a positive integer")
+        values["OTTO_NOTIFY_GITHUB_REPO"] = str(notify_github_repo)
+        values["OTTO_NOTIFY_GITHUB_ISSUE"] = str(int(str(notify_github_issue)))
+    elif notify_destination == "sns":
+        if not SNS_TOPIC.match(notify_sns_topic_arn or ""):
+            raise ConvertRefused("--notify-sns-topic-arn is not an SNS topic ARN")
+        values["OTTO_NOTIFY_SNS_TOPIC_ARN"] = str(notify_sns_topic_arn)
+    else:
+        if not str(notify_discord_webhook_file).startswith("/"):
+            raise ConvertRefused("--notify-discord-webhook-file must be an absolute path "
+                                 "(the webhook itself never lands in this file)")
+        values["OTTO_NOTIFY_DISCORD_WEBHOOK_URL_FILE"] = str(notify_discord_webhook_file)
+    for name, value in values.items():
+        if not ENV_VALUE.match(value):
+            raise ConvertRefused(f"{name} carries a character an EnvironmentFile cannot hold")
+    return values
+
+
+def render_env(values: Mapping[str, str]) -> str:
+    lines = ["# otto-controller runtime environment — written by "
+             "deploy/aws/controller/convert.py env.",
+             "# Read by systemd as root; install.sh sets root:<service group> 0640 and "
+             "refuses to install without every required variable.",
+             *(f"{name}={values[name]}" for name in sorted(values)), ""]
+    return "\n".join(lines)
+
+
+def env_command(args: argparse.Namespace) -> int:
+    bindings = require_bindings(args.bindings) if args.bindings else None
+    conversion = load_conversion(args.source, python=args.python, owners=repo_owners(bindings))
+    values = build_env(
+        conversion.counts["hosts"], fleet_function=args.fleet_function,
+        release_prefix=args.release_prefix, bucket=args.bucket,
+        fleet_bindings=args.fleet_bindings, notify_destination=args.notify_destination,
+        notify_github_repo=args.notify_github_repo, notify_github_issue=args.notify_github_issue,
+        notify_sns_topic_arn=args.notify_sns_topic_arn,
+        notify_discord_webhook_file=args.notify_discord_webhook_file, region=args.region)
+    path = Path(args.out) / "controller.env"
+    if path.exists() and not args.force:
+        current = path.read_text(encoding="utf-8")
+        if current != render_env(values):
+            raise ConvertRefused(f"{path} already exists with different contents; "
+                                 "re-run with --force to replace what the operator set")
+    wrote = atomic_write(path, render_env(values).encode("utf-8"), 0o640)
+    summary = {"env": str(path), "written": wrote, "hosts": conversion.counts["host_count"],
+               "variables": sorted(values)}
+    print(json.dumps(summary, indent=2, sort_keys=True) if args.json else
+          f"env: {path}\nwritten: {wrote}\nhosts allowed: {summary['hosts']}\n"
+          f"variables: {', '.join(summary['variables'])}")
+    return 0
+
+
+# --------------------------------------------------------------------------- #
 # plan: read-only map and diff
 
 
@@ -918,34 +1148,73 @@ def plan_command(args: argparse.Namespace) -> int:
 # handoff: the frozen cut line
 
 
-def _intents(intents_dir: Path | None) -> list[dict]:
-    """Every submit intent on record, oldest file first."""
-    if intents_dir is None or not intents_dir.is_dir():
-        return []
-    records: list[dict] = []
-    for path in sorted(intents_dir.glob("*.json")):
-        if path.name.endswith(".lock"):
+def _intents(directory: Path, *, optional: bool) -> list[dict]:
+    """A missing default archive is optional; unreadable evidence never is."""
+    try:
+        paths = sorted(directory.iterdir())
+    except OSError as exc:
+        if optional and isinstance(exc, FileNotFoundError):
+            return []
+        raise ConvertRefused(f"cannot read intent directory {directory}: {exc}") from exc
+    records = []
+    for path in paths:
+        if path.suffix != ".json":
             continue
-        try:
-            document = json.loads(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        for record in (document or {}).get("intents") or []:
-            if isinstance(record, Mapping):
-                records.append({**record, "intent_file": path.name})
+        document = read_json(path)
+        rows = document.get("intents") if isinstance(document, Mapping) else None
+        if not isinstance(rows, list) or not all(isinstance(row, Mapping) for row in rows):
+            raise ConvertRefused(f"{path} carries no valid intent list")
+        records.extend(rows)
     return records
 
 
-def _intent_index(records: Iterable[Mapping[str, Any]]) -> dict[tuple[str, str], Mapping[str, Any]]:
-    """``(host, obligation slot)`` → the intent that may already own that slot."""
-    index: dict[tuple[str, str], Mapping[str, Any]] = {}
+def _live_intents(records: Sequence[Mapping], schedules: Sequence[ConvertedRow], cut_line: str) -> dict:
+    """Bind every live submission to exactly one schedule and one host/slot."""
+    index = {}
+    jobs = set()
     for record in records:
-        obligation = str(record.get("obligation") or "")
-        match = re.search(r"@(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z)$", obligation)
-        if not match:
+        _fleet_identity(record, "archived intent")
+        job = record["job_id"]
+        if job in jobs:
+            raise ConvertRefused(f"duplicate archived job {job}")
+        jobs.add(job)
+        terminal = record.get("terminal")
+        if terminal is not None:
+            if not isinstance(terminal, Mapping) or terminal.get("status") not in (
+                    "Success", "Failed", "Cancelled", "TimedOut", "Undeliverable", "Terminated", "Absent"):
+                raise ConvertRefused(f"intent {job} has no verified terminal status")
             continue
-        index[(str(record.get("host") or ""), match.group(1))] = record
+        host = record.get("host")
+        matches = [row for row in schedules if record.get("schedule") in (row.schedule_id, row.name)]
+        if len(matches) != 1 or not host or matches[0].host != host:
+            raise ConvertRefused(f"intent {job} matches no frozen in-flight row or converted schedule "
+                                 "unambiguously on its host")
+        obligation = record.get("obligation")
+        if not isinstance(obligation, str) or "@" not in obligation:
+            raise ConvertRefused(f"intent {job} has no obligation slot")
+        slot = parse_instant(obligation.rsplit("@", 1)[1], f"intent {job} slot")
+        if slot > cut_line:
+            raise ConvertRefused(f"intent {job} is after the cut line")
+        if (host, slot) in index:
+            raise ConvertRefused(f"conflicting live submissions on {host} at {slot}")
+        index[host, slot] = (matches[0].schedule_id, record)
     return index
+
+
+def _resolutions(values: Sequence[str]) -> dict:
+    result = {}
+    for value in values:
+        key, _, identity = value.partition("=")
+        if key in result:
+            raise ConvertRefused(f"duplicate resolution for {key}")
+        if identity == "absent":
+            result[key] = None
+        else:
+            job, sep, command = identity.partition(":")
+            record = {"job_id": job, "command_id": command if sep else None}
+            _fleet_identity(record, f"resolution for {key}")
+            result[key] = record
+    return result
 
 
 def _slot_of(row: Mapping[str, Any]) -> str | None:
@@ -958,11 +1227,7 @@ def _slot_of(row: Mapping[str, Any]) -> str | None:
 
 
 def _owed_slots(row: Mapping[str, Any]) -> list[str]:
-    """Slots this row still owes: an unlaunched deferred attempt, or an interrupted one."""
-    inflight = row.get("inflight") or {}
-    if str(inflight.get("state") or "") in ("reserved", "running", "inflight", "dispatched"):
-        slot = _slot_of(row)
-        return [slot] if slot else []
+    """An unlaunched deferred attempt, not an interrupted submission."""
     deferred = (str(row.get("last_slot_status") or "").lower() == "deferred"
                 or str(row.get("last_status") or "").lower() == "deferred")
     if not deferred:
@@ -973,47 +1238,79 @@ def _owed_slots(row: Mapping[str, Any]) -> list[str]:
 
 
 def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *,
-                  cut_line: str, intents: Sequence[Mapping[str, Any]] = ()) -> dict:
-    """The frozen open items: what is adopted, which hosts are held, what is owed."""
+                  cut_line: str, intents: Sequence[Mapping[str, Any]] = (),
+                  resolutions: Sequence[str] = ()) -> dict:
+    """Only pollable imports transfer. Spend explicitly verified absences, never replay them."""
     by_id = {row.schedule_id: row for row in conversion.rows}
-    index = _intent_index(intents)
+    live = _live_intents(intents, conversion.rows, cut_line)
+    resolved = _resolutions(resolutions)
     adopted: list[dict] = []
     owed: list[dict] = []
     held: set[str] = set()
+    claimed: set[tuple[str, str]] = set()
+    adopted_ids, jobs, commands, intent_ids = set(), set(), set(), set()
+
+    def adopt(sid: str, slot: str, host: str, record: Mapping) -> None:
+        _fleet_identity(record, f"{sid}@{slot}")
+        job, command = record["job_id"], record.get("command_id")
+        intent = record.get("intent_id") or job
+        if (sid in adopted_ids or job in jobs or (command and command in commands)
+                or not isinstance(intent, str) or not intent.strip() or intent in intent_ids):
+            raise ConvertRefused(f"conflicting submission identity for {sid}@{slot}")
+        adopted_ids.add(sid)
+        jobs.add(job)
+        commands.add(command)
+        intent_ids.add(intent)
+        adopted.append({"schedule_id": sid, "canonical_utc_slot": slot, "target_instance": host,
+                        "job_id": job, "command_id": command, "intent_id": intent})
+        if not command:
+            held.add(host)
+
     for row in frozen:
-        if not bool(row.get("enabled", True)):
-            continue
-        schedule_id = str(row.get("id") or row.get("name") or "")
-        converted = by_id.get(schedule_id)
-        if converted is None:
-            raise ConvertRefused(f"frozen row {schedule_id!r} is not in the converted document")
+        sid = str(row.get("id") or row.get("name") or "")
         inflight = row.get("inflight") or {}
-        state = str(inflight.get("state") or "")
-        slot = _slot_of(row)
-        if state in ("reserved", "running", "inflight", "dispatched") and slot:
-            record = index.get((converted.host or "", slot), {})
-            job_id = record.get("job_id")
-            adopted.append({
-                "schedule_id": schedule_id,
-                "canonical_utc_slot": slot,
-                "target_instance": converted.host,
-                "job_id": job_id,
-                "command_id": record.get("command_id"),
-                "intent_id": record.get("intent_id") or job_id,
-            })
-            if not job_id or not record.get("command_id"):
-                # An incomplete submission identity cannot be reconciled, so its
-                # target is held until terminal proof rather than re-dispatched
-                # beside it.
-                held.add(converted.host or "")
+        active = inflight.get("state") in ("reserved", "running", "inflight", "dispatched")
+        if not row.get("enabled", True) and not active:
             continue
-        for owed_slot in _owed_slots(row):
-            owed.append({"schedule_id": schedule_id, "canonical_utc_slot": owed_slot})
-            if converted.host:
-                held.add(converted.host)
-    for record in intents:
-        if record.get("terminal") is None and record.get("job_id") and record.get("host"):
-            held.add(str(record["host"]))
+        converted = by_id.get(sid)
+        if converted is None:
+            raise ConvertRefused(f"frozen row {sid!r} is not in the converted document")
+        if not active:
+            for slot in _owed_slots(row):
+                owed.append({"schedule_id": sid, "canonical_utc_slot": slot})
+            continue
+        host, slot = converted.host, _slot_of(row)
+        if not host or not slot or slot > cut_line or (host, slot) in claimed:
+            raise ConvertRefused(f"{sid}: missing, future or conflicting in-flight host/slot")
+        claimed.add((host, slot))
+        key = f"{sid}@{slot}"
+        if (host, slot) in live:
+            owner, record = live.pop((host, slot))
+            if owner != sid:
+                raise ConvertRefused(f"{key}: intent belongs to a different schedule")
+        elif key in resolved:
+            record = resolved.pop(key)
+            if record is None:
+                if inflight.get("job_id") or inflight.get("command_id"):
+                    raise ConvertRefused(f"{key}: absence conflicts with submission evidence")
+                continue
+        elif inflight.get("job_id"):
+            record = inflight
+        else:
+            raise ConvertRefused(f"{key}: unresolved reservation; verify --resolve-reservation")
+        identity = {}
+        for field in ("job_id", "command_id", "intent_id"):
+            if inflight.get(field) and record.get(field) and inflight[field] != record[field]:
+                raise ConvertRefused(f"{key}: conflicting {field}")
+            identity[field] = record.get(field) or inflight.get(field)
+        adopt(sid, slot, host, identity)
+    if resolved:
+        raise ConvertRefused(f"unmatched or already resolved reservation: {next(iter(resolved))}")
+    for (host, slot), (sid, record) in live.items():
+        adopt(sid, slot, host, record)
+    occupied = {(job["schedule_id"], job["canonical_utc_slot"]) for job in adopted}
+    if any((item["schedule_id"], item["canonical_utc_slot"]) in occupied for item in owed):
+        raise ConvertRefused("a live submission also appears as deferred debt")
 
     deadlines = _cut_candidates(frozen)
     latest = max(deadlines) if deadlines else cut_line
@@ -1254,10 +1551,16 @@ def handoff_command(args: argparse.Namespace) -> int:
     owners = repo_owners(bindings)
     conversion = load_conversion(source, python=args.python, owners=owners)
     frozen_rows = schedule_rows(json.loads(source.read_text(encoding="utf-8")), str(source))
-    intents = _intents(Path(args.intents_dir) if args.intents_dir else source.parent / "intents")
+    intents = _intents(Path(args.intents_dir) if args.intents_dir else source.parent / "intents",
+                       optional=args.intents_dir is None)
     cut_line = parse_instant(args.cut_line, "--cut-line") if args.cut_line else iso_now()
-    handoff = build_handoff(conversion, frozen_rows, cut_line=cut_line, intents=intents)
+    handoff = build_handoff(conversion, frozen_rows, cut_line=cut_line, intents=intents,
+                            resolutions=args.resolve_reservation)
     registry = read_json(args.registry) if args.registry else None
+    if registry is not None:
+        if bindings is None:
+            raise ConvertRefused("a registry handoff requires --bindings")
+        build_intake(conversion, bindings, registry)
     daemon_state = read_json(args.daemon_state) if args.daemon_state else None
     cursors = journal_cursors(conversion, bindings, registry=registry, daemon_state=daemon_state,
                               board_state_dir=args.board_state_dir)
@@ -1338,7 +1641,8 @@ def _handoff_text(summary: Mapping[str, Any]) -> str:
 def build_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog=PROG,
-        description="Deterministic personal-relay → Otto cutover converter: plan, render, handoff.")
+        description="Deterministic personal-relay → Otto cutover converter: plan, render, env, "
+                    "handoff.")
     subparsers = parser.add_subparsers(dest="verb", required=True)
 
     def common(sub: argparse.ArgumentParser) -> None:
@@ -1367,6 +1671,27 @@ def build_parser() -> argparse.ArgumentParser:
     render.add_argument("--ledger", default="/var/lib/otto-controller/ledger.jsonl")
     render.set_defaults(handler=render_command)
 
+    env = subparsers.add_parser("env", help="write the unit's validated controller.env")
+    common(env)
+    env.add_argument("--bindings", help="private bindings, for the owners map")
+    env.add_argument("--out", default="/etc/otto", help="directory that receives controller.env")
+    env.add_argument("--fleet-function", help="fleet Lambda ARN or name (OTTO_AWS_FLEET_FUNCTION)")
+    env.add_argument("--release-prefix",
+                     help="s3://<bucket>/workspace/otto-controller/releases/<sha> (OMP_RELEASE_PREFIX)")
+    env.add_argument("--bucket", help="the artifact bucket (OTTO_CONTROLLER_BUCKET, OMP_BUCKET)")
+    env.add_argument("--fleet-bindings", help="absolute path of the fleet bindings file")
+    env.add_argument("--notify-destination", choices=NOTIFY_DESTINATIONS,
+                     help="the one alert destination")
+    env.add_argument("--notify-github-repo", help="owner/name of the incident issue's repository")
+    env.add_argument("--notify-github-issue", help="the incident issue number")
+    env.add_argument("--notify-sns-topic-arn", help="the alert topic")
+    env.add_argument("--notify-discord-webhook-file",
+                     help="file holding the Discord webhook URL (never inlined)")
+    env.add_argument("--region", help="AWS region (OTTO_AWS_REGION, AWS_REGION)")
+    env.add_argument("--force", action="store_true",
+                     help="replace a controller.env whose contents differ")
+    env.set_defaults(handler=env_command)
+
     handoff = subparsers.add_parser("handoff", help="freeze open items at the cut line")
     common(handoff)
     handoff.add_argument("--state-dir", default=os.environ.get("OTTO_CONTROLLER_STATE_DIR",
@@ -1378,6 +1703,9 @@ def build_parser() -> argparse.ArgumentParser:
     handoff.add_argument("--daemon-state", help="the archived daemon_state.json")
     handoff.add_argument("--board-state-dir", help="the archived board-wake cursor directory")
     handoff.add_argument("--intents-dir", help="the archived intents/ directory")
+    handoff.add_argument("--resolve-reservation", action="append", default=[], metavar="SCHEDULE_ID@UTC=JOB_ID",
+                         help="verified JOB_ID[:COMMAND_ID] or 'absent' after independently proving "
+                              "non-submission for this exact frozen reservation (repeatable)")
     handoff.add_argument("--open-asks",
                          help="comment-backed open asks (with body digests) exported from the archive")
     handoff.add_argument("--ledger",

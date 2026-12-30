@@ -128,8 +128,8 @@ DEFAULT_SETTINGS = _frozen({
     "slot_lateness_minutes": None,  # None = derive 2× each member's declared cadence
     "unanswered_ask_after_hours": 24,
     "ask_types": ["REQUEST"],
-    "answer_types": ["DECISION", "DONE"],
-    "supersession_types": ["REQUEST", "DECISION", "DONE"],
+    "answer_types": ["DECISION", "DONE", "ANSWER", "RULING", "NACK"],
+    "supersession_types": ["REQUEST", "DECISION", "DONE", "ANSWER", "RULING"],
     "tick_types": ["TICK"],
     "load_window_hours": 24,
     "load_max_total": 50,
@@ -1315,11 +1315,19 @@ def settings_run_scope(observations, *, expected_run=None, logical_board=None):
     return scope
 
 
+def _ask_reply_targets(ask):
+    targets = {ask.message.message_id}
+    if ask.comment_id is not None:
+        targets.add(str(ask.comment_id))
+    return targets
+
+
 def _superseded_by(ordered, ask, settings):
     # Only an explicit supersession/withdrawal by the original asker, in a
     # declared supersession type, with exact actor, request and run scope
     # resolves an ask. Incidental supersession text in a STATUS (or any
     # other message type) does not. ``ordered`` is :func:`_ordered` output.
+    targets = _ask_reply_targets(ask)
     for other in ordered:
         if other.message is None or _order_key(other) <= _order_key(ask):
             continue
@@ -1330,26 +1338,27 @@ def _superseded_by(ordered, ask, settings):
         if not _actor_matches(other.message, ask.message.from_role,
                               ask.message.from_session):
             continue
-        if _field_value(_body_lines(other.message.body), "supersedes") \
-                == ask.message.message_id:
+        if _field_value(_body_lines(other.message.body), "supersedes") in targets:
             return other
     return None
 
 
 def _answered_by(ordered, ask, settings):
     # Only a declared answer type from the exact addressed actor, replying
-    # to the exact ask in the same run AND addressed back to the original
-    # asker, answers it. An addressed actor's answer sent to an unrelated
-    # participant does not discharge the asker's obligation, and
-    # STATUS/progress with a matching reply_to is not an answer.
-    # ``ordered`` is :func:`_ordered` output.
+    # to the exact ask (by message_id or comment_id) in the same run AND
+    # addressed back to the original asker, answers it. An addressed actor's
+    # answer sent to an unrelated participant or wrong concrete session does
+    # not discharge the asker's obligation, and STATUS/progress with a
+    # matching reply_to is not an answer. ``ordered`` is :func:`_ordered`
+    # output.
+    targets = _ask_reply_targets(ask)
     for other in ordered:
         if other.message is None or _order_key(other) <= _order_key(ask):
             continue
         message = other.message
         if message.message_type not in settings.get("answer_types"):
             continue
-        if message.reply_to != ask.message.message_id:
+        if message.reply_to not in targets:
             continue
         if message.run != ask.message.run:
             continue
@@ -1360,7 +1369,7 @@ def _answered_by(ordered, ask, settings):
         if message.to_role != ask.message.from_role:
             continue
         if ask.message.from_session is not None \
-                and message.to_session != ask.message.from_session:
+                and message.to_session not in (ask.message.from_session, "all"):
             continue
         return other
     return None
@@ -1405,15 +1414,29 @@ def ask_threads(observations, settings):
             target = _field_value(_body_lines(message.body), "supersedes")
             if target:
                 supersessions[message.run, target].append(item)
+    def _candidates(index, run, targets):
+        found = []
+        seen = set()
+        for target in targets:
+            for item in index.get((run, target), ()):
+                marker = id(item)
+                if marker not in seen:
+                    seen.add(marker)
+                    found.append(item)
+        if len(found) > 1:
+            found.sort(key=_order_key)
+        return found
+
     threads = []
     for ask in ordered:
         message = ask.message
         if message is None or message.message_type not in settings.get("ask_types"):
             continue
-        key = message.run, message.message_id
-        threads.append(AskThread(ask,
-                                 _answered_by(answers.get(key, ()), ask, settings),
-                                 _superseded_by(supersessions.get(key, ()), ask, settings)))
+        targets = _ask_reply_targets(ask)
+        threads.append(AskThread(
+            ask,
+            _answered_by(_candidates(answers, message.run, targets), ask, settings),
+            _superseded_by(_candidates(supersessions, message.run, targets), ask, settings)))
     return tuple(threads)
 
 

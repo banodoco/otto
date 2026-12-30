@@ -19,7 +19,7 @@
 
 ## Outcome and scope
 
-**Explore this project** · [Decisions and evidence](inputs.md) · [Task sequence](tasks.md) · [Guide design](design.md) · [Project templates](project-templates.md) · [Tools and HTML](tools.md) · [Checks and warnings](checks.md) · [Migration](migration.md)
+**Explore this project** · [Decisions and evidence](inputs.md) · [Task sequence](tasks.md) · [Frozen contract](contract.md) · [Guide design](design.md) · [Project templates](project-templates.md) · [Tools and HTML](tools.md) · [Checks and warnings](checks.md) · [Migration](migration.md)
 
 **End state for authors.** Start with a notebook. Add an introduction when it helps readers. Give an idea a type when it needs to be found again. Turn a repeated action into a workstream with children. Require a particular layout only where there is a real dependency. These choices can coexist in one folder and change independently. [An open collection](documents.md#open-collections) can guarantee a minimum structure without taking ownership of the rest of the folder.
 

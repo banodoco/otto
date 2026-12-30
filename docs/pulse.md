@@ -132,6 +132,11 @@ gate: acme/app#10:t-2 — live adapter needed for integration
 LOOP: acme/app#10:t-2 | PENDING | owner=supplier;lead | receipt=https://github.com/acme/app/issues/12 | expect=adapter@2027-01-05T18:00Z | depends_on=acme/app#12:adapter
 ```
 
+When a continuing hold switches from one direct pull request link to another,
+the next qualifying review shows both. Check what each PR prevents. The first
+may already have supplied the dependency while the second reserves only
+specific files. The comparison leaves the deadline and review unchanged.
+
 Changing the estimate or repeating a status keeps the same review. The waiting
 role owns it unless the named owners include its configured direct supervisor.
 Check the decision and the actual start separately. If a new ruling allows a
@@ -316,7 +321,9 @@ or overwrite a binding to change holders.
 
 If the checked sender cannot publish, keep the pending answers. Include
 `pulse-sender: blocked` on its own line in the existing authorized fallback
-STATUS when available. A supervisor sees one publication exception per
+STATUS when available. Use a valid board header with the bound session.
+A header field the board format does not declare makes the message invalid. Put diagnostics below the
+standalone marker. A supervisor sees one publication exception per
 affected direct report until a verified check-in returns. This reports a
 transport problem without claiming that the agent missed a finding.
 If a later valid review appears from a shared sender, the same exception
@@ -330,6 +337,32 @@ Verify the published message and read back `--reviews all` before closing
 the incident. A shared bot alone cannot prove which holder acted.
 
 ### Evidence and pilot limits
+
+A host integrating the review reader can supply `read_publication` in code.
+The host looks up the native repository, issue and comment through its trusted
+controller, verifies the broker receipt and current access, then returns the
+original assignment and exact published bytes' digest. Pulse compares that
+evidence with the unedited post, author ID, URL, slot and full binding. A
+withdrawn grant, mismatched object or unavailable lookup leaves the report
+unverified, even on a host with a local send receipt. Re-reading the same
+comment does not spend the receipt. The conformance tests simulate this
+lookup on two readers. The stock CLI has no enrolled broker lookup yet.
+
+A host integrating the review reader can also supply a dispatch review
+provider in code, as `read_dispatch` on `otto.bootstrap.pulse.run` (the CLI
+binds it to `otto.cli._read_dispatch`). The workspace cannot select one.
+`--reviews` and `--managed` call it with the workspace, run, assignment and
+cutoff. It returns registered duties with independent custody, `None` when its
+coverage is unavailable, or nothing for a verified empty inventory. Without a
+provider a duty read from the document carries no authority. The stock CLI
+installs none.
+The plain read shows the eligible frontier before any capacity or transport
+shortlist and, beside it, the tasks whose card has landed with a merged pull
+request (accepted), the independently witnessed starts (even while a blocker is
+still active) and the bound attempts, which a handoff nobody took also has. It
+names the oldest open duty, leaving out intentional holds, with the first
+evidence reference worth checking rather than a `lane:`, `permit:` or
+`schedule:` label.
 
 A board post from a shared bot alone cannot establish who reviewed a finding.
 Pulse labels the response count as reported until the exact checked send can
@@ -440,6 +473,21 @@ whose lineage could not be followed prints its **attempt count** — `try 2`, or
 `try 2+ (lineage unknown)` — so a reader knows whether to replace the record or
 escalate it without counting the board itself. Attempts are counted from the
 records already on the board, never from anything the author declares.
+
+**Retire an invalid intervention.** If the premise for a recorded intervention was wrong, the original human author in the same role or a human explicitly trusted as the workspace owner can post a separate `DECISION` on the same board and run. Use `to: all` and `reply_to: none`. Give the exact comment URL and the original set of scopes. The body has three lines.
+
+```text
+void-intervention: <full URL of the current intervention comment>
+on: <original scopes>
+reason: <why the premise was wrong>
+```
+
+Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
+
+**Resolving a reference.** Keep topic spaces in the ref. For `LOOP: my-org/app#41:ship today | …` write
+`resolved: my-org/app#41:ship today | verified`. The first `|` ends the ref.
+Pulse also drops a trailing receipt URL separated by whitespace. Any other
+prose before the first `|` changes the ref and can leave the loop open.
 
 **The loop ledger.** A role carries its open loops as `LOOP:` lines in the
 check-in `LAST` label, and the read follows those lines, never the prose beside

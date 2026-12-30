@@ -1,0 +1,935 @@
+# WOP-1 frozen acceptance fixtures. The contract is ../../contract.md.
+# `given` is a synthetic layout or edit, `expect` the observable result and
+# `code` the refusal a later reader must return. `today` is an observation from
+# probe.py on 8f679e0d and fb38a210, where the case can run now. `owner` names
+# the task that must turn the case into an executable test.
+
+# --- Types and providers -----------------------------------------------------
+[[case]]
+id = "type-core-three"
+family = "types"
+given = "Pages with otto_type role, workstream and reference in one folder."
+expect = "Each resolves to the kind of the same name, wherever it sits."
+result = "accept"
+today = "The only accepted metadata is description, skill, parent, extends and applies_to; otto_type is refused."
+owner = "WOP-2"
+
+[[case]]
+id = "type-local-philosophy"
+family = "types"
+given = '[guidance.types] philosophy = "reference"; one essay opts in, four do not.'
+expect = "--type philosophy and --type reference both return the essay; the other four never appear and are byte-identical."
+result = "accept"
+today = "unknown key 'types' in guidance"
+owner = "WOP-2 WOP-2b"
+
+[[case]]
+id = "type-template-principle"
+family = "types"
+given = "The software selection supplies principle = reference; a projects workspace selects nothing."
+expect = "Software resolves principle. The projects workspace reports it as unknown."
+result = "accept"
+today = "TEMPLATE_KEYS is closed: unknown key(s): guidance_types"
+owner = "WOP-2 WOP-3"
+
+[[case]]
+id = "type-pack-runbook"
+family = "types"
+given = "A selected pack supplies runbook = workstream and a runbook page."
+expect = "--type workstream includes it, --type runbook returns only it, and the five ordered sections are required."
+result = "accept"
+owner = "WOP-2 WOP-2b"
+
+[[case]]
+id = "type-agreeing-providers"
+family = "types"
+given = "A pack and the workspace both map runbook to workstream."
+expect = "One name, both providers retained and shown."
+result = "accept"
+owner = "WOP-2"
+
+[[case]]
+id = "type-conflicting-providers"
+family = "types"
+given = "One selected pack maps runbook to workstream, another to reference."
+expect = "Both locations are named and nothing is written. Selection order changes nothing."
+result = "refuse"
+code = "type-conflict"
+owner = "WOP-2"
+
+[[case]]
+id = "type-unselected-provider"
+family = "types"
+given = "A vendored but unselected pack declares runbook; a local page uses it."
+expect = "The page is refused and the diagnostic lists the names that are available."
+result = "refuse"
+code = "type-unknown"
+owner = "WOP-2"
+
+[[case]]
+id = "type-reserved"
+family = "types"
+given = '[guidance.types] role = "reference"'
+expect = "Refused at the declaration line."
+result = "refuse"
+code = "type-reserved"
+owner = "WOP-2"
+
+[[case]]
+id = "type-chain"
+family = "types"
+given = '[guidance.types] essay = "philosophy" with philosophy = "reference"'
+expect = "Refused. A name maps only to role, workstream or reference."
+result = "refuse"
+code = "type-target"
+owner = "WOP-2"
+
+[[case]]
+id = "type-malformed-name"
+family = "types"
+given = "Names Philosophy, how_we_think and -note."
+expect = "Each is refused; names match [a-z0-9]+(-[a-z0-9]+)*."
+result = "refuse"
+code = "type-name"
+owner = "WOP-2"
+
+[[case]]
+id = "type-publisher-isolated"
+family = "types"
+given = "A pack page uses a name only its host declares."
+expect = "The pack fails its own validation on every host."
+result = "refuse"
+code = "type-unknown"
+owner = "WOP-2 WOP-V1"
+
+[[case]]
+id = "type-last-provider-lost"
+family = "types"
+given = "Deselect the only provider of runbook while a local page uses it."
+expect = "Preview names the page and offers to keep the mapping locally or migrate the page. No bytes change."
+result = "refuse"
+code = "type-provider-lost"
+owner = "WOP-V2 WOP-3a"
+
+[[case]]
+id = "pack-type-old-engine"
+family = "types"
+given = "A pack that ships guidance_types is selected on an engine without the typed reader."
+expect = "Refused at packs add by requires.capabilities = [\"typed-guidance\"], and at otto check by its first typed page if the selection was edited by hand."
+result = "refuse"
+code = "unmet-capability"
+today = "packs add refuses on 8f679e0d and accepts on fb38a210. A hand-edited selection is not capability-checked: a pack with names only passes, a typed page is refused as unsupported metadata."
+owner = "WOP-V1"
+
+# --- Reading a page ----------------------------------------------------------
+[[case]]
+id = "read-loose-note"
+family = "reader"
+given = "agent/book.md with type: book, owner: Sam, skill: true and nested metadata."
+expect = "Ignored by guidance and skills; bytes unchanged; an ordinary link to it still resolves."
+result = "accept"
+today = "The whole guide is refused."
+owner = "WOP-2"
+
+[[case]]
+id = "read-foreign-lookalike"
+family = "reader"
+given = "A reference that quotes all five procedure headings, some in a code fence."
+expect = "It stays a reference."
+result = "accept"
+owner = "WOP-2"
+
+[[case]]
+id = "read-duplicate-or-blank-type"
+family = "reader"
+given = "otto_type twice, or present and empty."
+expect = "Refused with the path and line."
+result = "refuse"
+code = "type-key"
+owner = "WOP-2"
+
+[[case]]
+id = "read-incomplete-runbook"
+family = "reader"
+given = "otto_type: runbook without Completion."
+expect = "Refused as an incomplete workstream."
+result = "refuse"
+code = "sections"
+owner = "WOP-2"
+
+[[case]]
+id = "read-type-removed"
+family = "reader"
+given = "A procedure in the trusted baseline loses its otto_type line."
+expect = "Refused by prior identity. It cannot turn into a loose note unseen."
+result = "refuse"
+code = "type-lost"
+owner = "WOP-2b WOP-2d"
+
+[[case]]
+id = "read-kind-downgrade"
+family = "reader"
+given = "The same procedure is relabelled reference."
+expect = "Refused until a reviewed migration lists its callers and coverage."
+result = "refuse"
+code = "kind-changed"
+owner = "WOP-2b WOP-2d"
+
+[[case]]
+id = "read-relabel-same-kind"
+family = "reader"
+given = "A philosophy essay under a Question rule becomes reference and drops the heading."
+expect = "The lost obligation is reported against the base. A snapshot makes no history claim."
+result = "refuse"
+code = "requirement-lost"
+owner = "WOP-2b WOP-2d"
+
+[[case]]
+id = "read-legacy-source"
+family = "reader"
+given = "A typed host selects a pack that has not adopted typed guidance."
+expect = "The pack keeps the path-based reader and its bytes. Local pages use the typed reader."
+result = "accept"
+owner = "WOP-2 WOP-3a"
+
+[[case]]
+id = "read-path-independent"
+family = "reader"
+given = "One typed workstream body at workstreams/decide.md, review/decide.md and making/deep/decide.md."
+expect = "A workstream in all three places, with one ID per logical path."
+result = "accept"
+today = "Only workstreams/decide.md is a workstream; review/decide and shared/workstreams/deep/decide are references."
+owner = "WOP-2"
+
+[[case]]
+id = "pack-exact-source"
+family = "reader"
+given = "A pack selects foo at workstreams/foo.md and also contains workstreams/deeper/foo.md."
+expect = "Only the declared source is active."
+result = "accept"
+today = "Both documents are activated by stem."
+owner = "WOP-2"
+
+# --- Skill, introduction and query ------------------------------------------
+[[case]]
+id = "skill-flag-independent"
+family = "skill"
+given = "Each kind with skill omitted, false and true on the same file."
+expect = "Publication follows the flag alone. Kind, parent, role and rules do not move."
+result = "accept"
+owner = "WOP-2 WOP-2b"
+
+[[case]]
+id = "skill-two-starts"
+family = "skill"
+given = "start.md and review/start.md, both skill: true."
+expect = "Refused with both sources. review/start-review.md publishes as a second entry."
+result = "refuse"
+code = "skill-collision"
+owner = "WOP-2b"
+
+[[case]]
+id = "skill-foreign-install"
+family = "skill"
+given = "The install target already holds that name from another workspace."
+expect = "Refused before writing; the other package is untouched."
+result = "refuse"
+code = "skill-ownership"
+owner = "WOP-2b"
+
+[[case]]
+id = "intro-spellings"
+family = "introduction"
+given = "review.md, review/README.md and review/overview.md with introduces: . in three copies."
+expect = "All three have logical name review, the same ID, role key and skill name."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "intro-competing"
+family = "introduction"
+given = "review.md and review/README.md both participate."
+expect = "Refused with both paths."
+result = "refuse"
+code = "introduction-conflict"
+owner = "WOP-2"
+
+[[case]]
+id = "intro-bare-folder"
+family = "introduction"
+given = "roles/ with two charters and no roles.md."
+expect = "Both charters resolve and Start links to each. Otto writes no page."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "intro-passive"
+family = "introduction"
+given = "shared.md is a reference with a title, a description and one paragraph. Three procedures sit in shared/."
+expect = "It lists or links them. They gain no parent, rule or order from it, and it needs no procedure sections."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "intro-add-remove"
+family = "introduction"
+given = "Add roles.md, build, then delete it."
+expect = "Charter IDs, role keys, assignments and skills are identical before and after."
+result = "accept"
+owner = "WOP-2a WOP-3a"
+
+[[case]]
+id = "depth-128"
+family = "introduction"
+given = "128 levels alternating sibling, README, named introduction and bare folder; a workstream every eighth level."
+expect = "Iterative walk; the leaf's parent is the nearest workstream; root, link, role and skill reach the same rules."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "ancestry-cycle"
+family = "introduction"
+given = "An explicit parent names a descendant, or the page itself."
+expect = "Refused with the full path of the cycle."
+result = "refuse"
+code = "ancestry-cycle"
+owner = "WOP-2"
+
+[[case]]
+id = "ancestry-two-parents"
+family = "introduction"
+given = "Folder ancestry gives review, front matter gives action."
+expect = "Refused with both. A procedure with no workstream ancestor may keep an explicit external parent."
+result = "refuse"
+code = "ancestry-conflict"
+owner = "WOP-2"
+
+[[case]]
+id = "query-family-exact"
+family = "query"
+given = "The mixed folder: review.md plus philosophy, principle, role, workstream and reference children."
+expect = "workstream returns Review and Check evidence; workstream under review with skill false returns only Check evidence; philosophy under review returns one; skill true returns Start."
+result = "accept"
+today = "otto guidance list has no --type, --under or --skill."
+owner = "WOP-2b"
+
+[[case]]
+id = "query-three-guide-names"
+family = "query"
+given = "That folder under docs/, workstreams/ and handbook/team/."
+expect = "Identical qualified IDs, types and skill choices."
+result = "accept"
+owner = "WOP-2b"
+
+[[case]]
+id = "query-boundaries"
+family = "query"
+given = "--under review with a sibling review-later/, an unknown scope, ../, an unknown type and a declared type with no pages."
+expect = "review-later and the parent page are excluded; unknown scope, traversal and unknown type are errors; the declared type returns an empty list."
+result = "accept"
+owner = "WOP-2b"
+
+[[case]]
+id = "query-active-effective"
+family = "query"
+given = "An inactive inherited procedure, a replaced original and an active unpublished one."
+expect = "The typed query and otto workstreams --all return the same IDs, with only the third. Unfiltered output still shows all."
+result = "accept"
+owner = "WOP-2b"
+
+# --- Sections and Start ------------------------------------------------------
+[[case]]
+id = "section-existing-view"
+family = "section"
+given = '{ path = "vision/README.md", description = "..." } where the page is generated.'
+expect = "Start lists it. The generated page and its writer are untouched."
+result = "accept"
+today = "unknown key 'sections' in guidance"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "section-two-descriptions"
+family = "section"
+given = "A guide page with a description, and another on its section entry."
+expect = "Refused; the one line has one home."
+result = "refuse"
+code = "section-description"
+owner = "WOP-2"
+
+[[case]]
+id = "section-bad-target"
+family = "section"
+given = "Both guide and path; neither; a path that names a masked guide page; a missing page; a duplicate effective target; Start itself."
+expect = "Each is refused at its array item."
+result = "refuse"
+code = "section-target"
+owner = "WOP-2"
+
+[[case]]
+id = "section-no-vision"
+family = "section"
+given = "A software workspace created without a vision."
+expect = "The optional template default is skipped. No goal, gap or empty row appears."
+result = "accept"
+owner = "WOP-2a WOP-3"
+
+[[case]]
+id = "start-hand-written"
+family = "start"
+given = "Configured sections, no guide-start markers. Upgrade and rebuild twice."
+expect = "No rows return in the page, the skill or guidance show."
+result = "accept"
+owner = "WOP-2a WOP-3a"
+
+[[case]]
+id = "start-grandchild-edit"
+family = "start"
+given = "Edit the description of digest/file.md, then of digest.md."
+expect = "The first leaves Start unchanged. The second changes one Start row and other direct listings."
+result = "accept"
+owner = "WOP-2a"
+
+[[case]]
+id = "region-damaged"
+family = "start"
+given = "A half marker pair, two pairs, or an edited generated row."
+expect = "Refused before writing. Prior output survives."
+result = "refuse"
+code = "region-damaged"
+owner = "WOP-2a"
+
+[[case]]
+id = "start-lookalike"
+family = "start"
+given = "A pack and a nested folder each contain start.md."
+expect = "Only the root start.md of the chosen guide is the workspace entry."
+result = "accept"
+owner = "WOP-2"
+
+# --- Layout matrix -----------------------------------------------------------
+[[case]]
+id = "layout-software"
+family = "layout"
+given = "Five pairs, roles.md, shared.md in agent/, agents/ and docs/playbook/."
+expect = "The same IDs, parents, roles and skill names in all three. No stray agent/ directory."
+result = "accept"
+owner = "WOP-3"
+
+[[case]]
+id = "layout-flat"
+family = "layout"
+given = "start.md, answer-a-question.md and publish-a-note.md. No folders and no sections."
+expect = "Two independent workstreams with no parent. Hand-written Start. Nothing about activities or roles."
+result = "accept"
+owner = "WOP-2 WOP-3"
+
+[[case]]
+id = "layout-five-level"
+family = "layout"
+given = "digest.md > digest/file.md > file/evidence.md > evidence/version.md > version/build.md, with a timestamp rule on digest."
+expect = "build inherits the timestamp rule only. Each page lists its own next level. Digest never lists build."
+result = "accept"
+owner = "WOP-2a"
+
+[[case]]
+id = "layout-role-first"
+family = "layout"
+given = "roles/delivery.md with delivery/planner.md (role) and delivery/prepare.md (workstream, owner: delivery)."
+expect = "Two roles. Only Delivery performs prepare. Planner gains no duty or authority."
+result = "accept"
+owner = "WOP-2 WOP-2a"
+
+[[case]]
+id = "layout-idea-to-post"
+family = "layout"
+given = "idea-to-post.md > research, draft, edit; publication is a separate decision; no projects kind."
+expect = "Valid. No software name, type, skill or task table. otto new project is refused."
+result = "accept"
+owner = "WOP-3"
+
+[[case]]
+id = "layout-grouped"
+family = "layout"
+given = "The five pairs under work/ with a work.md reference."
+expect = "Navigation gains one level. Every procedural parent, rule and skill name is unchanged."
+result = "accept"
+owner = "WOP-2a WOP-3a"
+
+[[case]]
+id = "layout-rename-stale-caller"
+family = "layout"
+given = "Rename agent/ to agents/ and leave one caller stale; then docs/playbook/."
+expect = "Refused naming the caller and line. IDs match before and after the repair."
+result = "refuse"
+code = "link-target"
+today = "The layout probe found unchanged IDs with broken links, cases and skills."
+owner = "WOP-3a"
+
+[[case]]
+id = "layout-lookalike-guide"
+family = "layout"
+given = "A second folder with the same shape outside paths.agent."
+expect = "Invisible."
+result = "accept"
+owner = "WOP-2"
+
+# --- Placement ---------------------------------------------------------------
+[[case]]
+id = "place-no-page"
+family = "placement"
+given = '"pack:transcripts:shared-quotes" = "shared" on a clean checkout with no shared/ directory.'
+expect = "--under shared returns the pack ID and its source path. No directory, placeholder or page is created."
+result = "accept"
+today = "unknown key 'placements' in guidance"
+owner = "WOP-2 WOP-2b"
+
+[[case]]
+id = "place-required-missing"
+family = "placement"
+given = "A contribution with placement = \"required\" and no answer."
+expect = "Selection preview is refused with the unresolved ID."
+result = "refuse"
+code = "placement-missing"
+owner = "WOP-2 WOP-V2"
+
+[[case]]
+id = "place-collision"
+family = "placement"
+given = "Two documents resolve to review/review."
+expect = "Refused with both IDs. One must take another logical path."
+result = "refuse"
+code = "placement-conflict"
+owner = "WOP-2"
+
+[[case]]
+id = "place-unsafe"
+family = "placement"
+given = "../notes, /tmp, a symlink out of the guide, or a records path."
+expect = "Refused before any write."
+result = "refuse"
+code = "placement-unsafe"
+owner = "WOP-2"
+
+[[case]]
+id = "place-two-hosts"
+family = "placement"
+given = "Extract under digest in software and under brief in a studio. Move brief in the studio."
+expect = "One pack digest and one ID. Only the moved host changes, with its rule difference previewed."
+result = "accept"
+owner = "WOP-3a"
+
+# --- Identity ----------------------------------------------------------------
+[[case]]
+id = "identity-improve"
+family = "identity"
+given = "improve.md, otto:workstreams/improve with its children, and Astrid's replacement."
+expect = "The anchor publishes no skill. otto-improve and astrid-dev-improve keep their names. Children stay under the effective procedure."
+result = "accept"
+owner = "WOP-2b WOP-4 WOP-5"
+
+[[case]]
+id = "identity-review"
+family = "identity"
+given = "review.md, otto:workstreams/review and the Manager's review procedure."
+expect = "Three IDs and three descriptions. The Manager's page stays under roles/manager and grants no verdict."
+result = "accept"
+owner = "WOP-2b WOP-4"
+
+[[case]]
+id = "identity-plan-amend"
+family = "identity"
+given = "otto:workstreams/amend-plan declares parent otto:workstreams/plan, which Astrid replaces."
+expect = "Amend resolves to Astrid's Plan. An explicit otto: citation still opens the original."
+result = "accept"
+owner = "WOP-2 WOP-5"
+
+[[case]]
+id = "identity-same-stem"
+family = "identity"
+given = "Two live-loop procedures and two sense-check procedures, from different origins."
+expect = "All four are found by ID. A bare stem is refused as ambiguous, naming the choices."
+result = "accept"
+owner = "WOP-2b"
+
+[[case]]
+id = "identity-move-alias"
+family = "identity"
+given = "Move shared/workstreams/triage.md to ingest/triage.md with its alias."
+expect = "guidance show accepts the old and new IDs. otto-dev-triage is unchanged. Coverage follows the ID."
+result = "accept"
+owner = "WOP-2 WOP-2b WOP-4"
+
+[[case]]
+id = "identity-alias-claimed"
+family = "identity"
+given = "An alias equals another active document's ID."
+expect = "Refused with both sources."
+result = "refuse"
+code = "alias-conflict"
+owner = "WOP-2"
+
+# --- Open collections --------------------------------------------------------
+[[case]]
+id = "collection-none"
+family = "collection"
+given = "A folder with an ordered README, one typed essay, a journal note and a picture. No declaration."
+expect = "Valid. Only the essay is indexed. Removing it is also valid."
+result = "accept"
+owner = "WOP-PT1 WOP-2b"
+
+[[case]]
+id = "collection-title-only"
+family = "collection"
+given = "A participating reference with a title, a description and one paragraph."
+expect = "Valid without any second-level heading."
+result = "accept"
+owner = "WOP-PT1"
+
+[[case]]
+id = "collection-member-missing"
+family = "collection"
+given = "One required member. Delete it, then delete the whole folder."
+expect = "Both fail and name the declaration, the expected location and the repair."
+result = "refuse"
+code = "member-missing"
+owner = "WOP-PT1 WOP-2b"
+
+[[case]]
+id = "collection-lookalike"
+family = "collection"
+given = "An untyped page, or another provider's page, has the required name."
+expect = "It does not satisfy the member."
+result = "refuse"
+code = "member-type"
+owner = "WOP-PT1"
+
+[[case]]
+id = "collection-detached-step"
+family = "collection"
+given = "Required Verify under Review stays on disk but its procedural parent changes."
+expect = "Refused on the actual parent. Its headings alone are not enough."
+result = "refuse"
+code = "member-parent"
+owner = "WOP-PT1 WOP-2b"
+
+[[case]]
+id = "collection-type-rule"
+family = "collection"
+given = "Every philosophy page under one branch needs Question. Add one without it, one outside the branch and a raw note."
+expect = "Only the first fails. Zero matches is valid and reported as zero."
+result = "refuse"
+code = "headings"
+owner = "WOP-PT1 WOP-2d"
+
+[[case]]
+id = "collection-extra-note"
+family = "collection"
+given = "Add a sketch and change optional prose in a governed branch."
+expect = "No new finding."
+result = "accept"
+owner = "WOP-2d"
+
+# --- Project shape and versions ----------------------------------------------
+[[case]]
+id = "shape-legacy-common"
+family = "project"
+given = "No common.toml beside the common sources."
+expect = "Headings and columns are inferred from the starter exactly as today."
+result = "accept"
+owner = "WOP-PT1"
+
+[[case]]
+id = "shape-common-prose"
+family = "project"
+given = "With common.toml, add an optional heading to the starter."
+expect = "Existing valid projects still pass. New projects receive the heading."
+result = "accept"
+owner = "WOP-PT1"
+
+[[case]]
+id = "shape-implicit-lost-heading"
+family = "project"
+given = "An implicit project on a local common base removes Completion after adoption."
+expect = "Fails on a snapshot, a pull request and main."
+result = "refuse"
+code = "headings"
+today = "Passes with and without a base when paths.pack_templates is local. Fails on Otto's own common base."
+owner = "WOP-PT1 WOP-2d"
+
+[[case]]
+id = "shape-loop-companion"
+family = "project"
+given = "A Loop loses Stop rule, or its rounds file, or its standing task row."
+expect = "Each fails with the file and the expected value."
+result = "refuse"
+code = "headings"
+today = "The lost heading fails on both engines."
+owner = "WOP-PT1"
+
+[[case]]
+id = "shape-loop-selector-lost"
+family = "project"
+given = "Remove the Template line from a Loop."
+expect = "Fails against the base. An explicit Standard passes and keeps rounds.md."
+result = "refuse"
+code = "selector-lost"
+today = "Passes the snapshot, fails with --base. Hosted jobs supply no base."
+owner = "WOP-2d"
+
+[[case]]
+id = "shape-loose-material"
+family = "project"
+given = "notes/, a costs worksheet and an HTML mock beside an implicit project."
+expect = "Valid. No template or procedure is inferred."
+result = "accept"
+today = "A loose note beside a Loop passes."
+owner = "WOP-PT1"
+
+[[case]]
+id = "shape-blank-proof"
+family = "project"
+given = "A task with a blank Focused proof, then the starter's Pending definition."
+expect = "The draft check passes. Readiness and claim refuse that row; a neighbour's proof does not help."
+result = "refuse"
+code = "proof-missing"
+today = "The draft check passes with a blank proof."
+owner = "WOP-3 WOP-4 WOP-5"
+
+[[case]]
+id = "shape-project-free"
+family = "project"
+given = "A workspace that declares no project kind."
+expect = "Creation is refused. Guidance, collections and a tool still work."
+result = "accept"
+owner = "WOP-PT1 WOP-PT2"
+
+[[case]]
+id = "version-template-breaking"
+family = "version"
+given = "software@2 adds types, sections and required branches. A consumer is pinned to software@1."
+expect = "Version 1 still resolves with its recorded digest. The upgrade is breaking and needs a reviewed migration."
+result = "accept"
+owner = "WOP-3 WOP-3a"
+
+[[case]]
+id = "version-same-stamp"
+family = "version"
+given = "A template changes a declaration and keeps its version."
+expect = "Refused as incompatible."
+result = "refuse"
+code = "template-incompatible"
+owner = "WOP-V2"
+
+[[case]]
+id = "version-companion-edit"
+family = "version"
+given = "Edit only the study's findings.md starter in a pack."
+expect = "The comparison shows it for future projects. Existing findings files are untouched."
+result = "accept"
+owner = "WOP-PT2 WOP-V2"
+
+[[case]]
+id = "version-hub-witness"
+family = "version"
+given = "A hub workspace pinned to c31f5fa7, which predates template packs."
+expect = "Its exact resources are resolved and a forward upgrade is previewed with local edits kept."
+result = "accept"
+today = "The bytes reproduce the digest from 156893ca, but previous_organisation_bundle refuses: unknown organisation template 'hub'."
+owner = "WOP-3a"
+
+# --- Packs: partial, full and evidence ---------------------------------------
+[[case]]
+id = "pack-guidance-only"
+family = "pack"
+given = "Select the transcript role, Extract and the quoting reference from a pack that also ships a study and a tool."
+expect = "Three documents. No study choice, no tool, no check, no new duty."
+result = "accept"
+owner = "WOP-PT1 WOP-V2"
+
+[[case]]
+id = "pack-full"
+family = "pack"
+given = "Select everything, in a software host and in a studio with other project roots."
+expect = "Each creates one study. Role, plan and template reach the same procedure. The tool stays ungranted."
+result = "accept"
+owner = "WOP-PT1 WOP-PT2"
+
+[[case]]
+id = "pack-partial-broken"
+family = "pack"
+given = "Select the study without its procedure."
+expect = "Refused before writing, naming the missing contribution."
+result = "refuse"
+code = "requirement-unresolved"
+owner = "WOP-PT1 WOP-V2"
+
+[[case]]
+id = "pack-remove-in-use"
+family = "pack"
+given = "Remove the pack while a study uses it. Add a second study between preview and apply."
+expect = "Preview names the first study. Apply refuses because its inputs changed."
+result = "refuse"
+code = "in-use"
+today = "Removal preview allows it; the next check fails on an unknown template (inputs.md)."
+owner = "WOP-V2"
+
+[[case]]
+id = "evidence-required-absent"
+family = "evidence"
+given = "An accepted required result is absent, stale, partial, or produced by a failed or skipped run."
+expect = "The gate fails and states which input has no proof."
+result = "refuse"
+code = "evidence-missing"
+today = "An absent recorded result passes (inputs.md)."
+owner = "WOP-V1 WOP-2d"
+
+[[case]]
+id = "evidence-candidate-json"
+family = "evidence"
+given = "The candidate commits plausible JSON for a producer that did not run."
+expect = "Refused. Origin comes from the host's run, never from the file."
+result = "refuse"
+code = "evidence-origin"
+owner = "WOP-V1 WOP-2d"
+
+[[case]]
+id = "evidence-optional"
+family = "evidence"
+given = "The same operation, offered but not accepted as required."
+expect = "Its absence is shown as unknown and does not fail."
+result = "accept"
+owner = "WOP-V1"
+
+[[case]]
+id = "evidence-tool-edited"
+family = "evidence"
+given = "A valid result, then an edited tool asset or a changed binding."
+expect = "The result is stale and the grant no longer matches."
+result = "refuse"
+code = "evidence-stale"
+owner = "WOP-V1"
+
+# --- Direction ---------------------------------------------------------------
+[[case]]
+id = "direction-flat"
+family = "direction"
+given = "One vision.md with H4 goals and gaps that link to headings."
+expect = "One vision record. Headings are link targets and never become goal records."
+result = "accept"
+owner = "WOP-2b WOP-4"
+
+[[case]]
+id = "direction-embedded"
+family = "direction"
+given = "An adapter emits two goals from one subject. A gap names a missing fragment."
+expect = "The right fragment resolves to its goal. The missing one is refused even if one goal remains."
+result = "refuse"
+code = "fragment-missing"
+today = "A stale or absent fragment can select a sole anchored goal (inputs.md)."
+owner = "WOP-2b WOP-5"
+
+[[case]]
+id = "direction-standalone"
+family = "direction"
+given = "Goals, vision points and gaps in separate files with advances, measures and addresses."
+expect = "Direct IDs resolve. Primary and supporting links appear once each."
+result = "accept"
+owner = "WOP-2b WOP-5a"
+
+[[case]]
+id = "direction-absent"
+family = "direction"
+given = "No vision kind and no vision file."
+expect = "Valid. No feed, goal or empty section is created."
+result = "accept"
+owner = "WOP-2a WOP-3"
+
+[[case]]
+id = "direction-public-feed"
+family = "direction"
+given = "Regenerate the public feed at one revision."
+expect = "Field set, IDs, order and links are unchanged. Nothing is published."
+result = "accept"
+owner = "WOP-5"
+
+# --- Rules, links and severity -----------------------------------------------
+[[case]]
+id = "rules-one-view"
+family = "rules"
+given = "Inspect a branch with a template rule, a pack rule, a local stricter rule and a rule with zero matches."
+expect = "Four rows with source, scope, trigger and count. Execution is unknown until a run is supplied."
+result = "accept"
+owner = "WOP-2b"
+
+[[case]]
+id = "rules-one-cause"
+family = "rules"
+given = "A template and the registry both reach one broken requirement."
+expect = "One diagnostic, listing both users."
+result = "refuse"
+code = "headings"
+owner = "WOP-2b"
+
+[[case]]
+id = "link-untouched-caller"
+family = "links"
+given = "Rename a cited heading in a selected page. Its callers are a role, a study template and a skill."
+expect = "Fails once, naming the three unchanged callers."
+result = "refuse"
+code = "link-target"
+owner = "WOP-2b WOP-2d"
+
+[[case]]
+id = "link-mixed-portable"
+family = "links"
+given = "A paragraph links to a README introduction and to a heading in an untyped note beside it."
+expect = "Markdown, guidance show, the installed skill and CI open the same two targets. No ID is invented for the note."
+result = "accept"
+owner = "WOP-2b"
+
+[[case]]
+id = "loss-false-positives"
+family = "loss"
+given = "Delete a comment in a surviving test file; tick a completed checkbox."
+expect = "No finding."
+result = "accept"
+today = "Reported as deleted-test-file and weakened-acceptance-criteria on both engines."
+owner = "WOP-2d"
+
+[[case]]
+id = "loss-real"
+family = "loss"
+given = "Delete a test, add a skip, or reword an acceptance criterion."
+expect = "Review is required for each."
+result = "refuse"
+code = "shrinkage"
+today = "A deleted test is reported."
+owner = "WOP-2d"
+
+[[case]]
+id = "coverage-installed"
+family = "loss"
+given = "Remove the last case for a procedure, then also lower the floor, and run the installed package."
+expect = "Both fail against the receiver's trusted base. A workspace that never had a floor passes."
+result = "refuse"
+code = "coverage-lost"
+today = "The installed check finds no floor under the package root and returns nothing."
+owner = "WOP-2b WOP-2d WOP-4"
+
+[[case]]
+id = "advice-last-route"
+family = "advice"
+given = "Delete the last visible link to a branch that stays valid. Break a required link elsewhere."
+expect = "The first is one advisory line and exit 0 alone. The second makes the check fail."
+result = "advise"
+owner = "WOP-2d"
+
+[[case]]
+id = "update-breaking-unattended"
+family = "update"
+given = "A scheduled update meets software@2 in a host with no optional packs, and in one with unchanged contribution IDs."
+expect = "Both are held for a reviewed migration. A compatible fix still rolls."
+result = "refuse"
+code = "migration-required"
+today = "The proposal classifier compares contributions only (inputs.md)."
+owner = "WOP-V2 WOP-3a"

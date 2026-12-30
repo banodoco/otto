@@ -29,7 +29,7 @@ from .runner import (
     load_schedules,
     pulse_command,
 )
-from .service import serve
+from .service import _resolution, serve
 from .shadow import ShadowLedger
 
 
@@ -48,6 +48,15 @@ def build_parser() -> argparse.ArgumentParser:
     execution.add_argument("--once", action="store_true", help="run one finite pass and exit")
     execution.add_argument("--serve", action="store_true",
                            help="run the foreground live controller from the frozen handoff")
+    execution.add_argument("--max-ticks", type=int,
+                           help="run up to N live schedule passes from the same frozen handoff")
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--reconcile-command-id", metavar="JOB_ID=COMMAND_ID",
+                          help="--mode live --once: poll only this job; for an unidentified import use "
+                               "SCHEDULE_ID@UTC=JOB_ID:COMMAND_ID or intent:ID=JOB_ID:COMMAND_ID")
+    recovery.add_argument("--confirm-absent", metavar="JOB_ID",
+                          help="--mode live --once: attest independently verified absence; spend, never retry. "
+                               "For an unidentified import use SCHEDULE_ID@UTC or intent:ID")
     parser.add_argument("--schedules", default=_env_default("OTTO_CONTROLLER_SCHEDULES"),
                         help="JSON schedule document to evaluate")
     parser.add_argument("--repo", default=_env_default("OTTO_CONTROLLER_FENCE_REPO"),
@@ -80,7 +89,7 @@ def build_parser() -> argparse.ArgumentParser:
                         help="replay every slot in (this ISO instant, now] in canonical order")
     parser.add_argument("--reconcile", action="store_true",
                         help="retry only unclaimed slots of the replay window, a bounded number")
-    parser.add_argument("--json", action="store_true", help="print decisions as JSON")
+    parser.add_argument("--json", action="store_true", help="print shadow decisions or live receipts as JSON")
     parser.add_argument("--print-cadence", action="store_true",
                         help="print the wake-up cadence generated from the declared "
                              "schedule (seconds, then its systemd OnCalendar) and exit; "
@@ -127,6 +136,20 @@ def main(argv: list[str] | None = None) -> int:
               file=sys.stderr)
         return 2
     mode = args.mode
+    if args.max_ticks is not None and (mode != "live" or args.max_ticks < 1):
+        print("--max-ticks requires live mode and a positive count", file=sys.stderr)
+        return 2
+    resolution = None
+    if args.reconcile_command_id is not None or args.confirm_absent is not None:
+        if (mode != "live" or not args.once or args.schedule_id or args.replay_since or args.window_seconds
+                or args.reconcile):
+            print("recovery requires --mode live --once and an exact identity", file=sys.stderr)
+            return 2
+        try:
+            resolution = _resolution(args.reconcile_command_id, args.confirm_absent)
+        except ControllerRefused as exc:
+            print(f"invalid recovery: {exc}", file=sys.stderr)
+            return 2
     if args.serve and (mode != "live" or not holder or not workspace or args.replay_since
                        or args.window_seconds or args.reconcile or args.schedule_id or args.pulse_cmd):
         print("--serve requires live mode, holder, workspace and the full pinned schedule; "
@@ -138,10 +161,13 @@ def main(argv: list[str] | None = None) -> int:
     except (OSError, ValueError, ControllerRefused) as exc:
         print(f"cannot read schedules: {exc}", file=sys.stderr)
         return 2
+    selected = None
     if args.schedule_id:
         wanted = set(args.schedule_id)
-        schedules = [spec for spec in schedules if spec.schedule_id in wanted or spec.name in wanted]
-    if not schedules:
+        selected = {spec.schedule_id for spec in schedules if spec.schedule_id in wanted or spec.name in wanted}
+        if mode == "shadow":
+            schedules = [spec for spec in schedules if spec.schedule_id in selected]
+    if not schedules or (selected is not None and not selected):
         print("no schedules selected", file=sys.stderr)
         return 2
 
@@ -167,10 +193,15 @@ def main(argv: list[str] | None = None) -> int:
         "host": holder, "max_in_flight": args.max_in_flight}
     if args.launch_timeout is not None:
         launcher_kwargs["timeout_s"] = args.launch_timeout
-    if args.serve:
+    if mode == "live":
         root = Path(os.environ.setdefault("OTTO_CONTROLLER_STATE_DIR", "/var/lib/otto-controller"))
-        os.environ.update(OTTO_CONTROLLER_FENCE_REPO=repo, OTTO_CONTROLLER_WORKSPACE=workspace,
-                          OTTO_CONTROLLER_HOLDER=holder, OTTO_CONTROLLER_SCHEDULES=schedules_path)
+        os.environ.update(OTTO_CONTROLLER_FENCE_REPO=repo, OTTO_CONTROLLER_SCHEDULES=schedules_path)
+        if workspace:
+            os.environ["OTTO_CONTROLLER_WORKSPACE"] = workspace
+        if holder:
+            os.environ["OTTO_CONTROLLER_HOLDER"] = holder
+        if args.config:
+            os.environ["OTTO_CONTROLLER_CONFIG"] = args.config
         launcher_kwargs.update(receipts_dir=root / "receipts", host_lock=root / "controller.lock")
     if args.receipts_dir:
         launcher_kwargs["receipts_dir"] = args.receipts_dir
@@ -190,6 +221,18 @@ def main(argv: list[str] | None = None) -> int:
             from datetime import datetime, timedelta, timezone
             since = (datetime.now(timezone.utc) -
                      timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        if mode == "live":
+            results = serve(runner, max_ticks=args.max_ticks or 1, selected=selected,
+                            since=since, resolution=resolution)
+            if args.json:
+                print(json.dumps(results, indent=2, sort_keys=True))
+            else:
+                for result in results:
+                    print(f"{result['schedule_id']}\t{result['status']}\t{result.get('reason', '')}")
+            failed = sum(r["status"] in ("failed", "unknown", "timeout") for r in results)
+            if failed:
+                print(f"{failed} slot(s) did not complete cleanly", file=sys.stderr)
+            return int(bool(failed))
         decisions = (runner.reconcile_unclaimed_slots(since) if args.reconcile
                      else runner.run_once(since=since))
     except (ControllerRefused, OSError, ValueError, KeyError) as exc:

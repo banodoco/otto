@@ -1,0 +1,425 @@
+{
+  "examples": {
+    "board-release-only": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "released",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-4c493525691509b263664a005f0a8ea43f95b0fb4329530d8b813fc35a623057",
+        "head": null,
+        "identity": {
+          "attempt": "green-ag-1",
+          "board_run": "r19-agent-green",
+          "generation": 1,
+          "holder": "green-ag-1-holder",
+          "issue": 4932,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "156/AG-1",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-4c493525691509b263664a005f0a8ea43f95b0fb4329530d8b813fc35a623057",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic replay of the reported partial Agent Green recovery. Values and timing are synthetic.",
+      "source_digest": "77ad1cd4c6b211174b3dabdb012cef90d0fc3e9c2c1df73e88a16e36be71e348",
+      "source_ref": "https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8194042760"
+    },
+    "changed-source": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "released",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": null,
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "cccccccccccccccccccccccccccccccccccccccc",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic re-observation of the same stable task. The source revision and receipt state changed.",
+      "source_digest": "a71a6ebf4f18b0c3d0c63d1184000c02b7770caad7c010ce55fca4128e25bf63",
+      "source_ref": "fixture:replacement-ready-v2"
+    },
+    "eligible-no-worker": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "empty",
+          "charge": "unknown",
+          "effect": "unknown",
+          "permission": "unknown",
+          "process": "absent",
+          "proof": "unknown",
+          "receipt": "absent",
+          "relay": "unknown",
+          "runtime": "unknown",
+          "worktree": "unknown"
+        },
+        "grant_operation": null,
+        "head": null,
+        "identity": {
+          "attempt": null,
+          "board_run": "r18-steerable-motion",
+          "generation": null,
+          "holder": null,
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": null,
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic supervisor observation of the documented missed start. The source also reported archival and a later ETA.",
+      "source_digest": "00884360aaead111125d0b60238a3483a7068b7fa87320766d16345ff134b6dc",
+      "source_ref": "https://github.com/banodoco/astrid-dev/issues/4871#issuecomment-8198243301"
+    },
+    "late-predecessor": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "hold",
+          "process": "live",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "taken",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-7b492d0f77e6d56208b9dbbc3d84e2e815e1c3b55a33c5132ca2931eaaed71ad",
+        "head": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        "identity": {
+          "attempt": "sm-142-r112-2",
+          "board_run": "r18-steerable-motion",
+          "generation": 2,
+          "holder": "steerable-motion-142-R1.12-2",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-7b492d0f77e6d56208b9dbbc3d84e2e815e1c3b55a33c5132ca2931eaaed71ad",
+        "predecessor": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "predecessor_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic linked replacement. Movement from the predecessor cannot satisfy the successor's outcome.",
+      "source_digest": "e8fa189b9c455537f4c417d652f6cbbccf6fb57ad6b1e388fee3a4f03cdb39c6",
+      "source_ref": "fixture:linked-successor"
+    },
+    "live-reply": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:22:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "reply",
+          "process": "live",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "taken",
+          "runtime": "receptive",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-95ca00e2c0166c9746c5a0c732b1c5f9a12ab12404870b5f539a8fb7b0c0aded",
+        "head": null,
+        "identity": {
+          "attempt": "support-attempt-12",
+          "board_run": "support-triage",
+          "generation": 1,
+          "holder": "support-worker",
+          "issue": 12,
+          "repo": "example/support",
+          "run": "december-escalations",
+          "task": "incident-12",
+          "workspace": "customer-support"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-95ca00e2c0166c9746c5a0c732b1c5f9a12ab12404870b5f539a8fb7b0c0aded",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic support handoff independent of software dispatch.",
+      "source_digest": "1027ffea063e396702f5a09d4bd6b500bbd82297704f50e9dfd484ee1dca68bc",
+      "source_ref": "fixture:live-reply"
+    },
+    "local-archive-only": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "absent",
+          "receipt": "archived",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": null,
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic replay of the reported partial Steerable Motion recovery. Values and timing are synthetic.",
+      "source_digest": "e7986fa7fe1c6ea0f6680da8ebfe255cb32e482158fcc7881b791ee43be27fc5",
+      "source_ref": "https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8192958876"
+    },
+    "pending-proof": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "pending",
+          "receipt": "active",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic stopped worker with a saved head awaiting independent proof.",
+      "source_digest": "b5f3699915dbfa75c37847fc5180ef5b9c6166a46ceeceabd167ade883da3045",
+      "source_ref": "fixture:saved-head"
+    },
+    "replacement-ready": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "released",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "absent",
+          "receipt": "archived",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": null,
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic recovery after release and receipt archival. No worker start is claimed.",
+      "source_digest": "62f2eda64b8c49a6d6f5bc20812d70b152108396370a23ad9aeae4000cb90ffd",
+      "source_ref": "fixture:replacement-ready"
+    },
+    "unknown-charge": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "unknown",
+          "effect": "clear",
+          "permission": "replace",
+          "process": "exited",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "terminal-failed",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": null,
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic observation with no charge decision.",
+      "source_digest": "02700612e36dbccbddd62164a8ba8e2cc3b614992399db5612810b2e8bfacd8e",
+      "source_ref": "fixture:unknown-charge"
+    },
+    "untaken-expiry": {
+      "observation": {
+        "checkpoint_digest": null,
+        "deadline": "2026-12-29T20:16:00Z",
+        "facts": {
+          "board": "held",
+          "charge": "clear",
+          "effect": "clear",
+          "permission": "unknown",
+          "process": "absent",
+          "proof": "absent",
+          "receipt": "active",
+          "relay": "expired-untaken",
+          "runtime": "one-shot",
+          "worktree": "clean"
+        },
+        "grant_operation": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "head": null,
+        "identity": {
+          "attempt": "sm-142-r112-1",
+          "board_run": "r18-steerable-motion",
+          "generation": 1,
+          "holder": "steerable-motion-142-R1.12-1",
+          "issue": 4871,
+          "repo": "banodoco/astrid-dev",
+          "run": "release-19",
+          "task": "142/R1.12",
+          "workspace": "astrid-dev"
+        },
+        "observed_at": "2026-12-29T20:20:00Z",
+        "operation_id": "recover-6b4e597430792351c58c62166298be24f7f92254ea61f2fcaa1893fcc8899380",
+        "predecessor": null,
+        "predecessor_operation": null,
+        "schema": 1,
+        "source_revision": "9b9e24cd644bdf7194c491401df05a843a865508",
+        "valid_until": "2026-12-29T20:25:00Z"
+      },
+      "provenance": "Synthetic expiry replay. No relay take or process start is claimed.",
+      "source_digest": "bea6b05ca2212d9635f916dd199f31c5ad632d01d1c05f3e3a863f5ae0a35aa7",
+      "source_ref": "https://github.com/banodoco/astrid-dev/issues/4869#issuecomment-8193206915"
+    }
+  },
+  "schema": 1
+}

@@ -167,6 +167,8 @@ class ExpectedDispatchFinding:
     progress_at: datetime | None = None
     missed_at: datetime | None = None
     hold_until: datetime | None = None
+    #: The independently witnessed start, even while a blocker is still active.
+    start_ref: str = ''
 
 
 def _identity(item):
@@ -237,7 +239,8 @@ def _finding(item, *, state, reason, action='', open=False, start=None, progress
         item.expectation_id, item.scope, item.run, item.repo, item.dispatcher, item.binding,
         item.issued_at, item.due_at, state, reason, action, refs, open,
         progress.ref if progress else '', progress.observed_at if progress else None,
-        item.missed_at or missed_at, item.hold_until if state == 'held' else None)
+        item.missed_at or missed_at, item.hold_until if state == 'held' else None,
+        start.ref if start else '')
 
 
 def _assess(item, *, end, observed_at, visible, evidence, trusted):
@@ -252,13 +255,16 @@ def _assess(item, *, end, observed_at, visible, evidence, trusted):
                         start=start, progress=progress, missed_at=late)
     if visible and item.hold_reason.strip() and item.refs and item.hold_until and end < item.hold_until:
         return _finding(item, state='held', reason=item.hold_reason,
-                        action=f'Recheck the intentional hold at {item.hold_until.isoformat()}', open=due)
+                        action=f'Recheck the intentional hold at {item.hold_until.isoformat()}', open=due,
+                        start=start)
     if not due:
-        return _finding(item, state='pending', reason='The expected start is still in the future')
+        return _finding(item, state='pending', reason='The expected start is still in the future',
+                        start=start)
     if not visible or observed_at < item.due_at:
         cause = f'. Last observed: {_BLOCKERS[item.blocker][0]}' if item.blocker else ''
         return _finding(item, state='unknown', reason='Current dispatch or execution evidence is missing' + cause,
-                        action='Verify the expected dispatch and its execution evidence', open=True)
+                        action='Verify the expected dispatch and its execution evidence', open=True,
+                        start=start)
     missed_at = observed_at if start is None else item.due_at if start.observed_at > item.due_at else None
     if start and not item.blocker:
         return _finding(item, state='running', reason='Verified start is awaiting verified progress',

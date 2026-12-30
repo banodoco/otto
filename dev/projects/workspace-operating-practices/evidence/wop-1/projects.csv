@@ -1,0 +1,57 @@
+project,status,template,missing,headings_short_of_starter,extra_files,nested,disposition
+actor-agenda,queued,implicit,,,1,1,compatible as written
+agent-hosts-and-boards,active,implicit,,,3,3,compatible as written
+astrid-dev-adoption,queued,implicit,,,0,0,compatible as written
+aws-worker-environment,queued,implicit,,,0,0,compatible as written
+change-aware-validation,queued,implicit,,,12,11,compatible as written
+comms-lines-and-cli,active,implicit,,,2,2,compatible as written
+complete-workspace-foundation,done,implicit,,,6,6,preserve bytes; legacy reader
+contribution-automation,done,implicit,,,8,7,preserve bytes; legacy reader
+cost-accounting,queued,implicit,,,14,13,compatible as written
+dated-tasks-and-blocks,done,implicit,,,3,0,preserve bytes; legacy reader
+declarative-workspace-modelling,cancelled,implicit,,,1,0,preserve bytes; legacy reader
+declared-transitions,active,implicit,,,64,62,compatible as written
+declared-workspace-shapes,active,implicit,,,20,19,compatible as written
+fleet-qualification,queued,implicit,,,0,0,compatible as written
+github-identity-consolidation,queued,implicit,,,0,0,compatible as written
+guided-organisation-design,queued,implicit,,,1,0,compatible as written
+independent-organisation-templates,queued,implicit,,,0,0,compatible as written
+interoperable-packs,active,implicit,,,5,0,compatible as written
+lead-work-supply,done,implicit,,,3,3,preserve bytes; legacy reader
+live-improvement-loop,active,loop,,,15,14,compatible as written
+managed-worker-retirement,queued,implicit,,,0,0,compatible as written
+managed-worker-startup,queued,implicit,,,0,0,compatible as written
+milestones-calendar,cancelled,implicit,,,0,0,preserve bytes; legacy reader
+model-allocation-and-transfer,queued,implicit,,,1,0,compatible as written
+momentum-and-stall-visibility,queued,implicit,,,1,1,compatible as written
+multi-repo-delivery,queued,implicit,,,2,2,compatible as written
+operational-issues,queued,implicit,,,1,1,compatible as written
+organisation-templates,active,implicit,,,2,2,compatible as written
+organisational-communication,done,implicit,,,10,8,preserve bytes; legacy reader
+otto-controller,queued,implicit,,,1,1,compatible as written
+otto-hub-chat,active,implicit,,,0,0,compatible as written
+p1-read-model-and-document-spine,queued,implicit,,,5,5,compatible as written
+p2-decision-and-commit-boundary,active,implicit,,,9,9,compatible as written
+p3-strata-cli-and-pack-composition,done,implicit,,,17,17,preserve bytes; legacy reader
+p4-headless-runtime-and-relay-boundary,active,implicit,,,6,6,compatible as written
+p5-peripheral-disposition-and-deletion,queued,implicit,,,0,0,compatible as written
+pluggable-cli-executors,queued,implicit,,,1,1,compatible as written
+pulse-escalation-and-reliability,queued,implicit,,,2,2,compatible as written
+pulse-read-performance,active,implicit,,,0,0,compatible as written
+pulse-recovery,active,implicit,,,1,0,compatible as written
+pulse-units,queued,implicit,,,0,0,compatible as written
+release-lane-delivery,done,implicit,,,13,11,preserve bytes; legacy reader
+role-appointments,queued,implicit,,,0,0,compatible as written
+session-history-and-recovery,queued,implicit,,,0,0,compatible as written
+session-log-backup,queued,implicit,,,0,0,compatible as written
+shared-github-reads,active,implicit,,,0,0,compatible as written
+software-development-template,active,implicit,,,2,2,compatible as written
+standing-permissions,active,implicit,,,0,0,compatible as written
+stateless-role-jobs,queued,implicit,,,1,1,compatible as written
+structured-sense-checks,queued,implicit,,,1,1,compatible as written
+task-dispatch-and-flow,active,implicit,,,20,18,compatible as written
+unified-pulse-and-task-events,active,implicit,,,2,2,compatible as written
+workspace-environments,queued,implicit,,,0,0,compatible as written
+workspace-management,active,implicit,,,1,1,compatible as written
+workspace-operating-practices,queued,implicit,,,13,5,compatible as written
+workspace-runtime-and-coordination,queued,implicit,,,1,1,compatible as written

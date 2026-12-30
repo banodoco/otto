@@ -10,6 +10,7 @@ import os
 import subprocess
 import tempfile
 import unittest
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
@@ -54,6 +55,26 @@ board = "acme/team#12"
 """
 
 
+PLANT = "expected-dispatch:acme/garden:plant"
+
+
+def operator_dispatch_provider(workspace, *, run, assignment, cutoff):
+    """A host-installed provider: one registered duty with independent current custody."""
+    from otto.pulse_review_dispatch import DispatchReviewSource
+    from otto.pulse_reviews import ReviewCustody, ReviewSpec
+
+    spec = ReviewSpec("workspace:" + workspace.config.name, run, "expected-dispatch", PLANT,
+                      "task:garden/plant", "review:expected-dispatch", "holder", "fixture:authority",
+                      "2026-12-29T19:00:00Z", deadline="2026-12-29T20:00:00Z", role="holder",
+                      dispatch=True, future_work=True)
+    custody = ReviewCustody(spec.workspace, spec.run, spec.scope, spec.target, spec.outcome,
+                            spec.assignment, "2026-12-29T20:20:00Z", "fixture:custody",
+                            authorized=True, complete=True, ready=False, held=False,
+                            lease_conflict=False, attempt="", revision="inventory-v1")
+    return [DispatchReviewSource(spec, custody=custody,
+                                 custody_valid_until=datetime.now(timezone.utc) + timedelta(hours=1))]
+
+
 class ManagedReviewTests(unittest.TestCase):
     def setUp(self):
         path = tempfile.TemporaryDirectory()
@@ -68,6 +89,7 @@ class ManagedReviewTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.routes = _routes(self.workspace)
         self.posts = []
+        self.dispatches = ()
         self.now = lambda: datetime.now(timezone.utc)
         self.concerns = [Concern("ownership:project:one", "project:one", "No lane",
                                  "Restore placement", "holder", ("one/plan.md",))]
@@ -82,7 +104,9 @@ class ManagedReviewTests(unittest.TestCase):
         name = "workspace:sample"
         row = ChildRow(scope or name, "lane" if scope else "workspace", None, "GATED", (), 0, 0, None)
         return PulseV2(scope or name, self.now().isoformat(), ("24h",), row,
-                       concerns=tuple(self.concerns), workspace=name, viewer=viewer)
+                       concerns=tuple(self.concerns), workspace=name, viewer=viewer,
+                       expected_dispatches=self.dispatches,
+                       expected_dispatch_coverage="complete" if self.dispatches else None)
 
     def invoke(self, *args, error=False):
         stdout, stderr = io.StringIO(), io.StringIO()
@@ -100,7 +124,9 @@ class ManagedReviewTests(unittest.TestCase):
 
     def post(self):
         body = []
-        url = "https://github.com/acme/team/issues/11#issuecomment-99"
+        # Each published STATUS gets a distinct permanent GitHub comment.
+        comment_id = 99 + len(self.posts)
+        url = f"https://github.com/acme/team/issues/11#issuecomment-{comment_id}"
 
         def effect(repo, number, text, marker, **kwargs):
             body.append(text)
@@ -114,7 +140,7 @@ class ManagedReviewTests(unittest.TestCase):
         self.assertEqual(len(body), 1)
         message = parse_message(body[0])
         self.assertEqual(message.to_session, "l1")
-        self.posts.append(_Post("acme/team#11", 99, url, self.now(),
+        self.posts.append(_Post("acme/team#11", comment_id, url, self.now(),
                                 "holder", message.to_role, "STATUS", "", message.message_id,
                                 "", body[0], "holder-bot", False, "r1", True))
 
@@ -277,6 +303,25 @@ board = "acme/hub#1"
             self.assertIsNone(hub_parent(loaded, dict(routes, chairman=other), lead, get))
             get.assert_not_called()
 
+    def test_hold_source_context_reaches_managed_view_without_entering_the_receipt(self):
+        from otto.pulse_review_cli import _item
+        from otto.pulse_render import _review_entries, render_reviews
+
+        context = "t-2 · idle with a declared hold · PR changed from acme/team#11 to acme/team#22"
+        self.concerns = [Concern("hold-review:r1:acme/team#11:t-2", "lane:orch", context,
+                                 "Check what must wait", "holder",
+                                 ("https://github.com/acme/team/issues/11#issuecomment-99",),
+                                 review_basis="idle")]
+        managed = json.loads(self.invoke("pulse", *self.holder, "--json", "--full"))["reviews"]
+        row, = managed["rows"]
+        self.assertEqual(row["hold_context"], context)
+        self.assertNotIn("hold_context", _item(row))
+        self.assertNotIn("PR changed", json.dumps(_item(row)))
+        compact = " ".join(line for _, line, _ in _review_entries(managed, False))
+        for output in (compact, render_reviews(managed, full=True)):
+            self.assertIn("acme/team#11", output)
+            self.assertIn("acme/team#22", output)
+
     def test_scoped_delivery_checked_response_and_supervisor_readback(self):
         self.assertEqual(self.inspect()["rows"][0]["coverage"], "unknown")
         self.assertFalse((self.root / "state").exists())
@@ -321,6 +366,69 @@ board = "acme/hub#1"
         writer.settle(self.root, second, "https://example.test/2")
         self.assertIn("original slot closed", self.invoke(*answer))
         self.assertIsNone(writer.freeze(self.root, dict(binding, slot="S3"), "body"))
+
+    def test_checked_checkpoint_and_bounded_status_keep_oversized_response_pending(self):
+        self.invoke("pulse", *self.holder, "--full")
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        original = writer.freeze(self.root, first, "body")
+        anchor = "https://github.com/acme/team/issues/11#issuecomment-99"
+        writer.settle(self.root, first, anchor)
+        first_receipt = writer.decode_reviews(original["body"])["receipt"]
+        item = first_receipt["items"][0]
+        writer.stage_response(self.root, first, {
+            "id": item["id"], "pass_id": first_receipt["id"], "did": "x" * 60_000,
+        })
+        self.invoke("pulse", *self.holder[:-1], "S2", "--full")
+        second = dict(first, slot="S2")
+        frozen = writer.freeze(self.root, second, "body")
+        self.assertLessEqual(len(frozen["body"].encode()), 60_000)
+        decoded = writer.decode_reviews(frozen["body"])
+        self.assertEqual(decoded["responses"], [])
+        self.assertEqual(decoded["receipt"]["checkpoint"],
+                         writer.checkpoint(dict(writer.decode_reviews(original["body"]), url=anchor)))
+        self.assertTrue(decoded["receipt"]["history_gap"])
+        self.assertEqual(decoded["receipt"]["items"][0]["id"], item["id"])
+        writer.settle(self.root, second, "https://github.com/acme/team/issues/11#issuecomment-100")
+        self.assertTrue(writer.response_deferred(self.root, first, {
+            "pass_id": first_receipt["id"], "id": item["id"],
+        }))
+        self.assertIsNone(writer.decode_reviews(frozen["body"] + "\n<!-- pulse-reviews-v2: e30 -->"))
+
+    def test_retired_pass_requires_independent_checkpoint_readback(self):
+        from otto.packs.boards.checkin import render_checkin
+        from otto.pulse_review_cli import Observations
+
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        previous = self.posts[0]
+        changed = CONFIG.replace('generation = 2', 'generation = 3').replace('"h2"', '"h3"')
+        (self.root / "otto.toml").write_text(changed)
+        workspace = load_workspace(self.root)
+        routes = _routes(workspace)
+        binding = routes["holder"].binding(workspace, "S2")
+        writer.stage_pass(self.root, binding, dict(id="f" * 24, at=self.now().isoformat(),
+                                                  complete=True, items=[]))
+        frozen = writer.freeze(self.root, binding, render_checkin(slot="S2", state="ok"))
+        message = BoardMessage("r1", "checkin:sample:holder:S2", "holder", "supervisor",
+                               "STATUS", None, frozen["body"], "h3", "l1")
+        current = previous._replace(comment_id=100, at=self.now(),
+                                    url=previous.url.replace("99", "100"),
+                                    message_id=message.message_id, body=format_message(message))
+
+        for posts, verified, gap in (([previous, current], 2, False),
+                                     ([current], 1, True),
+                                     ([previous, current._replace(url=previous.url)], 2, True),
+                                     ([previous._replace(edited=True), current], 1, True)):
+            observed = Observations(workspace, routes)
+            observed(posts, {"acme/team#11", "acme/team#12"})
+            self.assertEqual(len(observed.records), verified)
+            self.assertEqual(bool(observed.history_gaps), gap)
+
+        with patch.dict(os.environ, {"XDG_STATE_HOME": str(self.root / "cold-state")}):
+            cold = Observations(workspace, routes)
+            cold([previous, current], {"acme/team#11", "acme/team#12"})
+            self.assertEqual(len(cold.records), 1)
+            self.assertTrue(cold.history_gaps)
 
     def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
         self.invoke("pulse", *self.holder, "--full")
@@ -697,6 +805,91 @@ future_work = true
             self.assertTrue(view["gaps"])
             self.assertFalse(view["reports"][0]["reported"])
 
+    def _checked_publication(self):
+        from otto.pulse_review_cli import ReviewPublication
+
+        (self.root / "otto.toml").write_text(CONFIG.replace("lead-bot", "holder-bot"))
+        self.routes = _routes(load_workspace(self.root))
+        self.invoke("pulse", *self.holder, "--json", "--full")
+        self.post()
+        post = self.posts[0]._replace(author_id=7001)
+        # Simulate the controller registration and the broker's checked send.
+        # Neither the role nor the assignment comes from decoding the post.
+        publication = ReviewPublication(
+            "broker-99", "https://github.com/acme/team/issues/11#issuecomment-99", 7001,
+            hashlib.sha256(post.body.encode("utf-8")).hexdigest(),
+            self.routes["holder"].binding(self.workspace, "S1"), True)
+        return post, publication
+
+    def test_independent_publication_read_is_repeatable_and_bound_to_the_original_assignment(self):
+        from dataclasses import replace
+        from otto.pulse_review_cli import Observations
+
+        post, publication = self._checked_publication()
+        calls = []
+
+        def read(repo, issue, comment):
+            calls.append((repo, issue, comment))
+            return publication
+
+        for retired in (False, True):
+            routes = dict(self.routes)
+            if retired:
+                routes["holder"] = replace(routes["holder"], generation=3, session="replacement")
+            for reader in ("remote-a", "remote-b"):
+                with self.subTest(retired=retired, reader=reader), patch.dict(
+                        os.environ, {"XDG_STATE_HOME": str(self.root / reader)}):
+                    observed = Observations(load_workspace(self.root), routes, read_publication=read)
+                    observed([post, post], {post.board})
+                    self.assertFalse(observed.gaps + observed.history_gaps)
+                    records = list(observed.checked_records())
+                    self.assertEqual(len(records), 1)
+                    self.assertEqual(records[0]["binding"], publication.binding)
+                    self.assertEqual(records[0]["url"], post.url)
+        self.assertEqual(calls, [("acme/team", 11, 99)] * 4)
+
+    def test_authoritative_refusal_or_gap_cannot_fall_back_to_a_local_send(self):
+        from dataclasses import replace
+        from otto.pulse_review_cli import Observations
+
+        post, publication = self._checked_publication()
+        cases = (
+            (post, None, "missing"),
+            (post, True, "refused"),
+            (post, replace(publication, receipt_id=""), "refused"),
+            (post, replace(publication, grant_valid=False), "refused"),
+            (post, replace(publication, author_id=7002), "refused"),
+            (post, replace(publication, content_sha256="0" * 64), "refused"),
+            (post, replace(publication, binding=dict(publication.binding, generation=3)), "refused"),
+            (post, replace(publication, binding=dict(publication.binding, session="elsewhere")), "refused"),
+            (post._replace(comment_id=101, url=post.url[:-2] + "101"), publication, "refused"),
+        )
+        with patch.object(writer, "confirmed", side_effect=AssertionError("unexpected fallback")):
+            for candidate, result, problem in cases:
+                with self.subTest(problem=problem, result=repr(result)[:70]):
+                    observed = Observations(load_workspace(self.root), self.routes,
+                                            read_publication=lambda *args: result)
+                    observed([candidate], {candidate.board})
+                    self.assertFalse(observed.records)
+                    self.assertIn(problem, observed.history_gaps[0])
+                    self.assertIn("holder", observed.reported)
+
+            def offline(*args):
+                raise OSError("private diagnostic")
+
+            observed = Observations(load_workspace(self.root), self.routes, read_publication=offline)
+            observed([post], {post.board})
+            self.assertEqual(observed.history_gaps, [f"Review publication unavailable at {post.url}"])
+            self.assertFalse(observed.records)
+
+            observed = Observations(load_workspace(self.root), self.routes,
+                                    read_publication=lambda *args: publication)
+            observed([post._replace(edited=True)], {post.board})
+            self.assertFalse(observed.records)
+            observed([post, post._replace(edited=True)], {post.board})
+            self.assertFalse(observed.records)
+            self.assertIn("Conflicting review observations", observed.history_gaps[0])
+
     def test_failed_preflight_leaves_the_answer_for_the_corrected_send(self):
         self.invoke("pulse", *self.holder, "--json", "--full")
         self.invoke("pulse", "respond", "A", "fixed", *self.holder,
@@ -738,6 +931,60 @@ future_work = true
         self.assertEqual(decoded["receipt"]["prior"][0]["binding"]["slot"], "S1")
         self.assertEqual(self.inspect()["reports"][0]["last_action"], "Restored placement")
         self.assertEqual(len(self.posts), 1)
+
+    def test_a_fresh_supervisor_reads_the_dispatch_frontier_through_the_host_provider(self):
+        from otto.pulse_expected import ExpectedDispatchFinding
+        issued = datetime(2026, 12, 29, 19, 0, tzinfo=timezone.utc)
+        due = datetime(2026, 12, 29, 20, 0, tzinfo=timezone.utc)
+        rows = (ExpectedDispatchFinding(
+            "plant", "task:garden/plant", "r1", "acme/garden", "holder", "", issued, due,
+            "open", "No worker is assigned", "Arrange a worker and verify the start and progress",
+            ("fixture:inventory",), True),
+            ExpectedDispatchFinding(
+                "water", "task:garden/water", "r1", "acme/garden", "holder", "attempt-7", issued,
+                due + timedelta(hours=1), "running", "Verified start is awaiting verified progress",
+                "Verify progress on the current attempt", ("fixture:start",), False))
+        self.dispatches = rows
+        reviews = ("pulse", "--for", "supervisor", "--reviews", "pending", "--json")
+        targets = lambda view: {row["spec"]["target"]: row for row in view["rows"]}
+        # Without a host provider the duty is read from the document alone: no authority.
+        bare = json.loads(self.invoke(*reviews))
+        self.assertFalse(targets(bare)[PLANT]["spec"]["dispatch"])
+        with patch("otto.cli._read_dispatch", operator_dispatch_provider):
+            first = json.loads(self.invoke(*reviews))
+            second = json.loads(self.invoke(*reviews))
+            with patch("otto.bootstrap.pulse.read_pulse", side_effect=lambda *a, **k: self.read(
+                    *a, review_reader=lambda posts, boards: None, **k)):
+                plain = self.invoke("pulse", "--for", "supervisor")
+        duty = targets(first)[PLANT]
+        self.assertEqual((duty["spec"]["dispatch"], duty["spec"]["authority"], duty["due"]),
+                         (True, "fixture:authority", "2026-12-29T20:00:00+00:00"))
+        # A fresh read of the same unrecovered duty keeps its original deadline and custody.
+        again = targets(second)[PLANT]
+        self.assertEqual((again["spec"], again["due"], again["state"]),
+                         (duty["spec"], duty["due"], duty["state"]))
+        self.assertRegex(plain, r"frontier\s+2 eligible · 0 accepted · 1 verified starts · 1 bound")
+        self.assertRegex(plain, r"oldest\s+garden/plant · expected by 29 Dec 20:00Z · proof fixture:inventory")
+
+    def test_fallback_sender_diagnostic_needs_a_valid_envelope_and_separate_marker(self):
+        from otto.packs.boards.checkin import render_checkin
+
+        marker = "pulse-sender: blocked"
+        message = BoardMessage("r1", "checkin:sample:holder:X", "holder", "supervisor",
+                               "STATUS", None, render_checkin(slot="X", state="ok")
+                               + "\n" + marker + "\nSender store unavailable", "h2", "l1")
+        body = format_message(message)
+        status = _Post("acme/team#11", 1, "https://github.com/acme/team/issues/11#issuecomment-1",
+                       self.now(), "holder", "supervisor", "STATUS", "", message.message_id,
+                       "", body, "holder-bot", False, "r1", True)
+        for malformed in (body.replace("type: STATUS", "bcc: other\ntype: STATUS"),
+                          body.replace(marker + "\n", marker + " — ")):
+            self.posts = [status._replace(body=malformed)]
+            self.assertFalse(self.inspect()["exceptions"])
+        self.posts = [status]
+        view = self.inspect()
+        self.assertEqual(view["exceptions"][0]["reason"], "publication-blocked")
+        self.assertFalse(view["reports"][0]["delivered_at"])
 
     def test_fallback_is_one_publication_fault_until_a_checked_status(self):
         from otto.packs.boards.checkin import render_checkin

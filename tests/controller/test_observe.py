@@ -22,6 +22,10 @@ _REPO_ROOT = Path(__file__).resolve().parents[2]
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from otto.controller.cas import ControllerRefused  # noqa: E402
+from otto.controller.fence import COMPLETED, FAILED, RESERVED, ScheduleStore  # noqa: E402
+from otto.controller.runner import ControllerRunner, ShellLauncher  # noqa: E402
+from otto.controller.service import ControllerService  # noqa: E402
 from otto.runtime.directory import parse_liveness_snapshot  # noqa: E402
 
 
@@ -148,6 +152,7 @@ class OutboxDeliveryTests(NotifyCase):
         report = self.drain(transport)  # a "restarted" process: the destination can now be asked
         self.assertEqual(transport.sent, ["a1"], "found at the destination, so not sent again")
         self.assertEqual([d["id"] for d in report["delivered"]], ["a1"])
+        self.assertEqual(report["health"]["state"], "ok")
 
     def test_a_lost_reply_that_cannot_be_looked_up_costs_one_blind_resend_not_a_loop(self):
         self.raise_alert()
@@ -329,6 +334,7 @@ class DrainCliTests(NotifyCase):
         code, report = self.run_cli([{"id": "has spaces", "kind": "schedule"}], Scripted())
         self.assertEqual(code, 0)
         self.assertEqual(report["rejected"][0]["id"], "has spaces")
+        self.assertEqual(report["health"]["state"], "degraded")
         self.assertEqual(report["delivered"], [])
 
 
@@ -446,6 +452,94 @@ class FleetTests(NotifyCase):
         self.assertEqual((self.dir / observe.FLEET_PROJECTION_NAME).read_bytes(), before)
 
 
+class ObservationRestartTests(NotifyCase):
+    def test_sent_digest_is_not_replayed_when_the_fence_outcome_was_lost(self):
+        self._crash_after_effect("digest", "3h", timedelta(hours=3))
+
+    def test_fleet_list_interruption_recovers_after_lease_expiry(self):
+        self._crash_after_effect("fleet", "30m", timedelta(minutes=30))
+
+    def _crash_after_effect(self, action, schedule, interval):
+        remote = str(self.dir / "state.git")
+        subprocess.run(["git", "init", "--quiet", "--bare", remote], check=True)
+        moment = NOW
+        store = ScheduleStore(remote, [action, "other"], clock=lambda: moment)
+        self.addCleanup(store.close)
+        fence = store.fence_for(action)
+        handoff = dict(frozen_at=iso(NOW - timedelta(seconds=1)), held_hosts=[], adopted=[], owed=[])
+        rows = [dict(id=action, kind="interval", schedule=schedule, last_run_at=iso(NOW - interval),
+                     timeout_seconds=300, command=f"python -m deploy.aws.controller.observe {action}"),
+                dict(id="other", kind="once", schedule=iso(NOW + timedelta(seconds=1)),
+                     command="python -m deploy.aws.controller.tick --host h")]
+        calls = []
+        destination = Scripted()
+
+        def launch(spec, key, intent):
+            calls.append(key.name)
+            if spec.schedule_id == "digest":
+                observe.run_digest(workspace="/ws", directory=self.dir, now=moment, deliver=False,
+                                   env={"OTTO_SLOT_OB": key.name}, runner=lambda argv, **kw:
+                                   subprocess.CompletedProcess(argv, 0, "Lead digest", ""))
+                self.drain(destination)
+            elif spec.schedule_id == "fleet":
+                observe.run_fleet(directory=self.dir, now=moment, env={}, runner=lambda argv, **kw:
+                                  subprocess.CompletedProcess(argv, 0, '{"instances":[]}', ""))
+            return {"status": "ok", "returncode": 0}
+
+        def start():
+            launcher = ShellLauncher(host_lock=self.dir / "lock", max_in_flight=1)
+            runner = ControllerRunner(rows, store, mode="live", clock=lambda: moment, holder="test",
+                                      launch=launch, launcher=launcher, ledger=self.dir / "ledger")
+            runner.bind_pulse_runner(lambda args: {"ok": True})
+            service = ControllerService(runner, handoff)
+            self.addCleanup(service.close)
+            return service
+
+        first = start()
+        with mock.patch.object(fence, "record_outcome", side_effect=ControllerRefused("crash")):
+            with self.assertRaisesRegex(ControllerRefused, "crash"):
+                first.replay(1)
+        first.close()
+        original = fence.reservation(action, iso(NOW))
+        self.assertEqual(original.state, RESERVED)
+        self.assertEqual(calls, [original.key.name])
+        if action == "digest":
+            self.assertEqual(destination.sent, ["lead-digest:" + original.key.name])
+        else:
+            self.assertTrue((self.dir / observe.FLEET_PROJECTION_NAME).exists())
+            moment += timedelta(minutes=17)
+            self.assertTrue(fence.ownership().expired(moment))
+
+        resumed = start()
+        if action == "digest":
+            # A second interruption after the fence CAS must recover the same
+            # terminal receipt and outbox debt, not repeat the digest.
+            with mock.patch.object(resumed.control, "write_tree", side_effect=ControllerRefused("lost")):
+                with self.assertRaisesRegex(ControllerRefused, "lost"):
+                    resumed.replay(1)
+            resumed.close()
+            resumed = start()
+        moment += timedelta(seconds=1)
+        interrupted, other = resumed.replay(1)
+        closed = fence.reservation(action, iso(NOW))
+        self.assertEqual((closed.state, closed.intent_id, closed.receipt), (FAILED, original.intent_id, interrupted))
+        self.assertEqual(interrupted["outcome"], "interrupted")
+        self.assertIsNone(closed.no_launch_evidence)
+        self.assertEqual(other["status"], "ok")  # the only slot was free in the very first pass
+        control = json.loads(resumed.control.read_tree()[1]["control.json"])
+        self.assertEqual(control["active"], {})
+        self.assertEqual(control["schedules"][action]["last_status"], "interrupted")
+        self.assertIn(interrupted["pending_notify"]["id"], control["pending"])
+        self.assertEqual(resumed.replay(1), [])
+        moment = NOW + interval
+        self.assertEqual(resumed.replay(1)[0]["status"], "ok")
+        following = fence.reservation(action, iso(moment))
+        self.assertEqual(following.state, COMPLETED)
+        self.assertEqual(calls, [original.key.name, f"other@{iso(NOW + timedelta(seconds=1))}", following.key.name])
+        if action == "digest":
+            self.assertEqual(destination.sent, ["lead-digest:" + original.key.name, "lead-digest:" + following.key.name])
+
+
 class DigestTests(NotifyCase):
     def pulse(self, code=0, out="# Lead digest\n3 asks"):
         return lambda argv, **kw: subprocess.CompletedProcess(argv, code, out, "bad" if code else "")
@@ -528,6 +622,73 @@ class WatchdogTests(unittest.TestCase):
 
     def state(self):
         return json.loads(self.s3.objects[watchdog.DEFAULT_STATE_KEY])
+
+    def test_real_drain_and_published_status_page_despite_fresh_heartbeat_then_recover(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name)
+        remote = str(root / "state.git")
+        subprocess.run(["git", "init", "--quiet", "--bare", remote], check=True)
+        moment = NOW
+        store = ScheduleStore(remote, ["future"])
+        self.addCleanup(store.close)
+        launcher = ShellLauncher(host_lock=root / "lock")
+        runner = ControllerRunner([dict(id="future", kind="once", schedule=iso(NOW + timedelta(days=1)),
+                                        command="python -m deploy.aws.controller.tick --host h")],
+                                  store, mode="live", holder="h", clock=lambda: moment, launcher=launcher)
+        runner.bind_pulse_runner(lambda args: {"ok": True})
+        put = FakePut()
+        route = Scripted(ready="no audience; token ghp_" + "a" * 30)
+        notify.enqueue("urgent", "fault", "source", severity="urgent", state_dir=root)
+
+        def hook(module, action, payload, timeout, env):
+            if action == "drain":
+                return notify.drain(payload["pending"], transport=route, directory=root)
+            if action == "publish":
+                return observe.publish(payload, directory=root, put=put, now=moment)
+            return {}
+
+        service = ControllerService(runner, dict(frozen_at=iso(NOW), held_hosts=[], adopted=[], owed=[]),
+                                    adapter=hook)
+        self.addCleanup(service.close)
+
+        def step():
+            service.tick()
+            for future in service.hooks.values():
+                future.result(timeout=5)
+            key, status = put.writes[-1]
+            self.assertTrue(key.endswith("status.json"))
+            self.assertEqual(status["tick_at"], iso(moment))
+            self.put_status(status)
+            return status["delivery"]
+
+        step()
+        health = step()
+        self.assertEqual((health["status"], health["pending"]), ("degraded", 1))
+        self.assertIn("no audience", health["last_error"])
+        self.assertNotIn("ghp_", health["last_error"])
+        self.assertTrue(self.run_at(moment)["verdict"]["healthy"])
+        moment += timedelta(seconds=watchdog.DELIVERY_GRACE_SEC)
+        step()
+        self.assertEqual(self.run_at(moment)["verdict"]["kind"], watchdog.DELIVERY)
+        self.run_at(moment)
+        self.assertEqual([n["kind"] for n in self.pages], ["page"])
+        route.ready = ""
+        with sqlite3.connect(root / notify.OUTBOX_NAME) as c:
+            c.execute("UPDATE alerts SET next_attempt_at = 0, lease_until = 0")
+        step()
+        self.assertEqual(step()["pending"], 0)
+        self.assertTrue(self.run_at(moment)["verdict"]["healthy"])
+        self.assertEqual([n["kind"] for n in self.pages], ["page", "recovery"])
+
+    def test_stuck_or_unconfigured_delivery_is_independent_of_heartbeat(self):
+        for status, pending, oldest in (("unconfigured", 0, 0), ("ok", 1, 900)):
+            delivery = dict(status=status, pending=pending, oldest_pending_age_s=oldest,
+                            degraded_since=iso(NOW - timedelta(hours=1)))
+            doc = observe.build_status(evaluation(delivery=delivery))
+            self.assertEqual(watchdog.evaluate(doc, now=NOW, max_age=600)["kind"], watchdog.DELIVERY)
+            doc["tick_at"] = iso(NOW - timedelta(hours=1))
+            self.assertEqual(watchdog.evaluate(doc, now=NOW, max_age=600)["kind"], watchdog.STALE)
 
     def test_a_fresh_heartbeat_pages_nobody(self):
         self.put_status(good_status(NOW - timedelta(minutes=2)))

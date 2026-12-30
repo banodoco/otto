@@ -182,3 +182,44 @@ class AstridDispatchObserverTests(unittest.TestCase):
         del self.rules['release_hold']
         self.attention.append('CHECK [107] R1.6: GitHub REST refused HTTP 403')
         self.assertFalse(self._observe(at(20, 4))['complete'])
+
+    def test_attempt_projection_is_optional_and_separate_from_frontier_coverage(self):
+        # A retained failure can be absent from READY. A sibling with no
+        # worker is still present, including when a receipt is unreadable.
+        self.ready[:] = [(141, 'EX-3', 'N')]
+        self.permit['cards']['141/EX-3'] = dict(repo='banodoco/astrid-app', paths=['src'])
+        receipt = attempt(142, 'R1.12', OLD, 'RECONCILE', transport='native')
+        self.receipts[:] = [receipt]
+        self.assertNotIn('native_attempts', self._observe(at(20, 20)))
+        self.args.include_attempts = True
+        unavailable = self._observe(at(20, 20))
+        self.assertFalse(unavailable['native_attempts']['complete'])
+        self.assertTrue(unavailable['complete'])
+        self.assertEqual(unavailable['expectations'][0]['scope'], 'task:141/EX-3')
+
+        def inspect(folder, item, **scope):
+            self.assertEqual(folder, self.args.state_dir)
+            self.assertIs(item, receipt)
+            self.assertEqual(scope, dict(lane=LANE, run=RUN, observed_at=at(20, 20), valid_until=at(20, 25)))
+            payload = Path(__file__).parent / 'fixtures/pulse_recovery/native-exit-v1.json'
+            raw = payload.read_bytes().rstrip(b'\n')
+            return dict(source_digest=hashlib.sha256(raw).hexdigest(), observation=json.loads(raw))
+
+        self.dispatch.observe_attempt = inspect
+        result = self._observe(at(20, 20))
+        self.assertTrue(result['native_attempts']['complete'])
+        exported, = result['native_attempts']['rows']
+        self.assertEqual(exported['source_digest'], '23ec88a2df973d6eaf3acb0bbeac1d3fa481b29959153dba5d6c6b60489c4336')
+        self.assertNotIn('evidence', result)
+        self.receipts.append(dict(receipt))
+        self.assertFalse(self._observe(at(20, 20))['native_attempts']['complete'])
+        self.receipts.pop()
+
+        def lost(*args, **kwargs):
+            raise ValueError('/private/never-export')
+
+        self.dispatch.observe_attempt = lost
+        failed = self._observe(at(20, 20))
+        self.assertFalse(failed['native_attempts']['complete'])
+        self.assertNotIn('private', json.dumps(failed))
+        self.assertTrue(failed['complete'])

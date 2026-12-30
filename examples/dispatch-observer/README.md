@@ -131,3 +131,28 @@ Only a fresh, matching lane log with a structured admission-busy result
 can explain the first named card without a holder on that schedule.
 Keep the obligation open if that diagnostic expires. Never select a log
 by lane name alone when multiple transports share the directory.
+
+## Read a guarded native attempt
+
+Use `--include-attempts` only with an operator-authorized checkout that
+provides Astrid's `task_dispatch.observe_attempt`. The optional
+`native_attempts` batch contains redacted observations and their SHA-256
+digests. The expected-work recorder consumes the ordinary inventory. It
+does not authenticate or publish this batch. Keep the batch separately
+in the operator's checked observation store. No attempt data travels
+through a worker comment.
+
+An absent inspector, incomplete board walk, ambiguous operation, missing
+generation or changed receipt leaves the batch unavailable or incomplete.
+This cannot remove an eligible task from the ordinary inventory. A recorded
+native terminal exit can show a failure before the worker posts anything.
+An answer alone cannot establish task progress.
+
+A trusted reader resolves the current binding, original duty, immutable
+reference and digest independently. It calls
+`otto.pulse_review_dispatch.resolve_attempt_export` for each registered
+source before returning rows to Pulse. Missing bytes, a stale registration
+or a mismatched digest must remain a coverage gap. Keep independent custody
+and execution observations separate. The offline compatibility check uses
+[the same synthetic exit](../../tests/fixtures/pulse_recovery/native-exit-v1.json)
+as Astrid. It grants no authority to recover or start a worker.
