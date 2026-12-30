@@ -149,14 +149,16 @@ class EnvelopeAndReceiptTest(_Base):
         self.assertEqual(0, receipt["returncode"])
         self.assertEqual(f"{SCHEDULE}|otto-lead|{SCHEDULE}@{SLOT}",
                          (workdir / "env.txt").read_text(encoding="utf-8"))
-        self.assertEqual(str(workdir), (workdir / "pwd.txt").read_text(encoding="utf-8").strip())
+        self.assertTrue(workdir.samefile((workdir / "pwd.txt").read_text(encoding="utf-8").strip()))
         # A real receipt is persisted, and it is the same object the caller saw.
         saved = json.loads(Path(receipt["receipt_path"]).read_text(encoding="utf-8"))
         self.assertEqual(receipt["job_id"], saved["job_id"])
         self.assertEqual("intent-xyz", saved["intent_id"])
         self.assertEqual(0, saved["returncode"])
         self.assertEqual("failure", saved["notify_on"])
-        self.assertFalse(saved["notified"], "a clean exit is not notified under the default rule")
+        self.assertFalse(saved["notify_requested"])
+        self.assertFalse(saved["queued"])
+        self.assertIsNone(saved["delivered"])
 
     def test_notify_on_parity(self):
         self.assertTrue(_notify_wanted(None, 1))
@@ -166,15 +168,16 @@ class EnvelopeAndReceiptTest(_Base):
         self.assertTrue(_notify_wanted([2, 3], 3))
         self.assertFalse(_notify_wanted([2, 3], 1))
 
-    def test_a_failing_command_alerts_once_under_the_default_rule(self):
-        seen: list[dict] = []
-        launcher = self.launcher(notifier=seen.append)
-        spec = self.spec(command="false")
-        receipt = launcher(spec, ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f")
+    def test_a_failing_command_queues_a_redacted_event_without_claiming_delivery(self):
+        receipt = self.launcher()(self.spec(command="echo private; false"),
+                                  ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f")
         self.assertEqual("failed", receipt["status"])
-        self.assertTrue(receipt["notified"])
-        self.assertEqual(1, len(seen))
-        self.assertEqual(receipt["job_id"], seen[0]["job_id"])
+        saved = Path(receipt["receipt_path"]).read_text()
+        self.assertNotIn("private", saved)
+        self.assertTrue(receipt["notify_requested"])
+        self.assertTrue(receipt["queued"])
+        self.assertIsNone(receipt["delivered"])
+        self.assertEqual(receipt["job_id"], json.loads(saved)["pending_notify"]["job_id"])
 
 
 class AdmissionTest(_Base):

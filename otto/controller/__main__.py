@@ -6,7 +6,7 @@ separately, so it owns its own argument parser and imports nothing from
 import-closure proof.
 
     python -m otto.controller --mode shadow --once --schedules deploy/default-schedules.json
-    python -m otto.controller --mode live --repo /path/to/bare.git --holder host-a
+    python -m otto.controller --serve --mode live --config /etc/otto/controller.toml
 """
 
 from __future__ import annotations
@@ -29,6 +29,7 @@ from .runner import (
     load_schedules,
     pulse_command,
 )
+from .service import serve
 from .shadow import ShadowLedger
 
 
@@ -43,8 +44,10 @@ def build_parser() -> argparse.ArgumentParser:
         description="P4-5a schedule controller: shadow-first, Git CAS fenced.")
     parser.add_argument("--mode", choices=("shadow", "live"), default="shadow",
                         help="shadow observes and never claims; live fences before dispatch")
-    parser.add_argument("--once", action="store_true",
-                        help="run one pass and exit (required for a supervised tick)")
+    execution = parser.add_mutually_exclusive_group()
+    execution.add_argument("--once", action="store_true", help="run one finite pass and exit")
+    execution.add_argument("--serve", action="store_true",
+                           help="run the foreground live controller from the frozen handoff")
     parser.add_argument("--schedules", default=_env_default("OTTO_CONTROLLER_SCHEDULES"),
                         help="JSON schedule document to evaluate")
     parser.add_argument("--repo", default=_env_default("OTTO_CONTROLLER_FENCE_REPO"),
@@ -66,7 +69,8 @@ def build_parser() -> argparse.ArgumentParser:
                         help="replay this many seconds before now instead of a single instant")
     parser.add_argument("--max-in-flight", type=int, default=MAX_IN_FLIGHT,
                         help=f"bounded concurrent jobs on this host (default {MAX_IN_FLIGHT})")
-    parser.add_argument("--launch-timeout", type=float, default=None,
+    parser.add_argument("--launch-timeout", type=float,
+                        default=_env_default("OTTO_CONTROLLER_TIMEOUT_SECONDS"),
                         help="wall-clock ceiling for one job, in seconds")
     parser.add_argument("--receipts-dir", default=_env_default("OTTO_CONTROLLER_RECEIPTS"),
                         help="directory the launcher writes one JSON receipt per job into")
@@ -122,9 +126,12 @@ def main(argv: list[str] | None = None) -> int:
         print("a schedule document is required (--schedules or OTTO_CONTROLLER_SCHEDULES)",
               file=sys.stderr)
         return 2
-    mode = args.mode if args.mode in ("shadow", "live") else "shadow"
-    if mode != "live" and args.mode != "shadow":
-        mode = "shadow"
+    mode = args.mode
+    if args.serve and (mode != "live" or not holder or not workspace or args.replay_since
+                       or args.window_seconds or args.reconcile or args.schedule_id or args.pulse_cmd):
+        print("--serve requires live mode, holder, workspace and the full pinned schedule; "
+              "replay and pulse overrides are not allowed", file=sys.stderr)
+        return 2
 
     try:
         schedules = load_schedules(schedules_path)
@@ -143,7 +150,11 @@ def main(argv: list[str] | None = None) -> int:
     # check non-atomic with the slot reservation it fences. The store builds a
     # *real* fence for each schedule and refuses the ``refs/otto/coordination``
     # namespace collision, so no dispatch path is ever handed ``fence=None``.
-    store = ScheduleStore(repo, [spec.schedule_id for spec in schedules])
+    try:
+        store = ScheduleStore(repo, [spec.schedule_id for spec in schedules])
+    except ControllerRefused as exc:
+        print(f"controller store refused: {type(exc).__name__}", file=sys.stderr)
+        return 1
 
     ledger_path = (args.ledger or config.get("ledger")
                    or str(Path(os.environ.get("TMPDIR", "/tmp")) /
@@ -156,29 +167,37 @@ def main(argv: list[str] | None = None) -> int:
         "host": holder, "max_in_flight": args.max_in_flight}
     if args.launch_timeout is not None:
         launcher_kwargs["timeout_s"] = args.launch_timeout
+    if args.serve:
+        root = Path(os.environ.setdefault("OTTO_CONTROLLER_STATE_DIR", "/var/lib/otto-controller"))
+        os.environ.update(OTTO_CONTROLLER_FENCE_REPO=repo, OTTO_CONTROLLER_WORKSPACE=workspace,
+                          OTTO_CONTROLLER_HOLDER=holder, OTTO_CONTROLLER_SCHEDULES=schedules_path)
+        launcher_kwargs.update(receipts_dir=root / "receipts", host_lock=root / "controller.lock")
     if args.receipts_dir:
         launcher_kwargs["receipts_dir"] = args.receipts_dir
     if args.host_lock:
         launcher_kwargs["host_lock"] = args.host_lock
 
-    runner = ControllerRunner(
-        schedules, fence=store, pulse_cmd=pulse_cmd, mode=mode,
-        ledger=ShadowLedger(ledger_path), holder=holder,
-        launcher=ShellLauncher(**launcher_kwargs))
-
-    since = args.replay_since
-    if since is None and args.window_seconds:
-        from datetime import datetime, timedelta, timezone
-        since = (datetime.now(timezone.utc) -
-                 timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    launcher = None
     try:
+        launcher = ShellLauncher(**launcher_kwargs)
+        runner = ControllerRunner(schedules, fence=store, pulse_cmd=pulse_cmd, mode=mode,
+                                  ledger=ShadowLedger(ledger_path), holder=holder, launcher=launcher)
+        if args.serve:
+            serve(runner)
+            return 0
+        since = args.replay_since
+        if since is None and args.window_seconds:
+            from datetime import datetime, timedelta, timezone
+            since = (datetime.now(timezone.utc) -
+                     timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
         decisions = (runner.reconcile_unclaimed_slots(since) if args.reconcile
                      else runner.run_once(since=since))
-    except ControllerRefused as exc:
-        print(f"controller refused: {exc}", file=sys.stderr)
+    except (ControllerRefused, OSError, ValueError, KeyError) as exc:
+        print(f"controller refused: {type(exc).__name__ if args.serve else exc}", file=sys.stderr)
         return 1
     finally:
-        runner.launcher.close()
+        if launcher is not None:
+            launcher.close()
         store.close()
 
     if args.json:

@@ -269,9 +269,12 @@ class DeferralVsAmbiguityTest(_AdapterCase):
         self.assertEqual(DEFERRED_NO_LAUNCH, deferred.state)
         self.assertNotIn(DEFERRED_NO_LAUNCH, SPENT_STATES, "a deferral carries proof nothing ran")
 
-        # The one re-arm path: supply the same class of evidence.
+        # A retry cannot invent a new verdict for the previous attempt.
+        with self.assertRaises(ReservationRefused):
+            adapter.reserve_due(spec, "2026-01-01T12:30:00Z",
+                                no_launch_evidence={"reason": "retry", "returncode": 0})
         rearmed = adapter.reserve_due(spec, "2026-01-01T12:30:00Z",
-                                      no_launch_evidence={"reason": "retry", "returncode": 0})
+                                      no_launch_evidence=deferred.no_launch_evidence)
         self.assertEqual(RESERVED, rearmed.state)
 
     def test_ambiguity_marks_the_slot_spent_and_is_never_relaunched(self):
