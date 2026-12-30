@@ -802,7 +802,11 @@ def _dispatch_frontier_lines(doc, rows):
     if not rows:
         return []
     started = sum(row['state'] in ('running', 'recovered') or bool(row.get('start_ref')) for row in rows)
-    landed = {point['card'].casefold() for point in doc.get('checkpoints') or ()
+    # A checkpoint names ``project:<project>`` and the bare card; a task scope joins them as
+    # ``task:<project>/<card>`` (a card that already carries its project stands alone).
+    landed = {(point['card'] if '/' in point['card'] else
+               f"{point['project'].partition(':')[2]}/{point['card']}").casefold()
+              for point in doc.get('checkpoints') or ()
               if point.get('state') == 'landed' and point.get('pr')}
     accepted = sum(row['scope'].removeprefix('task:').casefold() in landed for row in rows)
     bound = sum(bool(row.get('binding')) for row in rows)

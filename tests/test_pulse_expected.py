@@ -219,12 +219,35 @@ class FrontierRenderTests(unittest.TestCase):
         start = observation(taken, 'start', at(19, 40), 'start proof')
         progress = observation(taken, 'progress', at(19, 45), 'progress proof')
         recovered = finding(read(REFUSED, taken, evidence=(start, progress)))
-        landed = {'card': '142/R1.12', 'project': 'project:142', 'state': 'landed', 'pr': 'acme/otto#9'}
+        landed = {'card': 'R1.12', 'project': 'project:142', 'state': 'landed', 'pr': 'acme/otto#9'}
+        other = replace_state(landed, card='R1.13')
         for points, accepted in (((), 0), ((replace_state(landed, state='started'),), 0),
-                                 ((replace_state(landed, pr=None),), 0), ((landed,), 1)):
+                                 ((replace_state(landed, pr=None),), 0), ((other,), 0),
+                                 ((landed,), 1), ((replace_state(landed, card='142/R1.12'),), 1)):
             with self.subTest(points=points):
                 self.assertRegex(render(recovered, checkpoints=points),
                                  rf'1 eligible · {accepted} accepted · 1 verified starts')
+
+    def test_a_start_witnessed_before_the_deadline_or_during_a_hold_is_kept(self):
+        early = replace(INCIDENT_EXPECTATION, binding=NEW, blocker=None, missed_at=None,
+                        due_at=REFUSED + timedelta(hours=1))
+        held = replace(early, hold_reason='Waiting for the lease', refs=('lease:42',),
+                       hold_until=REFUSED + timedelta(hours=2), due_at=ISSUED + timedelta(minutes=5))
+        for item, state in ((early, 'pending'), (held, 'held')):
+            with self.subTest(state):
+                start = observation(item, 'start', at(19, 40), 'early start proof')
+                result = finding(read(REFUSED, item, evidence=(start,)))
+                self.assertEqual((result.state, result.start_ref), (state, 'early start proof'))
+                self.assertRegex(render(result), r'1 eligible · 0 accepted · 1 verified starts')
+        # Observed before the deadline but read after it: unknown, yet the start stands.
+        soon = replace(early, due_at=REFUSED + timedelta(minutes=1))
+        start = observation(soon, 'start', at(19, 40), 'early start proof')
+        result = finding(read(REFUSED, soon, evidence=(start,)), end=REFUSED + timedelta(minutes=2))
+        self.assertEqual((result.state, result.start_ref), ('unknown', 'early start proof'))
+        # Missing coverage cannot witness a start, so an unreadable inventory reports none.
+        stale = read(REFUSED, replace(early, due_at=ISSUED + timedelta(minutes=5), missed_at=None),
+                     complete=False, evidence=(observation(early, 'start', at(19, 40), 'p'),))
+        self.assertEqual(finding(stale).start_ref, '')
 
     def test_the_oldest_actionable_row_skips_holds_and_scope_labels(self):
         held = replace(INCIDENT_EXPECTATION, expectation_id='old-held', scope='task:142/R1.1',
