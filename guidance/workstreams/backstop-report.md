@@ -1,5 +1,5 @@
 ---
-description: Give the owner one concise, exceptions-first pulse report every three hours.
+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.
 skill: true
 parent: otto:workstreams/coordination
 applies_to: mr-backstop
@@ -7,28 +7,30 @@ applies_to: mr-backstop
 
 # Owner Pulse report
 
-This is the triggered owner-facing report: every three hours, turn `otto pulse` and the latest audit findings into **one short, exceptions-first read** the owner can act on in seconds. [Mr. Backstop](../roles/mr-backstop.md) runs it as the reporting half of its stewardship. It reports **movement and exceptions**, never a full restatement of the board.
+Every three hours, turn `otto pulse` and the latest audit findings into **one short, exceptions-first read** the owner can act on in seconds. [Mr. Backstop](../roles/mr-backstop.md) runs it. It reports movement and exceptions, never a restatement of the board.
 
 ## When to use
 
-Every three hours (`3h`) on the workspace's declared pace ([check-in cadence](../settings.md#check-in-cadence)), and again on demand before the owner's next decision. Run it as its own short pass — never folded into a lane's check-in, because a report that reads its own summary is not independent — and skip nothing meaningful, but report nothing that did not change.
+Every `3h` ([check-in cadence](../settings.md#check-in-cadence)), and on demand before the owner's next decision. It is its own obligation: not either [Backstop watchdog](../roles/mr-backstop.md#the-6h-check-in-effectiveness-and-12h-zoomed-out-meta-split), not the Chairman's portfolio pass, and never folded into a lane's check-in.
+
+**It runs on a clock only under an explicit grant** naming its schedule, its non-owner writer identity and its one channel. Post only there, only under that identity, never with the owner's credentials or an owner header, and write no lane board or `REQUEST`. This page grants no scheduled writer: without a grant, ask for it once and report only when the owner asks, in that conversation.
 
 ## Outcome
 
-The owner reads **one scannable report** and nothing else: which lanes moved and which stalled since the last report, whether Pulse and remediation are healthy, what was verifiably fixed at the system level, and the one or two items that genuinely need owner authority. A window with nothing new is a single line, not a re-summary.
+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.
 
 ## Inputs
 
-`otto pulse` output for the window; the latest [reliability audit](reliability-audit.md) findings and their six-step chains; the previous report, so movement is a **delta** rather than a snapshot; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.
+`otto pulse` output for the window; the latest [reliability audit](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.
 
 ## Procedure
 
-1. **Report the movement delta, not the state.** Run `otto pulse` over the window and say **what changed** lane by lane across `otto-dev` and `astrid-dev` — what started, what landed, what stalled. The owner knows the steady state; do not re-summarise the whole board.
-2. **Report Pulse and remediation health.** Say whether detection, routing and escalation are working: were genuine stalls **detected**, **received**, **acted on** and **cleared** ([the six-step chain](reliability-audit.md#procedure))? Lead with the exceptions — a broken loop, never a clean one dressed up as news.
-3. **Say what was fixed and verified.** Name what the Backstop repaired at the **system** level ([system fix and delegation](backstop-system-fix.md)) and the machine receipt that proves it, so the owner sees improvement rather than effort.
-4. **Surface only what needs owner authority.** List the items that need a decision the rules do not already grant — one line each, with the evidence and the default if the owner stays silent. Everything else stays out.
-5. **Keep it short and honest.** Exceptions first, an empty report stated as empty, and no claim without a machine fact behind it. Post on the owner's declared board or channel, and answer the report under the [four labels](check-in.md#where-status-is-written-and-how-the-four-labels-read).
+1. **Report the movement delta** lane by lane across the declared workspaces: what started, landed and stalled. A lane the audit or pulse could not read is `UNKNOWN`, never unchanged.
+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.
+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.
+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.
+5. **An empty window posts one heartbeat line and nothing else**: the window, the evidence read and the cursor, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. It is verified from this window's reads, carries no repeated narrative, and is this report's one exception to the silent unchanged pulse.
 
 ## Completion
 
-The report is complete when the owner has one scannable read — the delta, the health of detection and remediation, what was verifiably fixed, and the true owner-authority queue — every claim backed by a machine fact and nothing restated that did not change. A pass that found nothing new records only its cursor and stops.
+One report or one heartbeat per granted slot, every claim backed by a machine fact and nothing restated that did not change.

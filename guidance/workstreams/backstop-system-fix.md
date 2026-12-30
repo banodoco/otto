@@ -1,5 +1,5 @@
 ---
-description: Fix the system that should have caught a stall, rather than hand-carrying lane work.
+description: Request the repair of a system gap from its owner before anything is built, then verify the recovery independently.
 skill: true
 parent: otto:workstreams/coordination
 applies_to: mr-backstop
@@ -7,29 +7,35 @@ applies_to: mr-backstop
 
 # Backstop system fix
 
-This is the triggered repair: when the [reliability audit](reliability-audit.md) finds a gap where **Pulse, remediation or the machinery failed to catch or clear a stall**, fix the **system** that should have — not the lane's card by hand. [Mr. Backstop](../roles/mr-backstop.md) runs it as the repair half of its stewardship, in the [one authoritative home](improve.md) a rule change belongs to. A lane carried to completion proves nothing about the fleet; a detector, a route or an escalation repaired once proves every stall after it.
+When the [reliability audit](reliability-audit.md) finds that Pulse, remediation or the machinery **failed to catch or clear a stall**, get the **system** repaired by its owner, not the lane's card fixed by hand. [Mr. Backstop](../roles/mr-backstop.md) owns detection, diagnosis, the corrective request and independent recovery verification; the repair belongs to the [owner below](#procedure).
 
 ## When to use
 
-Per genuine gap found by the audit — a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached the host. Run it in the main thread only as **delegation**: scouting, building, testing and reviews go to **subagents** the Backstop manages, so the main thread keeps the verdict and the next move rather than the tool calls. Never run it to do the lane's own work.
+Per genuine system gap found by the audit: a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached its host. Never to do lane work or to build anything.
 
 ## Outcome
 
-The **system** that should have caught or cleared the stall is fixed, deployed and verified, so the same class of stall cannot recur unnoticed — with a bounded change, its proof, and a confirmed recovery on the next wakes. If the only way to clear the finding is to hand-carry a lane's card, the finding was mis-scoped and returns to the audit.
+The repair owner has the request before anything is built, and the original stall's recovery, and the detector's catch of that class, are verified independently on later wakes.
 
 ## Inputs
 
-The audit's finding and its six-step chain, naming the step that failed; the machinery that owns that step — Pulse, the intervention lifecycle, the dispatcher, the escalation path or a host adapter; the responsible Lead, Orchestrator or Chairman and their board; the routes this pass dispatches (`N` routine, `S` judgment, `X` review) from `model-routing.yaml`; and this pass's own prior fixes, so a repaired gap is **verified** rather than re-fixed.
+The audit's finding: its evidence, its recorded chain and its root-cause read. Reuse them; a finding that lacks them goes back to the [audit](reliability-audit.md#procedure), not to a second investigation.
 
 ## Procedure
 
-1. **Fact-find with parallel read-only scouts.** Dispatch several route `N` scouts, **one narrow fact each**, to establish what actually happened — never a single scout's summary. Keep the facts in the subagents' receipts, not in prose you re-derive.
-2. **Diagnose on an independent judgment route.** Hand the facts to a **`plan_judgment`** read — and route `S` where the design is load-bearing — for the root cause and the **minimal effective solution**, so diagnosis is independent of the gathering and no fix is designed by the evidence it is meant to test ([sense-check a proposal](sense-check.md#choose-the-check)).
-3. **Implement bounded, then prove.** Land the smallest change that removes the gap, on a bounded route `N` or `X`, with a focused regression that fails before the fix and passes after. Change no frozen baseline, and add no mechanism an invariant does not need.
-4. **Deploy where the machinery runs.** Ship the fix to the repositories and hosts that actually run it; a merged change that never reached the host is not a fix.
-5. **Notify the owner of the loop.** Tell the responsible Lead, Orchestrator or Chairman on their own board, naming the rule, the evidence and the next check-in — one addressed message, never a broadcast.
-6. **Verify real recovery on the next wakes.** Confirm on subsequent passes that the stall class is gone and that detection now catches what it missed; a fix not verified on the next wake is re-raised as a finding, never silently dropped.
+1. **Name the repair owner.**
+
+   | Gap | Owner | The owner |
+   | --- | --- | --- |
+   | Shared machinery: Pulse, intervention lifecycle, dispatcher, controller, scheduler, escalation path, host adapter | [Chairman](../roles/chairman.md) | commissions the engineering through [Iterate](iterate.md) and authorizes its adoption |
+   | A role or workstream rule | the Behaviour Improver ([split the write authority](chairman-meta-checkin.md#fast-pulse-and-deep-dive)) | changes it through [Improve](improve.md) |
+   | One lane's local remediation | its Lead or Orchestrator | [routes the repair](check-in.md#own-the-outcome-delegate-the-engineering) |
+
+2. **Send one corrective request before anything is built**, to that owner, naming the failed chain step, the evidence, the cause read and the readback that will prove recovery. Post it only with [write authority you already hold](../roles/mr-backstop.md#the-two-3h-passes), and carry it as a [loop](check-in.md#closed-loop-carry-over).
+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a separately authorized assignment from the owner; never merge, deploy, edit a rule or contact a worker.
+4. **An unavailable owner changes nothing.** A Chairman that is silent or past its cycle goes to the owner, through the declared owner path or the `12h` watchdog's human alert, never quietly to a Lead. Keep the request open and take over neither the build nor the adoption.
+5. **Verify recovery yourself** on later wakes, from raw evidence: the original stall is gone and the detector now raises that class. A merge, a deploy receipt or an acknowledgement is not proof. A miss follows [first and second miss](check-in.md#closed-loop-carry-over).
 
 ## Completion
 
-The pass is complete when the system that should have caught the stall is fixed, the fix reached the host, the responsible role was notified on its board, and the next wakes show the stall cleared and newly caught — with the proof attached. A pass that could only close by hand-carrying a lane's work returns to the [reliability audit](reliability-audit.md) as a mis-scoped finding.
+The request reached its owner before any build, and recovery is verified, or the finding stays open with its owner and due time.
