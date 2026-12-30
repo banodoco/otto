@@ -59,6 +59,7 @@ from .lanes import (
     carry_usage,
     parse_host_limits,
     parse_session_usage,
+    read_lane_brief,
     release_flock,
     select_lanes,
 )
@@ -156,6 +157,7 @@ class Supervisor:
                  notifier: Any = None,
                  control_dir: Path | str | None = None,
                  session_root: Path | str | None = None,
+                 workspace: Path | str | None = None,
                  pid: int | None = None,
                  model: str | None = None,
                  window_seconds: int | None = None,
@@ -166,6 +168,8 @@ class Supervisor:
         self.launch = launch
         self.notifier = notifier
         self.control_dir = Path(control_dir) if control_dir else Path.cwd()
+        #: Where a lane's relative ``brief`` resolves from.
+        self.workspace = Path(workspace) if workspace else Path.cwd()
         self.limits: HostLimits = parse_host_limits(self.config)
         self.session_root = (Path(session_root) if session_root
                              else self.control_dir / "sessions")
@@ -193,9 +197,15 @@ class Supervisor:
         here: it is :func:`otto.runtime.schedules.lane_schedule_verdict`, the
         one schedule source pause, retry and resume are read from, so a paused
         lane is never launched as a mere retry and a stalled lane is never
-        suppressed as a pause. Returns immediately with ``state: "locked"``
-        when another pass holds the writer lock; nothing is launched in that
-        case.
+        suppressed as a pause. The lane's configured brief is read into that
+        same verdict at the launch boundary: a brief that is not running
+        (disabled, opted out or declaring no schedule), malformed or unreadable
+        suppresses the lane, and nothing is launched for it. A pass narrowed to
+        ``lane`` writes only that lane's row: every other recorded row — a pause
+        above all — is carried through both status writes unchanged, so a
+        targeted run can never resume a lane it did not name. Returns
+        immediately with ``state: "locked"`` when another pass holds the writer
+        lock; nothing is launched in that case.
         """
         moment = now or datetime.now(timezone.utc)
         stamp = _stamp(moment)
@@ -214,32 +224,40 @@ class Supervisor:
             previous = self._read_status().get("lanes") or {}
             counts = {str(name): int(value or 0)
                       for name, value in (running_by_lane or {}).items()}
-            plan: list[tuple[LaneConfig, Any, bool, Mapping[str, Any]]] = []
-            schedules = _schedules()
+            plan: list[tuple[LaneConfig, Any, Mapping[str, Any], Mapping[str, Any]]] = []
             for config in select_lanes(self.config, lane=lane):
                 if not config.enabled:
                     continue
                 prev = previous.get(config.name)
                 prev = prev if isinstance(prev, Mapping) else {}
                 # Pause, retry and resume are one read of one schedule source:
-                # the lane's own recorded row, decided by the same verdict a
-                # schedule consumer resolves. A paused lane is never launched as
-                # a mere retry, and a stalled lane is never suppressed as a
-                # pause — the two readings cannot drift apart here.
-                verdict = schedules.lane_schedule_verdict(recorded=prev, resume=resume)
-                paused = verdict["state"] == schedules.LANE_PAUSED
-                admission = (Admission(True) if paused else self.limits.admits(
-                    lane=config.name, running_by_lane=counts, free_disk_gib=free_disk_gib))
-                plan.append((config, admission, paused, prev))
+                # the lane's own recorded row and its configured brief, decided
+                # by the same verdict a schedule consumer resolves. A paused
+                # lane is never launched as a mere retry, and a stalled lane is
+                # never suppressed as a pause — the two readings cannot drift
+                # apart here.
+                verdict = self._verdict(config, prev, resume)
+                admission = (Admission(True) if verdict["suppressed"]
+                             else self.limits.admits(
+                                 lane=config.name, running_by_lane=counts,
+                                 free_disk_gib=free_disk_gib))
+                plan.append((config, admission, verdict, prev))
+
+            # Rows this pass does not name are not this pass's to change: both
+            # status writes start from the recorded rows, so a lane outside a
+            # targeted run keeps its pause (and everything else) as recorded.
+            carried = {str(name): dict(row) for name, row in previous.items()
+                       if isinstance(row, Mapping)}
 
             # Publish the pass before a worker starts: each admitted lane reads as
             # running with its spend carried forward, never reset to zero.
-            running_rows: dict[str, Any] = {}
-            for config, admission, paused, prev in plan:
-                if paused:
-                    running_rows[config.name] = dict(prev)
+            running_rows: dict[str, Any] = dict(carried)
+            for config, admission, verdict, prev in plan:
+                if verdict["suppressed"]:
+                    running_rows[config.name] = self._suppressed_row(
+                        config, stamp, verdict, prev)
                     self._record(config.name, window, "refused",
-                                 detail="paused", now=moment)
+                                 detail=verdict["state"], now=moment)
                 elif admission.ok:
                     running_rows[config.name] = self._running_row(config, stamp, prev)
                 else:
@@ -251,14 +269,14 @@ class Supervisor:
             atomic_write_json(self.status_path, self._document(stamp, state="running",
                                                                lanes=running_rows))
 
-            rows: dict[str, Any] = {}
-            for config, admission, paused, prev in plan:
-                if paused or not admission.ok:
+            rows: dict[str, Any] = dict(carried)
+            for config, admission, verdict, prev in plan:
+                if verdict["suppressed"] or not admission.ok:
                     rows[config.name] = running_rows[config.name]
                     continue
                 rows[config.name] = self._run_lane(config, stamp, counts, window,
                                                    admission=admission, previous=prev,
-                                                   now=moment)
+                                                   resume=resume, now=moment)
             document = self._document(stamp, state="ran", lanes=rows)
             atomic_write_json(self.status_path, document)
             return document
@@ -270,7 +288,14 @@ class Supervisor:
     # ------------------------------------------------------------------ #
     def _run_lane(self, config: LaneConfig, stamp: str, counts: dict[str, int],
                   window: str | None, *, admission, previous: Mapping[str, Any],
-                  now: datetime) -> dict[str, Any]:
+                  resume: bool, now: datetime) -> dict[str, Any]:
+        # The launch boundary: the verdict is read again from the brief as it is
+        # now, so an edit since the pass was planned (a lane stood down, a brief
+        # broken) still stops this launch rather than only the next pass.
+        verdict = self._verdict(config, previous, resume)
+        if verdict["suppressed"]:
+            self._record(config.name, window, "refused", detail=verdict["state"], now=now)
+            return self._suppressed_row(config, stamp, verdict, previous)
         counts[config.name] = counts.get(config.name, 0) + 1
         try:
             run = self.launch(config)
@@ -299,6 +324,37 @@ class Supervisor:
         self._record(config.name, window, "ran" if run.exit_code == 0 else "failed",
                      run=run, detail=observation.get("failure_hash"), now=now,
                      cost_usd=(row["cost"] or {}).get("total"))
+        return row
+
+    def _verdict(self, config: LaneConfig, previous: Mapping[str, Any],
+                 resume: bool) -> dict[str, Any]:
+        """The lane's one schedule verdict: its configured brief and its recorded row.
+
+        A lane that names no brief is read from its recorded row alone. One that
+        does is read through :func:`otto.runtime.lanes.read_lane_brief`; a brief
+        that cannot be read is handed to the verdict as the reason, so an
+        unreadable file fails closed exactly as a malformed declaration does.
+        """
+        text: str | None = None
+        error: str | None = None
+        try:
+            text = read_lane_brief(config, self.workspace)
+        except (OSError, ValueError) as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        return _schedules().lane_schedule_verdict(
+            text, recorded=previous, resume=resume, brief_error=error)
+
+    def _suppressed_row(self, config: LaneConfig, stamp: str, verdict: Mapping[str, Any],
+                        previous: Mapping[str, Any]) -> dict[str, Any]:
+        """A suppressed lane's row: its recorded row, annotated with why it did not run.
+
+        The recorded ``state`` is never rewritten — a lane stood down by its
+        brief while paused stays paused, so re-enabling the brief cannot resume
+        it. A lane with no record gets a row that says only what suppressed it.
+        """
+        row = dict(previous) if previous else self._row(
+            config, stamp, state=str(verdict["state"]))
+        row["schedule"] = {"state": verdict["state"], "reason": verdict["reason"]}
         return row
 
     # ------------------------------------------------------------------ #
