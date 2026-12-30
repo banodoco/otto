@@ -264,12 +264,12 @@ def fault_key(host: str, error_signature: str) -> str:
 # One header layout for both serialization and parsing. The session fields
 # retain the routing information used by existing multi-session mailboxes.
 #
+# ``cc`` is an optional non-routing copy label written by roles across boards;
 # ``generation`` and ``seen_through`` are optional envelope headers the Hub's
-# ``renderEnvelope`` writes: the coordination generation the envelope was
-# composed at and the watermark it had read through. They are routing labels a
-# reader may use and never proof or authority, so Otto parses and re-emits an
-# envelope it did not compose rather than refusing the fields (HC-4a-R v2
-# wire-format blocker 1).
+# ``renderEnvelope`` writes (coordination generation and read watermark). They
+# are informational labels, never proof or authority, so Otto parses and
+# re-emits envelopes carrying them rather than dropping messages as malformed
+# (HC-4a-R v2 wire-format blocker 1; RM#22/8224020363).
 _HEADER = (
     ("run", "run"),
     ("message_id", "message_id"),
@@ -277,6 +277,7 @@ _HEADER = (
     ("from_session", "from_session"),
     ("to", "to_role"),
     ("to_session", "to_session"),
+    ("cc", "cc"),
     ("type", "message_type"),
     ("reply_to", "reply_to"),
     ("activity", "activity"),
@@ -285,7 +286,7 @@ _HEADER = (
     ("generation", "generation"),
     ("seen_through", "seen_through"),
 )
-_OPTIONAL = frozenset({"from_session", "to_session", "activity",
+_OPTIONAL = frozenset({"from_session", "to_session", "cc", "activity",
                        FAULT_KEY_FIELD, EXPECT_FIELD,
                        "generation", "seen_through"})
 REQUIRED_HEADER_FIELDS = tuple(key for key, _ in _HEADER if key not in _OPTIONAL)
@@ -317,6 +318,7 @@ class BoardMessage:
     expect: str | None = None
     generation: str | None = None
     seen_through: str | None = None
+    cc: str | None = None
 
 
 def _validate_header_value(key, value):
