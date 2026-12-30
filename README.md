@@ -84,6 +84,9 @@ emit|sync|show` appends claims, ticks, holds, evidence and review verdicts to
 `refs/otto/tasks/<plan>` under compare-and-swap, so routine progress opens no
 review and cancels no `main` CI. `otto pulse` folds exactly those events.
 
+Pulse shows what stalled; [the self-improving loop](docs/self-improving-loop.md)
+shows how Otto checks that each system fix for it actually worked.
+
 Read [Read the pulse](docs/pulse.md) for the four axes, the five zooms, the
 verdict order, coverage and attribution, the `.otto/branch-policy.toml`
 declaration and the `otto task-events` verbs. Roles fold the read into their

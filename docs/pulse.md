@@ -537,6 +537,12 @@ then `ACTING`, `UNKNOWN` and `WORKED`, each with its scope, launcher and owner,
 `do`, proof, deadline or age, and the comment's URL. `--full` leaves long lines
 whole. With `--json` the document is the usual one, which already carries them.
 
+**From one stall to a graded fix.** An `INTERVENTION` acts on one stall. When the
+stall shows that the system missed or mishandled it, Mr. Backstop carries it as a
+`SYSTEM-FINDING` and an independent `24h` verdict later grades the adopted fix;
+[the self-improving loop](self-improving-loop.md) maps the whole chain, and Pulse
+still only reads.
+
 ## Five zoom levels
 
 One command, one parser, five zooms. `release:`, `lane:` and `project:` ids are
