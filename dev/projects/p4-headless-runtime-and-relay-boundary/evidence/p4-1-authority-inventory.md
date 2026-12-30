@@ -12,7 +12,7 @@ Every writer symbol is a literal `path:line` that the generator re-reads and
 asserts, and each writer's **module** is resolved to its SCC. Reproduce with:
 
 ```bash
-cd /tmp/wt-p4
+cd <otto checkout at the pinned revision>
 python3 -B dev/projects/p4-headless-runtime-and-relay-boundary/evidence/p4-1-authority-inventory.py
 ```
 
@@ -295,7 +295,7 @@ now lives in `bootstrap.chat.run`. Every writer citation in §2 is re-read at
 ## 6. Reproduce with
 
 ```bash
-cd /tmp/wt-p4
+cd <otto checkout at the pinned revision>
 git rev-parse HEAD           # 46347609e50690c4fe07a4405dba05fd58659ab2
 python3 -B dev/projects/p4-headless-runtime-and-relay-boundary/evidence/p4-1-authority-inventory.py
 # prints this inventory; exits 0; asserts all 49 path:line citations
