@@ -1,0 +1,55 @@
+# otto-controller.service — the one live writer.
+#
+# Installed by deploy/aws/controller/install.sh into /etc/systemd/system and left
+# **disabled**: nothing enables or starts it as part of an install, because the
+# enable is the cutover act itself. The service runs the pinned release through
+# the atomically swapped /opt/otto/current symlink, so a restart always runs one
+# whole release — never a half-updated tree.
+#
+# ExecStart names a single foreground process. There is deliberately no
+# `ExecStartPre` that fetches: a floating ref would make the running revision a
+# function of the network rather than of the bundle the installer verified.
+# The unit's own cadence is the controller's, not the manager's: the supervisor
+# answers every second, and the per-schedule due times come from controller.toml.
+#
+# otto-controller.service is not the fleet watchdog. The independent 5-minute
+# Lambda in template.yaml is the thing that pages when this process stops
+# advancing; systemd only restarts a crashed process.
+
+[Unit]
+Description=Otto controller (live schedule supervisor, one writer per fence)
+After=network-online.target
+Wants=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+Type=simple
+User=ec2-user
+Group=ec2-user
+WorkingDirectory=/var/lib/otto-controller
+UMask=0077
+# Adapter settings the schedule rows need in their own environment live here,
+# never in this unit and never as a committed default: notably
+# OTTO_AWS_FLEET_FUNCTION, which the 30-minute fleet observation row requires,
+# and the notify destination the digest row reads. The file is 0600 root —
+# install.sh creates it empty if it is missing and never overwrites it.
+EnvironmentFile=/etc/otto/controller.env
+Environment=OTTO_CONTROLLER_CONFIG=/etc/otto/controller.toml
+Environment=OTTO_CONTROLLER_STATE_DIR=/var/lib/otto-controller
+Environment=OTTO_CONTROLLER_HANDOFF=/var/lib/otto-controller/handoff.json
+# The operator ceiling: above the 5400 s longest schedule row, so a row's own
+# timeout_seconds always decides first.
+Environment=OTTO_CONTROLLER_TIMEOUT_SECONDS=6000
+ExecStart=/opt/otto/current/venv/bin/python -m otto.controller --serve --mode live --config /etc/otto/controller.toml
+Restart=on-failure
+RestartSec=15
+TimeoutStopSec=60
+KillMode=mixed
+KillSignal=SIGTERM
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=full
+ReadWritePaths=/var/lib/otto-controller
+
+[Install]
+WantedBy=multi-user.target

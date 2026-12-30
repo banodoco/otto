@@ -1,0 +1,413 @@
+AWSTemplateFormatVersion: "2010-09-09"
+
+# otto-controller — the one live writer, as a stack of its own.
+#
+# This stack replaces the legacy controller. It is deliberately **independent**:
+# its own instance, its own instance profile, its own security group and its own
+# watchdog. Nothing here imports, updates or deletes a resource another stack
+# manages, so deleting the legacy stack can never take this one with it — and
+# this one never becomes the reason the legacy stack cannot be deleted.
+#
+# The host is SSM-only. There is no key pair, no inbound rule and no public
+# address: the operator reaches it with `aws ssm start-session`, and every
+# outbound call the controller makes is HTTPS to an approved endpoint. The
+# instance role carries no `iam:PassRole`, no `ec2:RunInstances` and no
+# `ec2:TerminateInstances`: it supervises schedules and reads the fleet, and it
+# can never provision or destroy one.
+#
+# The watchdog is independent on purpose. `otto-controller-watchdog` runs from
+# the artifact bucket, not from the host, so it still pages when the host is
+# gone, wedged or out of disk. Its 5-minute rule is created **DISABLED**: the
+# operator enables it only after the controller's status object has actually
+# advanced, so a cutover never opens with a page from a host that is merely
+# still installing.
+#
+# Nothing in this file names an account, a credential or a repository. Every
+# bucket, function and topic arrives as a parameter; every ARN is composed from
+# AWS::Partition / AWS::Region / AWS::AccountId.
+
+Description: >-
+  otto-controller: one Ubuntu host running the pinned live controller behind an
+  SSM-only interface, with an independent 5-minute watchdog Lambda whose rule
+  starts disabled. No shared resource is created, replaced or deleted.
+
+Metadata:
+  AWS::CloudFormation::Interface:
+    ParameterGroups:
+      - Label:
+          default: Placement
+        Parameters:
+          - VpcId
+          - SubnetId
+          - InstanceType
+      - Label:
+          default: Artefacts
+        Parameters:
+          - ArtifactBucketName
+          - ArtifactPrefix
+          - ReleaseSha
+      - Label:
+          default: Approved invocations
+        Parameters:
+          - BrokerFunctionName
+          - FleetFunctionArn
+          - AlertTopicArn
+      - Label:
+          default: Watchdog
+        Parameters:
+          - WatchdogCodeBucket
+          - WatchdogCodeKey
+          - NotifyDestination
+          - DiscordWebhookUrl
+          - MaxStatusAgeSec
+          - ReminderSec
+
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-0b78ede4372903e1c
+    Description: The fleet VPC the controller host joins.
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Default: subnet-0d122f803370329ef
+    Description: The private subnet the controller host runs in.
+  InstanceType:
+    Type: String
+    Default: t3.small
+    Description: Ubuntu/x86, the smallest type the controller has run on.
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
+  VolumeSizeGiB:
+    Type: Number
+    Default: 100
+    MinValue: 20
+    MaxValue: 500
+  ArtifactBucketName:
+    Type: String
+    MinLength: 3
+    MaxLength: 63
+    Description: >-
+      The shared artifact bucket. This stack only ever reads the release prefix
+      and writes the controller's own status/receipt prefixes inside it.
+  ArtifactPrefix:
+    Type: String
+    Default: workspace/otto-controller
+    Description: The controller's own prefix inside ArtifactBucketName.
+  ReleaseSha:
+    Type: String
+    AllowedPattern: "^[0-9a-f]{40}$|^[0-9a-f]{64}$"
+    Description: >-
+      The merged revision the operator installs on this host. Recorded, never
+      fetched: the host installs a hash-verified bundle, not a moving ref.
+  BrokerFunctionName:
+    Type: String
+    Description: The approved GitHub broker Lambda the host may invoke.
+  FleetFunctionArn:
+    Type: String
+    Description: The existing fleet controller function the host may invoke.
+  AlertTopicArn:
+    Type: String
+    Description: The approved alert topic. This stack creates no topic of its own.
+  WatchdogCodeBucket:
+    Type: String
+    Description: Bucket holding the packaged watchdog object.
+  WatchdogCodeKey:
+    Type: String
+    Description: Key of the packaged watchdog object (watchdog.py).
+  NotifyDestination:
+    Type: String
+    Default: sns
+    AllowedValues:
+      - sns
+      - discord
+    Description: The one destination the watchdog pages. Never both.
+  DiscordWebhookUrl:
+    Type: String
+    Default: ""
+    NoEcho: true
+    Description: Discord webhook for NotifyDestination=discord. Prefer the file.
+  MaxStatusAgeSec:
+    Type: Number
+    Default: 900
+    MinValue: 300
+    MaxValue: 86400
+  ReminderSec:
+    Type: Number
+    Default: 3600
+    MinValue: 300
+    MaxValue: 86400
+
+Conditions:
+  PagesDiscord: !Equals [!Ref NotifyDestination, discord]
+
+Resources:
+
+  # ---------------------------------------------------------------- network #
+
+  ControllerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: otto-controller: SSM-only, no inbound
+      VpcId: !Ref VpcId
+      SecurityGroupIngress: []
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to SSM, S3, GitHub and the approved functions
+        - IpProtocol: udp
+          FromPort: 53
+          ToPort: 53
+          CidrIp: 0.0.0.0/0
+          Description: Name resolution
+      Tags:
+        - Key: Name
+          Value: otto-controller
+        - Key: Role
+          Value: controller
+
+  # ------------------------------------------------------------------- role #
+
+  ControllerRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: otto-controller-role
+      Description: otto-controller host role: SSM, its own prefixes, approved invocations.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub "arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore"
+      Policies:
+        - PolicyName: otto-controller-least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: OwnPrefixReadWrite
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/*"
+              - Sid: ReleasePrefixReadOnly
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:ListBucket
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}"
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/releases/*"
+              - Sid: ApprovedInvocations
+                Effect: Allow
+                Action:
+                  - lambda:InvokeFunction
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:lambda:${AWS::Region}:${AWS::AccountId}:function:${BrokerFunctionName}"
+                  - !Ref FleetFunctionArn
+              - Sid: AlertPublish
+                Effect: Allow
+                Action:
+                  - sns:Publish
+                Resource:
+                  - !Ref AlertTopicArn
+              - Sid: FleetReadOnly
+                Effect: Allow
+                Action:
+                  - ec2:DescribeInstances
+                  - ec2:DescribeInstanceStatus
+                Resource: "*"
+      Tags:
+        - Key: Name
+          Value: otto-controller
+        - Key: Role
+          Value: controller
+
+  ControllerInstanceProfile:
+    Type: AWS::IAM::InstanceProfile
+    Properties:
+      InstanceProfileName: otto-controller-profile
+      Roles:
+        - !Ref ControllerRole
+
+  # --------------------------------------------------------------- instance #
+
+  ControllerInstance:
+    Type: AWS::EC2::Instance
+    Properties:
+      ImageId: !Ref AmiId
+      InstanceType: !Ref InstanceType
+      SubnetId: !Ref SubnetId
+      IamInstanceProfile: !Ref ControllerInstanceProfile
+      SecurityGroupIds:
+        - !GetAtt ControllerSecurityGroup.GroupId
+      Monitoring: false
+      MetadataOptions:
+        HttpEndpoint: enabled
+        HttpTokens: required
+        InstanceMetadataTags: disabled
+      BlockDeviceMappings:
+        - DeviceName: /dev/sda1
+          Ebs:
+            VolumeType: gp3
+            VolumeSize: !Ref VolumeSizeGiB
+            Encrypted: true
+            DeleteOnTermination: true
+      Tags:
+        - Key: Name
+          Value: otto-controller
+        - Key: Role
+          Value: controller
+        - Key: Release
+          Value: !Ref ReleaseSha
+      UserData:
+        Fn::Base64: !Sub
+          - |
+            #!/bin/bash
+            set -euo pipefail
+            install -d -m 0700 -o ec2-user -g ec2-user /var/lib/otto-controller
+            install -d -m 0755 -o root -g root /opt/otto/releases /etc/otto
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -y
+            apt-get install -y --no-install-recommends ca-certificates git jq unzip
+            echo "otto-controller bootstrap complete: release ${ReleaseSha}"
+          - ReleaseSha: !Ref ReleaseSha
+
+  # ------------------------------------------------------- independent check #
+
+  WatchdogLogGroup:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: /aws/lambda/otto-controller-watchdog
+      RetentionInDays: 14
+
+  WatchdogRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: otto-controller-watchdog-role
+      Description: otto-controller watchdog: the status object, its own state, one alert.
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: otto-controller-watchdog-least-privilege
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: ReadStatus
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/status/status.json"
+              - Sid: ReadWriteOwnState
+                Effect: Allow
+                Action:
+                  - s3:GetObject
+                  - s3:PutObject
+                Resource:
+                  - !Sub "arn:${AWS::Partition}:s3:::${ArtifactBucketName}/${ArtifactPrefix}/status/watchdog-state.json"
+              - Sid: Page
+                Effect: Allow
+                Action:
+                  - sns:Publish
+                  - sns:GetTopicAttributes
+                Resource:
+                  - !Ref AlertTopicArn
+              - Sid: OwnLogs
+                Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource:
+                  - !GetAtt WatchdogLogGroup.Arn
+      Tags:
+        - Key: Name
+          Value: otto-controller-watchdog
+        - Key: Role
+          Value: watchdog
+
+  WatchdogFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: WatchdogLogGroup
+    Properties:
+      FunctionName: otto-controller-watchdog
+      Description: Pages when the controller's status object stops advancing.
+      Runtime: python3.12
+      Handler: watchdog.handler
+      Role: !GetAtt WatchdogRole.Arn
+      Timeout: 60
+      MemorySize: 256
+      ReservedConcurrentExecutions: 1
+      Code:
+        S3Bucket: !Ref WatchdogCodeBucket
+        S3Key: !Ref WatchdogCodeKey
+      Environment:
+        Variables:
+          WATCHDOG_BUCKET: !Ref ArtifactBucketName
+          STATUS_KEY: !Sub "${ArtifactPrefix}/status/status.json"
+          WATCHDOG_STATE_KEY: !Sub "${ArtifactPrefix}/status/watchdog-state.json"
+          NOTIFY_DESTINATION: !Ref NotifyDestination
+          SNS_TOPIC_ARN: !Ref AlertTopicArn
+          DISCORD_WEBHOOK_URL: !If [PagesDiscord, !Ref DiscordWebhookUrl, ""]
+          MAX_STATUS_AGE_SEC: !Ref MaxStatusAgeSec
+          REMINDER_SEC: !Ref ReminderSec
+      Tags:
+        - Key: Name
+          Value: otto-controller-watchdog
+        - Key: Role
+          Value: watchdog
+
+  WatchdogRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Name: otto-controller-watchdog-5min
+      Description: >-
+        Independent five-minute check. Created DISABLED: the operator enables it
+        once the controller's status object has actually advanced.
+      ScheduleExpression: rate(5 minutes)
+      State: DISABLED
+      Targets:
+        - Id: watchdog
+          Arn: !GetAtt WatchdogFunction.Arn
+
+  WatchdogPermission:
+    Type: AWS::Lambda::Permission
+    Properties:
+      FunctionName: !Ref WatchdogFunction
+      Action: lambda:InvokeFunction
+      Principal: events.amazonaws.com
+      SourceArn: !GetAtt WatchdogRule.Arn
+
+Outputs:
+  ControllerInstanceId:
+    Description: The controller host. SSM to this id, never to the old one.
+    Value: !Ref ControllerInstance
+  ControllerRoleArn:
+    Value: !GetAtt ControllerRole.Arn
+  ControllerSecurityGroupId:
+    Value: !GetAtt ControllerSecurityGroup.GroupId
+  ControllerReleaseSha:
+    Value: !Ref ReleaseSha
+  StatusKey:
+    Description: The object the watchdog reads and the operator reads back.
+    Value: !Sub "${ArtifactPrefix}/status/status.json"
+  LivenessKey:
+    Value: !Sub "${ArtifactPrefix}/status/liveness.json"
+  WatchdogFunctionName:
+    Value: !Ref WatchdogFunction
+  WatchdogRuleName:
+    Value: !Ref WatchdogRule
+  WatchdogRuleState:
+    Description: DISABLED until the operator enables it after readback.
+    Value: !Ref WatchdogRule
