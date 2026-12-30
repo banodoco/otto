@@ -1,9 +1,12 @@
 run: gp-loop-1
 message_id: gp-04
 from: alpha-fix-manager
+from_session: gp-sess-fm-1
 to: alpha-orchestrator
+to_session: gp-sess-orch-1
 type: STATUS
 reply_to: gp-02
+activity: active
 
 check-in: ok | slot=job:fm-1 | did=1 | blocked=0 | ack=none | next=2026-12-30T11:00Z
 intervention: https://github.com/acme/app/issues/7#issuecomment-9000002

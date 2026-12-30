@@ -1,14 +1,17 @@
 run: gp-loop-1
-message_id: gp-16
+message_id: gp-17
 from: alpha-lead
+from_session: gp-sess-lead-2
 to: all
+to_session: all
 type: STATUS
 reply_to: none
+activity: idle
 generation: 2
 
 check-in: ok | slot=alpha-lead@2026-12-31T00:30Z | did=2 | blocked=0 | ack=none | next=none
 RIGHT: acme/app#44 merged at 00:20Z (https://github.com/acme/app/pull/44) and the dispatch pass at https://github.com/acme/app/actions/runs/5004 launched and landed lane alpha at 00:25Z
 WRONG: none
 NOW: verified both the expect artifact and the machine readback myself and closed the loop | expect none
-LAST: 9000015 | moved | the merge and the dispatch pass receipt above
+LAST: 9000016 | moved | the merge and the dispatch pass receipt above
 resolved: acme/app#41:deploy

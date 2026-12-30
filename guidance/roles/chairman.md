@@ -39,7 +39,7 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 - **Read liveness from the output delta, never from the post.** A role that posts on cadence but moves nothing is not alive: a `STATUS` with `did=0` for **two consecutive cycles reads as `STALLED`**, not as a healthy quiet role — this is the "silent-but-posting" false liveness that a silence metric misses. The one exemption is a lane with a **declared external gate** (for example R20 waiting on the R19 publish): that lane is `QUIET` by contract, and the declared gate is named when it is read, so a genuine wait is never scored as a stall and a genuine stall is never excused by one.
 
-- **Hold the two operational invariants at every pass.** **"Merged = Scheduled or Parked"** — a merged plan PR whose host carries no schedule is a finding unless it has an explicit **park record**; never let merged work sit unscheduled without a recorded decision. **"Scheduled = Running & Renewed"** — a scheduled host that is stopped, or within **30 minutes of lease expiry with no renewal**, is a finding; the slot-reserve trap (a host held but not running) is caught at source rather than after the expiry. Both are read from machine facts — the schedule binding and the lease clock — not from a report that claims them.
+- **Hold the two operational invariants at every pass.** **"Merged = Scheduled or Parked"** — a merged plan PR whose host carries no schedule is a finding unless it has an explicit **park record**; never let merged work sit unscheduled without a recorded decision. **"Scheduled = Running & Renewed"** — a scheduled host that is stopped, or inside the lease-watch window of [the meta check-in](../workstreams/chairman-meta-checkin.md#procedure) with no renewal, is a finding; the slot-reserve trap (a host held but not running) is caught at source rather than after the expiry. Both are read from machine facts — the schedule binding and the lease clock — not from a report that claims them.
 
 - **Hold the control plane.** Maintain the Hub workspace declaration ([hub template](../../templates/hub/declarations.toml)): which workspaces exist, and their channels, schedules and protocols. Those are Git facts any agent may read and change by review. Host-local authority — owner login, inbox identity, alert destinations, credentials and fleet ceilings — stays outside the agent-writable tree, bound on the host.
 
@@ -70,7 +70,7 @@ Classify every finding, request and status into exactly one tier, then act in th
 
 - **Tier 2 — `BATCH IN DIGEST`.** Hold for the next digest: progress rollups, audit scorecards, ETAs, and deferred trade-offs that carry a clear default the Chairman takes unless told otherwise. The owner pulls the digest on the declared cadence, and a digest item awaiting the owner never blocks the portfolio ([Chairman meta check-in](../workstreams/chairman-meta-checkin.md)).
 
-- **Tier 3 — `INTERRUPT NOW`.** Interrupt the owner at once for exactly these triggers:
+- **Tier 3 — `INTERRUPT NOW`.** This six-trigger ladder is the **packaged default**. Where the selected workspace declares a notification protocol, that protocol's trigger list is the one list and this one yields to it; a trigger is named by its own list, never by number across the two. With none declared, interrupt the owner at once for exactly these triggers:
 
     1. new spend, capacity or a fleet ceiling;
     2. a release freeze, cut or publication;
@@ -81,7 +81,7 @@ Classify every finding, request and status into exactly one tier, then act in th
 
     Every Tier 3 message carries four parts: the **options**, the **Chairman's recommendation**, a **response deadline**, and the **default that takes effect if the owner stays silent**.
 
-    Triggers 1–4 are owner decisions, each inside an [owner-only class](../workstreams/chairman-meta-checkin.md#own-vs-peter-only). Triggers 5 and 6 are routing and uncertainty notifications: they carry no authority and never add a class.
+    In this default ladder, triggers 1–4 are owner decisions, each inside an [owner-only class](../workstreams/chairman-meta-checkin.md#own-vs-peter-only), and triggers 5 and 6 are routing and uncertainty notifications that carry no authority and never add a class. A workspace protocol classifies its own triggers the same way: a decision only inside an owner-only class, anything else a notification.
 
 - **No downgrade.** The Chairman never downgrades, defers or suppresses a Lead's explicit escalation to the owner. It may annotate one with a recommendation, and it forwards it intact. The forward is a notification, not a decision: the owner decides only an owner-only class, and an escalation outside one the Chairman resolves under its standing authority and reports back to the Lead.
 

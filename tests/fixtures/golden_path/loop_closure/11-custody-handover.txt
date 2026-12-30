@@ -1,9 +1,12 @@
 run: gp-loop-1
 message_id: gp-11
 from: alpha-orchestrator
+from_session: gp-sess-orch-1
 to: alpha-lead
+to_session: gp-sess-lead-2
 type: STATUS
 reply_to: gp-09
+activity: idle
 generation: 1
 
 check-in: ok | slot=alpha-orchestrator@2026-12-30T20:40Z | did=1 | blocked=0 | ack=none | next=none

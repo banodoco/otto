@@ -1,7 +1,9 @@
 run: gp-loop-1
 message_id: gp-13
 from: alpha-lead
+from_session: gp-sess-lead-2
 to: all
+to_session: all
 type: INTERVENTION
 reply_to: none
 generation: 2

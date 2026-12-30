@@ -1,9 +1,12 @@
 run: gp-loop-1
 message_id: gp-01
 from: alpha-orchestrator
+from_session: gp-sess-orch-1
 to: all
+to_session: all
 type: STATUS
 reply_to: none
+activity: active
 
 check-in: blocked | slot=alpha-orchestrator@2026-12-30T08:00Z | did=1 | blocked=1 | ack=none | next=2026-12-30T09:00Z
 gate: acme/app#41 deploy is silent: lane alpha has launched nothing since 06:00Z

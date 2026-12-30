@@ -2,7 +2,7 @@
   "schema": "otto.golden-path-example/1",
   "id": "gp-loop-1",
   "title": "LOOP -> INTERVENTION (Fix Manager stages) -> escalation -> custody transfer -> current-holder verification -> WORKED closure",
-  "purpose": "The one worked evidence record PER-2..PER-5 and PER-6 cite. Every message file is a board message exactly as it is posted; every identifier below is stable and replayable. The guidance it demonstrates lives once in guidance/workstreams/check-in.md (own the outcome, closed-loop carry-over); this record restates no rule.",
+  "purpose": "The one worked evidence record PER-2..PER-5 and PER-6 cite. Every message file is a complete board envelope exactly as it is posted; every identifier below is stable and replayable. The guidance it demonstrates lives once in guidance/workstreams/check-in.md (own the outcome, closed-loop carry-over); this record restates no rule.",
   "board": "acme/app#7",
   "repositories": ["acme/app"],
   "run": "gp-loop-1",
@@ -11,9 +11,16 @@
   "proof": "pr:acme/app#44",
   "original_due": "2026-12-30T14:00Z",
   "comment_url": "https://github.com/acme/app/issues/7#issuecomment-{comment_id}",
+  "author": "agent-bot[bot]",
   "custody": [
-    {"generation": 1, "holder": "alpha-orchestrator", "from": "2026-12-30T08:00Z", "until": "2026-12-30T20:50Z"},
-    {"generation": 2, "holder": "alpha-lead", "from": "2026-12-30T20:50Z", "until": null}
+    {"generation": 1, "holder": "alpha-orchestrator", "session": "gp-sess-orch-1", "from": "2026-12-30T08:00Z", "until": "2026-12-30T20:50Z"},
+    {"generation": 2, "holder": "alpha-lead", "session": "gp-sess-lead-2", "from": "2026-12-30T20:50Z", "until": null}
+  ],
+  "sessions": [
+    {"role": "alpha-orchestrator", "session": "gp-sess-orch-1", "note": "holds generation 1"},
+    {"role": "alpha-fix-manager", "session": "gp-sess-fm-1", "note": "a bounded assignment, never a holder"},
+    {"role": "alpha-lead", "session": "gp-sess-lead-1", "note": "an earlier session of the Lead's role; read the escalation, never held custody"},
+    {"role": "alpha-lead", "session": "gp-sess-lead-2", "note": "holds generation 2"}
   ],
   "messages": [
     {"id": "gp-01", "file": "01-loop-opened.txt", "comment_id": 9000001, "at": "2026-12-30T08:00Z", "kind": "loop-opened", "sender_generation": 1},
@@ -30,8 +37,9 @@
     {"id": "gp-12", "file": "12-custody-acknowledged.txt", "comment_id": 9000012, "at": "2026-12-30T20:50Z", "kind": "custody-acknowledged", "sender_generation": 2},
     {"id": "gp-13", "file": "13-intervention-take-over.txt", "comment_id": 9000013, "at": "2026-12-30T20:52Z", "kind": "intervention", "attempt": 3, "sender_generation": 2},
     {"id": "gp-14", "file": "14-stale-resolved.txt", "comment_id": 9000014, "at": "2026-12-30T21:10Z", "kind": "stale-resolved", "sender_generation": 1},
-    {"id": "gp-15", "file": "15-current-holder-verification.txt", "comment_id": 9000015, "at": "2026-12-30T21:30Z", "kind": "current-holder-verification", "sender_generation": 2},
-    {"id": "gp-16", "file": "16-closure-worked.txt", "comment_id": 9000016, "at": "2026-12-31T00:30Z", "kind": "closure", "sender_generation": 2}
+    {"id": "gp-15", "file": "15-stale-resolved-same-role.txt", "comment_id": 9000015, "at": "2026-12-30T21:15Z", "kind": "stale-resolved-same-role", "sender_generation": 1},
+    {"id": "gp-16", "file": "16-current-holder-verification.txt", "comment_id": 9000016, "at": "2026-12-30T21:30Z", "kind": "current-holder-verification", "sender_generation": 2},
+    {"id": "gp-17", "file": "17-closure-worked.txt", "comment_id": 9000017, "at": "2026-12-31T00:30Z", "kind": "closure", "sender_generation": 2}
   ],
   "machine_facts": [
     {"id": "mf-1", "at": "2026-12-30T21:25Z", "fact": "pr:acme/app#44 is open", "url": "https://github.com/acme/app/pull/44"},
@@ -46,29 +54,22 @@
     {"intervention": "gp-13", "at": "2026-12-31T00:30Z", "proof_met": [true], "stalled": false, "state": "WORKED", "why": "the proof is met and the original stall is gone on a real readback"}
   ],
   "authority": {
-    "stale_resolved": {
-      "message": "gp-14",
-      "poster": "alpha-orchestrator",
-      "poster_generation": 1,
-      "holder_of_record": "alpha-lead",
-      "holder_generation": 2,
-      "settles": false,
-      "parser_clears_the_ref_today": true,
-      "gap_owner": "PER-3",
-      "note": "The installed read clears a ref on any sender's resolved: line (check-in: what the parser does is not authoritative closure). PER-3 flips parser_clears_the_ref_today; this record's settles: false does not change."
-    },
+    "fence": "A resolved: settles only when its sender's role, from_session and generation together are the holder of record in custody at its post time. The role name alone is never enough.",
+    "gap_owner": "PER-3",
+    "parser_clears_the_ref_today": true,
+    "obligation": {"ref": "acme/app#41:deploy", "holder": "alpha-lead", "session": "gp-sess-lead-2", "generation": 2, "from": "gp-12", "state_after_every_stale_resolved": "open"},
+    "stale_resolved": [
+      {"message": "gp-14", "kind": "former-holder", "role_matches_holder": false, "settles": false},
+      {"message": "gp-15", "kind": "same-role-stale-generation", "role_matches_holder": true, "settles": false}
+    ],
     "closure": {
-      "message": "gp-16",
-      "poster": "alpha-lead",
-      "poster_generation": 2,
-      "holder_of_record": "alpha-lead",
-      "holder_generation": 2,
+      "message": "gp-17",
       "settles": true,
       "requires": ["mf-2", "mf-3"]
     },
     "original_due_is_immutable": {
       "first_deadline_from": "gp-02",
-      "carried_on": ["gp-01", "gp-07", "gp-10", "gp-12", "gp-15"],
+      "carried_on": ["gp-01", "gp-07", "gp-10", "gp-12", "gp-16"],
       "later_deadlines_are_new_attempts": ["gp-06", "gp-13"]
     }
   }
