@@ -139,11 +139,19 @@ def _reviewed(change: Change, row) -> Change:
     return replace(change, head_sha=head, **state)
 
 
-def classify(repository: Repository, paths=()) -> str:
-    """Mixed changes ship product. Unknown paths cannot prove either role."""
+def classify(repository: Repository, paths=(), *, verified=False) -> str:
+    """Mixed changes ship product. Unknown paths cannot prove either role.
+
+    ``verified`` says ``paths`` is the whole answer a source gave, not a read
+    that came back empty: an empty verified list proves nothing about ownership,
+    so it is a deliverable. An unverified one is a gap its caller reports
+    against the change it belongs to, never against the repository.
+    """
     if repository.role == 'control' or not repository.control:
         return repository.role
     if not paths:
+        if verified:
+            return 'deliverable'
         raise ValueError(f'{repository.ref}: changed paths unavailable')
     return 'control' if all(any(matches(PurePosixPath(path), pattern)
                                 for pattern in repository.control) for path in paths) else 'deliverable'
@@ -159,6 +167,8 @@ COMPARE_FILE_CAP = 300
 COMPARE_CAP = 200
 #: Why one pull request's or branch's read can fail without failing the repository.
 _READ_ERRORS = (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError)
+#: A changed-path read nobody answered for, as against a source's verified ``[]``.
+_UNREAD = object()
 #: GETs one read spends telling direct landings from maintenance joins.
 INSPECTION_CAP = 10
 _OID = re.compile(r'[0-9a-f]{40}(?:[0-9a-f]{24})?')
@@ -533,7 +543,9 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     change of the scope itself, is read as before. ``local_files(sha)``, when
     given, answers a merged pull request's changed paths from the workspace's own
     git checkout, or ``None`` for a commit it does not hold, which is then read
-    from the source as usual.
+    from the source as usual. An empty answer is not trusted either: a shallow
+    checkout reads no parent for the commit it was cut at and reports no changed
+    paths at all, so only a source's own verified empty answer settles one.
 
     A maintenance join (an integration branch merged or pushed into another, or
     into the trunk) is appended to ``joins`` when given and is never a change.
@@ -665,6 +677,12 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         scope = placed[0]
         return ((repository.role == 'control' or bool(repository.control))
                 and (scope is None or scope.startswith('lane:')))
+
+    def described(placed) -> str:
+        """The scope a diagnostic must carry: what the change's own names reached."""
+        scope, basis, candidates = placed
+        held = f' candidates={",".join(sorted(candidates))}' if candidates else ''
+        return f'scope={scope or "unplaced"} basis={basis}{held}'
 
     def by_files(placed, files):
         """``placed``, or the one project whose folder ``files`` touch."""
@@ -810,7 +828,11 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         paths_by_commit = many(sha for _, sha in commits) if many else {}
         for number, sha in commits:
             found = paths_by_commit[sha] if sha in paths_by_commit else local_files(sha)
-            if found is not None:
+            # An empty answer is not one this checkout can vouch for: a shallow clone
+            # reads no parent for the commit it was cut at and reports no changed paths
+            # at all. Only the source knows its own empty answer from a miss, so it is
+            # asked for every commit this cannot answer.
+            if found:
                 local[number] = ([{'filename': path} for path in found], True)
     pending = [number for number in wanted if number not in local]
     if pending:
@@ -824,18 +846,25 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
     for number, branch, base, created, closed, accepted, shown, placed, _commit in kept:
         key = f'{repo}#{number}'
         try:
-            found = listed.get(number, ((), True))
-            if isinstance(found, Exception):
-                if needs_paths:
-                    raise found
-                errors.append(f'{repo}: {found}')  # still output; only its owner is unread
-                found = (), False
-            files, complete = found
+            # A pull request whose files no rule needed was never asked for; only one
+            # that was can come back unread, and an unread answer is not an empty one.
+            found = listed.get(number, _UNREAD if number in chosen else ((), True))
+            unread = not isinstance(found, tuple)  # an exception, ``None``, or no answer
+            files, complete = ((), False) if unread else found
             names = paths(files)
-            role = classify(repository, names)
-            if needs_paths and not complete and role == 'control':
-                errors.append(f'{key}: files truncated at {PAGE_CAP} pages; counted as deliverable')
+            if unread:
+                # Reported against this pull request, never the repository: a repo-level
+                # gap reads as every other row's output being unread too. The row is kept,
+                # as the one role no changed path could take from it.
+                reason = found if isinstance(found, Exception) else 'no answer'
+                errors.append(f'{key}: changed paths unavailable at the files stage'
+                              f' ({reason}); counted as deliverable, {described(placed)}')
                 role = 'deliverable'
+            else:
+                role = classify(repository, names, verified=complete)
+                if needs_paths and not complete and role == 'control':
+                    errors.append(f'{key}: files truncated at {PAGE_CAP} pages; counted as deliverable')
+                    role = 'deliverable'
             if complete and open_to_files(placed):
                 placed = by_files(placed, names)
             placed_scope, basis, candidates = placed
@@ -1148,7 +1177,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         try:
             at = instant(committed[head])
         except (KeyError, TypeError, ValueError):
-            errors.append(f'{repo}:{branch}: tip commit date unavailable')
+            errors.append(f'{repo}@{branch}: tip commit date unavailable')
             continue
         if at >= since:
             pushed.append((at, branch, head))
@@ -1176,6 +1205,7 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
         report(f'{repo}: comparing {len(comparisons)} pushed branches')
     for (at, branch, placed), (base, _, wants), comparison in zip(
             compared, comparisons, source.compare(comparisons) if comparisons else ()):
+        key = f'{repo}@{branch}'
         try:
             if isinstance(comparison, Exception):
                 raise comparison
@@ -1183,10 +1213,11 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                 files, truncated = (comparison['files'], comparison['truncated']) if wants else ((), False)
                 complete = not truncated
                 if needs_paths and not complete:
-                    errors.append(f'{repo}:{branch}: truncated file list')
+                    errors.append(f'{key}: compare file list truncated at {COMPARE_FILE_CAP} files;'
+                                  f' not counted, {described(placed)}')
                     continue
                 names = paths(files)
-                role = classify(repository, names)
+                role = classify(repository, names, verified=complete)
                 if complete and open_to_files(placed):
                     placed = by_files(placed, names)
                 placed_scope, basis, candidates = placed
@@ -1195,7 +1226,8 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
                                       candidates=candidates, release=release_of(base, branch),
                                       attribution_basis=basis))
         except _READ_ERRORS as exc:
-            errors.append(f'{repo}: {exc}')
+            # Scoped to the branch whose paths were not read, never the repository.
+            errors.append(f'{key}: comparison unread: {exc}; {described(placed)}')
     # Asked last: the open listing is slow and nothing above waits on it.
     open_reviews = [change for change in changes if change.step == 'in-review' and change.pr_number]
     if open_reviews:
