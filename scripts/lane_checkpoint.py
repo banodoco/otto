@@ -1,8 +1,9 @@
-"""Check the lane dispatcher and three last-read board cursors.
+"""Check the lane dispatcher and its last-read board cursors.
 
 Run immediately before the named action, including after a long proof. Supply
 the last comment actually read on each board as NUMBER=ID. Never copy a tip
-into --seen without reading the intervening posts. No action or reservation
+into --seen without reading the intervening posts. Supply #174, the lane board
+and the project board (one ID where they are the same issue). No action or reservation
 is performed. A current checkpoint cannot grant a GO or reviewer launch.
 
 For the queued fleet lane only, inspect a local card without a live binding:
@@ -27,7 +28,10 @@ LANES = {
     "boards-hosts-manager": (176, {"agent-hosts-and-boards": 132, "declared-workspace-shapes": 130}),
     "transitions-dispatch-manager": (175, {"declared-transitions": 131, "task-dispatch-and-flow": 177}),
     "templates-dispatcher": (133, {"organisation-templates": 134, "software-development-template": 135}),
+    # The lane and project board are one issue, so this lane reads #174 and #1237 only.
+    "workspace-practices-dispatcher": (1237, {"workspace-operating-practices": 1237}),
 }
+PROJECTS = tuple(slug for _, projects in LANES.values() for slug in projects)
 
 
 def read_boards(before):
@@ -86,21 +90,29 @@ def unread(seen):
 
 
 def next_step(args):
-    stop = args.row in ("RS1", "R")
+    source = review_budget.git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
+    # The manifest, read from fetched origin/main, declares each pack's stops.
+    spec = review_budget.manifest_for(source).get(args.project)
+    if spec is None:
+        raise ValueError("project declares no review stops in scripts/review-stops.toml")
+    stop = args.row in spec["stops"]
     if args.operation == "review" and not stop:
         raise ValueError("no per-card review, use dispatcher inspection and focused proof")
     if stop and args.operation in ("launch", "resume"):
         raise ValueError("no direct reviewer launch or resume, use the declared review procedure")
-    source = review_budget.git("rev-parse", "--verify", "refs/remotes/origin/main^{commit}")
     directory = f"{source}:dev/projects/{args.project}"
     tasks = review_budget.git("show", directory + "/tasks.md")
     if stop:
         inputs = review_budget.git("show", directory + "/inputs.md")
-        used, limit = review_budget.parse(inputs, tasks)[args.row]
+        # A counted pack records its round in its own cells. Any other pack also
+        # records consumed rounds on its task event ref in this trusted checkout.
+        reviews = review_budget.NO_REVIEWS if spec["counters"] else review_budget.recorded_reviews(
+            args.project, review_budget.git("rev-parse", "--path-format=absolute", "--git-common-dir"))
+        used, limit = review_budget.parse(inputs, tasks, spec, reviews)[args.row]
         if args.operation == "review":
             if used >= limit:
                 raise ValueError("declared review already consumed")
-            review_budget.require_ready(tasks, args.row)
+            review_budget.require_ready(tasks, args.row, spec, reviews)
             return "Confirm GO and independence. Only review_budget.py start with launch=true permits one reviewer."
         return "Verify the recorded verdict with review_budget.py verify before promoting the report."
     rows = re.findall(r"^\|[ ]*([^\s|]+)[ ]+[^|\n]*\|[ ]*[NSX]\b[^|\n]*\|", tasks, re.M)
@@ -121,6 +133,8 @@ def checkpoint(args):
         if not re.fullmatch(r"[1-9][0-9]*=[1-9][0-9]*", pair):
             raise ValueError("expected BOARD=COMMENT_ID")
         number, comment = pair.split("=")
+        if int(number) in seen:
+            raise ValueError(f"duplicate last-read ID for #{number}")
         seen[int(number)] = comment
     if seen.keys() != boards:
         raise ValueError(f"expected exactly one last-read ID for each of {sorted(boards)}")
@@ -169,13 +183,13 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     parser.add_argument("role", choices=dispatcher_guard.ROLES)
     parser.add_argument("operation", choices=("launch", "resume", "promote", "review"))
-    parser.add_argument("--project", choices=review_budget.PROJECTS, required=True)
+    parser.add_argument("--project", choices=PROJECTS, required=True)
     parser.add_argument("--row", required=True)
     parser.add_argument("--state-dir", type=Path, required=True)
     parser.add_argument("--session", type=dispatcher_guard.session_id, required=True)
     parser.add_argument("--pid", type=int, required=True)
     parser.add_argument("--generation", type=int, required=True)
-    parser.add_argument("--seen", nargs=3, required=True, metavar="BOARD=ID")
+    parser.add_argument("--seen", nargs="+", required=True, metavar="BOARD=ID")
     args = parser.parse_args(argv)
     try:
         result = checkpoint(args)

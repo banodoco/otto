@@ -33,7 +33,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Managed worker retirement](managed-worker-retirement/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Milestones and unified calendar](milestones-calendar/plan.md) (cancelled) | No lane declared |
-| [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+| [Model allocation and cross-workspace transfer](model-allocation-and-transfer/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 | [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Operational issues](operational-issues/plan.md) (queued) | No lane declared |
@@ -47,6 +47,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Headless runtime and relay boundary](p4-headless-runtime-and-relay-boundary/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Pluggable CLI executors](pluggable-cli-executors/plan.md) (queued) | No lane declared |
+| [Project machine quotas and self-service allocation](project-machine-quotas/plan.md) (queued) | No lane declared |
 | [Unified pulse escalation and reliability](pulse-escalation-and-reliability/plan.md) (queued) | No lane declared |
 | [Fast Pulse and shared GitHub reads](pulse-read-performance/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
 | [Pulse recovery and verified outcomes](pulse-recovery/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |

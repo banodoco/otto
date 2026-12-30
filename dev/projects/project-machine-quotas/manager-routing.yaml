@@ -1,0 +1,51 @@
+# Project-specific profile for the manager to select explicitly at run start.
+# Keep the separate role appointments and workspace-wide defaults unchanged.
+name: project-machine-quotas
+default_route: N
+defaults_by_role:
+  worker: N
+  reviewer: review
+  completion_reviewer: review
+aliases:
+  deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  sonnet: aws/us.anthropic.claude-sonnet-5-5
+  opus: aws/us.anthropic.claude-opus-5-6
+  astra: aws/us.openai.gpt-6.3-astra
+routes:
+  N:
+    model: deepseek
+    effort: high
+    transport: native
+    use_for: Prescribed handoffs, bounded verification, evidence and helper work
+  X:
+    model: sonnet
+    effort: high
+    transport: native
+    delegate_to: N
+    use_for: Authority resolution, ordering, recovery and migration
+  S:
+    model: opus
+    effort: high
+    transport: native
+    delegate_to: N
+    use_for: Allocation identity and atomic Fleet reservation design
+  review:
+    model: astra
+    effort: max
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Fresh independent verdicts for RS1 and R
+  T:
+    model: opus
+    effort: high
+    transport: native
+    read_only: true
+    use_for: Operator experience checks at MQ-1 and MQ-6
+  plan_judgment:
+    model: astra
+    effort: max
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Independent advisory challenge before implementation

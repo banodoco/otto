@@ -26,6 +26,7 @@ if __package__:
 else:
     from check_review_limits import (LEGACY_SPEC, NO_REVIEWS, PROJECTS, STOPS, committed_cell,
                                      load_manifest, parse, recorded_reviews)
+from otto.core.task_text import _tables
 from otto.task_events import releases
 
 
@@ -40,16 +41,17 @@ def git(*args):
 def require_ready(tasks, row, spec=LEGACY_SPEC, reviews=NO_REVIEWS):
     """Use the declared predecessors, not every card (some follow R)."""
     cards = {}
-    for line in tasks.splitlines():
-        if not line.startswith("|"):
+    # Only the task table: a pack may carry other tables (custody, holders).
+    for header, _, rows in _tables(tasks):
+        if len(header) not in (5, 6):
             continue
-        cells = [c.strip() for c in line.strip().strip("|").split("|")]
-        if len(cells) not in (5, 6) or not cells[0]:
-            raise ValueError("malformed task row")
-        task = cells[0].split()[0]
-        if task in cards:
-            raise ValueError(f"duplicate task {task}")
-        cards[task] = cells
+        for _, cells in rows:
+            if not cells[0]:
+                raise ValueError("malformed task row")
+            task = cells[0].split()[0]
+            if task in cards:
+                raise ValueError(f"duplicate task {task}")
+            cards[task] = cells
     if row not in cards or cards[row][1] != spec["routes"][spec["stops"].index(row)]:
         raise ValueError("missing declared review row")
     needs = {key.strip() for key in cards[row][2].split(",")} - {"", "—"}
