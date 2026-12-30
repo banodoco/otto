@@ -70,6 +70,7 @@ include-package-data = false
     "docs/local-cli-executors.md",
     "docs/contract.md",
     "docs/pulse.md",
+    "docs/self-improving-loop.md",
 ]
 
 [tool.setuptools.dynamic]

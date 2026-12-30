@@ -11,7 +11,7 @@ One **independent** read of whether the fleet is genuinely moving, **why the rol
 
 ## When to use
 
-Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-three-passes-on-one-tick-clock) give it.
+Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-five-horizons-on-one-tick-clock) give it.
 
 **What this pass owns, and what it does not.** It owns **missed obligations, stalls and failures to recover** — a card that was due and did not start, a holder that stopped, a loop that did not close — **including inside a lane that otherwise reads `MOVING`**, since one lane can be advancing on one card and stuck on another. It does **not** own the reason *progressing* work is slower than the machinery allows: that is the [speed and throughput audit](backstop-throughput.md). A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner, and this pass never re-opens the throughput audit's.
 

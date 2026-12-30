@@ -192,6 +192,8 @@ authoritative records + independent evidence ─► shared checks ─┬─► P
 
 An obligation needs no new noun: it is a **Record**, its holder and dependencies are **Relations**, its outcome is a **Check**, Pulse is a **View**, and assignment, transfer and settlement are **Transitions**. Mechanism stays in the §2 strata; roles, cadences and the reporting graph are workspace and pack data; credentials, grants and ceilings stay with the host or operator, outside any agent-writable tree.
 
+**The loop that closes it.** Detection is not enough: a fix to the machinery that missed a stall is itself a claim, and it follows the same chain — a `SYSTEM-FINDING`, an **adopted** `REMEDY` and an **independently graded** `VERDICT` ([the loop](../docs/self-improving-loop.md)). Only the Chairman deploys shared machinery; Mr. Backstop observes, diagnoses and audits across five horizons and never grades its own fix. A quiet window is observation, not proof; coverage that is missing reads `UNKNOWN` in the evidence and can never close a finding — the board reads `INCONCLUSIVE-EXTEND` once, then reopens (`OA-6`). The loop may not grow without bound: no fifth standalone workstream, at most one recommendation a week, at most eight active thresholds, and a signal that changed no decision in four Mondays is retired ([the rules](../guidance/workstreams/backstop-system-fix.md#anti-bloat)).
+
 A change that touches custody, authority, effects, closure, escalation or supervision answers these seven. `plan_judgment` tries each falsifier against the design; `architecture_taste` rejects a second authority, a second commit path or ceremony no invariant needs.
 
 | Invariant | Falsifier | Today → target |

@@ -21,7 +21,7 @@ The passes Otto ships here are reusable defaults; a workspace's own bound watchd
 
 ## Outcome
 
-One measured row per progressing card — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and each gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. A window with nothing actionable records its measurement and stops.
+One measured row per progressing card — phase-by-phase wall-clock time, the custody, permit and concurrency facts beside it, and each gap attributed to serialization or to friction — plus, for the top friction, its repair with a proof, or the finding still open with its owner. An actionable friction is opened as a `SYSTEM-FINDING` on the Backstop Board so its repair, once adopted, is graded independently ([the empirical loop](backstop-system-fix.md#the-empirical-loop)); a window with nothing actionable records its measurement and stops.
 
 ## Inputs
 
