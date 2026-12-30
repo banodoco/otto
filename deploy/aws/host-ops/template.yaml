@@ -264,10 +264,12 @@ Resources:
                   pin="{{ pin }}"
                   case "$pin" in (*[!0-9a-f]*|"") exit 2;; esac
                   [ "${#pin}" -eq 40 ] || exit 2
-                  cd /srv/otto
-                  git fetch --depth=1 origin "$pin"
-                  git checkout --detach "$pin"
-                  head="$(git rev-parse HEAD)"
+                  repo=/srv/otto
+                  # Every git write runs as ec2-user (never root), so the
+                  # checkout keeps its owner and no file is left root-owned.
+                  runuser -u ec2-user -- git -C "$repo" fetch --depth=1 origin "$pin"
+                  runuser -u ec2-user -- git -C "$repo" checkout --quiet --detach "$pin"
+                  head="$(runuser -u ec2-user -- git -C "$repo" rev-parse HEAD)"
                   [ "$head" = "$pin" ] || exit 3
                   printf '{"pin": "%s", "head": "%s"}\n' "$pin" "$head"
 

@@ -99,9 +99,13 @@ class HostOpsRepinProofTests(unittest.TestCase):
         # The document constrains its own only parameter, and proves the head
         # it landed on, so a repin cannot silently take a different pin.
         self.assertIn('allowedPattern: "^[0-9a-f]{40}$"', text)
-        self.assertIn('git checkout --detach "$pin"', text)
+        self.assertIn('checkout --quiet --detach "$pin"', text)
         self.assertIn('[ "$head" = "$pin" ]', text)
         self.assertIn("RepinDocumentName:", text)
+        # The document writes as ec2-user, never root, and prints the pin and
+        # the head it landed on, which is what the broker reads back.
+        self.assertIn('runuser -u ec2-user -- git -C "$repo"', text)
+        self.assertIn('printf \'{"pin": "%s", "head": "%s"}\\n\'', text)
 
     def test_the_broker_may_run_exactly_three_pinned_documents(self):
         text = TEMPLATE.read_text(encoding="utf-8")
@@ -206,6 +210,20 @@ class CanonicalPauseTests(unittest.TestCase):
                 self.assertEqual(verdict["state"], schedules.LANE_ACTIVE)
                 self.assertFalse(verdict["suppressed"])
                 self.assertFalse(verdict["retry"])
+
+    def test_the_verdict_vocabulary_is_closed(self):
+        unreadable = '```otto-schedule\nrole = "orchestrator"\n'
+        observed = {
+            schedules.lane_schedule_verdict(BRIEF_RUNNING)["state"],
+            schedules.lane_schedule_verdict("**State:** retired\n")["state"],
+            schedules.lane_schedule_verdict(unreadable)["state"],
+            schedules.lane_schedule_verdict(recorded={"state": "paused"})["state"],
+            schedules.lane_schedule_verdict(recorded={"state": "failed"})["state"],
+        }
+        self.assertEqual(set(schedules.LANE_VERDICTS), observed)
+        self.assertEqual(observed, {schedules.LANE_ACTIVE, schedules.LANE_STOOD_DOWN,
+                                     schedules.LANE_UNREADABLE, schedules.LANE_PAUSED,
+                                     schedules.LANE_STALLED})
 
     def test_the_verdict_never_mutates_the_record(self):
         recorded = {"state": "paused", "breaker": {"pause_reason": "x"}}
