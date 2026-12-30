@@ -1,0 +1,20 @@
+run: gp-loop-1
+message_id: gp-12
+from: alpha-lead
+from_session: gp-sess-lead-2
+to: all
+to_session: all
+type: STATUS
+reply_to: gp-11
+activity: active
+generation: 2
+seen_through: 9000011
+
+check-in: blocked | slot=alpha-lead@2026-12-30T20:50Z | did=2 | blocked=1 | ack=9000009,9000011 | next=2026-12-30T22:00Z
+gate: acme/app#44 unmerged; custody of acme/app#41:deploy is now alpha-lead at generation 2
+RIGHT: accepted custody at the exact head 1a2b3c4 and confirmed the predecessor stopped, https://github.com/acme/app/issues/7#issuecomment-9000011
+WRONG: the loop is still open on acme/app#44; owner alpha-lead; cause is the shared base pin
+NOW: taking over the record | expect a replacement INTERVENTION in this pass
+LAST: none | first wake
+LOOP: acme/app#41:deploy | PENDING | owner=alpha-lead | receipt=https://github.com/acme/app/issues/7#issuecomment-9000011 | expect=acme/app#44 merged@2026-12-30T20:00Z | original_due=2026-12-30T14:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000006

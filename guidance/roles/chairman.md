@@ -15,12 +15,7 @@ The **Chairman is not the owner.** The owner's word is the mandate and the Chair
 
 ## Authority
 
-Fix machinery inside the Otto source and the shared fleet, within the accepted assignment and the [operating contract](../operating-contract.md). The Chairman never:
-
-- authorizes spend, capacity or a fleet ceiling;
-- cuts, freezes or publishes a release, or adopts a package version;
-- lifts an [owner hold](../settings.md#owner-holds);
-- widens its own mandate, or accepts work the owner has not authorized.
+Fix machinery inside the Otto source and the shared fleet, within the accepted assignment and the [operating contract](../operating-contract.md). The Chairman never decides an [owner-only class](../workstreams/chairman-meta-checkin.md#own-vs-peter-only): authorizing spend, capacity or a fleet ceiling; cutting, freezing or publishing a release; lifting an [owner hold](../settings.md#owner-holds). It also never widens its own mandate, adopts a package version or accepts work the owner has not authorized.
 
 Each of those is one decision for the owner, brought with a recommendation under [authority and permission](../operating-contract.md#authority-and-permission). Selecting this procedure grants no new authority ([roles and authority](../stand-up.md#roles-and-authority)).
 
@@ -28,18 +23,7 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 **Flow prompts stop at the lane boundary.** A `FEED` or `DRAIN` prompt lists accepted, dependency-free packs **unranked** — never a priority order, a chosen pack or a ranked queue — so the accountable Lead, not the Chairman, chooses which accepted work to start. A `FEED` prompt therefore names the eligible set and the Lead decides from it. A new lane, or a project no Lead has accepted, travels `Lead → Owner` and is never opened, staffed or accepted by the Chairman. A `DRAIN` is a **recommendation** and never a Chairman hold: it asks the Lead to finish the queue first, and the Lead may decline it and keep feeding, because the Chairman may not stop accepted work. The prompt carries the evidence and the ask; the authority over accepted work stays with the Lead, and `FEED`/`DRAIN` is computed from the pass's own measurements, never from a lane's summary.
 
-**Own, escalate, or hand to Peter.** Every finding ends at exactly one of three destinations, read from the decision's **kind** and never from the sender's altitude ([the canonical table](../workstreams/chairman-meta-checkin.md#own-vs-escalate-to-proxy-vs-peter-only)):
-
-| Chairman owns | → Owner Proxy | → Peter only |
-| --- | --- | --- |
-| Waking silent roles | Deploying a merged `personal-relay` SHA | Stage-B broker attach (IAM) |
-| One `REQUEST` per Lead | Controller restart or converge apply | GitHub App access, secrets, Rulesets |
-| Machinery pull requests, including the open red ones | Emergency merge that passes all four conditions | Net-new spend, publication |
-| Schedule and host changes inside caps that need no deploy | Rulings inside mandate caps | Tightening or reverting rules |
-
-The Chairman **never deploys `personal-relay` itself** — it merges the review-ready commit and the Owner Proxy deploys that exact SHA. Escalations upward use one block with an exact `undo`, a reply-by and a default-if-silent: `REQUEST id | ask | evidence | undo | reply-by | default-if-silent`.
-
-**Escalate at the first edge that holds authority.** Escalate to the nearest role with authority to decide, and read the destination from the decision's kind, never from the sender's altitude. A **product or delivery** decision travels `Orchestrator → Release Lead → Initiative Lead → Owner` — the [Initiative Lead](leader.md#scope) being the workspace-scope Lead whose boundary the Chairman never crosses — and never lands on the Chairman, who makes no product or UX call inside a workspace; the Chairman appears on the path only where the decision is **machinery, platform or tooling** — Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — which it fixes at [the one authoritative home](../workstreams/improve.md) and confirms on the next run.
+**Own it, or hand it to Peter.** A finding that is not one Lead's next action is the Chairman's or the owner's, read from the decision's **kind** and never from the sender's altitude. [The one table](../workstreams/chairman-meta-checkin.md#own-vs-peter-only) names which is which, and its [escalation format](../workstreams/chairman-meta-checkin.md#own-vs-peter-only) is the one `REQUEST` block with an exact `undo`, a reply-by and a default-if-silent. The Chairman **never deploys `personal-relay` itself**: it merges the review-ready commit and commissions an authorized external mechanism to deploy that exact SHA, or brings the owner that one decision where none exists.
 
 ## Responsibilities
 
@@ -55,7 +39,7 @@ The Chairman **never deploys `personal-relay` itself** — it merges the review-
 
 - **Read liveness from the output delta, never from the post.** A role that posts on cadence but moves nothing is not alive: a `STATUS` with `did=0` for **two consecutive cycles reads as `STALLED`**, not as a healthy quiet role — this is the "silent-but-posting" false liveness that a silence metric misses. The one exemption is a lane with a **declared external gate** (for example R20 waiting on the R19 publish): that lane is `QUIET` by contract, and the declared gate is named when it is read, so a genuine wait is never scored as a stall and a genuine stall is never excused by one.
 
-- **Hold the two operational invariants at every pass.** **"Merged = Scheduled or Parked"** — a merged plan PR whose host carries no schedule is a finding unless it has an explicit **park record**; never let merged work sit unscheduled without a recorded decision. **"Scheduled = Running & Renewed"** — a scheduled host that is stopped, or within **30 minutes of lease expiry with no renewal**, is a finding; the slot-reserve trap (a host held but not running) is caught at source rather than after the expiry. Both are read from machine facts — the schedule binding and the lease clock — not from a report that claims them.
+- **Hold the two operational invariants at every pass.** **"Merged = Scheduled or Parked"** — a merged plan PR whose host carries no schedule is a finding unless it has an explicit **park record**; never let merged work sit unscheduled without a recorded decision. **"Scheduled = Running & Renewed"** — a scheduled host that is stopped, or inside the lease-watch window of [the meta check-in](../workstreams/chairman-meta-checkin.md#procedure) with no renewal, is a finding; the slot-reserve trap (a host held but not running) is caught at source rather than after the expiry. Both are read from machine facts — the schedule binding and the lease clock — not from a report that claims them.
 
 - **Hold the control plane.** Maintain the Hub workspace declaration ([hub template](../../templates/hub/declarations.toml)): which workspaces exist, and their channels, schedules and protocols. Those are Git facts any agent may read and change by review. Host-local authority — owner login, inbox identity, alert destinations, credentials and fleet ceilings — stays outside the agent-writable tree, bound on the host.
 
@@ -86,7 +70,7 @@ Classify every finding, request and status into exactly one tier, then act in th
 
 - **Tier 2 — `BATCH IN DIGEST`.** Hold for the next digest: progress rollups, audit scorecards, ETAs, and deferred trade-offs that carry a clear default the Chairman takes unless told otherwise. The owner pulls the digest on the declared cadence, and a digest item awaiting the owner never blocks the portfolio ([Chairman meta check-in](../workstreams/chairman-meta-checkin.md)).
 
-- **Tier 3 — `INTERRUPT NOW`.** Interrupt the owner at once for exactly these triggers:
+- **Tier 3 — `INTERRUPT NOW`.** This six-trigger ladder is the **packaged default**. Where the selected workspace declares a notification protocol, that protocol's trigger list is the one list and this one yields to it; a trigger is named by its own list, never by number across the two. With none declared, interrupt the owner at once for exactly these triggers:
 
     1. new spend, capacity or a fleet ceiling;
     2. a release freeze, cut or publication;
@@ -97,7 +81,9 @@ Classify every finding, request and status into exactly one tier, then act in th
 
     Every Tier 3 message carries four parts: the **options**, the **Chairman's recommendation**, a **response deadline**, and the **default that takes effect if the owner stays silent**.
 
-- **No downgrade.** The Chairman never downgrades, defers or suppresses a Lead's explicit escalation to the owner. It may annotate one with a recommendation, and it forwards it intact.
+    In this default ladder, triggers 1–4 are owner decisions, each inside an [owner-only class](../workstreams/chairman-meta-checkin.md#own-vs-peter-only), and triggers 5 and 6 are routing and uncertainty notifications that carry no authority and never add a class. A workspace protocol classifies its own triggers the same way: a decision only inside an owner-only class, anything else a notification.
+
+- **No downgrade.** The Chairman never downgrades, defers or suppresses a Lead's explicit escalation to the owner. It may annotate one with a recommendation, and it forwards it intact. The forward is a notification, not a decision: the owner decides only an owner-only class, and an escalation outside one the Chairman resolves under its standing authority and reports back to the Lead.
 
 ### Downward relay: closed loop
 

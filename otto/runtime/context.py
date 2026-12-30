@@ -29,15 +29,25 @@ Standard library only (Python 3.11+).
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-from ..core.resources import PACKS_ROOT
-from ..pack_manifest import contribution_entries, load_pack
+from ..core.scoped_context import (  # noqa: F401  (re-exported for this module's importers)
+    DISPATCH_MODES,
+    PREDICATE_SCOPES,
+    SCOPE_KEYS,
+    LaneContext,
+    ProjectContext,
+    ReleaseContext,
+    WhenPredicate,
+    WorkspaceContext,
+    parse_when_predicate,
+    validate_when_predicate,
+)
+from ..inventory import ComposedInventory, activated_entries, compose_roots, wheel_default
 
 __all__ = [
     "CONTEXT_SCHEMA_VERSION",
@@ -98,9 +108,12 @@ CONTEXT_SCHEMA_VERSION = "execution-context/1"
 #: role briefs (the name ``ladder`` is historical).
 #:
 #: What is true today: Core holds no role id, alias, cadence, route letter,
-#: lane set or role prose of its own, but the base table is read once, from the
-#: wheel's own packs, and cached. A selected pack passed to
-#: :func:`declared_role_ladder` can shadow or add a role; it cannot drop one.
+#: lane set or role prose of its own. The base table is the activated entries of
+#: the one default PK-S selection (:func:`otto.inventory.wheel_default`), read
+#: once and cached; a workspace's own composition is read by
+#: :func:`effective_role_ladder`, which honours its filters and refuses a
+#: conflicting role id. Pack directories passed to :func:`declared_role_ladder`
+#: are a discovery overlay that shadows by role id and activates nothing.
 #: ``otto launch`` still hardcodes its five ``--role`` names and
 #: ``otto/runtime/launch.py`` still branches on ``leader``/``orchestrator``/
 #: ``manager``; closing that gap (so a workspace can rename or drop a role with
@@ -112,9 +125,6 @@ ROLE_LADDER_CAPABILITY = "role_ladder"
 ROLE_LADDER_KEYS = frozenset({"id", "canonical", "cadence", "scope", "lane", "lane_always",
                               "coordinates", "route", "release_rubric", "default_role",
                               "authors", "read_only", "escalation", "lane_orientation", "prose"})
-# ``PACKS_ROOT`` (``otto/packs``) is imported above from ``otto.core.resources``
-# so the shipped pack directory has one home: this module, the template walk and
-# the inventory resolver all read the same path.
 
 
 @dataclass(frozen=True)
@@ -177,31 +187,48 @@ def _ladder_entry(body: Any, where: str) -> RoleLadderEntry:
 
 
 def declared_role_ladder(*packs: Any) -> Mapping[str, RoleLadderEntry]:
-    """Every role the named packs declare, in declaration order.
+    """Every role the shipped selection activates, in declaration order.
 
-    The wheel's own packs (:data:`PACKS_ROOT`) are the base layer and a caller's
-    composed pack directories shadow them, the compose order every reader uses;
-    each pack directory is read through the loader
-    (:func:`otto.pack_manifest.load_pack`), so there is no second loader and no
-    Core special case. A caller that names no pack still reads the shipped
-    ``guidance`` declaration, so Core always renders a complete vocabulary.
+    The base is the one PK-S selection (:func:`otto.inventory.wheel_default`):
+    the wheel's default packs composed once, a conflicting role id refused
+    rather than overwritten, and only the entries that selection activates read
+    (:func:`otto.inventory.activated_entries`). A caller that names no pack still
+    reads the shipped ``guidance`` declaration, so Core always renders a
+    complete vocabulary.
+
+    ``packs`` are pack directories a *discovery* caller wants the vocabulary of
+    (``otto packs``-style previews and the vocabulary-neutrality proofs). They
+    are composed by the same composer (:func:`otto.inventory.compose_roots`) and
+    laid over the base by role id; they activate nothing, because no workspace
+    selected them -- a workspace's own ``[[packs]]`` reaches a reader only as a
+    composed inventory (:func:`effective_role_ladder`).
     """
-    entries: dict[str, RoleLadderEntry] = {}
-    roots = [*sorted(PACKS_ROOT.glob("*/")), *(Path(pack).resolve() for pack in packs)]
-    for root in roots:
-        manifest = load_pack(root)
-        declaration = manifest.contributes.get(ROLE_LADDER_CAPABILITY)
-        if declaration is None:
-            continue
-        for name, body, where in contribution_entries(ROLE_LADDER_CAPABILITY, declaration):
-            entry = _ladder_entry(body, f"{manifest.root.name}/pack.toml contributes."
-                                        f"{ROLE_LADDER_CAPABILITY}.{where}")
-            if name != entry.id:
-                raise ValueError(f"{manifest.root.name}/pack.toml contributes."
-                                 f"{ROLE_LADDER_CAPABILITY}.{where}: declared id "
-                                 f"{entry.id!r} does not name the entry")
-            entries[entry.id] = entry
+    entries = dict(_ladder(wheel_default()))
+    if packs:
+        entries.update(_ladder(compose_roots(packs)))
     return MappingProxyType(entries)
+
+
+def effective_role_ladder(composed: ComposedInventory) -> Mapping[str, RoleLadderEntry]:
+    """The roles a workspace's own PK-S composition activates -- the activation path.
+
+    ``composed`` is the inventory of the workspace's ``[[packs]]`` (see
+    :func:`otto.pack_cli.compose_workspace`). A selection that filters a role out
+    drops it, two selected packs declaring one role id are refused as a name
+    collision, and a workspace that selects no role-declaring pack has an empty
+    ladder: nothing here falls back to the shipped base.
+    """
+    return MappingProxyType(_ladder(composed))
+
+
+def _ladder(composed: ComposedInventory) -> dict[str, RoleLadderEntry]:
+    entries: dict[str, RoleLadderEntry] = {}
+    for _pack, name, body, where in activated_entries(composed, ROLE_LADDER_CAPABILITY):
+        entry = _ladder_entry(body, where)
+        if name != entry.id:
+            raise ValueError(f"{where}: declared id {entry.id!r} does not name the entry")
+        entries[entry.id] = entry
+    return entries
 
 
 #: The declared ladder itself, keyed by brief role id, in declaration order —
@@ -348,153 +375,9 @@ def escalation_role() -> str:
     return next((item.id for item in _cached("ROLE_LADDER").values() if item.escalation), "")
 
 
-#: The only two dispatch modes. ``programmatic`` demands a trusted dispatcher.
-DISPATCH_MODES: tuple[str, ...] = ("manual", "programmatic")
-
-#: The scopes a ``when:`` predicate may name, widest first.
-PREDICATE_SCOPES: tuple[str, ...] = ("workspace", "release", "lane", "project")
-
-
 def canonical_role(role: str) -> str:
     """The guidance role id for a brief role (``lead`` → ``leader``)."""
     return _cached("ROLE_ALIASES").get(role, role)
-
-
-# --------------------------------------------------------------------------- #
-# scoped context dataclasses
-# --------------------------------------------------------------------------- #
-@dataclass(frozen=True)
-class WorkspaceContext:
-    """The workspace a run executes in; the widest scope."""
-
-    name: str = ""
-    check_in_cadence: str | None = None
-    holds: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class ReleaseContext:
-    """The governing release, when the run serves one."""
-
-    name: str = ""
-    check_in_cadence: str | None = None
-    holds: tuple[str, ...] = ()
-
-
-@dataclass(frozen=True)
-class LaneContext:
-    """The accountable lane; it may itself dispatch programmatically."""
-
-    name: str = ""
-    dispatch_mode: str = "manual"
-    check_in_cadence: str | None = None
-    holds: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        _check_dispatch_mode("lane", self.dispatch_mode)
-
-
-@dataclass(frozen=True)
-class ProjectContext:
-    """One canonical project inside the lane, keyed by its id."""
-
-    name: str = ""
-    dispatch_mode: str = "manual"
-    template: str | None = None
-    branch_policy: str | None = None
-    pr_base: str | None = None
-    holds: tuple[str, ...] = ()
-
-    def __post_init__(self) -> None:
-        _check_dispatch_mode("project", self.dispatch_mode)
-
-
-def _check_dispatch_mode(scope: str, mode: str) -> None:
-    """Refuse an unknown dispatch mode: a typo must never weaken the gate."""
-    if mode not in DISPATCH_MODES:
-        raise ValueError(
-            f"unknown {scope} dispatch_mode {mode!r}: expected one of "
-            f"{', '.join(DISPATCH_MODES)}")
-
-
-def _field_names(cls) -> tuple[str, ...]:
-    return tuple(item.name for item in fields(cls))
-
-
-#: Scope → the flags a ``when:`` predicate may name on it (the context fields).
-SCOPE_KEYS: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "workspace": _field_names(WorkspaceContext),
-    "release": _field_names(ReleaseContext),
-    "lane": _field_names(LaneContext),
-    "project": _field_names(ProjectContext),
-})
-
-#: Flags whose value set is closed; an unknown value fails closed.
-_CLOSED_VALUES: Mapping[str, tuple[str, ...]] = MappingProxyType({
-    "dispatch_mode": DISPATCH_MODES,
-})
-
-#: ``scope.key=value`` — one equality, or ``*`` for presence. Nothing else.
-_PREDICATE = re.compile(
-    r"^(?P<scope>[a-z]+)\.(?P<key>[a-z][a-z0-9_]*)=(?P<value>\*|[A-Za-z0-9][\w.\-]*)$"
-)
-
-
-@dataclass(frozen=True)
-class WhenPredicate:
-    """One parsed ``scope.key=value`` predicate; ``presence`` is ``value == "*"``."""
-
-    scope: str
-    key: str
-    value: str
-
-    @property
-    def presence(self) -> bool:
-        return self.value == "*"
-
-    def render(self) -> str:
-        return f"{self.scope}.{self.key}={self.value}"
-
-
-def parse_when_predicate(pred: str) -> WhenPredicate:
-    """Parse and validate one ``when:`` predicate, or raise :class:`ValueError`.
-
-    Rejects malformed syntax (anything but ``scope.key=value``), an unknown
-    scope, an unknown flag for the scope, and — for a closed-value flag such as
-    ``dispatch_mode`` — a value outside its registered set.
-    """
-    if not isinstance(pred, str):
-        raise ValueError(f"when predicate must be a string, not {type(pred).__name__}")
-    text = pred.strip()
-    if not text:
-        raise ValueError("when predicate must not be empty")
-    match = _PREDICATE.fullmatch(text)
-    if match is None:
-        raise ValueError(
-            f"malformed when predicate {pred!r}: expected '<scope>.<flag>=<value>' "
-            f"or '<scope>.<flag>=*'")
-    scope, key, value = match.group("scope"), match.group("key"), match.group("value")
-    if scope not in SCOPE_KEYS:
-        raise ValueError(
-            f"unknown when scope {scope!r}: expected one of {', '.join(PREDICATE_SCOPES)}")
-    if key not in SCOPE_KEYS[scope]:
-        raise ValueError(
-            f"unknown when flag {scope}.{key}: "
-            f"expected one of {', '.join(SCOPE_KEYS[scope])}")
-    closed = _CLOSED_VALUES.get(key)
-    if closed is not None and value != "*" and value not in closed:
-        raise ValueError(
-            f"unknown value {value!r} for {scope}.{key}: expected one of {', '.join(closed)}")
-    return WhenPredicate(scope, key, value)
-
-
-def validate_when_predicate(pred: str) -> str:
-    """Validate one predicate and return it stripped; raise on any problem.
-
-    The single entry point a document parser uses so invalid annotations fail
-    closed at build time, before a brief ever reads them.
-    """
-    return parse_when_predicate(pred).render()
 
 
 # --------------------------------------------------------------------------- #

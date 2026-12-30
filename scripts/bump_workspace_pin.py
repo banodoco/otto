@@ -432,6 +432,10 @@ _EFFECTIVE_CODE = r"""
 import json, sys, tomllib
 from pathlib import Path
 import otto
+try:
+    import otto.bootstrap  # the composition root: wires the seams config reads through
+except ImportError:  # a pin that predates it has no seams to wire
+    pass
 
 root = Path(sys.argv[1])
 try:
@@ -743,22 +747,35 @@ def prepare(request: Request, github, *, install=install_target,
         # activates at the old pin versus the target — through the PR. An
         # unchanged local replacement masking a moved upstream source is a
         # hidden fix; a local copy that also changed is conflicting intent.
+        #
+        # The old pin reads the *pre-bump* declaration; the target pin reads the
+        # declaration this run writes, so the write lands between the two reads.
+        # A target Otto that moved the organisation's catalogue digest would
+        # otherwise be read against the stale pin still on disk and refused
+        # (astrid-dev#6663); the declaration move and the catalogue move must
+        # reach the target reader together.
         comparison = None
-        if "packs" in data and current != target:
+        comparing = "packs" in data and current != target
+        before = after = ()
+        unsupported = ""
+        if comparing:
             try:
                 before = _effects(effective(old_venv, root))
-                after = _effects(effective(venv, root))
             except PinBumpError as exc:
                 before, after, unsupported = (), (), str(exc)
-            else:
-                unsupported = ""
+        toml_path.write_text(edit_declaration(text, changes), encoding="utf-8")
+        if comparing:
+            if not unsupported:
+                try:
+                    after = _effects(effective(venv, root))
+                except PinBumpError as exc:
+                    before, after, unsupported = (), (), str(exc)
             hidden, conflicts = replacement_findings(
                 request.otto, current, target, root, replaced_sources(data))
             comparison = compare_effects(before, after, hidden=hidden, conflicts=conflicts,
                                          unsupported=unsupported)
         plan["comparison"] = comparison["digest"] if comparison else ""
         held = bool(comparison and comparison["blocks"])
-        toml_path.write_text(edit_declaration(text, changes), encoding="utf-8")
         if explicit:
             moment = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
             reason = f"commit={commit} requested" + (f" by {request.actor}" if request.actor else "")

@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-workspace-operating-practices; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Templates](../../releases/organisations/briefs/templates.md) (active)
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Workspace practices](../../releases/organisations/briefs/workspace-practices.md) (queued)
 <!-- block:delivery-links:end -->
 
 **Project:** workspace-operating-practices
@@ -11,11 +11,11 @@
 
 **Status:** queued
 
-**Owner:** Unassigned
+**Owner:** `workspace-practices-dispatcher` under `workspace-practices-orchestrator`. Both roles are designated for a future run. No session holds an assignment.
 
 **Estimate:** Develop and rehearse the shared reader and author guidance, then run independent receiver migrations. Size each against the WOP-1 survey.
 
-**Waiting on:** [A holder and review allowance](inputs.md#owner-decisions), the applicable [Packs handoffs](tasks.md#file-custody) and an explicit run start. Each receiver controls its own cutover.
+**Waiting on:** Confirmation of the [review policy and holders](inputs.md#owner-decisions) and the [lane readiness checks](../../releases/organisations/briefs/workspace-practices.md#run-start-and-limits). The [owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-8208927328) directs Otto Lead to queue and deploy the lane on [#1237](https://github.com/banodoco/otto/issues/1237). Each receiver controls its own cutover.
 
 ## Outcome and scope
 
@@ -65,11 +65,11 @@ Generalise the existing Markdown documents, composition, generated views and ski
 
 ## Sequence and readiness
 
-WOP-1 inventories current enforcement before the design stop. In parallel after that stop, WOP-PT1 binds [declared shapes](../declared-workspace-shapes/plan.md#requirements-inside-a-template) and WOP-V1 verifies [pack check evidence](../interoperable-packs/plan.md#checks-supplied-by-a-pack). WOP-2b integrates those with guidance. Then WOP-PT2 owns creation, WOP-V2 owns selection changes and WOP-2d owns CI. Join all three before WOP-3 ships the software example. [Selective routing](../change-aware-validation/plan.md#portable-check-inputs) can wait. No dormant lane or new project needs to start for these checks.
+WOP-1 inventories current enforcement before the design stop. In parallel after that stop, WOP-PT1 binds [declared shapes](../declared-workspace-shapes/plan.md#requirements-inside-a-template) and WOP-V1 verifies [pack check evidence](../interoperable-packs/plan.md#checks-supplied-by-a-pack). WOP-2b integrates those with guidance. Then WOP-PT2 owns creation, WOP-V2 owns selection changes and WOP-2d owns CI. Join all three before WOP-3 ships the software example. [Selective routing](../change-aware-validation/plan.md#portable-check-inputs) can wait. After this lane starts, these checks require no other lane to restart and no new project.
 
 The [project template plan](project-templates.md) has its own acceptance cards in this queue. Build the template inventory beside guide discovery. Integrate project navigation and the local and CI checks against the shared reader before the publisher rehearsal. Reuse change-aware validation without waiting for a routing switch. One cutover per receiver covers both guides and project records. Recheck the combined scope at launch.
 
-[Tasks and acceptance tests](tasks.md) separate the contract, implementation, publication candidate and [all receiving workspaces](migration.md#workspace-adoption-roster). Once launched, start WOP-1 alongside Packs. Use the existing [Templates lane](../../releases/organisations/briefs/templates.md#projects-and-order) for delivery and [Packs](https://github.com/banodoco/otto/issues/863) for shared interfaces. Prepare the inventory, layout fixtures and contract without competing for files. Neither a full Packs close nor SW-11 is a prerequisite. Confirm the named handoffs before writing to those interfaces. Preserve old package resources **before the first change to digested content**.
+[Tasks and acceptance tests](tasks.md) separate the contract, implementation, publication candidate and [all receiving workspaces](migration.md#workspace-adoption-roster). Once launched, start WOP-1 alongside Packs. Use the dedicated [Workspace practices lane](../../releases/organisations/briefs/workspace-practices.md#projects-and-order) for delivery and [Packs](https://github.com/banodoco/otto/issues/863) for shared interfaces. Prepare the inventory, layout fixtures and contract without competing for files. Neither a full Packs close nor SW-11 is a prerequisite. Confirm the named handoffs before writing to those interfaces. Preserve old package resources **before the first change to digested content**.
 
 After the independent design stop, develop resolution and presentation against the same fixtures, then integrate them together. Ship the software selection through the existing composer. Rehearse on disposable roots before landing compatible support on Otto main. Only then change consumer pins. Prepare all inventories in parallel. Use the two development rehearsals as the software examples. Each receiver can then land independently on a compatible revision. A held receiver leaves its own work open and blocks project closure. It need not delay any other adoption.
 

@@ -81,7 +81,7 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | `NEEDS YOU` with an ask | Do it or answer it first. |
 | `UNKNOWN`, `unread` or `acting: unknown`, or the command fails | Treat it as neither stalled nor healthy. Repair the read, or report it once as a `TOOL-FAULT`, and continue from your board. |
 | An action that is still `due` | Someone is on it. Leave it alone. |
-| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
+| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, [route the repair](#own-the-outcome-delegate-the-engineering) in this pass. An action you finish now needs no post; if the repair will outlast this pass, launch it, then post one `INTERVENTION`. |
 | `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
 | The same after a replacement | Escalate one level. |
 | `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
@@ -103,7 +103,7 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 
 **Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
 
-**Moved deadlines.** A new deadline needs new evidence, a new holder or a new method. Moving it twice without one is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
+**Moved deadlines.** The original due time is never moved or replaced: it stays on record beside every later one ([fixed time](#own-the-outcome-delegate-the-engineering)). A new attempt's own deadline needs new evidence, a new holder or a new method. Setting a second one without any of them is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
 
@@ -116,6 +116,36 @@ reason: <why the premise was wrong>
 ```
 
 Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
+
+#### Own the outcome, delegate the engineering
+
+When the pulse exposes a stall that is yours, you own the outcome until it recovers. The engineering goes to whoever can do it properly. Take the first row that fits; a reserved action or a [hold](otto:settings#owner-holds) overrides every other row for the part it covers.
+
+| The repair | Route |
+| --- | --- |
+| A known, authorized management action with an existing procedure and immediate readback | Do it now. No Fix Manager. |
+| A known, bounded engineering fix with a clear cause and proof | Dispatch it directly through [Iterate](otto:workstreams/iterate). |
+| Unknown cause, repeated failure, uncertain ownership or a consequential choice of repair | Assign **one** bounded Fix Manager through the existing holder or dispatcher, never as a competing writer. Route `X` by default; `S` where a wrong call is expensive or crosses systems; `N` helpers for separate fact-finding; `plan_judgment` only for a genuinely consequential choice. |
+| A new shared contract, coordinated deliveries or changed scope | Route it to the existing project, else propose one. Keep containment separate from that work. |
+| Reserved authority, or a hold in the way | Send [its authority](otto:operating-contract#authority-and-permission) one specific decision with a recommendation and a safe default. |
+
+**A Fix Manager is a bounded assignment, not a role.** It may commission read-only scouts, choose the lowest repair level that works, request an independent [sense check](sense-check.md), commission isolated implementation and verification, and return an exact candidate with adoption targets, rollback and the recovery readback. It must not take lane custody, create a competing dispatcher, edit the live supervising machinery, controller, scheduler or credentials, approve its own work or declare the originating obligation closed.
+
+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead.
+2. **Investigate, then act or sense-check.** Bounded route `N` scouts gather context. Where the cause and minimal fix are clear and inside the assignment, implement and prove it. Where the fix is consequential, risky or crosses systems, sense-check it before building.
+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman, or bring the owner what is theirs, with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.
+4. **Hand back and be acknowledged.** The Fix Manager ends with one handback, `stage: handed-back` or `stage: escalated`, which the assigning holder acknowledges (`ack=` or `ACK`). For `handed-back` it carries out the authorized adoption; for `escalated` it follows the routed request. Either way the obligation stays open until the recovery readback is real.
+5. **Work inside a fixed time.** The assignment's deadline is set when it is assigned: the `INTERVENTION`'s `deadline:`, or, on a `LOOP:`-only assignment, the UTC time in that line's `expect=`. It is never moved. A timeout or inconclusive return is a miss: the first changes holder or approach, and that next attempt gets its own deadline; the second moves custody one level up through [hand over](otto:workstreams/hand-over). Keep the original due time on record beside each later one — the first `INTERVENTION`, which its replacement links in `origin:`, or an `original_due=<UTC>` field on the `LOOP:` line.
+
+**Report by stage.** This is the only home of the Fix Manager's `stage:` vocabulary. It is progress on one bounded assignment, never a project status: those stay in `otto/core/lifecycle.py` and no `stage:` value is one. Each Fix Manager `STATUS` names its assignment and carries one `stage:` line. When an `INTERVENTION` exists, name it with `intervention: <comment URL>`. Otherwise never invent one: write `assignment: <repo#N> | deadline=<UTC>`, with the originating `LOOP:` line's ref and the assignment's fixed deadline. Do not start that line with `LOOP:`, which would open a ledger of the Fix Manager's own.
+
+- `stage: investigating` — working hypothesis and repair level (one-off repair, scoped bugfix, rule or machinery fix, or project or owner gate), posted at intake so readers see it is being worked and what is thought wrong.
+- `stage: attempting` — the exact repair, pull request or command in progress, with its receipt.
+- `stage: validated` — the targeted proof passed on the candidate. This is not recovery.
+- `stage: handed-back` — receipt, adoption targets, rollback and the exact machine readback that will prove recovery.
+- `stage: escalated` — the other handback, used instead of `handed-back` when the cause is systemic or out of scope: who it was routed to, with the evidence and any safe containment. It is not a step every assignment passes through after `validated`.
+
+**Closure.** `WORKED` is derived, never supplied by the Fix Manager: the required proof is met **and** the original stall is gone on a real machine readback. The **current accountable holder** verifies it: the assigning holder, or, after a confirmed custody transfer, the holder that received custody. A former holder hands over its evidence and has no authority to settle. An acknowledgement, a revised deadline, `stage: validated` or unrelated progress is never recovery.
 
 ### Act on a bottleneck
 
@@ -197,7 +227,7 @@ Start each on its own line, with no bullet or label before it, or the pulse cann
 
 **The four closed-loop rules.**
 
-1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`.
+1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`. Only a confirmed custody transfer moves it, and then the new holder carries it.
 2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
 4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
@@ -214,7 +244,7 @@ resolved: <repo#N>
 - **Write it full enough to canonicalise back.** A bare `app#41` resolves to the one declared repository so named; where more than one could match, name the repository yourself (`my-org/app#41`).
 - **Keep the full ref, including spaces.** The first `|` ends the ref, just as on a `LOOP:` line. For `LOOP: my-org/app#41:ship today | …`, write `resolved: my-org/app#41:ship today | verified`. A final receipt URL separated by whitespace is also allowed. Other prose before the first `|` becomes part of the ref and can leave the loop open.
 
-Any sender may close any ref — `resolved:` clears it for every ledger, not only yours — and a loop closed this way stops being an ask and is no longer reported when a later ledger omits it. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. Write `resolved:` whenever you drop a line whose artifact has arrived.
+**What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on a `resolved:` line that no confirmed custody transfer has outdated, checking no proof; once the board shows a handover the successor acknowledged, only the holder of record's line (role, session and generation together) clears it, and a former holder's or a stale session's is only a request to verify. A loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.
 
 **Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from "unchanged posts nothing". With **zero** open loops **and** nothing changed, post nothing.
 

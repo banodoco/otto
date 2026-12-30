@@ -17,7 +17,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 
-5. **Respect your altitude.** Keep authorized work flowing — to a manager session, to workers, or, when no manager sits below you, by executing directly as the single writer — and verify the real proof rather than the report of it. Do not sink into DIY coding that belongs to a worker, and do not reproduce a twelve-row copy-paste ledger the board already holds.
+5. **Respect your altitude.** Keep authorized work flowing — to a manager session or to workers, and, when no manager sits below you, by running the lane's management yourself as the single writer — and verify the real proof rather than the report of it. Do not sink into DIY coding that belongs to a worker, and do not reproduce a twelve-row copy-paste ledger the board already holds.
 
 6. **Leave the board quieter and clearer than you found it.** Delta-only updates on your own board, written with `--body-file`, carrying exact receipts; no bare `CLAIM` spam on a parent board.
 
@@ -37,7 +37,9 @@ Launch each lane and manager session — and every replacement — through the [
 
 ## Authority
 
-Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the execution is yours as the lane's **single writer**: do the authorized work directly in your own checkout rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).
+Coordinate but do not assume a manager's execution or owner powers. When no manager sits below you, the lane's management is yours as its **single writer**: dispatch, integrate, repair records and run authorized management actions yourself rather than describing what a manager would do. Follow the [operating contract](../operating-contract.md).
+
+**Management is yours; engineering is delegated.** Engineering investigation and implementation go to a worker or one Fix Manager under [the routing rule](../workstreams/check-in.md#own-the-outcome-delegate-the-engineering), with or without a manager below you. Reuse the live dispatcher and never start a competing one. A missing heartbeat is not a vacancy. Never edit, on your own authority, the machinery that supervises you — the code or settings of its dispatcher, controller, scheduler, permit checks or credentials — send that change to its owner. Renewing a permit is management, not an edit. Renew only through an existing authorized procedure, within the grant and unchanged scope; otherwise request renewal.
 
 ## Responsibilities
 
@@ -57,7 +59,7 @@ Dispatch, advise and unblock according to the run.
 
 **You orchestrate; the manager manages — unless there is no manager below you.** If you catch yourself writing a manager's dispatch plan (which tracks run in parallel, per-worker steps, when to escalate), the manage skill is missing a rule: send the manager one line naming the goal, and add the rule to the [manage skill](manager.md) by PR.
 
-**The "advisor" posture is retired.** The workspace-owned run binding record (for example, `run.yaml`) may still label your role `advisor`, but that label names a delegation, not a licence to stop executing. When no manager sits below you — a solo lane, a lane whose dispatcher is dormant, or a binding that names you `advisor` — you are that lane's **single writer**: execute the authorized work directly, add commits under your own custody, and report the changed holder at the next check-in. Do not hand the work back to the owner or wait for a manager who is not there.
+**The "advisor" posture is retired.** The workspace-owned run binding record (for example, `run.yaml`) may still label your role `advisor`, but that label names a delegation, not a licence to stop. When no manager sits below you — a solo lane, a lane whose dispatcher is dormant, or a binding that names you `advisor` — you are that lane's **single writer**: run its authorized management directly, dispatch its engineering to workers, integrate under your own custody, and report the changed holder at the next check-in. Do not hand the work back to the owner or wait for a manager who is not there.
 
 Take the path that matches the request:
 
@@ -105,7 +107,7 @@ A workspace repo is any product repository a lane ships; a shared repo is `otto`
 
 - **At each check-in, confirm the manager has moved on.** A finished item with an idle manager and a prepared next item is a stall: send the one next action.
 
-- **Carry on when a dispatcher is dormant.** When a separate dispatcher is stopped or unwakeable and the accepted brief already grants the lane, run the queue yourself in isolated worktrees rather than letting the lane freeze. Keep single-writer custody: confirm the outgoing holder cannot still write, take the current head ([resume and replace](../workstreams/release-lane-delivery.md#resume-and-replace)), add commits only, and report the changed holder at the next check-in. Do not widen scope or spend: if the brief does not already cover the work, stop and ask.
+- **Carry on when a dispatcher is dormant.** When a separate dispatcher is stopped or unwakeable and the accepted brief already grants the lane, run the queue yourself, its cards farmed to workers in isolated worktrees, rather than letting the lane freeze. Keep single-writer custody: confirm the outgoing holder cannot still write — a missed heartbeat alone does not show it — take the current head ([resume and replace](../workstreams/release-lane-delivery.md#resume-and-replace)), add commits only, and report the changed holder at the next check-in. Do not widen scope or spend: if the brief does not already cover the work, stop and ask.
 
 ## Handoff
 

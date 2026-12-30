@@ -1,0 +1,18 @@
+run: gp-loop-1
+message_id: gp-10
+from: alpha-orchestrator
+from_session: gp-sess-orch-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: waiting
+
+check-in: blocked | slot=alpha-orchestrator@2026-12-30T20:00Z | did=1 | blocked=1 | ack=9000008 | next=2026-12-30T21:00Z
+gate: acme/app#44 unmerged after the second attempt's 20:00Z deadline
+RIGHT: acknowledged the Fix Manager's handback, stage: escalated, https://github.com/acme/app/issues/7#issuecomment-9000008
+WRONG: the second attempt missed its 20:00Z deadline; the cause is the shared base pin; owner alpha-lead
+NOW: escalated one level with the REQUEST at https://github.com/acme/app/issues/7#issuecomment-9000009 | expect custody acknowledged by 21:00Z
+LAST: 9000007 | flat | the second miss on the same loop
+LOOP: acme/app#41:deploy | RE_STALLED | owner=alpha-lead | receipt=https://github.com/acme/app/issues/7#issuecomment-9000009 | expect=acme/app#44 merged@2026-12-30T20:00Z | original_due=2026-12-30T14:00Z
+intervention: https://github.com/acme/app/issues/7#issuecomment-9000006

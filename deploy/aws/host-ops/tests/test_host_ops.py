@@ -10,7 +10,9 @@ machine runs against in-memory fakes injected through ``Clients``. Run it with::
 
 from __future__ import annotations
 
+import contextlib
 import copy
+import io
 import json
 import os
 import sys
@@ -131,6 +133,15 @@ class FakeSsm:
                       "processes": {"ssm": False, "omp": False, "codex": False},
                       "active_lease": False}
         self.grow = {"df_gib": 100}
+        # The repin document echoes the pin it was given and reports, live, the
+        # head it landed on, the head it started from, whether the checkout is
+        # clean and the commit the host's otto runtime resolves to. The three
+        # overrides model a host that did not land, a dirty checkout and a
+        # runtime installed from somewhere other than the pin.
+        self.repin_head = None
+        self.repin_runtime = None
+        self.repin_clean = True
+        self.heads = {}  # host_id -> the head the host's checkout is at
         self.status = "Success"
         self.race_polls = 1  # polls (per command) that raise InvocationDoesNotExist
         self.sent = []
@@ -138,11 +149,23 @@ class FakeSsm:
         self._pending = {}
         self._races = {}  # command_id -> polls left that raise InvocationDoesNotExist
 
-    def send_command(self, DocumentName, InstanceIds, TimeoutSeconds=90):
+    def send_command(self, DocumentName, InstanceIds, TimeoutSeconds=90, Parameters=None):
         self._seq += 1
         cid = "cmd-%d" % self._seq
-        self.sent.append({"DocumentName": DocumentName, "InstanceIds": list(InstanceIds)})
-        self._pending[cid] = DocumentName
+        self.sent.append({"DocumentName": DocumentName, "InstanceIds": list(InstanceIds),
+                          "Parameters": {k: list(v) for k, v in (Parameters or {}).items()}})
+        payload = None
+        if DocumentName == handler.REPIN_DOCUMENT:
+            pin = ((Parameters or {}).get("pin") or [None])[0]
+            host = InstanceIds[0]
+            head = self.repin_head or pin
+            payload = {"pin": pin, "head": head,
+                       "previous_head": self.heads.get(host, "e" * 40),
+                       "clean": self.repin_clean,
+                       "runtime_pin": self.repin_runtime or head,
+                       "runtime_source": "checkout"}
+            self.heads[host] = head
+        self._pending[cid] = (DocumentName, payload)
         # SSM returns before the invocation is visible; the first poll races.
         self._races[cid] = self.race_polls
         return {"Command": {"CommandId": cid}}
@@ -151,19 +174,36 @@ class FakeSsm:
         if self._races.get(CommandId):
             self._races[CommandId] -= 1
             raise InvocationDoesNotExist(CommandId)
-        doc = self._pending[CommandId]
-        payload = self.probe if doc == handler.PROBE_DOCUMENT else self.grow
+        doc, payload = self._pending[CommandId]
+        if doc == handler.PROBE_DOCUMENT:
+            payload = self.probe
+        elif doc == handler.GROW_DOCUMENT:
+            payload = self.grow
         return {"Status": self.status, "StandardOutputContent": json.dumps(payload)}
 
 
 class FakeSsmParam:
+    """SSM parameters, read by name.
+
+    ``value`` is the kill switch's shorthand; ``parameters`` holds every other
+    parameter the broker may read (the approved pin). ``reads`` records the exact
+    names read, in order, so a test can prove *which* trusted source was used.
+    """
+
     def __init__(self):
         self.value = None
+        self.parameters = {}
+        self.reads = []
 
     def get_parameter(self, Name):
-        if self.value is None:
+        self.reads.append(Name)
+        if Name == handler.PAUSE_PARAMETER:
+            value = self.value
+        else:
+            value = self.parameters.get(Name)
+        if value is None:
             raise ParameterNotFound(Name)
-        return {"Parameter": {"Name": Name, "Value": self.value}}
+        return {"Parameter": {"Name": Name, "Value": value}}
 
 
 class FakeS3:
@@ -207,6 +247,10 @@ H1 = "i-" + "1" * 17
 H2 = "i-" + "2" * 17
 H3 = "i-" + "3" * 17
 H4 = "i-" + "4" * 17
+
+#: A well-formed immutable pin, and a value that is not one.
+PIN = "0123456789abcdef0123456789abcdef01234567"
+NOT_A_PIN = "main"
 
 
 # --------------------------------------------------------------------------- #
@@ -559,6 +603,267 @@ class OrphanStopTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# host-repin: one approved immutable pin, one authorized host
+# --------------------------------------------------------------------------- #
+
+class HostRepinTests(unittest.TestCase):
+    def setUp(self):
+        self.h = Harness()
+        self.h.add_host(H1)
+        self.h.owners({H1: {"chairman": True}})
+        self.h.param.parameters[handler.APPROVED_PIN_PARAMETER] = PIN
+
+    def _repin(self, host_id=H1, **extra):
+        event = {"action": "host-repin", "host_id": host_id}
+        event.update(extra)
+        return self.h.call(event)
+
+    def _documents(self):
+        return [sent["DocumentName"] for sent in self.h.ssm.sent]
+
+    def _receipt_states(self):
+        return {r["state"] for r in self.h.call(
+            {"action": "receipts", "host_id": H1})["receipts"]}
+
+    def test_approved_pin_repins_the_authorized_host(self):
+        result = self._repin()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(result["action"], "host-repin")
+        self.assertEqual(result["host_id"], H1)
+        self.assertEqual(result["pin"], PIN)
+        self.assertTrue(result["repinned"])
+        self.assertEqual(result["state"], "REPINNED")
+        # Exactly one pinned document, whose only parameter is the approved pin.
+        self.assertEqual(self._documents(), [handler.REPIN_DOCUMENT])
+        self.assertEqual(self.h.ssm.sent[0]["InstanceIds"], [H1])
+        self.assertEqual(self.h.ssm.sent[0]["Parameters"], {"pin": [PIN]})
+        # The host item and the receipt both record where it landed.
+        item = self.h.table.get_item(Key={"pk": "host#" + H1})["Item"]
+        self.assertEqual(item["pin"], PIN)
+        self.assertIn("REPINNED", self._receipt_states())
+
+    def test_a_host_already_at_the_pin_is_read_back_live_not_assumed(self):
+        self.assertTrue(self._repin()["repinned"])
+        second = self._repin()
+        self.assertTrue(second["ok"], second)
+        self.assertFalse(second["repinned"])
+        self.assertEqual(second["state"], "PINNED")
+        # The no-change path ran the pinned document again: PINNED is what the
+        # host just reported, never what an earlier call recorded.
+        self.assertEqual(self._documents(), [handler.REPIN_DOCUMENT] * 2)
+        self.assertEqual(self.h.ssm.sent[1]["Parameters"], {"pin": [PIN]})
+        self.assertIn("PINNED", self._receipt_states())
+
+    def test_a_cached_pinned_record_never_stands_in_for_the_live_readback(self):
+        # A host item that already records the approved pin (an old repin, or a
+        # forged cache) must not short-circuit the live read.
+        self.h.table.put_item({"pk": "host#" + H1, "pin": PIN, "state": "PINNED"})
+        result = self._repin()
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(self._documents(), [handler.REPIN_DOCUMENT])
+        # ...and when the live read disagrees, the cached record cannot save it.
+        self.h.ssm.repin_runtime = "f" * 40
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self._documents(), [handler.REPIN_DOCUMENT] * 2)
+        self.assertIn("DRIFTED", self._receipt_states())
+        # The refusal wrote no state: the host item is what the good read left.
+        item = self.h.table.get_item(Key={"pk": "host#" + H1})["Item"]
+        self.assertEqual(item["state"], "REPINNED")
+
+    def test_a_stale_ownership_mark_is_refused_without_touching_the_host(self):
+        for age in (handler.OWNERS_MAX_AGE_SECONDS + 1, 24 * 3600):
+            with self.subTest(age=age):
+                self.h.owners({H1: {"chairman": True}}, updated=self.h.t - age)
+                result = self._repin()
+                self.assertFalse(result["ok"])
+                self.assertIn("refusing to repin", result["error"])
+                self.assertEqual(self.h.ssm.sent, [])
+        # Exactly on the limit is still fresh, as for an orphan sweep.
+        self.h.owners({H1: {"chairman": True}},
+                      updated=self.h.t - handler.OWNERS_MAX_AGE_SECONDS)
+        self.assertTrue(self._repin()["ok"])
+
+    def test_a_stale_mark_after_a_successful_repin_is_still_refused(self):
+        self.assertTrue(self._repin()["ok"])
+        self.h.t += handler.OWNERS_MAX_AGE_SECONDS + 60
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self._documents(), [handler.REPIN_DOCUMENT])
+
+    def test_an_unstamped_or_future_dated_owners_document_is_refused(self):
+        self.h.s3.doc = {"hosts": {H1: {"chairman": True}}}
+        self.assertFalse(self._repin()["ok"])
+        self.h.owners({H1: {"chairman": True}},
+                      updated=self.h.t + 10 * handler.OWNERS_MAX_AGE_SECONDS)
+        self.assertFalse(self._repin()["ok"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_an_ambiguous_chairman_mark_is_refused(self):
+        self.h.owners({H1: {"chairman": True}, H2: {"chairman": True}})
+        for host in (H1, H2):
+            result = self._repin(host)
+            self.assertFalse(result["ok"])
+            self.assertIn("ambiguous", result["error"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_a_dirty_checkout_is_refused_and_never_reported_pinned(self):
+        self.h.ssm.repin_clean = False
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("not clean", result["error"])
+        self.assertEqual(self._receipt_states(), {"DRIFTED"})
+        self.assertNotIn("host#" + H1, self.h.table.items)
+
+    def test_a_runtime_that_resolves_elsewhere_is_refused(self):
+        # HEAD is the pin, the checkout is clean, but the Chairman's own otto
+        # runtime resolves to another commit.
+        self.h.ssm.repin_runtime = "f" * 40
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("runtime does not resolve", result["error"])
+        self.assertEqual(self._receipt_states(), {"DRIFTED"})
+        self.assertNotIn("host#" + H1, self.h.table.items)
+
+    def test_a_readback_that_omits_the_runtime_or_start_is_refused(self):
+        for field in ("runtime_pin", "clean", "previous_head"):
+            with self.subTest(field=field):
+                original = self.h.ssm.get_command_invocation
+
+                def read(CommandId, InstanceId, _field=field, _original=original):
+                    resp = _original(CommandId, InstanceId)
+                    data = json.loads(resp["StandardOutputContent"])
+                    data.pop(_field, None)
+                    return {**resp, "StandardOutputContent": json.dumps(data)}
+
+                self.h.ssm.get_command_invocation = read
+                try:
+                    result = self._repin()
+                finally:
+                    self.h.ssm.get_command_invocation = original
+                self.assertFalse(result["ok"], field)
+                self.assertNotIn("host#" + H1, self.h.table.items)
+
+    def test_the_pin_comes_only_from_the_trusted_parameter(self):
+        self.assertEqual(self.h.broker.pin_parameter, handler.APPROVED_PIN_PARAMETER)
+        self.h.param.parameters = {"/otto/fleet/somewhere-else": PIN}
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.h.param.reads,
+                         [handler.PAUSE_PARAMETER, handler.APPROVED_PIN_PARAMETER])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_unauthorized_host_is_refused(self):
+        for entry in ({}, {"steward": "otto-a"}, {"protected": True}, {"scheduled": True},
+                      {"canary": True}, {"chairman": False}):
+            with self.subTest(entry=entry):
+                self.h.owners({H1: entry})
+                result = self._repin()
+                self.assertFalse(result["ok"])
+                self.assertIn("not an authorized host", result["error"])
+                self.assertEqual(self.h.ssm.sent, [])
+
+    def test_unknown_host_is_refused(self):
+        self.h.owners({H2: {"chairman": True}})
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_unreadable_owners_document_refuses(self):
+        self.h.s3.get_object = lambda **kwargs: (_ for _ in ()).throw(RuntimeError("s3"))
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_unapproved_or_mutable_pin_is_refused(self):
+        for value in ("", NOT_A_PIN, "main", "HEAD", "v1.2.3", "0123456",
+                      PIN.upper(), PIN + "-dirty", "0" * 39, "0" * 41,
+                      PIN + "\n" + "refs/heads/main"):
+            with self.subTest(value=value):
+                self.h.param.parameters[handler.APPROVED_PIN_PARAMETER] = value
+                result = self._repin()
+                self.assertFalse(result["ok"], value)
+                self.assertIn("immutable 40-hex commit SHA", result["error"])
+                self.assertEqual(self.h.ssm.sent, [])
+
+    def test_an_absent_pin_is_refused_rather_than_guessed(self):
+        self.h.param.parameters.pop(handler.APPROVED_PIN_PARAMETER)
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("No approved pin", result["error"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_an_unreadable_pin_read_fails_closed(self):
+        original = self.h.param.get_parameter
+
+        def read(Name):
+            if Name == handler.APPROVED_PIN_PARAMETER:
+                raise RuntimeError("ssm is down")
+            return original(Name)
+
+        self.h.param.get_parameter = read
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("unreadable", result["error"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_a_caller_supplied_pin_ref_or_command_is_refused_in_full(self):
+        for field in sorted(handler.FORBIDDEN_FIELDS):
+            with self.subTest(field=field):
+                result = self._repin(**{field: PIN})
+                self.assertFalse(result["ok"])
+                self.assertIn("Unexpected fields", result["error"])
+                self.assertEqual(self.h.ssm.sent, [])
+
+    def test_a_caller_can_never_name_a_pin(self):
+        for field in ("pin", "sha", "commit", "ref", "branch", "tag", "revision"):
+            self.assertIn(field, handler.FORBIDDEN_FIELDS)
+        for field in ("pin", "sha", "ref", "force", "dry_run", "approve"):
+            with self.subTest(field=field):
+                result = self._repin(**{field: PIN})
+                self.assertFalse(result["ok"])
+                self.assertEqual(self.h.ssm.sent, [])
+
+    def test_the_caller_surface_is_exactly_action_and_host_id(self):
+        required, optional = handler.ACTION_SPEC["host-repin"]
+        self.assertEqual(required, frozenset({"host_id"}))
+        self.assertEqual(optional, frozenset())
+        self.assertIn("host-repin", handler.MUTATING_ACTIONS)
+        self.assertEqual(handler.validate({"action": "host-repin", "host_id": H1}),
+                         "host-repin")
+
+    def test_missing_or_malformed_host_id_is_refused(self):
+        self.assertFalse(self.h.call({"action": "host-repin"})["ok"])
+        for bad in ("i-deadbeef", "x", "i-" + "1" * 16, "I-" + "1" * 17, H1 + " "):
+            with self.subTest(bad=bad):
+                self.assertFalse(self.h.call({"action": "host-repin", "host_id": bad})["ok"])
+        self.assertEqual(self.h.ssm.sent, [])
+
+    def test_the_kill_switch_blocks_a_repin(self):
+        self.h.param.value = "true"
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("paused", result["error"])
+        self.assertEqual(self.h.ssm.sent, [])
+        self.assertNotIn("pin", self.h.table.items.get("host#" + H1, {}))
+
+    def test_a_host_that_did_not_land_on_the_pin_is_refused(self):
+        self.h.ssm.repin_head = "f" * 40
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("did not land on the approved pin", result["error"])
+        self.assertEqual(self._receipt_states(), {"UNCHANGED"})
+        self.assertNotIn("pin", self.h.table.items.get("host#" + H1, {}))
+
+    def test_a_failed_document_is_a_refusal(self):
+        self.h.ssm.status = "Failed"
+        result = self._repin()
+        self.assertFalse(result["ok"])
+        self.assertIn("did not succeed", result["error"])
+        self.assertNotIn("REPINNED", self._receipt_states())
+
+
+# --------------------------------------------------------------------------- #
 # Steward / retire_after classification
 # --------------------------------------------------------------------------- #
 
@@ -747,8 +1052,34 @@ class CliWiringTests(unittest.TestCase):
         import cli
         for action in ("status", "receipts", "inventory"):
             self.assertEqual(cli.build_parser().parse_args([action]).action, action)
-        args = cli.build_parser().parse_args(["expand", H1])
-        self.assertEqual((args.action, args.host_id), ("expand", H1))
+        for action in ("expand", "stop-orphan", "host-repin"):
+            with self.subTest(action=action):
+                args = cli.build_parser().parse_args([action, H1])
+                self.assertEqual((args.action, args.host_id), (action, H1))
+        self.assertEqual(cli.HOST_ACTIONS, ("expand", "stop-orphan", "host-repin"))
+
+    def test_cli_supplies_nothing_but_action_and_host_id(self):
+        import cli
+        sent = {}
+
+        class FakeLambda:
+            def invoke(self, FunctionName=None, Payload=None):
+                sent["function"] = FunctionName
+                sent["payload"] = json.loads(Payload.decode())
+                return {"Payload": _Body(json.dumps({"ok": True}))}
+
+        original = cli.build_client
+        cli.build_client = FakeLambda
+        os.environ["OTTO_HOST_OPS_FUNCTION"] = "otto-host-ops"
+        try:
+            with contextlib.redirect_stdout(io.StringIO()):
+                code = cli.main(["host-repin", H1])
+        finally:
+            cli.build_client = original
+            os.environ.pop("OTTO_HOST_OPS_FUNCTION", None)
+        self.assertEqual(code, 0)
+        self.assertEqual(sent["function"], "otto-host-ops")
+        self.assertEqual(sent["payload"], {"action": "host-repin", "host_id": H1})
 
 
 if __name__ == "__main__":

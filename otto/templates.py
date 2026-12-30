@@ -31,17 +31,19 @@ from .checks import Context
 from .config import Workspace, _path_reason, _read_validator, load_workspace, read_declaration
 from .core.documents import matches as _matches
 from .core.records import Record
-from .core.resources import PACKAGE_ROOT, PACKS_ROOT, packs_root, resource_root
+from .core.resources import PACKAGE_ROOT, PACKS_ROOT, packs_root, resource_root  # noqa: F401
 from .core.workspace import EffectiveSetting, OrganisationSelection, RecordKind
 from .core.task_text import (
     LINK, NAME, TASK_ID, TaskRow, _TASK_HEADERS, _cells, _has_evidence_link, _separator,
     _table_break, _tables, _task_cell, _task_table, live_lines, read_task_rows,
 )
-from .git import git_result
+# §2 keeps ``engine`` from importing ``adapters``; the Git transport has its one
+# home in ``core`` (P3-R1.2).
+from .core.git_result import git_result
 from .ids import LocatedError, RecordRef, SourceLocation, identity_from_path
-from .inventory import (ComposedInventory, PackSelection, ResolvedPack, compose,
-                        compose_workspace)
-from .pack_manifest import contribution_entries, load_pack, pack_digest
+from .inventory import (ComposedInventory, ResolvedPack, compose_roots, compose_workspace,
+                        wheel_default)
+from .pack_manifest import contribution_entries
 from .records import RecordBatch, _read_source, load_records
 from .task_events import STATUS_COLUMN, refuse_committed_execution_projections
 
@@ -245,12 +247,15 @@ def register_document_readers(discover_documents, effective_document) -> None:
 def _document_readers():
     readers = _DOCUMENT_READERS
     if readers is None:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_guidance()
+        # The composition root publishes this activator; run it on first use so a
+        # process that entered through ``otto.bootstrap`` reads the pack's
+        # readers instead of an unfilled seam.
+        from .core.engine_seams import activate
+        activate("guidance")
         readers = _DOCUMENT_READERS
     if readers is None:
-        raise RuntimeError("no guidance document readers are registered")
+        raise RuntimeError("no guidance document readers are registered; "
+                           "call otto.bootstrap.composition.compose() first")
     return readers
 
 
@@ -270,11 +275,12 @@ class _TemplateBindings:
 
     @cached_property
     def commands(self):
-        from . import declarations, transitions
-        names = {entry.name for entry in transitions.workspace_registry(self.workspace)}
-        declared, _ = declarations.discover(self.workspace)
+        from .core.engine_seams import (discover, validate_declarations,
+                                        workspace_registry)
+        names = {entry.name for entry in workspace_registry(self.workspace)}
+        declared, _ = discover(self.workspace)
         if declared:
-            errors = declarations.validate_declarations(self.workspace, declared)
+            errors = validate_declarations(self.workspace, declared)
             paths = {entry.path for entry in declared}
             invalid = set()
             for error in errors:
@@ -1597,43 +1603,19 @@ def _selected_templates(composed: ComposedInventory) -> dict[str, DeclaredTempla
     return entries
 
 
-def _wheel_base(wheel_packs_root: Path | None = None) -> ComposedInventory:
-    """Every pack the wheel ships, composed as the default selection.
-
-    The wheel's own packs are the base every workspace starts from; composing
-    them through the one composer (rather than walking their directories and
-    parsing each manifest here) keeps the shipped catalogue and a workspace's
-    own selection on the same loader. The wheel is identified by the release
-    version, so no tree digest is computed for the base.
-    """
-    roots = sorted((wheel_packs_root or PACKS_ROOT).glob("*/"))
-    if any(root.is_symlink() for root in roots):
-        raise ValueError("a wheel pack directory is a symlink")
-    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "") for root in roots)
-    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
-                       for pack in packs)
-    return ComposedInventory(compose(selections), packs)
-
-
 def _composed(packs) -> ComposedInventory | None:
     """The caller's effective composition, or ``None`` for the wheel base alone.
 
     ``packs`` is the composed inventory a workspace's ``[[packs]]`` produced
     (see :func:`workspace_packs`). Pack directories are still accepted for a
-    caller that has none: each is composed as an unfiltered ``local`` selection,
+    caller that has none: PK-S composes them (:func:`otto.inventory.compose_roots`),
     so the same refusals apply, but only the composed inventory carries a
     workspace's item filters.
     """
     if isinstance(packs, ComposedInventory):
         return packs
-    roots = [Path(pack).resolve() for pack in packs]
-    if not roots:
-        return None
-    resolved = tuple(ResolvedPack("local", load_pack(root), "local", pack_digest(root))
-                     for root in roots)
-    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
-                       for pack in resolved)
-    return ComposedInventory(compose(selections), resolved)
+    roots = list(packs)
+    return compose_roots(roots) if roots else None
 
 
 def _layered(base: Mapping[str, DeclaredTemplate], packs) -> dict[str, DeclaredTemplate]:
@@ -1668,13 +1650,13 @@ def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
     ``[[packs]]``). Nothing is written or pinned until a workspace declares
     ``[organisation]`` naming one.
     """
-    base = _selected_templates(_wheel_base())
+    base = _selected_templates(wheel_default(PACKS_ROOT))
     if len(packs) == 1 and isinstance(packs[0], ComposedInventory):
         packs = packs[0]
     return MappingProxyType({name: value.entry for name, value in _layered(base, packs).items()})
 
 
-_TEMPLATE_ENTRIES = _selected_templates(_wheel_base())
+_TEMPLATE_ENTRIES = _selected_templates(wheel_default())
 #: The pack that publishes each shipped template, so a declared path resolves
 #: against its own bytes before the wheel's resource root, and its identity can
 #: name the exact revision those bytes came from.
@@ -2025,7 +2007,7 @@ def previous_organisation_bundle(root: Path, name: str, version: str, *, package
                                  assets: Path) -> OrganisationBundle:
     """Resolve a historical selection using only the supplied package's data."""
     wheel = packs_root(package)
-    catalogue = _selected_templates(_wheel_base(wheel))
+    catalogue = _selected_templates(wheel_default(wheel))
     if name == "projects" and version == "1":
         # A pre-conversion package supplied the assets but had no pack entry.
         # Treat that one known description as a guidance default, so an
@@ -2405,3 +2387,38 @@ def render_vision_summary(workspace: Workspace, root: Path) -> str:
         assessment = gap.fields.get("Assessment") or gap.status or "Not assessed"
         output.append(f"- {link(gap)} — {label(assessment)}; " + "; ".join(links))
     return "\n".join(output).rstrip() + "\n"
+
+
+def _register_organisation_services() -> None:
+    """Hand the organisation readers to the workspace reader's declared seam.
+
+    §2 keeps ``workspace`` from importing ``engine``, so ``otto.config`` resolves
+    a declared organisation's bundle, its effective ``[[packs]]`` selection and
+    its stale-pin digest check through the seam in
+    :mod:`otto.core.engine_seams` instead of importing this module.  The
+    composition root reconciles it on first use; see ``otto.bootstrap.composition``.
+    """
+    from .core.engine_seams import register_organisation_services
+    register_organisation_services(organisation_bundle, compose_selections, same_record_schema)
+
+
+_register_organisation_services()
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``checks`` reads ``_git`` / ``_base_commit`` / ``COMMON`` /
+    ``check_pack_shape`` while it compares a workspace against a pinned base and
+    ``views`` composes the engine's own ``vision_summary_view``.  §2 keeps the
+    ``engine`` stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``checks → templates`` /
+    ``views → templates`` import.  The composition root reconciles it on first
+    use; see ``otto.bootstrap.composition``.
+    """
+    from .core.engine_seams import register_template_callables
+    register_template_callables(_git, _base_commit, COMMON, check_pack_shape,
+                                vision_summary_view)
+
+
+_register_engine_callables()

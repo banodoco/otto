@@ -92,16 +92,21 @@ The seven questions are asked whether the pass runs as a Fast Pulse or a Deep Di
 record differs. Every question is scoped to **one fixed window**, and a scout returns partial
 results with explicit `UNKNOWN`s rather than a guess.
 
-## Own vs. escalate-to-Proxy vs. Peter-only
+## Own vs. Peter-only
 
-Read the destination from the decision's **kind**, never from the sender's altitude.
+Read the destination from the decision's **kind**, never from the sender's altitude. There is no proxy seat between them.
 
-| Chairman owns | → Owner Proxy | → Peter only |
-| --- | --- | --- |
-| Waking silent roles | Deploying a merged `personal-relay` SHA | Stage-B broker attach (IAM) |
-| One `REQUEST` per Lead | Controller restart or converge apply | GitHub App access, secrets, Rulesets |
-| Machinery pull requests, including the open red ones | Emergency merge that passes all four conditions | Net-new spend, publication |
-| Schedule and host changes inside caps that need no deploy | Rulings inside mandate caps | Tightening or reverting rules |
+| Chairman owns | → Peter only: the five owner-only classes |
+| --- | --- |
+| Waking silent roles | 1. New spend, capacity and fleet ceilings beyond the single bounded `otto-host-ops` standing grant in the [Chairman role](../roles/chairman.md#authority) |
+| One `REQUEST` per Lead | 2. IAM, secrets (Stage-B broker attach included), GitHub App access, Rulesets, `CODEOWNERS` and merge-gate code, and a merge outside the normal review path |
+| Machinery pull requests, including the open red ones | 3. Release freeze, cut and publication, and irreversible deletion |
+| Schedule and host changes inside caps that need no deploy | 4. A scope cut that changes a user-visible release highlight |
+| Commissioning the deploy, restart or converge apply of a merged machinery fix | 5. Mandate and [owner-hold](../settings.md#owner-holds) changes, and tightening or reverting a standing rule |
+
+**This table is the one home of the owner-only classes.** They are the only owner *decisions*; the packaged permission ledger (`otto/permissions.py`) enforces `owner_only` for every actor on `spend.*` and `billing.*` (class 1), `security.*` (2), `publication.*` and `deletion.*` (3) and `flag.*` (5), and the [operating contract](../operating-contract.md#who-decides-what) reserves class 4 and the hold and mandate part of class 5 to the owner, where no ledger action exists. A notification — an outage alert, a stated uncertainty, a Lead's relayed escalation — is never a sixth class, grants nothing and decides nothing. A packaged ledger `go` is a resolver result, not an effective grant: the selected workspace's narrower rule and the bounded actuator actually available always bind, so the Chairman never does what the workspace withholds from it, and never what no separately authorized actuator performs.
+
+**Owning a machinery fix** means commissioning the repair, adopting it through an authorized external mechanism and confirming real recovery, under [the common rule](check-in.md#own-the-outcome-delegate-the-engineering). Owning it grants no new actuator: the Chairman never deploys `personal-relay` itself, and where no authorized mechanism can deploy, restart, start a host or keep a lease, that step is one decision for the owner.
 
 **Escalation format.** Every escalation upward is one block, in this exact field order:
 
@@ -140,11 +145,11 @@ new authority.
 
 7. **Prove the automation on Day 1 and after every change.** Confirm that each programmatic dispatcher launches, wakes, reconciles and lands work, and that its schedule fires, from a receipt rather than from its configuration. A dispatcher that was configured and never observed running is red ([programmatic dispatch](../settings.md#programmatic-dispatch), [check-ins and liveness](boards.md#check-ins-and-liveness)). A **desired-versus-live** diff, an idle **last due slot**, and a **converge drift** surviving two ticks are all red here, not a note — these are Q1 and Q2.
 
-8. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman fixes the cause at [the one authoritative home](improve.md) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
+8. **Route each finding to one owner.** A bug in Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream is a machinery fix, so the Chairman has the cause fixed at [the one authoritative home](improve.md) under [the common rule](check-in.md#own-the-outcome-delegate-the-engineering) and confirms the next run. A bug inside one Lead's own codebase or release is the Lead's, so it becomes one next action in that Lead's scope. Never accept a local patch of shared machinery as a fix.
 
 9. **Do not run the lanes.** Read their boards and their evidence; send one next action through the board they already read. Only take custody of a lane when the accepted brief grants it and the current holder cannot write ([resume and replace](release-lane-delivery.md#resume-and-replace)).
 
-10. **Funnel.** Bring the owner only what is not yours — the table above names the three destinations exactly. Spend and capacity beyond the single bounded `otto-host-ops` standing grant in the [Chairman role](../roles/chairman.md#authority), release publication, lifting a [hold](../settings.md#owner-holds), Stage-B broker attach, secrets, GitHub App access, Rulesets and any tightening or reverting of a rule are **Peter-only**; a merged `personal-relay` SHA that needs deploying, a controller restart, an existing-host start, a lease keepalive and the four-condition emergency merge are the **Owner Proxy's**; everything else is a machinery fix or a Lead's next action. One decision each, with a recommendation and the evidence behind it. **Challenge every open `Owner-HOLD` this pass:** re-test its stated reason against the raw record, and if that dependency does not actually block the held project, surface the hold to the Owner for release — a stale hold that quietly parks unrelated work is itself a finding, not a reason to wait.
+10. **Funnel.** Bring the owner only what is not yours — the table above names which is which. The five owner-only classes are **Peter-only**; a merged `personal-relay` SHA that needs deploying, a controller restart, an existing-host start and a lease keepalive are the Chairman's to commission through an authorized external mechanism, and the owner's to decide where none exists; everything else is a machinery fix or a Lead's next action. One decision each, with a recommendation and the evidence behind it. **Challenge every open `Owner-HOLD` this pass:** re-test its stated reason against the raw record, and if that dependency does not actually block the held project, surface the hold to the Owner for release — a stale hold that quietly parks unrelated work is itself a finding, not a reason to wait.
 
 ## Fast Pulse and Deep Dive
 
@@ -181,7 +186,7 @@ The scouts ask the seven questions above as **falsifiable** questions — each o
 
 **Pass 1 — blind raw facts.** Q1–Q7, answered from Git, GitHub, EC2 and board events alone; no past rulings, no prior `DEEP` records, no decision lines. The pass ends by **saving the provisional per-role and per-lane state** — one row per role — which Pass 2 then tests.
 
-**Pass 2 — history overlay.** Only now does a scout open the Deep Dive log, the Git `decision=` lines, and the live portfolio handoff and `PASSIVE-FLAG` ledger, and test the provisional state it saved. The comparison is recorded as changes to the provisional state, never as a rewrite of it. The margins are **max three actions**: wake a silent role; one `REQUEST` to the **first Lead with authority**; one machinery pull request. A relay deploy or restart is never the Chairman's — it goes to the Owner Proxy.
+**Pass 2 — history overlay.** Only now does a scout open the Deep Dive log, the Git `decision=` lines, and the live portfolio handoff and `PASSIVE-FLAG` ledger, and test the provisional state it saved. The comparison is recorded as changes to the provisional state, never as a rewrite of it. The margins are **max three actions**: wake a silent role; one `REQUEST` to the **first Lead with authority**; one machinery pull request. The Chairman never performs a relay deploy or restart itself; it commissions one through an authorized external mechanism.
 
 A run that opens the Deep Dive log or a prior `DEEP` or decision line before Pass 1 is written is itself a finding.
 

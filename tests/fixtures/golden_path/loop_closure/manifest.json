@@ -1,0 +1,76 @@
+{
+  "schema": "otto.golden-path-example/1",
+  "id": "gp-loop-1",
+  "title": "LOOP -> INTERVENTION (Fix Manager stages) -> escalation -> custody transfer -> current-holder verification -> WORKED closure",
+  "purpose": "The one worked evidence record PER-2..PER-5 and PER-6 cite. Every message file is a complete board envelope exactly as it is posted; every identifier below is stable and replayable. The guidance it demonstrates lives once in guidance/workstreams/check-in.md (own the outcome, closed-loop carry-over); this record restates no rule.",
+  "board": "acme/app#7",
+  "repositories": ["acme/app"],
+  "run": "gp-loop-1",
+  "scope": "lane:alpha",
+  "loop_ref": "acme/app#41:deploy",
+  "proof": "pr:acme/app#44",
+  "original_due": "2026-12-30T14:00Z",
+  "comment_url": "https://github.com/acme/app/issues/7#issuecomment-{comment_id}",
+  "author": "agent-bot[bot]",
+  "custody": [
+    {"generation": 1, "holder": "alpha-orchestrator", "session": "gp-sess-orch-1", "from": "2026-12-30T08:00Z", "until": "2026-12-30T20:50Z"},
+    {"generation": 2, "holder": "alpha-lead", "session": "gp-sess-lead-2", "from": "2026-12-30T20:50Z", "until": null}
+  ],
+  "sessions": [
+    {"role": "alpha-orchestrator", "session": "gp-sess-orch-1", "note": "holds generation 1"},
+    {"role": "alpha-fix-manager", "session": "gp-sess-fm-1", "note": "a bounded assignment, never a holder"},
+    {"role": "alpha-lead", "session": "gp-sess-lead-1", "note": "an earlier session of the Lead's role; read the escalation, never held custody"},
+    {"role": "alpha-lead", "session": "gp-sess-lead-2", "note": "holds generation 2"}
+  ],
+  "messages": [
+    {"id": "gp-01", "file": "01-loop-opened.txt", "comment_id": 9000001, "at": "2026-12-30T08:00Z", "kind": "loop-opened", "sender_generation": 1},
+    {"id": "gp-02", "file": "02-intervention-first-attempt.txt", "comment_id": 9000002, "at": "2026-12-30T08:20Z", "kind": "intervention", "attempt": 1, "sender_generation": 1},
+    {"id": "gp-03", "file": "03-stage-investigating.txt", "comment_id": 9000003, "at": "2026-12-30T08:40Z", "kind": "fix-manager-stage", "stage": "investigating"},
+    {"id": "gp-04", "file": "04-stage-attempting.txt", "comment_id": 9000004, "at": "2026-12-30T10:00Z", "kind": "fix-manager-stage", "stage": "attempting"},
+    {"id": "gp-05", "file": "05-stage-validated.txt", "comment_id": 9000005, "at": "2026-12-30T11:00Z", "kind": "fix-manager-stage", "stage": "validated"},
+    {"id": "gp-06", "file": "06-intervention-replacement.txt", "comment_id": 9000006, "at": "2026-12-30T14:10Z", "kind": "intervention", "attempt": 2, "miss": "first", "sender_generation": 1},
+    {"id": "gp-07", "file": "07-loop-re-stalled.txt", "comment_id": 9000007, "at": "2026-12-30T14:12Z", "kind": "loop-re-stalled", "sender_generation": 1},
+    {"id": "gp-08", "file": "08-stage-escalated.txt", "comment_id": 9000008, "at": "2026-12-30T20:10Z", "kind": "fix-manager-stage", "stage": "escalated"},
+    {"id": "gp-09", "file": "09-escalation-request.txt", "comment_id": 9000009, "at": "2026-12-30T20:15Z", "kind": "escalation", "miss": "second", "sender_generation": 1},
+    {"id": "gp-10", "file": "10-loop-owner-escalated.txt", "comment_id": 9000010, "at": "2026-12-30T20:16Z", "kind": "loop-owner-escalated", "sender_generation": 1},
+    {"id": "gp-11", "file": "11-custody-handover.txt", "comment_id": 9000011, "at": "2026-12-30T20:40Z", "kind": "custody-handover", "sender_generation": 1},
+    {"id": "gp-12", "file": "12-custody-acknowledged.txt", "comment_id": 9000012, "at": "2026-12-30T20:50Z", "kind": "custody-acknowledged", "sender_generation": 2},
+    {"id": "gp-13", "file": "13-intervention-take-over.txt", "comment_id": 9000013, "at": "2026-12-30T20:52Z", "kind": "intervention", "attempt": 3, "sender_generation": 2},
+    {"id": "gp-14", "file": "14-stale-resolved.txt", "comment_id": 9000014, "at": "2026-12-30T21:10Z", "kind": "stale-resolved", "sender_generation": 1},
+    {"id": "gp-15", "file": "15-stale-resolved-same-role.txt", "comment_id": 9000015, "at": "2026-12-30T21:15Z", "kind": "stale-resolved-same-role", "sender_generation": 1},
+    {"id": "gp-16", "file": "16-current-holder-verification.txt", "comment_id": 9000016, "at": "2026-12-30T21:30Z", "kind": "current-holder-verification", "sender_generation": 2},
+    {"id": "gp-17", "file": "17-closure-worked.txt", "comment_id": 9000017, "at": "2026-12-31T00:30Z", "kind": "closure", "sender_generation": 2}
+  ],
+  "machine_facts": [
+    {"id": "mf-1", "at": "2026-12-30T21:25Z", "fact": "pr:acme/app#44 is open", "url": "https://github.com/acme/app/pull/44"},
+    {"id": "mf-2", "at": "2026-12-31T00:20Z", "fact": "pr:acme/app#44 merged", "url": "https://github.com/acme/app/pull/44"},
+    {"id": "mf-3", "at": "2026-12-31T00:25Z", "fact": "the original stall is gone: the dispatch pass launched and landed lane alpha", "url": "https://github.com/acme/app/actions/runs/5004"}
+  ],
+  "intervention_states": [
+    {"intervention": "gp-02", "at": "2026-12-30T08:30Z", "proof_met": [false], "stalled": true, "state": "ACTING", "why": "due in the future"},
+    {"intervention": "gp-02", "at": "2026-12-30T11:00Z", "proof_met": [false], "stalled": true, "state": "ACTING", "why": "stage: validated is not recovery"},
+    {"intervention": "gp-02", "at": "2026-12-30T14:10Z", "proof_met": [false], "stalled": true, "state": "MISSED", "why": "past its original deadline without the proof"},
+    {"intervention": "gp-13", "at": "2026-12-31T00:22Z", "proof_met": [true], "stalled": true, "state": "MISSED", "why": "the fix landed and the stall still reads silent"},
+    {"intervention": "gp-13", "at": "2026-12-31T00:30Z", "proof_met": [true], "stalled": false, "state": "WORKED", "why": "the proof is met and the original stall is gone on a real readback"}
+  ],
+  "authority": {
+    "fence": "A resolved: settles only when its sender's role, from_session and generation together are the holder of record in custody at its post time. The role name alone is never enough.",
+    "gap_owner": null,
+    "parser_clears_the_ref_today": false,
+    "obligation": {"ref": "acme/app#41:deploy", "holder": "alpha-lead", "session": "gp-sess-lead-2", "generation": 2, "from": "gp-12", "state_after_every_stale_resolved": "open"},
+    "stale_resolved": [
+      {"message": "gp-14", "kind": "former-holder", "role_matches_holder": false, "settles": false},
+      {"message": "gp-15", "kind": "same-role-stale-generation", "role_matches_holder": true, "settles": false}
+    ],
+    "closure": {
+      "message": "gp-17",
+      "settles": true,
+      "requires": ["mf-2", "mf-3"]
+    },
+    "original_due_is_immutable": {
+      "first_deadline_from": "gp-02",
+      "carried_on": ["gp-01", "gp-07", "gp-10", "gp-12", "gp-16"],
+      "later_deadlines_are_new_attempts": ["gp-06", "gp-13"]
+    }
+  }
+}

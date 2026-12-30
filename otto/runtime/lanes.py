@@ -81,6 +81,7 @@ __all__ = [
     "flock",
     "load_lane_config",
     "select_lanes",
+    "read_lane_brief",
     "control_dir_for",
     # ``otto lanes`` command surface (IL-1), consolidated here from otto/lanes.py
     "DEFAULT_LAUNCH",
@@ -748,24 +749,34 @@ def _launch_argv(override: Sequence[str] | None, raw: Mapping[str, Any],
     return DEFAULT_LAUNCH
 
 
-def _launch_text(lane: LaneConfig, raw: Mapping[str, Any], workspace: Path) -> str:
-    """The text piped to a lane's launch command: its declared brief file, or ``""``.
+def read_lane_brief(lane: LaneConfig, workspace: Path | str) -> str | None:
+    """A lane's declared brief text, or ``None`` when the lane names no brief.
 
-    A brief is whichever file the lane names (``brief`` in the config); Otto
-    renders it elsewhere (``otto launch``, ``otto wake-role``) and this command
-    only carries it. A missing or unreadable path yields empty stdin, never an
-    error: the launch command may render its own brief from the environment.
+    A brief is whichever file the lane names (``brief`` in the config), resolved
+    against ``workspace`` when relative. This is the one reader of that file: the
+    supervisor reads it to decide whether the lane may launch, and the launcher
+    reads it to pipe it, so the two can never read different paths. A declared
+    brief that cannot be read raises :class:`OSError` or :class:`ValueError`
+    (undecodable bytes) rather than reading as empty.
     """
-    candidate = str(raw.get("brief") or lane.brief or "").strip()
+    candidate = lane.brief.strip()
     if not candidate:
-        return ""
+        return None
     path = Path(candidate)
     if not path.is_absolute():
-        path = workspace / path
-    try:
-        return path.read_text(encoding="utf-8")
-    except OSError:
-        return ""
+        path = Path(workspace) / path
+    return path.read_text(encoding="utf-8")
+
+
+def _launch_text(lane: LaneConfig, workspace: Path) -> str:
+    """The text piped to a lane's launch command: its declared brief file, or ``""``.
+
+    Otto renders a brief elsewhere (``otto launch``, ``otto wake-role``) and this
+    command only carries it. A lane with no declared brief gets empty stdin (the
+    launch command may render its own from the environment); a declared brief
+    the supervisor has just admitted is read, never swallowed.
+    """
+    return read_lane_brief(lane, workspace) or ""
 
 
 def _subprocess_runner(argv, *, text: str, cwd: Path, timeout: float,
@@ -834,7 +845,7 @@ def _make_launcher(cfg: Mapping[str, Any], *, workspace: Path, override, timeout
         env["OTTO_LANE_JSON"] = json.dumps(dict(raw), sort_keys=True)
         started = _stamp()
         code, out, err, seconds = runner(
-            argv, text=_launch_text(lane, raw, workspace), cwd=cwd, timeout=timeout, env=env)
+            argv, text=_launch_text(lane, workspace), cwd=cwd, timeout=timeout, env=env)
         return LaneRun(exit_code=int(code), stdout_tail=_tail(out), stderr_tail=_tail(err),
                        duration_sec=round(seconds, 3), started_at=started, finished_at=_stamp())
 
@@ -870,7 +881,7 @@ def run_lanes_command(args, *, runner: Runner | None = None, notifier: Any = Non
                               timeout=float(args.timeout),
                               runner=runner or _subprocess_runner, dry_run=bool(args.dry_run)),
         notifier=notifier, control_dir=control, session_root=session_root,
-        model=args.model or cfg.get("model"))
+        workspace=workspace, model=args.model or cfg.get("model"))
 
     document = supervisor.run_once(lane=args.lane, resume=bool(args.resume),
                                    free_disk_gib=args.free_disk_gib)
@@ -919,6 +930,8 @@ def add_arguments(commands) -> None:
         "lanes", help="run every configured lane once under one lock, breaker and budget",
         epilog=("Reads a lane config, runs each enabled lane's launch command with its "
                 "brief on stdin, and writes the lane-status.json the Lead's digest reads. "
+                "A lane whose declared brief is not a running otto-schedule "
+                "declaration (or cannot be read) is recorded, not launched. "
                 "`otto lanes` installs no schedule: the durable check-in is a separate, "
                 "explicit `otto schedule add`."))
     lanes.add_argument("--config", type=Path, required=True,

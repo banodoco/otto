@@ -81,6 +81,10 @@ __all__ = [
     "ComposedInventory",
     "resolve_pack",
     "compose_workspace",
+    "wheel_default",
+    "require_selected",
+    "compose_roots",
+    "activated_entries",
 ]
 
 #: The one refusal site this module owns (contract §14).
@@ -596,3 +600,76 @@ def compose_workspace(root: Path | str, workspace: Any, *,
         for pack, select in pairs)
     return ComposedInventory(compose(selections, core=tuple(core)),
                              tuple(pack for pack, _ in pairs))
+
+
+def wheel_default(wheel_packs_root: Path | None = None) -> ComposedInventory:
+    """The default selection: every pack the wheel ships, composed once.
+
+    This is the one reader of the shipped packs. The wheel's own packs are the
+    base every workspace starts from, so a reader that needs the shipped
+    vocabulary or catalogue (:func:`role_entries`, the template catalogue) takes
+    it from here instead of walking ``otto/packs`` and parsing manifests itself.
+    The wheel is identified by the release version, so no tree digest is
+    computed for the base. A symlinked pack directory, a malformed manifest or a
+    public-name collision refuses the whole selection.
+    """
+    roots = sorted((wheel_packs_root or PACKS_ROOT).glob("*/"))
+    for root in roots:
+        if root.is_symlink():
+            raise PackRefused("symlink", f"{root.name}: wheel pack directory is a symlink")
+    packs = tuple(ResolvedPack("wheel", load_pack(root), __version__, "") for root in roots)
+    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
+                       for pack in packs)
+    return ComposedInventory(compose(selections), packs).require_composable()
+
+
+def compose_roots(roots: Iterable[Path | str]) -> ComposedInventory:
+    """Compose pack directories a caller names as one unfiltered ``local`` selection.
+
+    For a caller that holds directories rather than a workspace's ``[[packs]]``:
+    each is loaded through the one loader and composed with the same refusals,
+    but only a workspace composition (:func:`compose_workspace`) carries item
+    filters. The result is not required to be composable; the caller decides.
+    """
+    resolved = tuple(ResolvedPack("local", load_pack(Path(root).resolve()), "local",
+                                  pack_digest(Path(root).resolve())) for root in roots)
+    selections = tuple(PackSelection(pack.manifest, pack.origin, pack.version, pack.digest)
+                       for pack in resolved)
+    return ComposedInventory(compose(selections), resolved)
+
+
+def activated_entries(composed: ComposedInventory, capability: str
+                       ) -> list[tuple[str, Any, Any, str]]:
+    """The ``(pack id, name, body, where)`` of every activated ``capability`` entry.
+
+    Entries come back in each pack's declaration order, narrowed to the ids the
+    composition activated (so a ``select`` that leaves one out also leaves it
+    out here) and ordered by the composition's own pack order. The composition
+    must already be composable, so a conflicting public name is refused before
+    any entry is read, never overwritten by a later one.
+    """
+    composed.require_composable()
+    active = {(c.pack, c.id) for c in composed.inventory.contributions(capability)}
+    rows: list[tuple[str, Any, Any, str]] = []
+    for pack in composed.packs:
+        declaration = pack.manifest.contributes.get(capability)
+        if declaration is None:
+            continue
+        for name, body, where in contribution_entries(capability, declaration):
+            if (pack.id, name) in active:
+                rows.append((pack.id, name, body, f"{pack.root.name}/pack.toml "
+                                                  f"contributes.{capability}.{where}"))
+    return rows
+
+
+def require_selected(pack_id: str, wheel_packs_root: Path | None = None) -> None:
+    """Refuse to activate a first-party provider the default selection does not hold.
+
+    Selection and activation are one path: a provider module is imported only
+    for a pack the one default selection (:func:`wheel_default`) contains, so a
+    wheel without the pack, or a process that never selected it, imports none of
+    its code. Raises :class:`PackRefused` (``selection``) otherwise.
+    """
+    if pack_id not in {pack.id for pack in wheel_default(wheel_packs_root).packs}:
+        raise PackRefused("selection", f"{pack_id}: not in the effective selection; "
+                                       "its provider is not activated")

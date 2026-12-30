@@ -20,6 +20,16 @@ from types import MappingProxyType
 from typing import Callable, Mapping
 
 from .config import DeclarationSourceMap, Workspace, _path_reason, read_declaration
+# The structural grammar (``F``, ``Shape``, ``GRAMMAR_WILDCARD``) and its one
+# walker, ``check``, have their one home in ``core`` (P3-F1n): ``otto.config``
+# (workspace) walks the ``otto.toml`` it reads against grammars it builds there
+# and §2 keeps ``workspace`` from importing ``engine``, so the grammar moved down
+# to core.  It is re-exported here so ``otto.declarations.F`` and friends keep
+# their names; the workspace grammar below (``WORKSPACE``, ``DECLARATION``) and
+# ``grammar_tables_markdown`` stay in this module.
+from .core.declaration_grammar import (  # noqa: F401  (re-export; see the note above)
+    GRAMMAR_WILDCARD, F, Shape, _err, check,
+)
 from .ids import LocatedError, SourceLocation
 from .records import live_lines, load_records
 from .task_events import (STATUS_COLUMN, TaskEventStore, card_status, project_task_states,
@@ -56,6 +66,21 @@ def register_packaged_rules(mapping) -> None:
     _PACKAGED_RULES.update(mapping)
 
 
+def _packaged_factories() -> dict:
+    """The packaged factories, activated on first use through the composition root.
+
+    Nothing registers at import: the ``delivery`` provider behind them is
+    imported by ``otto.bootstrap.packaged_rules.compose`` — reached over the seam
+    in :mod:`otto.core.engine_seams` — only when a reader resolves a
+    ``packaged:<name>`` declaration, and only if that pack is in the effective
+    PK-S selection.
+    """
+    if not _PACKAGED_RULES:
+        from .core.engine_seams import activate
+        activate("packaged_rules")
+    return _PACKAGED_RULES
+
+
 _NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 _RULE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]*")
 _STATE_PATH = re.compile(r"[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*")
@@ -70,171 +95,6 @@ BUILTIN_RESULTS = {
     "board-comment": ("url", "operation_id"),
 }
 _MISSING = object()
-
-#: A field named ``"*"`` in a :class:`Shape` is the open wildcard: every other
-#: key of that table takes the wildcard's spec instead of being refused.
-GRAMMAR_WILDCARD = "*"
-
-
-def _loc(source: DeclarationSourceMap, key) -> SourceLocation:
-    return SourceLocation(source.path, source.line(key))
-
-
-def _err(source: DeclarationSourceMap, key, message: str) -> LocatedError:
-    return LocatedError(_loc(source, key), message)
-
-
-_VALID_KINDS = frozenset({"value", "str", "int", "bool", "array"})
-
-
-@dataclass(frozen=True)
-class F:
-    """One field of a structural grammar.
-
-    ``kind`` is the TOML shape the field must take: ``"value"`` (unconstrained),
-    ``"str"``, ``"int"``, ``"bool"`` or ``"array"``. ``nonempty`` and ``line``
-    tighten a string (or every string in an array); ``items`` (only on an
-    ``"array"``) is the spec for every element, so an array of tables is data
-    too. An unknown ``kind``, or ``items`` off an array, is refused at
-    construction. A field is data — the one walker in :func:`check` is its only
-    reader — so a grammar edit is a declaration edit and never a second code
-    path.
-    """
-
-    kind: str = "value"
-    nonempty: bool = True
-    line: bool = False
-    items: object = None
-
-    def __post_init__(self):
-        if self.kind not in _VALID_KINDS:
-            raise ValueError(f"unknown field kind {self.kind!r}")
-        if self.items is not None and self.kind != "array":
-            raise ValueError("items is only valid for an array field")
-
-
-@dataclass(frozen=True)
-class Shape:
-    """A closed table grammar: each field's name and its typed spec.
-
-    ``fields`` is an ordered sequence of ``(name, spec)`` pairs, ``spec`` an
-    :class:`F` leaf or a nested :class:`Shape`; a bare ``str`` name is carried
-    as the unconstrained ``F("value")``. ``required`` names the fields that must
-    be present. The walker reads only the names (for the unknown/missing
-    envelope); the specs are the grammar's own per-field description, which a
-    generator reads — no second code path.
-    """
-
-    fields: tuple = ()
-    required: tuple = ()
-
-    def __post_init__(self):
-        object.__setattr__(self, "fields", tuple(
-            (entry, F("value")) if isinstance(entry, str) else (entry[0], entry[1])
-            for entry in self.fields))
-        object.__setattr__(self, "required", tuple(self.required))
-
-
-def _label(key) -> str:
-    return str(key[-1]) if key else "declaration"
-
-
-def check(data, grammar, *, key=(), source=None, errors=None, label=None):
-    """The one structural ``otto.toml`` walker.
-
-    Walks ``data`` against ``grammar`` — a :class:`Shape` for a table or an
-    :class:`F` for a leaf — appending located errors to ``errors`` and returning
-    ``(value, errors)``, where ``value`` is the structurally usable value
-    (``{}``, ``()``, ``""``, ``0`` or ``False`` where the shape refused).
-    ``check`` is strictly structural: the ordered semantic passes run once over
-    its result, never here, so the ``(declaration_or_None, located_errors)``
-    order, wording and source keys are preserved.
-
-    ``label`` is the workspace reader's key-to-name function. Given it, every
-    refusal is qualified by the named table or field and an array is refused at
-    the element that breaks it — the wording ``otto.toml`` readers have always
-    reported. Without it the walker speaks the bare declaration wording.
-    """
-    errs = [] if errors is None else errors
-    if isinstance(grammar, Shape):
-        name_of = label or _label
-        if not isinstance(data, dict):
-            errs.append(_err(source, key, f"{name_of(key)} must be a table"))
-            return {}, errs
-        specs = dict(grammar.fields)
-        wildcard = specs.get(GRAMMAR_WILDCARD)
-        for name, value in data.items():
-            spec = specs.get(name, wildcard)
-            if spec is None:
-                where = f" in {name_of(key)}" if label else ""
-                errs.append(_err(source, key + (name,), f"unknown key {name!r}{where}"))
-                continue
-            check(value, spec, key=key + (name,), source=source, errors=errs,
-                  label=label)
-        for name in grammar.required:
-            if name not in data:
-                where = f" in {name_of(key)}" if label else ""
-                errs.append(_err(source, key, f"missing required key {name!r}{where}"))
-        return data, errs
-    prefix = f"{label(key)} " if label else ""
-    if grammar.kind == "str":
-        if label and not isinstance(data, str):
-            errs.append(_err(source, key, f"{prefix}must be a string"))
-            return "", errs
-        if not isinstance(data, str) or (grammar.nonempty and not data.strip()):
-            errs.append(_err(source, key, f"{prefix}must be a nonempty string"))
-            return "", errs
-        if grammar.line and any(c in data for c in "\r\n"):
-            errs.append(_err(source, key, f"{prefix}must be one line"))
-        return data, errs
-    if grammar.kind == "int":
-        if not isinstance(data, int) or isinstance(data, bool):
-            errs.append(_err(source, key, f"{prefix}must be an integer"))
-            return 0, errs
-        return data, errs
-    if grammar.kind == "bool":
-        if not isinstance(data, bool):
-            errs.append(_err(source, key, f"{prefix}must be a boolean"))
-            return False, errs
-        return data, errs
-    if grammar.kind == "array":
-        tables = isinstance(grammar.items, Shape)
-        if not isinstance(data, list):
-            noun = "tables" if tables else "strings"
-            errs.append(_err(source, key,
-                             f"{prefix}must be an array of {noun}" if label
-                             else "must be an array"))
-            return (), errs
-        if grammar.items is not None:
-            out = []
-            for index, item in enumerate(data):
-                if label and tables and not isinstance(item, dict):
-                    errs.append(_err(source, key + (index,),
-                                     f"{prefix}must be an array of tables"))
-                    out.append({})
-                    continue
-                value, _ = check(item, grammar.items, key=key + (index,),
-                                 source=source, errors=errs, label=label)
-                out.append(value)
-            return tuple(out), errs
-        if label:
-            for index, item in enumerate(data):
-                if not isinstance(item, str):
-                    errs.append(_err(source, key + (index,),
-                                     f"{prefix}must be an array of strings"))
-                    return (), errs
-                if grammar.nonempty and not item.strip():
-                    errs.append(_err(source, key + (index,),
-                                     f"{prefix}must be a nonempty string"))
-                    return (), errs
-            return tuple(data), errs
-        if grammar.nonempty and not all(
-                isinstance(item, str) and item.strip() for item in data):
-            errs.append(_err(source, key, "must be an array of nonempty strings"))
-            return (), errs
-        return tuple(data), errs
-    return data, errs
-
 
 _STRING = F("str")
 _DESCRIPTION = F("str", line=True)
@@ -598,7 +458,7 @@ def _validate_inputs(inputs, key, fail, **ctx):
 
 
 def _parse_declaration(data, source: DeclarationSourceMap, stem: str, rel: str):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
 
     errors: list[LocatedError] = []
 
@@ -1423,7 +1283,7 @@ def packaged_rule_fallback(workspace: Workspace, *, composed=None) -> RuleRegist
         dispatch: RuleRegistry | None = load_rule_registry(workspace, composed=composed)
     except Exception:
         dispatch = None
-    factory = _PACKAGED_RULES.get("software")
+    factory = _packaged_factories().get("software")
     return RuleRegistry() if factory is None else factory(workspace, composed, dispatch=dispatch)
 
 
@@ -1450,12 +1310,13 @@ def rule_factory(workspace: Workspace) -> Callable:
         raise workspace.source_map.error(("transitions", "rules"), "no transitions declaration")
     if reg.packaged is None:
         return workspace.export(reg.rules, declaration=("transitions", "rules"))
-    factory = _PACKAGED_RULES.get(reg.packaged)
+    factories = _packaged_factories()
+    factory = factories.get(reg.packaged)
     if factory is None:
         raise workspace.source_map.error(
             ("transitions", "rules"),
             f"unknown packaged rules factory {reg.packaged!r}; expected "
-            + ", ".join(sorted(_PACKAGED_RULES)))
+            + ", ".join(sorted(factories)))
     return factory
 
 
@@ -1924,7 +1785,7 @@ def _field_value(handle, field):
 
 
 def _builtin_effects(workspace, decl, entry, bound, env, source):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     authority = None if decl is None else decl.authority
     who = None if authority is None else _actor(_resolve(authority.get("actor"), env))
     effects = _builtins.effect_for(
@@ -2068,8 +1929,8 @@ def invoke_declared(workspace: Workspace, decl: Declaration, argv=(), *,
     own for a declaration resolved from packaged code; see
     :func:`validate_declarations`.
     """
-    from . import builtins as _builtins
     from .checks import Context as CheckContext
+    from .core.engine_seams import builtins_module as _builtins
     args, is_dry = _parse_declared_args(decl, argv, dry_run)
     # Registry validation before any callback beyond record loading.
     reg_errors = validate_declarations(workspace, (decl,), fallback_rules=fallback_rules)
@@ -2550,12 +2411,12 @@ def _run_effects(item, workspace, handles, env, changed, posted, skipped, result
 
 
 def _record_effects(workspace, target, values, description):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     return _builtins.record_result(workspace.root, target, values, description)
 
 
 def _builtin_guard(name, bound, source, actor=None, root=None):
-    from . import builtins as _builtins
+    from .core.engine_seams import builtins_module as _builtins
     return _builtins.guard(name, bound, source, actor, root=root)
 
 
@@ -2606,3 +2467,39 @@ def _apply_guard_override(gid, gsrc, override, gates, args, checked, findings,
     # ordinary checked findings, and its own gates are not refusals.
     overridden.append(OverrideRecord(gid, tuple(g.code for g in gates),
                                      oarg, trimmed))
+
+
+def _register_rule_factory() -> None:
+    """Hand the transitions rule factory to the workspace reader's declared seam.
+
+    §2 keeps ``workspace`` from importing ``engine``, so ``otto.config``
+    composes ``packaged:<name>`` and declared ``[transitions].rules`` through
+    the seam in :mod:`otto.core.engine_seams` instead of importing this module.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
+    """
+    from .core.engine_seams import register_rule_factory
+    register_rule_factory(rule_factory)
+
+
+_register_rule_factory()
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``templates`` composes the workspace reader (``discover`` /
+    ``validate_declarations``), ``transitions`` the declared rule resolver and
+    ``checks`` the handle/evidence types (``RecordHandle`` etc.).  §2 keeps the
+    ``engine`` stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``templates → declarations`` /
+    ``transitions → declarations`` / ``checks → declarations`` import.  The
+    composition root reconciles it on first use; see ``otto.bootstrap.composition``.
+    """
+    from .core.engine_seams import register_declaration_callables
+    register_declaration_callables(
+        discover, validate_declarations, discover_declarations, declaration_stems,
+        resolve_declared, invoke_declared, packaged_rule_fallback, Invocation,
+        load_rule_registry, RecordHandle, DecisionEvidence, StateRead)
+
+
+_register_engine_callables()

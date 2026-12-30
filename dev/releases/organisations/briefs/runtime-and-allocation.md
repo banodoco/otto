@@ -17,7 +17,7 @@
 
 **Orchestrator:** `runtime-and-allocation-orchestrator` on [#590](https://github.com/banodoco/otto/issues/590), accountable for both projects.
 
-**Dispatcher:** `runtime-and-allocation-dispatcher` on [#590](https://github.com/banodoco/otto/issues/590). The dispatcher alone launches workers; the orchestrator creates none.
+**Dispatcher:** none — this lane runs one role. `runtime-and-allocation-orchestrator` holds direct `GO` and bounded-worker dispatch authority: dispatch bounded subagent/worktree workers, verify them independently on a clean checkout, open linear zero-merge-commit PRs to `main`, never write a card by hand. The binding is recorded once in `dev/pulse-reviews.toml` ([ruling](https://github.com/banodoco/otto/issues/590#issuecomment-8208261095)).
 
 **Reviewer:** a fresh Codex Astra session, independent of the authors, for the reserved `RS1` and `R` rounds only. One round per project.
 
@@ -65,12 +65,11 @@ Before each grant, check the [difficulty reason](../../../../guidance/settings.m
 
 ## How it runs
 
-One orchestrator and one dispatcher serve both projects. No per-card managers, ChatGPT chats, browser relay or cloud workers for this lane.
+One orchestrator serves both projects and holds the lane's dispatch authority. No per-card managers, ChatGPT chats, browser relay or cloud workers for this lane.
 
 | Role | Check-in minutes each hour | Responsibility |
 | --- | --- | --- |
-| `runtime-and-allocation-orchestrator` | `:45` | Read [#174](https://github.com/banodoco/otto/issues/174), [#590](https://github.com/banodoco/otto/issues/590) and both project boards. Recheck the sequence guards and permitted edits, reserve exact paths, issue one `GO` per card, resolve questions and prepare accepted slices as PRs. |
-| `runtime-and-allocation-dispatcher` | `:45` | Reconcile decisions, confirm custody, launch at most one author per card, verify the task and merged heads, dispose of findings and integrate accepted work. |
+| `runtime-and-allocation-orchestrator` | `:45` | Read [#174](https://github.com/banodoco/otto/issues/174), [#590](https://github.com/banodoco/otto/issues/590) and both project boards. Recheck the sequence guards and permitted edits, reserve exact paths, issue one `GO` per card, resolve questions and prepare accepted slices as PRs. Reconcile decisions, confirm custody, launch at most one author per card, verify the task and merged heads, dispose of findings and integrate accepted work. |
 | [release lead](../../organisations.md) | `:52` | Resolve cross-lane collisions and merge the qualified cards to `main`. |
 
 Reconcile each card branch against current `main` before `GO`. Retain the original evidence and the spent review round. Preserve the existing holder on an interrupted attempt. Report pushed, tested and landed heads separately.
@@ -103,9 +102,9 @@ The lane's host and `:45` window are declared once, above. Reading this brief or
 
 ## Launch
 
-1. Reuse [#590](https://github.com/banodoco/otto/issues/590). The Lead records the verified local OMP sessions, the coordinator checkout and the dispatcher binding. Verify exactly one session schedule for each role.
+1. Reuse [#590](https://github.com/banodoco/otto/issues/590). The Lead records the verified local OMP sessions, the coordinator checkout and the lane's role binding. Verify exactly one session schedule for the lane.
 2. Fetch `main` and inspect both project branches. Confirm [`model-allocation-and-transfer`](../../../projects/model-allocation-and-transfer/plan.md) is on `main` (landed with [PR #569](https://github.com/banodoco/otto/pull/569)) and that [`workspace-runtime-and-coordination`](../../../projects/workspace-runtime-and-coordination/plan.md) has landed through [PR #583](https://github.com/banodoco/otto/pull/583). Verify task branches and existing holders before dispatch. Advance an unchanged ancestor by fast-forward only after the setup lands; preserve any divergent work and contact the Lead.
-3. Post preflight evidence on [#590](https://github.com/banodoco/otto/issues/590). The orchestrator posts one scoped `GO` per card with the actual base SHA, route, evidence location, source pins and proof. The dispatcher [checks freshness and identity](../references/astrid-execution.md#dispatch-mechanism-launch-checks) immediately before each launch. Record worker identity and actual start separately from `GO`.
+3. Post preflight evidence on [#590](https://github.com/banodoco/otto/issues/590). The orchestrator posts one scoped `GO` per card with the actual base SHA, route, evidence location, source pins and proof, and [checks freshness and identity](../references/astrid-execution.md#dispatch-mechanism-launch-checks) immediately before each launch. Record worker identity and actual start separately from `GO`.
 4. For recovery, reconcile existing sessions, processes, logs, remote pushes and any review receipt before retrying. Do not use a new session to reset an allowance. Escalate an unresolved binding to the Lead.
 
 ## Relationships

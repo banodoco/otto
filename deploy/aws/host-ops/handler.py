@@ -7,10 +7,20 @@ be supplied by the caller, so a prompt-injected request body cannot widen the
 broker's authority. Unknown or extra fields are rejected in full, before any
 AWS call, and the broker fails closed.
 
-Every mutating action (``expand``, ``stop-orphan``) refuses while the
-``/otto/fleet/paused`` SSM kill switch exists, and again if its freshness or
-cap checks cannot be satisfied. Read actions (``status``, ``receipts``,
-``inventory``) never mutate anything.
+``host-repin`` is the Chairman's own host path and the narrowest action here:
+it moves **one authorised host** onto **one approved immutable pin**. The pin
+is read from the trusted ``/otto/fleet/approved-pin`` parameter and must be a
+full 40-hex commit SHA, so a caller can never name a ref, a branch, a tag, a
+short SHA or a command — there is no field for one, and an unknown field is
+refused in full. Only the one host a *fresh* owners document marks ``chairman``
+is authorised, and the host must read back the pin live on every request: the
+checkout head, a clean checkout and the commit the Chairman's runtime resolves
+to are all the approved pin, never a cached record of an earlier repin.
+
+Every mutating action (``expand``, ``stop-orphan``, ``host-repin``) refuses
+while the ``/otto/fleet/paused`` SSM kill switch exists, and again if its
+freshness or cap checks cannot be satisfied. Read actions (``status``,
+``receipts``, ``inventory``) never mutate anything.
 
 The module imports nothing beyond the standard library; the boto3 clients are
 injected through :class:`Clients` (or any object exposing ``ec2``, ``ssm``,
@@ -63,12 +73,26 @@ OWNERS_MAX_AGE_SECONDS = 30 * 60
 ORPHAN_DOUBLE_SWEEP_SECONDS = 24 * 3600
 ORPHAN_MIN_AGE_SECONDS = 24 * 3600
 
-# Pinned SSM documents. The broker may run these two and nothing else.
+# Pinned SSM documents. The broker may run these three and nothing else.
 PROBE_DOCUMENT = "OttoHostProbe"
 GROW_DOCUMENT = "OttoHostGrowRoot"
+REPIN_DOCUMENT = "OttoHostRepin"
+
+# The one approved pin a repin may move a host onto. The value lives in the
+# trusted parameter and never in the request, so a caller names a host and
+# nothing else; an absent, unreadable or non-SHA value refuses the action
+# rather than guessing a target. Kept in lockstep with the ReadApprovedPin
+# ARN in template.yaml.
+APPROVED_PIN_PARAMETER = os.environ.get("APPROVED_PIN_PARAMETER", "/otto/fleet/approved-pin")
 
 HOST_ID_RE = re.compile(r"i-[0-9a-f]{17}")
 OWNER_ID_RE = re.compile(r"[a-z][a-z0-9-]{0,39}")
+# An immutable pin is a full 40-hex commit SHA. A ref, tag, branch, short SHA
+# or revision expression is not a pin, and is refused.
+PIN_RE = re.compile(r"[0-9a-f]{40}")
+
+# The owners-document flag that authorises exactly one host for host-repin.
+AUTHORIZED_HOST_FIELD = "chairman"
 
 # Process names a live host must not be running to count as an orphan.
 PROCESS_KEYS = ("ssm", "omp", "codex")
@@ -81,14 +105,16 @@ ACTION_SPEC = {
     "inventory": (frozenset(), frozenset()),
     "expand": (frozenset({"host_id"}), frozenset()),
     "stop-orphan": (frozenset({"host_id"}), frozenset()),
+    "host-repin": (frozenset({"host_id"}), frozenset()),
 }
-MUTATING_ACTIONS = frozenset({"expand", "stop-orphan"})
+MUTATING_ACTIONS = frozenset({"expand", "stop-orphan", "host-repin"})
 
 # Fields a hostile body is most likely to smuggle; named only so the refusal
 # message is explicit. Validation rejects *any* unknown field regardless.
 FORBIDDEN_FIELDS = frozenset(
     {"size", "gib", "command", "volume_id", "threshold", "force", "grow",
-     "params", "arguments", "args"}
+     "params", "arguments", "args", "pin", "sha", "commit", "ref", "branch",
+     "tag", "revision"}
 )
 
 # --------------------------------------------------------------------------- #
@@ -258,13 +284,14 @@ class Broker:
     """The whole policy state machine, deterministic under injected clients."""
 
     def __init__(self, clients, *, now=None, owners_bucket=None, owners_key=None,
-                 probe_attempts=15, probe_poll_seconds=2.0):
+                 pin_parameter=None, probe_attempts=15, probe_poll_seconds=2.0):
         self.clients = clients
         self.ec2 = clients.ec2
         self.ssm = clients.ssm
         self.store = Store(clients.table)
         self.owners_bucket = owners_bucket if owners_bucket is not None else OWNERS_BUCKET
         self.owners_key = owners_key or OWNERS_KEY
+        self.pin_parameter = pin_parameter or APPROVED_PIN_PARAMETER
         self._now = now or (lambda: int(time.time()))
         # Bounded polling for the pinned SSM documents: up to ~28s, well inside
         # the function's 60s timeout and the documents' 90s TimeoutSeconds.
@@ -329,9 +356,13 @@ class Broker:
                     return int(lt.timestamp())
         raise Refused("Instance not found in this fleet")
 
-    def _run_document(self, name, host_id):
-        sent = self.ssm.send_command(DocumentName=name, InstanceIds=[host_id],
-                                     TimeoutSeconds=90)
+    def _run_document(self, name, host_id, parameters=None):
+        call = {"DocumentName": name, "InstanceIds": [host_id], "TimeoutSeconds": 90}
+        if parameters:
+            # The document's own parameters are fixed in this module: a caller
+            # can never supply one.
+            call["Parameters"] = {k: list(v) for k, v in parameters.items()}
+        sent = self.ssm.send_command(**call)
         command_id = sent["Command"]["CommandId"]
         attempts = max(1, self.probe_attempts)
         # Poll until the invocation is both visible and terminal. The first
@@ -490,7 +521,7 @@ class Broker:
                 "classification": classify(entry, now),
                 "scheduled": bool(entry.get("scheduled")),
                 "canary": bool(entry.get("canary")),
-                "chairman": bool(entry.get("chairman")),
+                "chairman": bool(entry.get(AUTHORIZED_HOST_FIELD)),
                 "protected": bool(entry.get("protected")),
                 REGISTRY_STEWARD_FIELD: entry.get(REGISTRY_STEWARD_FIELD),
                 REGISTRY_RETIRE_FIELD: entry.get(REGISTRY_RETIRE_FIELD),
@@ -763,6 +794,95 @@ class Broker:
         self._receipt(host_id, "stop-orphan", "STOPPED")
         return {"host_id": host_id, "stopped": True,
                 "classification": CLASS_ORPHAN, "state": "STOPPED"}
+
+    # ---- host-repin ------------------------------------------------------ #
+
+    def _approved_pin(self):
+        """The one approved immutable pin, or raise (fail closed).
+
+        The pin is read from the trusted parameter and nowhere else: an absent
+        parameter, an unreadable one, or a value that is not a full 40-hex
+        commit SHA refuses the action, so a repin can never follow a moving ref.
+        """
+        try:
+            resp = self.clients.ssm_param.get_parameter(Name=self.pin_parameter)
+        except Exception as err:
+            if _is_parameter_missing(err):
+                raise Refused("No approved pin at %s; refusing to repin"
+                              % self.pin_parameter)
+            raise Refused("Approved pin unreadable (%s); refusing to repin"
+                          % type(err).__name__)
+        value = str((resp or {}).get("Parameter", {}).get("Value", "")).strip()
+        if not PIN_RE.fullmatch(value):
+            raise Refused("Approved pin is not an immutable 40-hex commit SHA")
+        return value
+
+    def _authorized_host(self, host_id):
+        """The host's owners entry from a fresh read, or raise.
+
+        A repin is the Chairman's own host path, so exactly one host is
+        authorised: the one host the owners document marks ``chairman``. The
+        document is read now and must be as fresh as an orphan sweep demands
+        (:data:`OWNERS_MAX_AGE_SECONDS`) — a stale or unstamped mark is never
+        enough to move a host. Every other host — leased, scheduled, protected,
+        untracked or simply unknown — is refused; so is an unreadable document,
+        and so is an ambiguous one that marks more than one host ``chairman``.
+        """
+        owners = self._owners()
+        age = self._owners_age(owners)
+        if age > OWNERS_MAX_AGE_SECONDS or age < -OWNERS_MAX_AGE_SECONDS:
+            raise Refused("fleet-owners.json is %ds old (not within 30m); refusing to repin" % age)
+        hosts = owners.get("hosts")
+        hosts = hosts if isinstance(hosts, dict) else {}
+        marked = sorted(name for name, entry in hosts.items()
+                        if isinstance(entry, dict)
+                        and entry.get(AUTHORIZED_HOST_FIELD) is True)
+        if len(marked) > 1:
+            raise Refused("Refusing: fleet-owners.json marks %d hosts as the Chairman's; "
+                          "ownership is ambiguous" % len(marked))
+        if marked != [host_id]:
+            raise Refused("Refusing: %s is not an authorized host for host-repin"
+                          % host_id)
+        return hosts[host_id]
+
+    def host_repin(self, event):
+        """Move one authorised host onto the one approved immutable pin.
+
+        The caller names a host and nothing else: the pin, the pinned document
+        and the command it runs all live in this module. Nothing is taken from
+        a cache: the owners mark is read fresh, and the pinned document runs on
+        every request — including when the host may already be at the pin — and
+        reads back, live on the host, the checkout head, that the checkout is
+        clean, and the commit the Chairman's own otto runtime resolves to. The
+        action reports ``PINNED`` or ``REPINNED`` only when all three are the
+        approved pin, so it can never claim a pin the host does not run.
+        """
+        host_id = event["host_id"]
+        pin = self._approved_pin()
+        self._authorized_host(host_id)
+
+        result = self._run_document(REPIN_DOCUMENT, host_id, parameters={"pin": [pin]})
+        head = str(result.get("head") or "")
+        runtime = str(result.get("runtime_pin") or "")
+        previous = str(result.get("previous_head") or "")
+        if head != pin:
+            self._receipt(host_id, "host-repin", "UNCHANGED", pin=pin, head=head)
+            raise Refused("Host did not land on the approved pin")
+        if result.get("clean") is not True or runtime != pin:
+            self._receipt(host_id, "host-repin", "DRIFTED", pin=pin, head=head,
+                          runtime_pin=runtime, clean=result.get("clean") is True)
+            raise Refused("Host runtime does not resolve to the approved pin "
+                          "or its checkout is not clean")
+        if not PIN_RE.fullmatch(previous):
+            raise Refused("Host did not report the head it started from")
+
+        repinned = previous != pin
+        state = "REPINNED" if repinned else "PINNED"
+        self._save_host(host_id, pin=pin, state=state, state_ts=self._now())
+        self._receipt(host_id, "host-repin", state, pin=pin)
+        return {"host_id": host_id, "repinned": repinned, "pin": pin, "state": state,
+                "reason": ("moved onto the approved pin" if repinned else
+                           "read back live: already at the approved pin")}
 
 
 # --------------------------------------------------------------------------- #

@@ -1,6 +1,8 @@
 """The same owned rows drive a day view and a portable snapshot."""
 import json
 from pathlib import Path
+import subprocess
+import sys
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
 import unittest
@@ -9,6 +11,9 @@ from otto.ids import RecordRef, SourceLocation
 from otto.core.records import Record
 from otto.records import RecordBatch
 from otto.packs.delivery.time_snapshot import HEADER, build_snapshot, read_timed_outcomes
+from tests.dev_candidate import candidate_dev
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 def row(key, **overrides):
@@ -132,3 +137,40 @@ class TimeSnapshot(unittest.TestCase):
         both = self.snapshot(kinds=("project", "campaign"))
         self.assertEqual(both["read_parameters"]["kinds"], ["campaign", "project"])
         self.assertNotEqual(both["read_parameters"], three["read_parameters"])
+
+
+class ColdStart(unittest.TestCase):
+    """The module door reaches the workspace reader with no prior composition.
+
+    ``otto/__init__`` is not a wiring root: ``load_workspace`` reads engine seams
+    that only ``otto.bootstrap`` fills. A caller that runs the module directly (a
+    consumer's pin, an isolated probe) must still cold-start.
+    """
+
+    def installed_interpreter(self, checkout):
+        # Stand in for an installed wheel without building one: ``-I`` drops the
+        # working directory and ``PYTHONPATH``, so the module door imports an
+        # ``otto`` reachable from the interpreter's own site-packages. A ``.pth``
+        # beside it points at this checkout, as an editable install would.
+        env = Path(self.enterContext(TemporaryDirectory()))
+        subprocess.run([sys.executable, "-m", "venv", "--without-pip", str(env)],
+                       check=True, capture_output=True, text=True)
+        site = next((env / "lib").glob("python*/site-packages"))
+        (site / "_otto_checkout.pth").write_text(f"{checkout}\n", encoding="utf-8")
+        return env / "bin" / "python"
+
+    def test_the_entrypoint_cold_starts_in_a_fresh_interpreter(self):
+        # banodoco/astrid-dev#6663: running the door in a fresh interpreter hit
+        # ``RuntimeError: engine seam 'compose_selections' is not registered``.
+        # The door at ``otto.bootstrap.time_snapshot`` enters ``otto.bootstrap``
+        # first; this runs the door itself, so dropping the composition root
+        # fails here rather than in a consumer.
+        workspace = candidate_dev(self)
+        python = self.installed_interpreter(REPO_ROOT)
+        result = subprocess.run(
+            [str(python), "-I", "-m", "otto.bootstrap.time_snapshot",
+             "--root", str(workspace), "--workspace", "otto-dev",
+             "--revision", "HEAD", "--as-of", "2026-12-30"],
+            capture_output=True, text=True, cwd=REPO_ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(result.stdout)["schema"], "otto.time.v1")

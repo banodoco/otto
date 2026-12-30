@@ -495,16 +495,14 @@ def discover_intake(selectors, issues, *, repositories) -> list[DiscoveredIssue]
     return discovered
 
 
-def _register_inbox_view() -> None:
-    """Hand the turn-1 inbox renderers to :mod:`otto.views` at import.
+def activate() -> None:
+    """Hand the turn-1 inbox renderers to :mod:`otto.views`.
 
     §2 forbids a pack importing a *sibling* pack: the inbox block is rendered
     for ``otto.runtime.brief``, which is the ``runtime`` pack, so the engine
-    carries the seam between the two.  The composition root reconciles it on
-    first use; see ``otto/__init__.py``.
+    carries the seam between the two.  Importing this module registers nothing:
+    the composition root calls this once the boards pack is in the effective
+    PK-S selection (``otto.bootstrap.composition.compose_boards``).
     """
     from ...views import register_inbox_view
     register_inbox_view(inbox_view, render_inbox)
-
-
-_register_inbox_view()

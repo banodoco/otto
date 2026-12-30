@@ -9,7 +9,7 @@ the engine modules used to reach back into.
 from __future__ import annotations
 
 from .. import checks, declarations, templates, transitions
-from ..packs.guidance import agent_tests
+from . import providers
 
 
 def _prose_floor(context):
@@ -41,6 +41,7 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         workspace, listing=listing,
         include_prerequisite_errors=include_prerequisite_errors, composed=composed)
     entries = _with_prose_floor(entries)
+    agent_tests = providers.guidance_agent_tests()
     if ((workspace.root / agent_tests.CASES_DIR.parent).is_dir()
             and not any(entry.id == "agent-tests" for entry in entries)):
         entries += (checks.Check("agent-tests", "always",

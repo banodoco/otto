@@ -858,3 +858,23 @@ def effect_for(name, *, root, workspace=None, bound, source="", list_join=None,
             raise ValueError("refresh-views requires a workspace")
         return [refresh_views(workspace, bound.get("views", "all"))]
     raise ValueError(f"unknown builtin {name!r}")
+
+
+def _register_engine_module() -> None:
+    """Hand this module to the engine's declared seam.
+
+    ``declarations`` guards and materialises declared builtin effects through
+    ``guard`` / ``effect_for`` / ``record_result`` / ``Refusal`` /
+    ``LIST_JOIN_*`` and ``checks`` reads ``guard``.  §2 keeps the ``engine``
+    stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``checks → builtins`` /
+    ``declarations → builtins`` import.  The module itself is handed over, not
+    the individual callables: those call sites resolve the name at call time.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
+    """
+    import sys
+    from .core.engine_seams import register_builtins_module
+    register_builtins_module(sys.modules[__name__])
+
+
+_register_engine_module()

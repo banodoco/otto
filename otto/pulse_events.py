@@ -190,6 +190,8 @@ WORKED_SHOWN = timedelta(hours=3)
 STALLED_STATES = ('JAMMED', 'SILENT', 'DARK', 'SPINNING')
 NO_ACTION = 'NO RECORDED ACTION'
 ACTION_UNKNOWN = 'acting: unknown'
+#: What a claim reads when it names no claimant.
+CLAIMANT_UNKNOWN = 'UNKNOWN'
 #: A serialised :class:`Change` (every field a reader shows) plus its ``owner``. A
 #: row carries ``landing`` beside them only when the change has one.
 CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'owner', 'role',
@@ -198,7 +200,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
                           'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
-                          'expected_dispatches', 'expected_dispatch_coverage')
+                          'expected_dispatches', 'expected_dispatch_coverage', 'host_healthy')
 
 
 @dataclass(frozen=True)
@@ -230,6 +232,11 @@ class AskItem:
     watchers: tuple[str, ...] = ()
     #: The receipt of every copy merged into this ask; empty when it has one.
     sources: tuple[str, ...] = ()
+    #: Who the ledger names as holding the claim, ``UNKNOWN`` when it names none; empty
+    #: for an ask no ledger line made. ``deadline`` of a ``LOOP:`` ask is its original
+    #: due time, locked when first stated, and ``attempt_deadline`` the later attempt's own.
+    claimant: str = ''
+    attempt_deadline: str | None = None
 
     def __post_init__(self):
         """Read ``lead`` and ``watchers`` off ``owners`` for whoever left them out."""
@@ -308,7 +315,10 @@ class InterventionRow:
     the loop. ``lineage_unknown`` means a link could not be verified, so
     ``attempt`` is only a lower bound. ``still`` names the stall that still holds,
     empty when it cleared or is unknown; ``fixed_ago_s`` ages the last proof once
-    all of them are met. ``due_in_s`` is negative past the deadline. An ``edited``
+    all of them are met. ``deadline`` is the first attempt's, locked when the loop was
+    first recorded, and ``due_in_s`` is negative past it: a replacement cannot read
+    on time what already missed. Where the first attempt cannot be verified the latest
+    attempt's own deadline stands. An ``edited``
     record is ``UNKNOWN``, so a deadline cannot be moved unseen, and it joins no
     loop by what it claims.
     """
@@ -337,6 +347,11 @@ class InterventionRow:
     fixed_ago_s: int | None = None
     still: str = ''
     lineage_unknown: bool = False
+    #: Who the record names as holding the claim, ``UNKNOWN`` when it names none.
+    claimant: str = ''
+    #: The latest attempt's own deadline, when it is not ``deadline``: a replacement's
+    #: new deadline stands beside the loop's original one and never in its place.
+    attempt_deadline: str | None = None
 
 
 @dataclass(frozen=True)
@@ -700,6 +715,10 @@ class PulseV2:
     concerns: tuple[Concern, ...] = ()
     expected_dispatches: tuple[ExpectedDispatchFinding, ...] = ()
     expected_dispatch_coverage: str | None = None
+    #: Whether the dispatcher's host was observed reachable and running at ``generated_at``;
+    #: ``None`` (and absent from the JSON) when none was observed. A host observation
+    #: only: no task, ask or intervention state reads it.
+    host_healthy: bool | None = None
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -714,11 +733,18 @@ class PulseV2:
                     *document['interventions'], *document['bottlenecks']):
             if not row['workspace']:
                 del row['workspace']
+        for row in document['interventions']:
+            for key in ('claimant', 'attempt_deadline'):
+                if not row[key]:
+                    del row[key]
         for row in document['asks']:
             if not row['id']:
                 del row['id']
             if not row['sources']:
                 del row['sources']
+            for key in ('claimant', 'attempt_deadline'):
+                if not row[key]:
+                    del row[key]
         for row in document['bottlenecks']:
             if not row['serial_reason']:
                 del row['serial_reason']
@@ -728,7 +754,8 @@ class PulseV2:
                     del row[key]
             _drop_unsaid(row)
         for key in OPTIONAL_DOCUMENT_KEYS:
-            if not document[key]:
+            # An observed ``False`` says something: the host was seen down.
+            if not document[key] and document[key] is not False:
                 del document[key]
         return document
 
@@ -1790,6 +1817,12 @@ class _Post(NamedTuple):
     run: str = ''
     #: Posted by a bot account, which many sessions share: its ``from:`` is a claim.
     bot: bool = False
+    #: The envelope's ``from_session``, ``to_session``, ``generation`` and ``seen_through``:
+    #: routing labels a post states about itself, read only against custody the board shows.
+    session: str = ''
+    to_session: str = ''
+    generation: str = ''
+    seen_through: str = ''
     author_id: int | None = None
 
 
@@ -1873,7 +1906,9 @@ def _post(comment, board: str, end: datetime, trusted, owners,
     post = _Post(board, entry['comment_id'], url, posted, role,
                  entry['to'], entry['type'], header.get('reply_to', ''),
                  header.get('message_id', ''), entry['summary'], body, author,
-                 bool(updated and updated > posted), header.get('run', ''), bot, author_id)
+                 bool(updated and updated > posted), header.get('run', ''), bot,
+                 header.get('from_session', ''), header.get('to_session', ''),
+                 header.get('generation', ''), header.get('seen_through', ''), author_id)
     return post, None if _void_intervention_body(post, codec) else codec.successor(body, 'successor')
 
 
@@ -2301,18 +2336,107 @@ def _canonical_ref(ref: str, repository: str, repositories) -> str:
     return ref
 
 
-def _loops(posts, repositories):
+def _stated_due(fields: dict) -> str:
+    """The due time one ledger entry states for its loop: its ``original_due=``, else
+    the time its ``expect=`` names; empty when neither reads as an instant."""
+    stated = fields.get('original_due', '').strip()
+    try:
+        instant(stated.rstrip('.'))
+        return stated
+    except ValueError:
+        return _deadline(fields.get('expect', ''))[1] or ''
+
+
+def _custody_of(post: _Post) -> tuple:
+    """The ``(role, session, generation)`` a post's envelope states for its sender."""
+    return post.role, post.session, int(post.generation) if post.generation.isdigit() else None
+
+
+def _handover_verdict(post: _Post, ref: str, entries, by_id, custody, carriers) -> bool | None:
+    """Whether ``post`` is the successor's acknowledgement that takes loop ``ref`` over.
+
+    Custody has moved only once both sides say so on the board. The former holder
+    addressed a handover that names ``ref`` to this role and session; this post
+    answers it from that session at a later generation, has read through it and
+    carries the loop with itself as an owner. The former holder is the one the board
+    already shows carrying the loop, or the holder of record the last transfer made.
+    The labels are never authority, so this decides only what no longer settles the
+    loop: a transfer nobody confirms leaves the loop as it was.
+
+    ``None`` is an acknowledgement the read cannot judge: it answers a handover the
+    window does not show (it read through a comment the window lacks), or the window
+    shows the handover but not the former holder carrying the loop. The transfer may
+    well have happened before the window; that is not the same as no transfer.
+    """
+    if not (post.session and post.generation.isdigit() and post.seen_through.isdigit()):
+        return False
+    owners = {name.strip().lstrip('@') for _, fields in entries
+              for name in re.split(r'[;+]', fields.get('owner', ''))}
+    if post.role not in owners:
+        return False
+    held = custody.get(ref)
+    handover = by_id.get((post.board, post.reply_to.strip()))
+    if handover is None:
+        return (None if held is None and int(post.generation) > 1
+                and post.reply_to.strip().casefold() not in ('', 'none', '-')
+                and (post.board, post.seen_through) not in by_id else False)
+    if (handover.at >= post.at or not handover.comment_id
+            or not handover.generation.isdigit() or not handover.to_session
+            or (handover.role, handover.session) == (post.role, post.session)):
+        return False
+    if (post.role not in _addressees(handover.to, ()) or handover.to_session != post.session
+            or int(post.generation) <= int(handover.generation)
+            or int(post.seen_through) < int(handover.comment_id)
+            or '#' + ref.partition('#')[2].casefold() not in handover.body.casefold()):
+        return False
+    if held is None:
+        return handover.role in carriers[ref] if carriers[ref] else None
+    return held == (handover.role, handover.session, int(handover.generation))
+
+
+def _displaced(post: _Post, ref: str, custody) -> bool:
+    """Whether ``post`` speaks for ``ref`` under the role of its holder of record, but not
+    as the holder: a stale session or generation of the same role is no one's ledger."""
+    held = custody.get(ref)
+    return held is not None and held[0] == post.role and held != _custody_of(post)
+
+
+def _loops(posts, repositories, floor: datetime | None = None):
     """``(obligations, named, dropped)`` of the ``LOOP:`` ledgers in ``posts``, oldest first.
 
     ``obligations`` maps ``(sender, run, ref)`` to the post that last named it and
     its ``(state, fields)`` entries; the sender is the role, else the board. A
     ``STATUS`` carrying ``LOOP:`` lines is its sender's whole ledger for that run,
     so an open loop it omits is ``dropped``, mapped to the ledger that omitted it.
-    A ``resolved:`` line closes a ref for every sender. ``named`` is the refs of
-    each role's latest ledger on each board.
+    ``named`` is the refs of each role's latest ledger on each board.
+
+    Two things are read from every post, however old, and only ledgers at or after
+    ``floor`` are carried:
+
+    * A loop's due time is fixed when it is first stated (``original_due=``, else the
+      time its ``expect=`` names), and every later ledger for the ref carries that
+      value as ``original_due``: a re-post can neither move nor drop it. Resolving the
+      loop frees the ref, so a later loop on it starts afresh.
+    * Custody moves only through a handover the successor acknowledges
+      (:func:`_handover_verdict`). A ``resolved:`` line then closes its ref for every
+      ledger only when its sender's role, session and generation are the holder of
+      record; before any confirmed transfer, any sender's line closes it as it always
+      did. A refused line is a request to verify, never a closure. A ledger of the
+      holder's own role from another session or generation (:func:`_displaced`) neither
+      replaces the holder's entry nor drops it by leaving it out, whole-ledger
+      ``STATUS`` or not.
+    * An acknowledgement the window cannot verify (its handover or the former holder's
+      ledger lies before the window) still names the loop's holder, but nothing is
+      known to have been closed by whoever it was: the loop stays open, never closed
+      by the line of a role whose standing the window cannot show.
     """
     carried, named, dropped = {}, {}, {}
+    locked, custody, carriers, by_id = {}, {}, defaultdict(set), {}
+    unverified: set[str] = set()
     for post in posts:
+        for ident in (post.message_id, str(post.comment_id or ''), post.url):
+            if ident:
+                by_id[post.board, ident] = post
         if 'LOOP:' not in post.body and 'resolved:' not in post.body.casefold():
             continue
         repository = post.board.partition('#')[0]
@@ -2327,18 +2451,42 @@ def _loops(posts, repositories):
                     (state, dict(part.partition('=')[::2] for part in parts[1:])))
             elif match := _RESOLVED.match(line):
                 resolved.add(_canonical_ref(_resolved_ref(match[1]), repository, repositories))
-        if resolved:
+        for ref, entries in mentioned.items():
+            verdict = _handover_verdict(post, ref, entries, by_id, custody, carriers)
+            if verdict is not False:
+                custody[ref] = _custody_of(post)
+                if verdict is None:
+                    unverified.add(ref)
+            carriers[ref].add(post.role)
+            for index, (state, fields) in enumerate(entries):
+                if ref not in locked and (due := _stated_due(fields)):
+                    locked[ref] = due
+                if ref in locked:
+                    entries[index] = state, {**fields, 'original_due': locked[ref]}
+        settled = {ref for ref in resolved
+                   if ref not in custody or ref not in unverified and custody[ref] == _custody_of(post)}
+        for ref in settled:
+            for table in (locked, custody, carriers):
+                table.pop(ref, None)
+        # A same-role post that is not the holder never speaks for a held loop.
+        ledger = bool(mentioned)
+        stale = {ref for ref in custody if _displaced(post, ref, custody)}
+        for ref in stale.intersection(mentioned):
+            del mentioned[ref]
+        if floor is not None and post.at < floor:
+            continue
+        if settled:
             for table in (carried, dropped):
-                for key in [key for key in table if key[2] in resolved]:
+                for key in [key for key in table if key[2] in settled]:
                     del table[key]
-        if 'LOOP:' in post.body and (mentioned or resolved):
-            named[post.board, post.run, post.role] = tuple({*mentioned, *resolved})
-        if not mentioned:
+        if 'LOOP:' in post.body and (mentioned or settled):
+            named[post.board, post.run, post.role] = tuple({*mentioned, *settled})
+        if not ledger:
             continue
         sender = post.role or post.board
         if post.type == 'STATUS':
             for key in [key for key in carried if key[:2] == (sender, post.run)
-                        and key[2] not in mentioned]:
+                        and key[2] not in mentioned and key[2] not in stale]:
                 entries = carried.pop(key)[1]
                 if any(state in _OPEN_LOOPS for state, _ in entries):
                     dropped[key] = (post, entries)
@@ -2403,6 +2551,8 @@ class _Obligation(NamedTuple):
     actions: dict
     deadlines: list
     sources: dict
+    attempts: list
+    claimants: dict
 
 
 def _obligation_keys(ref: str, lead: str, cited) -> list[tuple]:
@@ -2419,9 +2569,11 @@ def _obligation_keys(ref: str, lead: str, cited) -> list[tuple]:
 def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, end,
                workspace) -> list[AskItem]:
     """One ask per distinct loop obligation that is open, or verified moving past
-    its deadline. Copies across ledgers merge, keeping every action and watcher
-    and the earliest deadline. A ``superseded`` pull request closes its loops; a
-    ``merged`` one only those that waited for nothing past it."""
+    its original due time. Copies across ledgers merge, keeping every action and
+    watcher and the earliest original due time; a later attempt's own ``expect``
+    time is kept apart as ``attempt_deadline``, never in its place. A ``superseded``
+    pull request closes its loops; a ``merged`` one only those that waited for
+    nothing past it."""
     found: list[_Obligation] = []
     by_key: dict[tuple, _Obligation] = {}
     newest_first = sorted(obligations.items(), key=lambda item: item[1][0].at, reverse=True)
@@ -2430,7 +2582,9 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
         if target in superseded:
             continue
         for state, fields in entries:
-            action, deadline = _deadline(fields.get('expect', ''))
+            action, attempt = _deadline(fields.get('expect', ''))
+            # A loop is judged against the due time it first stated, not the latest re-post's.
+            deadline = _deadline('@' + _stated_due(fields))[1] or attempt
             # Verified moving stands only until what it expected falls due.
             overdue = state == 'VERIFIED_MOVING' and deadline and end - instant(deadline) > LATE_GRACE
             if not (state in _OPEN_LOOPS or overdue) or target in merged and _settled_by_merge(
@@ -2449,7 +2603,7 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             receipt = receipt if receipt.startswith('https://') else post.url
             held = next((by_key[key] for key in keys if key in by_key), None)
             if held is None:
-                held = _Obligation(sender, run, ref, receipt, roles, {}, {}, [], {})
+                held = _Obligation(sender, run, ref, receipt, roles, {}, {}, [], {}, [], {})
                 found.append(held)
             for key in keys:
                 by_key.setdefault(key, held)
@@ -2458,6 +2612,10 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
                 held.actions.setdefault(action.casefold(), action)
             if deadline:
                 held.deadlines.append(deadline)
+            if attempt:
+                held.attempts.append(attempt)
+            if claimant := fields.get('claimant', '').strip().lstrip('@'):
+                held.claimants.setdefault(claimant)
             held.sources[receipt] = None
 
     asks, ids = [], set()
@@ -2474,6 +2632,8 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             scope = next(iter(lanes)) if len(lanes) == 1 else None
         since = pull['since'] if pull else None
         lead = held.roles[0]
+        original = min(held.deadlines, key=instant, default=None)
+        latest = max(held.attempts, key=instant, default=None)
         ident = held.ref
         for suffix in (f' ({held.sender} {held.run})', f' ({held.sender} {held.run} {lead})'):
             if ident in ids:
@@ -2484,9 +2644,12 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             subject=short(topic.strip() or (pull and pull['title']) or target, TITLE_LIMIT),
             action=short(' \u00b7 '.join(held.actions.values()), SUMMARY_LIMIT),
             since=since and since.isoformat(),
-            deadline=min(held.deadlines, key=instant, default=None), receipt=held.receipt,
+            deadline=original, receipt=held.receipt,
             ref=target, age_s=since and int((end - since).total_seconds()), workspace=workspace,
-            id=ident, sources=tuple(held.sources) if len(held.sources) > 1 else ()))
+            id=ident, sources=tuple(held.sources) if len(held.sources) > 1 else (),
+            claimant=next(iter(held.claimants), CLAIMANT_UNKNOWN),
+            attempt_deadline=latest if latest and original and instant(latest) > instant(original)
+            else None))
     return asks
 
 
@@ -3382,7 +3545,9 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         launcher = post.role or post.author
         owner = record['owner']
         owner = 'owner' if owner and login(owner) in owners else owner or launcher
-        due = int((record['deadline'] - end).total_seconds())
+        first_record = next((held for seen, held in attempts.values() if seen.url == origin), None)
+        original = first_record['deadline'] if lineage_known and first_record else record['deadline']
+        due = int((original - end).total_seconds())
         fixed = (max(instant(p.at) for p in proofs)
                  if all(p.met for p in proofs) else None)
         rows.append(InterventionRow(
@@ -3390,12 +3555,14 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
             stall=_short_stall(record['stall'], SUMMARY_LIMIT), do=short(record['do'], SUMMARY_LIMIT),
             launcher=launcher, owner=owner, posted_at=post.at.isoformat(),
             acted_ago_s=max(0, int((end - post.at).total_seconds())),
-            deadline=record['deadline'].isoformat(), due_in_s=due,
+            deadline=original.isoformat(), due_in_s=due,
             state=intervention_state(proofs, due, None, post.edited), kind_label=label,
             proofs=proofs, attempt=len(attempts) + uncounted, ref=record['ref'], receipt=post.url,
             request_receipt=request, workspace=workspace, edited=post.edited,
             fixed_ago_s=None if fixed is None else max(0, int((end - fixed).total_seconds())),
-            lineage_unknown=(run, origin) in unverified))
+            lineage_unknown=(run, origin) in unverified,
+            claimant=record.get('claimant') or CLAIMANT_UNKNOWN,
+            attempt_deadline=record['deadline'].isoformat() if record['deadline'] != original else None))
     rows.sort(key=lambda row: (row.posted_at, row.id))
     return rows
 
@@ -3491,8 +3658,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     if historical:
         gaps.append('review state (checks, requested reviewers) is not readable at a past instant')
 
-    obligations, named, dropped = _loops([post for post in signals if post.at >= end - LEDGER_AGE],
-                                         [repo.ref for repo in entries])
+    # Older posts seed only what a loop fixes once: its due time and who holds it.
+    obligations, named, dropped = _loops(history, [repo.ref for repo in entries],
+                                         floor=end - LEDGER_AGE)
     asks = _loop_asks(graph, declared, obligations, owners, pulls, merged.keys(), superseded, end, name)
     resolutions = board_codec.resolutions if board_codec else ()
     blockers = _blockers(graph, declared, history, resolutions, owners, name, floor=since)
