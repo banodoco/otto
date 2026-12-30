@@ -828,6 +828,9 @@ def build_intake(conversion: Conversion, bindings: Mapping[str, Any],
             "wake": bound["wake"],
             "wake_owner": "controller",
             "repo_id": bound["repo_id"],
+            # The wake's own machine: an agent that writes `to_session: i-...`
+            # reaches this route, and no other instance id does.
+            "session_aliases": [row.host] if row.host else [],
         })
 
     monitor_bindings = bindings.get("monitors") or {}
@@ -997,12 +1000,18 @@ SNS_TOPIC = re.compile(r"^arn:aws[a-z-]*:sns:[a-z0-9-]+:\d{12}:[A-Za-z0-9_-]+$")
 GITHUB_REPO = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+$")
 
 
+#: Where the host keeps the model-routing table ``OTTO_MODEL_ROUTING`` names. The
+#: unit pins the same default; install.sh refuses to install without the file.
+DEFAULT_MODEL_ROUTING = "/etc/otto/model-routing.yaml"
+
+
 def build_env(hosts: Sequence[str], *, fleet_function: str | None, release_prefix: str | None,
               bucket: str | None, fleet_bindings: str | None, notify_destination: str | None,
               notify_github_repo: str | None = None, notify_github_issue: str | None = None,
               notify_sns_topic_arn: str | None = None,
               notify_discord_webhook_file: str | None = None,
-              region: str | None = None) -> dict[str, str]:
+              region: str | None = None,
+              model_routing: str = DEFAULT_MODEL_ROUTING) -> dict[str, str]:
     """The complete ``controller.env`` mapping, or a refusal naming what is missing.
 
     ``hosts`` are the converted rows' fleet instances: the only hosts the tick
@@ -1043,6 +1052,8 @@ def build_env(hosts: Sequence[str], *, fleet_function: str | None, release_prefi
         raise ConvertRefused("--release-prefix names a different bucket than --bucket")
     if not fleet_bindings.startswith("/"):
         raise ConvertRefused("--fleet-bindings must be an absolute path")
+    if not model_routing.startswith("/"):
+        raise ConvertRefused("--model-routing must be an absolute path")
     values = {
         "OTTO_CONTROLLER_ALLOWED_HOSTS": ",".join(sorted(hosts)),
         "OTTO_AWS_FLEET_FUNCTION": fleet_function,
@@ -1053,6 +1064,7 @@ def build_env(hosts: Sequence[str], *, fleet_function: str | None, release_prefi
         "OMP_BUCKET": bucket,
         "OTTO_FLEET_BINDINGS": fleet_bindings,
         "OTTO_NOTIFY_DESTINATION": notify_destination,
+        "OTTO_MODEL_ROUTING": model_routing,
     }
     if region:
         values.update({"OTTO_AWS_REGION": region, "AWS_REGION": region})
@@ -1096,7 +1108,8 @@ def env_command(args: argparse.Namespace) -> int:
         fleet_bindings=args.fleet_bindings, notify_destination=args.notify_destination,
         notify_github_repo=args.notify_github_repo, notify_github_issue=args.notify_github_issue,
         notify_sns_topic_arn=args.notify_sns_topic_arn,
-        notify_discord_webhook_file=args.notify_discord_webhook_file, region=args.region)
+        notify_discord_webhook_file=args.notify_discord_webhook_file, region=args.region,
+        model_routing=args.model_routing)
     path = Path(args.out) / "controller.env"
     if path.exists() and not args.force:
         current = path.read_text(encoding="utf-8")
@@ -1688,6 +1701,8 @@ def build_parser() -> argparse.ArgumentParser:
     env.add_argument("--notify-discord-webhook-file",
                      help="file holding the Discord webhook URL (never inlined)")
     env.add_argument("--region", help="AWS region (OTTO_AWS_REGION, AWS_REGION)")
+    env.add_argument("--model-routing", default=DEFAULT_MODEL_ROUTING,
+                     help="absolute path of the host's model-routing.yaml (OTTO_MODEL_ROUTING)")
     env.add_argument("--force", action="store_true",
                      help="replace a controller.env whose contents differ")
     env.set_defaults(handler=env_command)

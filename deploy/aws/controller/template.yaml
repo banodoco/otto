@@ -10,7 +10,9 @@ AWSTemplateFormatVersion: "2010-09-09"
 #
 # The host is SSM-only. There is no key pair, no inbound rule and no public
 # address: the operator reaches it with `aws ssm start-session`, and every
-# outbound call the controller makes is HTTPS to an approved endpoint. The
+# outbound call the controller makes is HTTPS to an approved endpoint. The one
+# exception is plain HTTP (port 80) to the Ubuntu package mirrors, which `apt-get`
+# needs at bootstrap and which are hash-verified by apt's own signatures. The
 # instance role carries no `iam:PassRole`, no `ec2:RunInstances` and no
 # `ec2:TerminateInstances`: it supervises schedules and reads the fleet, and it
 # can never provision or destroy one.
@@ -73,8 +75,11 @@ Parameters:
     Description: The private subnet the controller host runs in.
   InstanceType:
     Type: String
-    Default: t3.small
-    Description: Ubuntu/x86, the smallest type the controller has run on.
+    Default: t3.medium
+    Description: >-
+      Ubuntu/x86. t3.medium (4 GiB) leaves headroom for the twelve concurrent
+      Python children the controller runs by default; the bootstrap also adds a
+      4 GiB swap file.
   AmiId:
     Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
     Default: /aws/service/canonical/ubuntu/server/24.04/stable/current/amd64/hvm/ebs-gp3/ami-id
@@ -157,6 +162,11 @@ Resources:
           ToPort: 443
           CidrIp: 0.0.0.0/0
           Description: HTTPS to SSM, S3, GitHub and the approved functions
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: 0.0.0.0/0
+          Description: Ubuntu apt mirrors (package signatures are verified by apt)
         - IpProtocol: udp
           FromPort: 53
           ToPort: 53
@@ -290,11 +300,23 @@ Resources:
             install -d -m 0700 -o ec2-user -g ec2-user /var/lib/otto-controller
             install -d -m 0755 -o root -g root /opt/otto/releases
             install -d -m 0750 -o root -g ec2-user /etc/otto
+            # 4 GiB of swap: the controller runs up to twelve Python children at once.
+            if ! swapon --show=NAME --noheadings | grep -q .; then
+              fallocate -l 4G /swapfile
+              chmod 600 /swapfile
+              mkswap /swapfile
+              swapon /swapfile
+              echo '/swapfile none swap sw 0 0' >> /etc/fstab
+            fi
             apt-get update -y
-            apt-get install -y --no-install-recommends ca-certificates git jq unzip
-            snap wait system seed.loaded
-            snap install aws-cli --classic
-            ln -sf /snap/bin/aws /usr/local/bin/aws
+            apt-get install -y --no-install-recommends ca-certificates curl git jq unzip
+            # AWS CLI v2 from the vendor zip: the packaged build is refused under
+            # systemd and SSM, and `/usr/local/bin` is on the unit's PATH.
+            cd "$(mktemp -d)"
+            curl -fsSL -o awscliv2.zip https://awscli.amazonaws.com/awscli-exe-linux-x86_64.zip
+            unzip -q awscliv2.zip
+            ./aws/install --update
+            aws --version
             echo "otto-controller bootstrap complete: release ${ReleaseSha}"
           - ReleaseSha: !Ref ReleaseSha
 

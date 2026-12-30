@@ -45,6 +45,12 @@ Environment="PYTHONPATH=/opt/otto/current/src"
 Environment=OTTO_CONTROLLER_CONFIG=/etc/otto/controller.toml
 Environment=OTTO_CONTROLLER_STATE_DIR=/var/lib/otto-controller
 Environment=OTTO_CONTROLLER_HANDOFF=/var/lib/otto-controller/handoff.json
+# Concurrent jobs (1..16). The default is 12; the host's own controller.env may
+# override it. Each job still holds its target instance exclusively.
+Environment=OTTO_CONTROLLER_MAX_IN_FLIGHT=12
+# The model routing table intake.py resolves a wake's model from. install.sh
+# refuses to install when controller.env points at a file that is not there.
+Environment=OTTO_MODEL_ROUTING=/etc/otto/model-routing.yaml
 # The operator ceiling: above the 5400 s longest schedule row, so a row's own
 # timeout_seconds always decides first.
 Environment=OTTO_CONTROLLER_TIMEOUT_SECONDS=6000

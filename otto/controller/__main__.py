@@ -22,6 +22,7 @@ from .cas import ControllerRefused
 from .config import load_controller_config
 from .fence import ScheduleStore
 from .runner import (
+    DEFAULT_MAX_IN_FLIGHT,
     FAILURE_ACTIONS,
     MAX_IN_FLIGHT,
     ControllerRunner,
@@ -76,8 +77,10 @@ def build_parser() -> argparse.ArgumentParser:
                         help="override the pinned Otto pulse contract, e.g. 'python3 -m otto task pulse --json'")
     parser.add_argument("--window-seconds", type=int, default=0,
                         help="replay this many seconds before now instead of a single instant")
-    parser.add_argument("--max-in-flight", type=int, default=MAX_IN_FLIGHT,
-                        help=f"bounded concurrent jobs on this host (default {MAX_IN_FLIGHT})")
+    parser.add_argument("--max-in-flight", type=int,
+                        default=_env_default("OTTO_CONTROLLER_MAX_IN_FLIGHT", str(DEFAULT_MAX_IN_FLIGHT)),
+                        help=f"bounded concurrent jobs on this host, 1..{MAX_IN_FLIGHT} "
+                             f"(default {DEFAULT_MAX_IN_FLIGHT}, or OTTO_CONTROLLER_MAX_IN_FLIGHT)")
     parser.add_argument("--launch-timeout", type=float,
                         default=_env_default("OTTO_CONTROLLER_TIMEOUT_SECONDS"),
                         help="wall-clock ceiling for one job, in seconds")
@@ -99,6 +102,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if not 1 <= args.max_in_flight <= MAX_IN_FLIGHT:
+        print(f"--max-in-flight must be between 1 and {MAX_IN_FLIGHT}, not {args.max_in_flight}",
+              file=sys.stderr)
+        return 2
     # The host-local authority config is read first and strictly: a 0600
     # controller.toml fills every binding the command line and environment left
     # unset, and a malformed or over-permissive one refuses the whole run.

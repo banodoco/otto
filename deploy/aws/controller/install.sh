@@ -14,7 +14,8 @@
 # from `... convert env`: the one place that reads the frozen legacy document.
 # This script only checks that they are present, private (config and intake are
 # mode 0600, which otto.controller.config and intake.py enforce) and complete
-# (every required runtime variable is set in controller.env) before it installs
+# (every required runtime variable is set in controller.env, and the model-routing
+# table OTTO_MODEL_ROUTING names exists) before it installs
 # a unit that would read them — and then hands them to the service user, since a
 # root-owned 0600 file is unreadable by the service that must load it.
 #
@@ -56,7 +57,7 @@ DEFAULT_SERVICE_USER=ec2-user
 
 #: Every runtime variable the controller's adapters read; controller.env must
 #: carry each one before the unit is installed.
-REQUIRED_ENV="OTTO_CONTROLLER_ALLOWED_HOSTS OTTO_AWS_FLEET_FUNCTION OMP_RELEASE_PREFIX OTTO_CONTROLLER_BUCKET OMP_BUCKET OTTO_FLEET_BINDINGS OTTO_NOTIFY_DESTINATION"
+REQUIRED_ENV="OTTO_CONTROLLER_ALLOWED_HOSTS OTTO_AWS_FLEET_FUNCTION OMP_RELEASE_PREFIX OTTO_CONTROLLER_BUCKET OMP_BUCKET OTTO_FLEET_BINDINGS OTTO_NOTIFY_DESTINATION OTTO_MODEL_ROUTING"
 
 info() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; }
 die() { printf '%s: %s\n' "$PROGRAM" "$*" >&2; exit 2; }
@@ -132,6 +133,7 @@ state dir    : $state (mode 0700, owner $service_user)
 config       : $config (mode 0600 required, owner $service_user)
 intake       : $intake (mode 0600 required, owner $service_user)
 env file     : $env_file (required variables: $REQUIRED_ENV; mode 0640, $admin_user:$service_group)
+model routing: the file OTTO_MODEL_ROUTING names (must exist)
 src tree     : $release_dir/src/deploy/aws (PYTHONPATH=$root/current/src)
 unit         : $unit_dir/$UNIT_NAME (installed disabled)
 apply        : $apply
@@ -162,6 +164,8 @@ env_value() {
 for name in $REQUIRED_ENV; do
   [ -n "$(env_value "$name")" ] || die "$env_file does not set $name"
 done
+routing_file="$(env_value OTTO_MODEL_ROUTING)"
+[ -f "$routing_file" ] || die "$env_file: OTTO_MODEL_ROUTING names $routing_file, which does not exist: copy the model-routing.yaml there first"
 case "$(env_value OTTO_NOTIFY_DESTINATION)" in
   github) destination_env="OTTO_NOTIFY_GITHUB_REPO OTTO_NOTIFY_GITHUB_ISSUE" ;;
   sns) destination_env="OTTO_NOTIFY_SNS_TOPIC_ARN" ;;

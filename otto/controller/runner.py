@@ -72,6 +72,7 @@ __all__ = [
     "ShellLauncher",
     "RecoveryPlan",
     "MAX_IN_FLIGHT",
+    "DEFAULT_MAX_IN_FLIGHT",
     "DEFAULT_LAUNCH_TIMEOUT_S",
     "FAILURE_ACTIONS",
     "DEFERRED_EXIT_CODE",
@@ -81,10 +82,17 @@ __all__ = [
 #: relay's ``DEFERRED_EXIT_CODE``. Nothing else may be read as a deferral.
 DEFERRED_EXIT_CODE = 75
 
-#: The relay's bound on concurrent jobs on one host. Admission is a bounded
-#: semaphore: the fifth concurrent job waits, and a host that stays full defers
-#: (exit 75) rather than admitting without bound.
-MAX_IN_FLIGHT = 4
+#: The hard ceiling on concurrent jobs one controller host may run. Admission is
+#: a bounded semaphore: the job past the cap waits, and a host that stays full
+#: defers (exit 75) rather than admitting without bound. The operator picks any
+#: value in ``1..MAX_IN_FLIGHT`` (``--max-in-flight`` or
+#: ``OTTO_CONTROLLER_MAX_IN_FLIGHT``); a larger one is refused, never clamped.
+#: Per-target serialization is independent of this number: two jobs never share
+#: one ``target_instance``, whatever the cap.
+MAX_IN_FLIGHT = 16
+
+#: The cap a controller runs with when the operator names none.
+DEFAULT_MAX_IN_FLIGHT = 12
 
 #: Used only when a row omits its budget. Killing a local process group does
 #: not prove that a remote worker stopped.
@@ -600,7 +608,7 @@ def _notification(receipt: dict[str, Any], policy: Any) -> None:
 class ShellLauncher:
     """Run one bounded child in its own process group. Delivery is not a launch step."""
 
-    def __init__(self, *, host: str | None = None, max_in_flight: int = MAX_IN_FLIGHT,
+    def __init__(self, *, host: str | None = None, max_in_flight: int = DEFAULT_MAX_IN_FLIGHT,
                  timeout_s: float | None = None,
                  admission_wait_s: float = DEFAULT_ADMISSION_WAIT_S,
                  workdir: str | os.PathLike[str] | None = None,
@@ -608,7 +616,7 @@ class ShellLauncher:
                  host_lock: str | os.PathLike[str] | None = None,
                  clock: Callable[[], datetime] | None = None,
                  popen: Callable[..., subprocess.Popen] = subprocess.Popen) -> None:
-        if not 1 <= max_in_flight <= MAX_IN_FLIGHT:
+        if type(max_in_flight) is not int or not 1 <= max_in_flight <= MAX_IN_FLIGHT:
             raise ControllerRefused(f"max_in_flight must be between 1 and {MAX_IN_FLIGHT}")
         if timeout_s is not None and (not math.isfinite(timeout_s) or timeout_s <= 0):
             raise ControllerRefused("a launch needs a positive timeout_s")

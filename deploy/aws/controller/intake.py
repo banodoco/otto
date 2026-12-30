@@ -185,16 +185,16 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
     read = board_reader.read_board(
         reader, repository=route.repository, root_issue=route.issue, run=route.run,
         recipient_role=route.role, recipient_session=route.session,
-        trusted_authors=trusted, extra_types=EXTRA_TYPES, actionable_types=INTERRUPT_TYPES)
+        session_aliases=route.session_aliases, trusted_authors=trusted, extra_types=EXTRA_TYPES, actionable_types=INTERRUPT_TYPES)
     asks, acks = {}, {}
     for item in read.messages:
         msg = item.message
         if (not msg or msg.run != route.run or item.author not in trusted
                 or item.provenance.status != 'verified_original' or MACHINERY.search(item.body)):
             continue
-        if msg.from_role == route.role or msg.from_session == route.session:
+        if msg.from_role == route.role or msg.from_session in route.addresses:
             if (msg.message_type == 'ACK' and msg.from_role == route.role
-                    and msg.from_session == route.session and msg.reply_to):
+                    and msg.from_session in route.addresses and msg.reply_to):
                 acks[msg.reply_to] = item
             continue
         line, decision = comms.parse_witness(msg.body)

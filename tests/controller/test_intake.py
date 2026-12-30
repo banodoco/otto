@@ -52,12 +52,12 @@ MACHINE_ALERT = '<!-- otto-controller-alert key:incident -->\nOwner decision nee
 
 
 def envelope(cid, *, kind='REQUEST', sender='peer', to='lead', session='lead-seat',
-             witness='interrupt', reply_to=None, **extra):
+             witness='interrupt', reply_to=None, from_session=None, **extra):
     body = 'sensitive text'
     if witness:
         body = comms.render_witness('escalate', witness) + '\n' + body
     msg = board_codec.BoardMessage('round', f'm-{cid}', sender, to, kind, reply_to, body,
-                                   from_session=f'{sender}-seat' if session else None, to_session=session, **extra)
+                                   from_session=from_session or (f'{sender}-seat' if session else None), to_session=session, **extra)
     return board_codec.format_message(msg, extra_types=intake.EXTRA_TYPES)
 
 
@@ -205,6 +205,29 @@ class BoardTest(IntakeCase):
             return code
         return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
                             clock=lambda: self.now, launch=launch or tick)
+
+    def test_to_session_may_be_a_mapped_instance_id_never_an_unmapped_one(self):
+        mapped, other = 'i-0aaaaaaaaaaaaaaaa', 'i-0bbbbbbbbbbbbbbbb'
+        route = wake.WakeRoute('lead', 'round', 'seat', 1, 'lead-seat', f'{REPO}#8',
+                               trusted=(TRUSTED, 'alice', 'controller'), wake_owner='controller',
+                               session_aliases=(mapped,))
+        self.gh.add(8, 11, envelope(11, session=mapped))
+        self.gh.add(8, 12, envelope(12, session=other))
+        self.gh.add(8, 13, envelope(13, session='lead-seat'))
+        # A mapped id on the wrong role never crosses roles.
+        self.gh.add(8, 14, envelope(14, session=mapped, to='other'))
+        # The route's own machine writing to itself is a self-loop, not a wake.
+        self.gh.add(8, 15, envelope(15, session=mapped, from_session=mapped))
+        self.gh.add(8, 16, envelope(16, session='lead-seat', from_session=mapped))
+        intake.board(self.journal, self.reader(), route, 'controller', [], env=ENV,
+                     clock=lambda: self.now, launch=lambda a, b, c, d: self.launches.append(
+                         [work.comment_id for work in b]) or 0)
+        self.assertEqual([[11, 13]], self.launches)
+
+    def test_an_unmapped_route_still_ignores_an_instance_addressed_ask(self):
+        self.gh.add(8, 11, envelope(11, session='i-0aaaaaaaaaaaaaaaa'))
+        self.assertFalse(self.run_board()[1]['woke'])
+        self.assertEqual([], self.launches)
 
     def test_controller_alert_embedded_in_trusted_interrupt_is_not_a_wake(self):
         self.gh.add(8, 5, envelope(5).replace('sensitive text', MACHINE_ALERT))
