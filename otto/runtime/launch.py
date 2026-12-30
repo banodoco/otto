@@ -77,7 +77,9 @@ from .context import (
     ProjectContext,
     ReleaseContext,
     WorkspaceContext,
+    authors_card,
     canonical_role,
+    read_only_role,
     resolve_check_in_policy,
 )
 from .lanes import flock
@@ -1665,6 +1667,72 @@ def render_claim_summary(record: Appointment, claimant: str,
 # --------------------------------------------------------------------------- #
 # scope resolution
 # --------------------------------------------------------------------------- #
+#: The conventional workspace directories a project pack lives under, tried in
+#: order when the workspace declares no ``project`` record-kind folder of its own.
+PROJECT_DIRS: tuple[str, ...] = ("dev/projects", "projects")
+
+
+def _card_scoped_role(role: str) -> bool:
+    """Whether ``role`` works one card of one project (a ``worker``/``reviewer``).
+
+    Read from the declared ladder (``authors``/``read_only``) rather than a Core
+    role literal, so a workspace that renames or drops one of these roles keeps
+    the same card-scoped behaviour.
+    """
+    return authors_card(role) or read_only_role(role)
+
+
+def _card_project(role: str, project: str | None, projects: Sequence[str],
+                  task: str | None) -> tuple[str | None, str | None]:
+    """``(project, refusal_reason)`` for a card-scoped launch's single project.
+
+    A card-scoped role works exactly one card (``task``) of exactly one project,
+    so ``task`` needs exactly one ``project``: none is an incomplete scope and
+    several is ambiguous, and each refuses rather than silently guessing. Naming
+    a project for such a role without its card refuses too, rather than
+    rendering a scope that quietly drops the project. A role that coordinates a
+    lane is returned unchanged.
+    """
+    if not _card_scoped_role(role):
+        return project, None
+    named = list(dict.fromkeys(
+        str(p) for p in (*((project,) if project else ()), *projects) if p))
+    if task is None:
+        if named:
+            return None, (f"a card-scoped role needs --task: --project {named[0]!r} "
+                          "names a scope with no card to work")
+        return project, None
+    if not named:
+        return None, "card scope needs exactly one --project naming the card's project"
+    if len(named) > 1:
+        return None, ("card scope is ambiguous: " + ", ".join(repr(p) for p in named)
+                      + " name several projects for one card")
+    return named[0], None
+
+
+def _projects_root(root: Path) -> Path:
+    """The workspace directory project packs live under.
+
+    A workspace declares the folder its ``project`` record kind lives in; a
+    workspace that declares none falls back to the two conventional layouts
+    (``dev/projects``, then ``projects``), returning the first that exists and
+    the last as the not-found path the brief renderer refuses against.
+    """
+    if (root / "otto.toml").is_file():
+        try:
+            from ..config import load_workspace
+            declared = load_workspace(root, validate_registrations=False)
+        except (OSError, ValueError):
+            declared = None
+        if declared is not None and declared.paths.get("kinds.project") is not None:
+            return Path(declared.paths["kinds.project"])
+    for relative in PROJECT_DIRS:
+        candidate = root / relative
+        if candidate.is_dir():
+            return candidate
+    return root / PROJECT_DIRS[-1]
+
+
 def _primary_scope(role: str, target: str, release: str | None,
                    lane: str | None) -> tuple[str | None, str | None]:
     """Map ``--target`` onto the right scope for the role, honouring overrides.
@@ -1970,7 +2038,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 allocation_path: Path | str | None = None,
                 state_path: Path | str | None = None, release: str | None = None,
                 lane: str | None = None, projects: Sequence[str] = (),
-                project: str | None = None,
+                project: str | None = None, task: str | None = None,
                 project_modes: Sequence[str] = (), lane_mode: str = "manual",
                 dispatcher_command: str | None = None, assignment: str | None = None,
                 cadence: str | None = None, claimant: str | None = None,
@@ -1993,6 +2061,12 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     retry by hand. Delivery falls back along
     ``profile.default_backend`` → ``local`` → ``manual`` unless the profile sets
     ``fallback = "deny"``.
+
+    A card-scoped role (``worker``/``reviewer``) works one card: ``task`` names
+    it and its single project is resolved from ``project``/``projects``, so the
+    brief renders the card's scope rather than a bare reference list. An
+    incomplete (no project named) or ambiguous (several named) card scope
+    refuses rather than guessing.
     """
     root = Path(workspace).expanduser().resolve()
     name = workspace_name or root.name
@@ -2038,6 +2112,14 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                                    [f"cannot freeze the admission permit: {exc}"])
 
     resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
+    # A card-scoped role works exactly one card of one project: resolve that one
+    # project here, refusing an incomplete or ambiguous scope rather than
+    # silently guessing. The brief renderer then reads the card fail-closed.
+    card_project, scope_reason = _card_project(role, project, projects, task)
+    if scope_reason is not None:
+        return _refused_launch(role, target, [scope_reason])
+    projects_root = (_projects_root(root)
+                     if task is not None and card_project is not None else None)
     modes = _parse_mode_pairs(project_modes, flag="--project-mode")
     context = build_context(
         role=role, workspace_name=name, release=resolved_release, lane=resolved_lane,
@@ -2067,6 +2149,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
         projects=tuple(projects), focus=tuple(focus), owner_holds=tuple(owner_holds),
+        project=card_project, task=task, projects_root=projects_root,
         role_guidance=tuple(role_guidance), context=context,
         reference_docs=docs, worktree=root, board=board, lead_board=lead_board,
         repo=repo, test_cmd=test_cmd, run_id=run_id, route=brief_route,

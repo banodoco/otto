@@ -175,7 +175,7 @@ ALLOWLIST = {
     'ci audit': frozenset({'--github', '--receipt'}),
     'impact': frozenset({'--base', '--candidate', '--full', '--groups'}),
     'lanes': frozenset({'--alert-command', '--config', '--control', '--dry-run', '--free-disk-gib', '--json', '--lane', '--launch', '--model', '--resume', '--session-root', '--timeout', '--workspace'}),
-    'launch': frozenset({'--assignment', '--backend', '--board', '--cadence', '--claimant', '--dispatcher-command', '--dry-run', '--fallback', '--focus', '--host', '--json', '--lane', '--lane-mode', '--lead-board', '--model', '--owner-hold', '--profile', '--project', '--project-mode', '--reference-doc', '--release', '--repo', '--role', '--role-guidance', '--route', '--run-id', '--size', '--state-dir', '--target', '--test-cmd', '--ttl-seconds', '--workspace', '--workspace-name'}),
+    'launch': frozenset({'--assignment', '--backend', '--board', '--cadence', '--claimant', '--dispatcher-command', '--dry-run', '--fallback', '--focus', '--host', '--json', '--lane', '--lane-mode', '--lead-board', '--model', '--owner-hold', '--profile', '--project', '--project-mode', '--reference-doc', '--release', '--repo', '--role', '--role-guidance', '--route', '--run-id', '--size', '--state-dir', '--target', '--task', '--test-cmd', '--ttl-seconds', '--workspace', '--workspace-name'}),
     'list': frozenset({}),
     'new': frozenset({'--apply', '--ci', '--name', '--pack-source', '--pin-commit', '--pin-tag', '--preview', '--repo-root', '--root', '--template', '--title', '--without-vision'}),
     'packs': frozenset({}),

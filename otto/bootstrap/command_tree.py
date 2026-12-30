@@ -950,6 +950,9 @@ def _parser() -> argparse.ArgumentParser:
     launch.add_argument("--lane", default=None, help="override the lane scope")
     launch.add_argument("--project", action="append", default=[], metavar="ID",
                         help="repeatable: a project in the lane scope")
+    launch.add_argument("--task", default=None, metavar="CARD",
+                        help="the card a worker/reviewer launch works: renders a "
+                             "card-scoped brief from exactly one --project")
     launch.add_argument("--project-mode", action="append", default=[], metavar="ID=MODE",
                         help="repeatable: a project's dispatch_mode (manual|programmatic)")
     launch.add_argument("--lane-mode", choices=("manual", "programmatic"), default="manual",

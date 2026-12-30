@@ -236,7 +236,7 @@ def launch(args) -> int:
         permission_resolver=resolver,
         workspace_name=args.workspace_name, backend=args.backend,
         fallback=args.fallback, profile_path=args.profile, state_dir=args.state_dir,
-        release=args.release, lane=args.lane, projects=args.project,
+        release=args.release, lane=args.lane, projects=args.project, task=args.task,
         project_modes=args.project_mode, lane_mode=args.lane_mode,
         dispatcher_command=args.dispatcher_command, assignment=args.assignment,
         cadence=args.cadence, claimant=args.claimant,
