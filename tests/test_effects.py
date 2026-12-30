@@ -2199,7 +2199,10 @@ class ContinuationEffectsTests(unittest.TestCase):
         for p in (patch.dict(os.environ, {"OTTO_BOARD_SEND_STORE": str(self.store_path),
                                            "OTTO_BOARD_POSTER": "fixture-poster",
                                            "GH_TOKEN": "fake-board-token"}),
-                  patch.object(boards, "COMMENTS_CAP", self.cap),
+                  # P3-F1l lifted the board grammar into ``otto.core.board_reader``
+                  # and ``effects`` (the router) reads the cap from there, so the
+                  # fixture retunes the router's own binding. Same assertions.
+                  patch.object(effects, "COMMENTS_CAP", self.cap),
                   patch.object(effects.http.client, "HTTPSConnection", side_effect=self.connection)):
             p.start()
             self.addCleanup(p.stop)

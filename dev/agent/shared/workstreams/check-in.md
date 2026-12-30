@@ -77,7 +77,7 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | `NEEDS YOU` with an ask | Do it or answer it first. |
 | `UNKNOWN`, `unread` or `acting: unknown`, or the command fails | Treat it as neither stalled nor healthy. Repair the read, or report it once as a `TOOL-FAULT`, and continue from your board. |
 | An action that is still `due` | Someone is on it. Leave it alone. |
-| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, fix it now and post nothing. If the fix will outlast this pass, launch it, then post one `INTERVENTION`. |
+| `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, [route the repair](#own-the-outcome-delegate-the-engineering) in this pass. An action you finish now needs no post; if the repair will outlast this pass, launch it, then post one `INTERVENTION`. |
 | `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
 | The same after a replacement | Escalate one level. |
 | `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
@@ -102,6 +102,28 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 **Moved deadlines.** A new deadline needs new evidence, a new holder or a new method. Moving it twice without one is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
+
+#### Own the outcome, delegate the engineering
+
+When the pulse exposes a stall that is yours, you own the outcome until it recovers. The engineering goes to whoever can do it properly. Take the first row that fits; a reserved action or a [hold](otto:settings#owner-holds) overrides every other row for the part it covers.
+
+| The repair | Route |
+| --- | --- |
+| A known, authorized management action with an existing procedure and immediate readback | Do it now. No Fix Manager. |
+| A known, bounded engineering fix with a clear cause and proof | Dispatch it directly through [Iterate](otto:workstreams/iterate). |
+| Unknown cause, repeated failure, uncertain ownership or a consequential choice of repair | Assign **one** bounded Fix Manager through the existing holder or dispatcher, never as a competing writer. Route `X` by default; `S` where a wrong call is expensive or crosses systems; `N` helpers for separate fact-finding; `plan_judgment` only for a genuinely consequential choice. |
+| A new shared contract, coordinated deliveries or changed scope | Route it to the existing project, else propose one. Keep containment separate from that work. |
+| Reserved authority, or a hold in the way | Send [its authority](otto:operating-contract#authority-and-permission) one specific decision with a recommendation and a safe default. |
+
+**A Fix Manager is a bounded assignment, not a role.** It may commission read-only scouts, choose the lowest repair level that works, request an independent [sense check](sense-check.md), commission isolated implementation and verification, and return an exact candidate with adoption targets, rollback and the recovery readback. It must not take lane custody, create a competing dispatcher, edit the live supervising machinery, controller, scheduler or credentials, approve its own work or declare the originating obligation closed.
+
+1. **Show it is being worked on.** The assigning holder posts one `INTERVENTION` naming the assignment in `do:`, with the proof in `expect:`, a `deadline:` and the launch `receipt:`, so the pulse reads `ACTING` and nobody starts a second one. Where no `pr:`, `closed:` or `card:` can prove it, carry the same facts on a `LOOP:` line instead. On intake the Fix Manager posts one short `STATUS` with its working hypothesis and repair level: one-off repair, scoped bugfix, rule or machinery fix, or a project or owner gate.
+2. **Investigate, then act or sense-check.** Bounded route `N` scouts gather context. Where the cause and minimal fix are clear and inside the assignment, implement and prove it. Where the fix is consequential, risky or crosses systems, sense-check it before building.
+3. **Send shared causes home.** If the root cause is Otto core, shared machinery or fleet infrastructure outside the assignment, return any safe local containment and raise a `TOOL-FAULT` or `REQUEST` to the Chairman with the evidence and any tested candidate, so it is fixed at source and not stranded in one lane.
+4. **Hand back and be acknowledged.** The Fix Manager returns a `STATUS` with the exact candidate or receipt, adoption targets, rollback and the machine readback that will prove recovery. The assigning holder acknowledges it (`ack=` or `ACK`), carries out the authorized adoption and keeps the obligation open until that readback is real.
+5. **Work inside a fixed time.** The assignment runs inside the `INTERVENTION`'s `deadline:`, which is never moved. A timeout or inconclusive return is a miss: the first changes holder or approach, the second moves custody one level up.
+
+**Closure.** `WORKED` means the required proof is met **and** the original stall is gone on a real machine readback. A merged fix or a Fix Manager's report is not recovery, and the assigning holder stays accountable until recovery is proved.
 
 ### Act on a bottleneck
 

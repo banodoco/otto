@@ -54,6 +54,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
+from .config import CATALOGUE_SKEW
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
                            WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
@@ -232,11 +233,16 @@ def _bound(value, known):
     return f'\u2265{value}' if not known else str(value)
 
 
-def _started(row, known):
-    """One ``cards_started`` figure per window, ``–`` whenever starts were unread."""
-    if not known:
-        return tuple(DASH for _ in row.get('windows') or ())
-    return _series(row, 'cards_started')
+def _card_value(counts, key, floor=False):
+    """A card count: ``≥N`` where ``floor``, its window or the count's own mark makes it
+    a lower bound, ``–`` where nothing could observe it."""
+    return _value(counts.get(key),
+                  floor or bool(counts.get('partial') or counts.get(f'{key}_floor')))
+
+
+def _card_series(row, key, floor=False):
+    """One card figure per window, in the document's order."""
+    return tuple(_card_value(counts, key, floor) for counts in row.get('windows') or ())
 
 
 def _series(row, key):
@@ -1227,9 +1233,9 @@ def _summary_block(doc, *, merged=True):
     else:
         landed = (f'in progress {_bound(summary.get("in_progress_cards"), known)}'
                   f' · landed {_value(widest.get("cards_landed"), partial)}')
-    lines.append(_field('Cards started', _cells(_started(summary, known))
+    lines.append(_field('Cards started', _cells(_card_series(summary, 'cards_started', not known))
                         + f'   {landed}'
-                          f' · ticked {_value(widest.get("cards_ticked"), partial)}'))
+                          f' · ticked {_card_value(widest, "cards_ticked")}'))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
@@ -1873,7 +1879,7 @@ def _project_detail(doc, row):
     """What the columns cannot carry: cards started and the verdicts the window returned."""
     widest = row.get('windows')[-1] if row.get('windows') else {}
     partial = bool(widest.get('partial'))
-    return _clip(f'      started {_compact(_started(row, bool(doc.get("started_known", True))))}'
+    return _clip(f'      started {_compact(_card_series(row, "cards_started"))}'
                  f'   ACCEPT {_value(widest.get("verdicts_accept"), partial)}'
                  f' · HOLD {_value(widest.get("verdicts_hold"), partial)}')
 
@@ -2063,8 +2069,10 @@ def _intervention_lines(row, portfolio):
 
 def _about_interventions(gap: str) -> bool:
     """Whether a gap, bare or under a workspace's name, can hide an intervention."""
-    return any(text.startswith(('board ', 'no board declared', 'intervention'))
-               for text in (gap, gap.partition(': ')[2]))
+    # A stale pin can leave boards unread altogether, so it is always one of them.
+    return CATALOGUE_SKEW in gap or any(
+        text.startswith(('board ', 'no board declared', 'intervention'))
+        for text in (gap, gap.partition(': ')[2]))
 
 
 # --- project / task ------------------------------------------------------------------

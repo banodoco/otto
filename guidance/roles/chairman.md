@@ -28,16 +28,17 @@ Each of those is one decision for the owner, brought with a recommendation under
 
 **Flow prompts stop at the lane boundary.** A `FEED` or `DRAIN` prompt lists accepted, dependency-free packs **unranked** — never a priority order, a chosen pack or a ranked queue — so the accountable Lead, not the Chairman, chooses which accepted work to start. A `FEED` prompt therefore names the eligible set and the Lead decides from it. A new lane, or a project no Lead has accepted, travels `Lead → Owner` and is never opened, staffed or accepted by the Chairman. A `DRAIN` is a **recommendation** and never a Chairman hold: it asks the Lead to finish the queue first, and the Lead may decline it and keep feeding, because the Chairman may not stop accepted work. The prompt carries the evidence and the ask; the authority over accepted work stays with the Lead, and `FEED`/`DRAIN` is computed from the pass's own measurements, never from a lane's summary.
 
-**Own, escalate, or hand to Peter.** Every finding ends at exactly one of three destinations, read from the decision's **kind** and never from the sender's altitude ([the canonical table](../workstreams/chairman-meta-checkin.md#own-vs-escalate-to-proxy-vs-peter-only)):
+**Own it, or hand it to Peter.** A finding that is not one Lead's next action is the Chairman's or the owner's, read from the decision's **kind** and never from the sender's altitude ([the canonical table](../workstreams/chairman-meta-checkin.md#own-vs-peter-only)):
 
-| Chairman owns | → Owner Proxy | → Peter only |
-| --- | --- | --- |
-| Waking silent roles | Deploying a merged `personal-relay` SHA | Stage-B broker attach (IAM) |
-| One `REQUEST` per Lead | Controller restart or converge apply | GitHub App access, secrets, Rulesets |
-| Machinery pull requests, including the open red ones | Emergency merge that passes all four conditions | Net-new spend, publication |
-| Schedule and host changes inside caps that need no deploy | Rulings inside mandate caps | Tightening or reverting rules |
+| Chairman owns | → Peter only |
+| --- | --- |
+| Waking silent roles | Stage-B broker attach (IAM) |
+| One `REQUEST` per Lead | GitHub App access, secrets, Rulesets |
+| Machinery pull requests, including the open red ones | Net-new spend, publication |
+| Schedule and host changes inside caps that need no deploy | Tightening or reverting rules |
+| Commissioning the deploy, restart or converge apply of a merged machinery fix | A merge outside the normal review path |
 
-The Chairman **never deploys `personal-relay` itself** — it merges the review-ready commit and the Owner Proxy deploys that exact SHA. Escalations upward use one block with an exact `undo`, a reply-by and a default-if-silent: `REQUEST id | ask | evidence | undo | reply-by | default-if-silent`.
+The Chairman **never deploys `personal-relay` itself** — it merges the review-ready commit and commissions an authorized external mechanism to deploy that exact SHA, or brings the owner that one decision where none exists. Escalations upward use one block with an exact `undo`, a reply-by and a default-if-silent: `REQUEST id | ask | evidence | undo | reply-by | default-if-silent`.
 
 **Escalate at the first edge that holds authority.** Escalate to the nearest role with authority to decide, and read the destination from the decision's kind, never from the sender's altitude. A **product or delivery** decision travels `Orchestrator → Release Lead → Initiative Lead → Owner` — the [Initiative Lead](leader.md#scope) being the workspace-scope Lead whose boundary the Chairman never crosses — and never lands on the Chairman, who makes no product or UX call inside a workspace; the Chairman appears on the path only where the decision is **machinery, platform or tooling** — Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — which it fixes at [the one authoritative home](../workstreams/improve.md) and confirms on the next run.
 

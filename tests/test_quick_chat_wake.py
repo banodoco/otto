@@ -458,6 +458,47 @@ class WatchPathTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# HC-4c.4: the wake half of the offline adoption rehearsal
+# --------------------------------------------------------------------------- #
+class WakeRehearsalTests(unittest.TestCase):
+    """The reader/adoption half of HC-4c.4 lives in the #1224 rehearsal
+    (``tests/test_github_authority.py``).  What that journey never drove is the
+    wake's own recovery: a wake whose outcome is read back settles by the one
+    appointment it minted -- never a re-baseline -- and a holder the watcher
+    cannot observe never becomes a second daemon.
+    """
+
+    def test_a_lost_wake_reconciles_by_its_appointment_and_never_re_baselines(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            backend = FakeBackend()
+            jobs = FakeJobs(default_state=wake.JOB_ABSENT)
+            thread = wake_for(temporary, bound, jobs=jobs, backend=backend)
+            message = comment()
+            launched = thread.deliver_one(message)
+            self.assertEqual(launched.status, "woken")
+            self.assertEqual(len(backend.submitted), 1)
+
+            # The wake is lost from the watcher's view: the job it launched can no
+            # longer be observed.  Reconcile settles it by the deterministic job id
+            # the appointment mints -- the same wake, never a re-baseline.
+            settled = thread.reconcile(message)
+            self.assertEqual((settled.status, settled.receipt),
+                             ("woken", launched.receipt))
+            self.assertEqual(len(backend.submitted), 1)   # never a second daemon
+
+    def test_an_unobservable_holder_never_starts_a_second_daemon(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            backend = FakeBackend()
+            thread = wake_for(temporary, bound, jobs=wake.UnobservedJobs(), backend=backend)
+            outcome = thread.deliver_one(comment())
+            self.assertEqual(outcome.status, "unknown")
+            self.assertIn(wake.NEXT_MOVER, outcome.reason)
+            self.assertEqual(backend.submitted, [])
+
+
+# --------------------------------------------------------------------------- #
 # the general-purpose brief
 # --------------------------------------------------------------------------- #
 class BriefTests(unittest.TestCase):

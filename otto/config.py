@@ -20,10 +20,21 @@ import sys
 import tomllib
 from uuid import uuid4
 from types import MappingProxyType, ModuleType
-from typing import Callable, Iterable, Mapping, Union
+from typing import TYPE_CHECKING, Callable, Iterable, Mapping, Union
 
 from .core.board_codec import DEFAULT_BOARD_TYPES, DEFAULT_ISSUE_TYPES, board_types, issue_types
-from .checks import CheckPolicy
+# The structural grammar (``F``, ``Shape``, ``GRAMMAR_WILDCARD``) and its one
+# walker, ``check``, have their one home in ``core`` (P3-F1n): this reader walks
+# ``otto.toml`` against grammars it builds from them and §2 keeps ``workspace``
+# from importing ``engine``.
+from .core.declaration_grammar import GRAMMAR_WILDCARD, F, Shape, check
+# The engine-owned callables this reader composes -- ``CheckPolicy`` and
+# ``_DeclaredBatchProvider`` (``checks``), ``rule_factory`` (``declarations``)
+# and the organisation trio (``templates``) -- arrive over the declared seam in
+# ``otto/core/engine_seams.py`` rather than an illegal ``workspace -> engine``
+# import.  ``CheckPolicy`` names one in a deferred annotation only.
+if TYPE_CHECKING:  # pragma: no cover - typing only, never imported at runtime
+    from .core.engine_seams import CheckPolicy
 from .core.lifecycle import CATEGORIES, DATE_ROLES
 from .ids import ID_PRESETS, ID_SOURCES, IdPolicy, LocatedError, SourceLocation
 from .skills import (
@@ -78,6 +89,11 @@ _RESERVED_PATHS = frozenset((*_DEFAULT_PATHS, "pack_templates"))
 #: not by key name, because ``_RESERVED_PATHS`` names the *keys* a ``[paths]``
 #: table may carry without a record kind.
 RESERVED_NAMESPACE = ".otto"
+
+#: The kind of the one non-fatal diagnostic a read-only load raises for a stale
+#: ``[organisation]`` pin.
+CATALOGUE_SKEW = "catalogue_skew"
+_CATALOGUE_MISMATCH = "does not match the installed catalogue"
 PACK_ORIGINS = ("wheel", "git", "local")
 _PACK_KEYS = {
     "wheel": frozenset({"id", "origin", "select"}),
@@ -339,6 +355,9 @@ class WorkspaceConfig:
     deep_dive_log: str | None = None
     dispatch: DispatchRegistration | None = None
     organisation: OrganisationSelection | None = None
+    # The ``CATALOGUE_SKEW`` diagnostic of a read-only, declaration-only load that
+    # tolerated a stale ``[organisation]`` pin; ``None`` whenever the pin matched.
+    catalogue_skew: str | None = None
     settings: Mapping[str, EffectiveSetting] = field(default_factory=lambda: MappingProxyType({}))
     # The workspace's runtime need and its expected cadence (C8). Both are
     # declarative and cloud-free; the operator's host profile selects where
@@ -733,8 +752,12 @@ def compose_organisation_declarations(data: dict, bundle) -> dict:
 
 
 class WorkspaceReader:
-    def __init__(self, root: Path, data: dict, source: DeclarationSourceMap):
+    def __init__(self, root: Path, data: dict, source: DeclarationSourceMap, *,
+                 allow_catalogue_skew: bool = False):
         self.root, self.data, self.source = root, data, source
+        self.allow_catalogue_skew = allow_catalogue_skew
+        self._catalogue_skew: str | None = None
+        self._record_schema_verified = False
         self._origins: dict[KeyPath, KeyPath] = {}
         self._kind_labels: dict[str, str] = {}
         self._inherited_kind_roots: frozenset[str] = frozenset()
@@ -751,7 +774,6 @@ class WorkspaceReader:
 
     def walk(self, value, grammar, key: KeyPath):
         """Run the one structural walker; raise the first refusal it reports."""
-        from .declarations import check
         value, errors = check(value, grammar, key=key, source=self.source,
                               label=self.label)
         if errors:
@@ -759,25 +781,20 @@ class WorkspaceReader:
         return value
 
     def table(self, value, key: KeyPath, allowed=None, required=()) -> dict:
-        from .declarations import F, GRAMMAR_WILDCARD, Shape
         fields = tuple(allowed) if allowed is not None else ((GRAMMAR_WILDCARD, F("value")),)
         return self.walk(value, Shape(fields, tuple(required)), key)
 
     def tables(self, value, key: KeyPath) -> list[dict]:
-        from .declarations import F, GRAMMAR_WILDCARD, Shape
         self.walk(value, F("array", items=Shape(((GRAMMAR_WILDCARD, F("value")),))), key)
         return value
 
     def string(self, value, key: KeyPath, *, nonempty: bool = True) -> str:
-        from .declarations import F
         return self.walk(value, F("str", nonempty=nonempty), key)
 
     def strings(self, value, key: KeyPath, *, nonempty: bool = True) -> tuple[str, ...]:
-        from .declarations import F
         return self.walk(value, F("array", nonempty=nonempty), key)
 
     def boolean(self, value, key: KeyPath) -> bool:
-        from .declarations import F
         return self.walk(value, F("bool"), key)
 
     def path(self, value, key: KeyPath, *, output=False, allow_dot=True) -> Path:
@@ -1141,7 +1158,7 @@ class WorkspaceReader:
         return Pin(commit, tag)
 
     def organisation(self, raw, bundle):
-        from .templates import compose_selections, organisation_bundle
+        from .core.engine_seams import compose_selections, organisation_bundle, same_record_schema
 
         key = ("organisation",)
         fields = ("name", "version", "sha256")
@@ -1158,10 +1175,23 @@ class WorkspaceReader:
             selected = bundle.selection
         except (OSError, ValueError) as exc:
             self.fail(key + ("name",), str(exc))
+        skewed, verified = [], True
         for field in fields:
             value = self.string(raw[field], key + (field,))
-            if value != getattr(selected, field):
-                self.fail(key + (field,), f"organisation {name!r} {field} does not match the installed catalogue")
+            installed = getattr(selected, field)
+            if value == installed:
+                continue
+            # Only a well-formed stale pin is skew; a mistyped digest stays refused.
+            if not (self.allow_catalogue_skew
+                    and (field == "version" or field == "sha256" and _SHA256.fullmatch(value))):
+                self.fail(key + (field,), f"organisation {name!r} {field} {_CATALOGUE_MISMATCH}")
+            skewed.append(f"{field} differs from installed otto "
+                          f"(declared {value[:8]}, installed {installed[:8]})")
+            verified = verified and field == "sha256" and same_record_schema(value, bundle)
+        if skewed:
+            self._catalogue_skew = (f"{CATALOGUE_SKEW}: organisation {name!r} catalogue "
+                                    + "; ".join(skewed))
+            self._record_schema_verified = verified
         overrides = self.table(raw.get("overrides", {}), key + ("overrides",))
         try:
             settings = bundle.resolve_settings(overrides)
@@ -1222,7 +1252,7 @@ class WorkspaceReader:
 
     def upstream_document(self, relative: str, key: KeyPath, name: str) -> None:
         """Prove a packaged guidance document exists without a catalogue entry."""
-        from .templates import PACKAGE_ROOT
+        from .core.resources import PACKAGE_ROOT
 
         candidate = PACKAGE_ROOT / "guidance" / f"{relative}.md"
         if candidate.is_symlink() or not candidate.is_file():
@@ -1447,6 +1477,8 @@ class WorkspaceReader:
 
     def check_policies(self) -> Mapping[str, CheckPolicy]:
         """Read optional per-check policy, independently of adapter registration."""
+        from .core.engine_seams import CheckPolicy
+
         section = ("check_policies",)
         raw = self.table(self.data.get("check_policies", {}), section)
         result = {}
@@ -1633,6 +1665,7 @@ class WorkspaceReader:
         config = WorkspaceConfig(name, namespace, paths, ids, kinds, relations,
                                  pin, adapters, checks, views, skills,
                                  organisation=organisation, settings=settings,
+                                 catalogue_skew=self._catalogue_skew,
                                  link_anchor_target_pattern=pattern,
                                  issue_types=self.vocabulary("issues", issue_types,
                                                              ("repository", "inventory")),
@@ -1979,9 +2012,8 @@ class WorkspaceReader:
         neither table keeps today's behaviour exactly.
         """
 
-        from .core.board_vocabulary import INTERRUPT_TYPES
-        from .packs.boards.correspondence import LINE_PURPOSES
-        from .runtime.schedules import WAKE_OWNERS
+        from .core.board_vocabulary import INTERRUPT_TYPES, LINE_PURPOSES
+        from .core.schedules import WAKE_OWNERS
 
         role_key = ("role",)
         role_table = self.table(raw_role if raw_role is not None else {}, role_key)
@@ -2265,8 +2297,43 @@ class WorkspaceReader:
             inventory = tuple(dict.fromkeys(canonical))
         return repository, inventory
 
+    def declaration_only(self, config: WorkspaceConfig, authored, adapter_path,
+                         adapter_state: str) -> Workspace:
+        """A stale pin's PROVISIONAL read: the declaration and plain records, no workspace code.
+
+        The diagnostic says why the adapter is left out and which records that leaves unread.
+        """
+        note = "PROVISIONAL " + config.catalogue_skew
+        if config.adapters:
+            if not adapter_path.is_file():
+                self.fail(("adapters", "module"),
+                          f"adapter module does not exist: {config.adapters.module}")
+            note += f"; adapter {config.adapters.module} {adapter_state}"
+            if unread := [kind.name for kind in config.record_kinds if kind.reader == "adapter"]:
+                note += f": {', '.join(unread)} records unread"
+        transitions = config.transitions and replace(config.transitions, register=None, rules=None)
+        config = replace(config, catalogue_skew=note, adapters=None, checks=None, views=None,
+                         transitions=transitions)
+        return Workspace(self.root, config, self.source,
+                         self.discover(config.record_kinds, authored))
+
     def validate(self, *, validate_registrations=True) -> Workspace:
         config, authored, adapter_path = self.declaration()
+        if not config.catalogue_skew:
+            return self._with_adapter(config, authored, adapter_path, validate_registrations)
+        if not self._record_schema_verified:
+            return self.declaration_only(config, authored, adapter_path, "not run")
+        verified = replace(config, catalogue_skew=config.catalogue_skew + "; record schema unchanged")
+        # The adapter gets this validated config; whatever it re-reads itself stays strict.
+        try:
+            return self._with_adapter(verified, authored, adapter_path, validate_registrations)
+        except LocatedError as exc:
+            if _CATALOGUE_MISMATCH not in str(exc):
+                raise
+        return self.declaration_only(config, authored, adapter_path, "refused the stale pin")
+
+    def _with_adapter(self, config: WorkspaceConfig, authored, adapter_path,
+                      validate_registrations) -> Workspace:
         sources = self.discover(config.record_kinds, authored)
         adapters, checks, views = config.adapters, config.checks, config.views
         captured_inputs = {} if adapters and adapters.tables is not None else None
@@ -2281,7 +2348,7 @@ class WorkspaceReader:
         if adapters and adapters.tables is not None:
             # One provider per loaded workspace, including the workspace passed
             # to trusted factories and their renderers. No opt-in, no cache.
-            from .checks import _DeclaredBatchProvider
+            from .core.engine_seams import _DeclaredBatchProvider
             provider = _DeclaredBatchProvider(result)
             object.__setattr__(result, "_declared_provider", provider)
             provider.load_declarations()
@@ -2293,7 +2360,7 @@ class WorkspaceReader:
             if config.transitions.register:
                 result.export(config.transitions.register, declaration=("transitions", "register"))
             if config.transitions.rules or config.transitions.packaged:
-                from .declarations import rule_factory
+                from .core.engine_seams import rule_factory
                 rule_factory(result)
         return result
 
@@ -2424,7 +2491,7 @@ def _load_adapter(root: Path, path: Path, declared: str,
     return module
 
 
-def _read_validator(root: Path | str) -> WorkspaceReader:
+def _read_validator(root: Path | str, *, allow_catalogue_skew: bool = False) -> "WorkspaceReader":
     root = Path(root)
     try:
         if not root.is_dir():
@@ -2444,7 +2511,7 @@ def _read_validator(root: Path | str) -> WorkspaceReader:
     preliminary = DeclarationSourceMap("otto.toml", MappingProxyType({(): 1}))
     _inside(root, path, source=preliminary, key=(), label="otto.toml")
     data, source = read_declaration(path, display_path="otto.toml")
-    return WorkspaceReader(root, data, source)
+    return WorkspaceReader(root, data, source, allow_catalogue_skew=allow_catalogue_skew)
 
 
 def load_skill_config(root: Path | str) -> SkillConfig:
@@ -2532,9 +2599,19 @@ def upgrade_declaration(root: Path, text: str, current, proposed, pin: Pin | Non
             Workspace(root, after, locations, MappingProxyType({})), edited.encode("utf-8"))
 
 
-def load_workspace(root: Path | str, *, validate_registrations=True) -> Workspace:
-    """Select exactly this root; validate the declaration and its contained inputs."""
-    return _read_validator(root).validate(validate_registrations=validate_registrations)
+def load_workspace(root: Path | str, *, validate_registrations=True,
+                   allow_catalogue_skew: bool = False) -> Workspace:
+    """Select exactly this root; validate the declaration and its contained inputs.
+
+    ``allow_catalogue_skew`` is for read-only reporting only (``otto pulse``): an
+    ``[organisation]`` version or digest that differs from the installed
+    catalogue is named in ``config.catalogue_skew`` instead of refused. The
+    adapter runs only when the ledger shows the record schema is unchanged;
+    otherwise the workspace is declaration-only and marked PROVISIONAL. Never set
+    it for a command that checks or writes.
+    """
+    return _read_validator(root, allow_catalogue_skew=allow_catalogue_skew).validate(
+        validate_registrations=validate_registrations)
 
 
 def resolve(root: "PathLike", *, validate_registrations: bool = True) -> Outcome:

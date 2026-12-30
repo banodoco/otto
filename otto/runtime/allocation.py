@@ -1580,5 +1580,20 @@ def main(argv: list[str] | None = None) -> int:
     return 0
 
 
+def _register_allocation_readers() -> None:
+    """Hand the allocation reader to :mod:`otto.checks` at import.
+
+    §2 forbids ``engine`` from importing ``packs``: the ``allocation_valid``
+    check reads the ``model-allocation.yaml`` sidecar this pack owns, so the
+    engine carries the seam between them.  The composition root reconciles it
+    on first use; see ``otto/__init__.py``.
+    """
+    from ..checks import register_allocation_readers
+    register_allocation_readers(DEFAULT_FILENAME, load_allocation)
+
+
+_register_allocation_readers()
+
+
 if __name__ == "__main__":  # pragma: no cover - exercised through main()
     exits.run(main)

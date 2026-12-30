@@ -29,6 +29,7 @@ include-package-data = false
 
 [tool.setuptools.package-data]
 "otto" = [
+    "catalogue_ledger.toml",
     "starter/*",
     "starter/.gitignore",
     "starter/agent/*.md",
@@ -63,6 +64,10 @@ include-package-data = false
     "guidance/**/*.py",
     "guidance/**/*.json",
     "guidance/**/*.toml",
+    "packs/*/executor.toml.in",
+    "packs/*/conformance.json",
+    "packs/cli-starter/README.md",
+    "docs/local-cli-executors.md",
     "docs/contract.md",
     "docs/pulse.md",
 ]

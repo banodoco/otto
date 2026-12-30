@@ -21,6 +21,8 @@ Declared schema (``executor.toml``)::
     argv = ["exec", "--provider", "{provider}", "--model", "{model}"]
     prompt = "stdin"                     # "stdin" or "file"; never argv
 
+    # A CLI without a provider option may instead declare fixed_provider
+    # at top level, and must bind exactly that provider in [models].
     [models]                             # required iff argv uses {provider}/{model}
     meta = "meta"
 
@@ -219,7 +221,7 @@ USAGE_KEYS = ("input", "output", "total", "cache_read", "cache_write", "reasonin
 
 _TOP_LEVEL = (
     "schema", "id", "binary", "version_argv", "argv", "prompt",
-    "models", "effort", "capabilities", "process", "output", "security",
+    "models", "fixed_provider", "effort", "capabilities", "process", "output", "security",
     "install", "billing", "delivery",
 )
 _REQUIRED_TOP_LEVEL = ("schema", "id", "binary", "argv", "prompt", "install")
@@ -405,8 +407,8 @@ class ExecutorManifest:
     output_format: str
     pointers: Mapping[str, str]
     reducers: Mapping[str, str]
-    final_when: Mapping[str, str]
-    complete_when: Mapping[str, str]
+    final_when: Mapping[str, str | bool]
+    complete_when: Mapping[str, str | bool]
     usage_keys: Mapping[str, str]
     requested_key_env: tuple[str, ...]
     key_env: tuple[str, ...]
@@ -417,10 +419,12 @@ class ExecutorManifest:
     metered: bool
     billing_basis: str
     enabled: bool
+    fixed_provider: str | None = None
 
     def to_dict(self) -> dict:
         return {
             "id": self.id,
+            **({"fixed_provider": self.fixed_provider} if self.fixed_provider else {}),
             "schema": self.schema,
             "binary": self.binary,
             "version_argv": list(self.version_argv),
@@ -511,7 +515,8 @@ def _parse_output(table, label):
         rules = _table(table.get(key, {}), f"{label}.{key}")
         if rules and fmt == "text":
             raise ExecutorManifestError(f"{label}.{key} needs structured output")
-        return MappingProxyType({_pointer(k, key): _text(v, key) for k, v in rules.items()})
+        return MappingProxyType({_pointer(k, key): v if type(v) is bool else _text(v, key)
+                                 for k, v in rules.items()})
 
     usage_keys = _table(table.get("usage_keys", {}), f"{label}.usage_keys")
     _no_unknown_keys(usage_keys, USAGE_KEYS, f"{label}.usage_keys")
@@ -644,6 +649,12 @@ def parse_executor_manifest(
     effort = _parse_mapping_of_text(data.get("effort", {}), f"{source}: effort", "level")
 
     used = _placeholders(version_argv + argv)
+    fixed_provider = None
+    if "fixed_provider" in data:
+        fixed_provider = _token(data["fixed_provider"], f"{source}: fixed_provider")
+        if "provider" in used or models != {fixed_provider: fixed_provider}:
+            raise ExecutorManifestError(
+                f"{source}: fixed_provider requires one identical [models] entry and no {{provider}} argument")
     if "prompt_file" in used:
         if prompt != "file":
             raise ExecutorManifestError(
@@ -712,6 +723,7 @@ def parse_executor_manifest(
         delivery_resume_argv=delivery_resume_argv,
         prompt=prompt,
         models=models,
+        fixed_provider=fixed_provider,
         effort=effort,
         capabilities=MappingProxyType(capabilities),
         grace_seconds=grace,

@@ -576,3 +576,16 @@ def render_guidance(document: AgentDocument, inventory: tuple[AgentDocument, ...
             body += (f"- {use.kind} [{_label(use.name)}]({_link(use.source)})"
                      f" — [{_label(use.rule)}]({rule})\n")
     return _compose_overlays(body)
+
+
+def _register_role_sections() -> None:
+    """Hand the role-section renderer to :mod:`otto.views` at import.
+
+    §2 forbids ``engine`` from importing ``packs``, so the workstream index views
+    render role sections through the seam instead of importing this module.
+    """
+    from ...views import register_role_sections
+    register_role_sections(role_sections)
+
+
+_register_role_sections()

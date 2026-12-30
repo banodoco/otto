@@ -182,7 +182,7 @@ class Density(unittest.TestCase):
         summary['windows'][-1]['cards_started'] = 0
         summary['in_progress_cards'] = 0
         started = next(line for line in lines(render_pulse(document)) if line.startswith('Cards started'))
-        self.assertIn('\u2013   in progress \u2013', started)
+        self.assertIn('\u2013    \u22650   in progress \u2013', started)
 
     def test_open_pull_requests_are_split_and_the_stale_backlog_is_named(self):
         line = next(line for line in lines(render('workspace')) if line.startswith('Open PRs now'))

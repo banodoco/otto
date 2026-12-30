@@ -1,0 +1,174 @@
+{
+  "provider": "anthropic",
+  "model": "model-a",
+  "effort": "high",
+  "version_argv": [
+    "--version"
+  ],
+  "argv": [
+    "-p",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--model",
+    "model-a",
+    "--effort",
+    "high",
+    "--tools=",
+    "--disable-slash-commands",
+    "--strict-mcp-config",
+    "--setting-sources=",
+    "--permission-mode",
+    "dontAsk",
+    "--no-session-persistence"
+  ],
+  "final": "RECEIVED",
+  "usage": {
+    "input": 7,
+    "output": 2
+  },
+  "success": [
+    {
+      "type": "system",
+      "subtype": "init",
+      "model": "model-a"
+    },
+    {
+      "type": "assistant",
+      "message": {
+        "content": [
+          {
+            "type": "text",
+            "text": "working"
+          }
+        ]
+      }
+    },
+    {
+      "type": "result",
+      "subtype": "success",
+      "is_error": false,
+      "terminal_reason": "completed",
+      "result": "RECEIVED",
+      "usage": {
+        "input_tokens": 7,
+        "output_tokens": 2
+      }
+    }
+  ],
+  "reject": [
+    [
+      {
+        "type": "system",
+        "subtype": "init",
+        "model": "model-a"
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": 0,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "success",
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "terminal_reason": "aborted_streaming",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": true,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      },
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "result",
+        "subtype": "error_max_turns",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ],
+    [
+      {
+        "type": "system",
+        "subtype": "init",
+        "model": "model-b"
+      },
+      {
+        "type": "result",
+        "subtype": "success",
+        "is_error": false,
+        "terminal_reason": "completed",
+        "result": "RECEIVED",
+        "usage": {
+          "input_tokens": 7,
+          "output_tokens": 2
+        }
+      }
+    ]
+  ]
+}

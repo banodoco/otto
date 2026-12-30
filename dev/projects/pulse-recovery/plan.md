@@ -2,20 +2,20 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-pulse-recovery; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Reliability](../../releases/reliability.md) (active) → [Reliability](../../releases/reliability/briefs/reliability.md) (active)
 <!-- block:delivery-links:end -->
 
 **Project:** Pulse recovery and verified outcomes
 
 **Goal:** A supervisor can see the exact stalled attempt, who owes the next decision and whether work actually resumed. A reply can satisfy the duty to respond while recovery remains open.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** Codex orchestrator `reliability-20261229` ([bounded start](inputs.md#owner-decisions))
 
 **Estimate:** Eight delivery cards and two independent review stops. Re-estimate after the first contract fixture.
 
-**Waiting on:** Trusted registration and records landing, an Otto Lead assignment and a bounded start. The offline fixture can precede Astrid implementation. Actual rollout requires checked sender and cross-host readback evidence.
+**Waiting on:** Verify the RS1 corrections, carry outstanding findings and prove cross-host attribution before the joined recovery test.
 
 **Start:** [Project map and release tests](programme.md) · [Inputs](inputs.md) · [Tasks](tasks.md)
 

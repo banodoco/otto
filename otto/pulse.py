@@ -927,6 +927,8 @@ def _gap_concerns(graph, gap, projects, latest, events) -> bool:
     """Whether ``gap`` bears on ``projects``: one naming only other projects does not."""
     if gap.startswith('task-event refs not on remote'):
         return bool(projects & events.starts_unread)
+    if gap.startswith('card ticks unread for '):
+        return bool(projects & events.ticks_unread)
     named = {plan_project(ref, graph.project_tasks) for ref in _PLAN_REF.findall(gap)}
     if (found := _PR_ERROR.match(gap)) and (change := latest.get(found[1])) and change.scope:
         named.add(project_of(graph, change.scope))
@@ -1190,6 +1192,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
              for point in events.checkpoints]
     every = [row for row in every if row[1] < end]
     checkpoints = [row for row in every if row[1] >= since]
+    tabled = frozenset(project for project, tasks in graph.project_tasks.items() if tasks)
     running = {key for key, card in cards.items() if card.state in ('in_progress', 'in_review')}
     carded = {card for card, _, _ in checkpoints} | running
     carded_projects = frozenset(cards[key].project for key in carded if key in cards)
@@ -1279,8 +1282,18 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         output_ok = not (unread_repos or attribution
                          or (unread_changes if spec.kind == 'workspace' else
                              any(spec.counts(c) for k, c in latest.items() if k in unread_changes)))
-        unknown_starts = not spec.projects or bool(spec.projects & events.starts_unread)
-        unknown_ticks = not spec.projects or bool(spec.projects & events.ticks_unread)
+        unread_starts = spec.projects & events.starts_unread
+        unread_ticks = spec.projects & events.ticks_unread
+
+        def observable(state, unread):
+            """Whether anything could have counted ``state``: every project covered, one
+            of them covered, or a hit from a source that covers none of them whole."""
+            return bool(spec.projects) and (
+                not unread or not (spec.projects & tabled) <= unread
+                or any(point.state == state for _, point in seen))
+
+        starts_seen = observable('started', unread_starts)
+        ticks_seen = observable('ticked', unread_ticks)
 
         counts = []
         for name, start in spans:
@@ -1294,9 +1307,11 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 merged_main=sum(c.step == 'live' for c in product),
                 merged_release=sum(c.step != 'live' for c in product),
                 merged_direct=sum(c.landing == 'push' for c in product),
-                cards_started=None if unknown_starts else moved_cards['started'],
+                cards_started=moved_cards['started'] if starts_seen else None,
+                cards_started_floor=starts_seen and bool(unread_starts),
                 cards_landed=moved_cards['landed'],
-                cards_ticked=None if unknown_ticks else moved_cards['ticked'],
+                cards_ticked=moved_cards['ticked'] if ticks_seen else None,
+                cards_ticked_floor=ticks_seen and bool(unread_ticks),
                 verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
                 verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
                 wakes=None if woke is None else sum(at >= start for at in woke),
@@ -1342,7 +1357,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             landed_for_others=landed, active=busy, card_ids=card_ids if busy else (),
             # With starts unread, finding none running is not ``0``.
             in_progress_cards=len(in_progress) if busy and spec.projects
-            and (in_progress or not unknown_starts) else None,
+            and (in_progress or not unread_starts) else None,
             in_progress_card_ids=in_progress if busy else (),
             jammed_by=jammed_by if state == 'JAMMED' else None,
             overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in overdue)
@@ -1466,7 +1481,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
     # A card still running keeps the older rows that say so.
     listed_points = [row for row in every if row[0] in kept and (row[1] >= since or row[0] in running)]
-    # The summary's own coverage: a null ``cards_started`` under it is a lower bound.
+    # The summary's own coverage: without it ``cards_started`` is a floor, or unread.
     started_known = bool(rows_summary.projects) and not (
         rows_summary.projects & events.starts_unread)
 
@@ -2165,12 +2180,16 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
     expected_dispatches = read_expected_dispatches(workspace, end, historical)
-    return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
-                       expected_dispatches=expected_dispatches,
-                       records=declared, waits=seen.waits, task_holds=task_holds,
-                       viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
-                       slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
-                       historical=historical, elapsed_s=round(monotonic() - started, 1))
+    document = build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                           expected_dispatches=expected_dispatches,
+                           records=declared, waits=seen.waits, task_holds=task_holds,
+                           viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
+                           slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
+                           historical=historical, elapsed_s=round(monotonic() - started, 1))
+    # The workspace's own pin, not a source of this scope: every scope shows it, first.
+    if skew := workspace.config.catalogue_skew:
+        document = replace(document, gaps=(skew, *document.gaps))
+    return document
 
 
 def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,

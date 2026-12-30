@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-transitions-and-dispatch; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Declared transitions](../../../projects/declared-transitions/plan.md) · [Momentum and stall visibility](../../../projects/momentum-and-stall-visibility/plan.md) · [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md)
+[Strategy](../../../strategy.md) · [Dispatch mechanism](../../dispatch-mechanism.md) (active) · [Declared transitions](../../../projects/declared-transitions/plan.md) · [Momentum and stall visibility](../../../projects/momentum-and-stall-visibility/plan.md) · [Role appointments across local and AWS hosts](../../../projects/role-appointments/plan.md) · [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** transitions-and-dispatch
@@ -36,6 +36,7 @@ Guarded commands with typed refusals and a shared state reader are released. On 
 | [Declared transitions](../../../projects/declared-transitions/plan.md) | **At launch:** DT-1, the read-only inventory, on route S, run natively on EC2 via AWS Bedrock `aws/us.openai.gpt-6.3-astra` by the dispatcher. DT-2 after its RS1 and the owner's recorded D1 to D4. | `project/declared-transitions` from main |
 | [Task dispatch and flow](../../../projects/task-dispatch-and-flow/plan.md) | **At launch:** TD-1a, the read-only inventory, in a Muse Ember worker (route N) the dispatcher starts. It sorts astrid-dev's tool fixes into fixtures, declared rules and write-time checks. TD-1b and RS1 fix the contract; TD-7 waits for DT-2 and HB-2a/HB-2b on main. | `project/task-dispatch-and-flow` from main |
 | [Momentum and stall visibility](../../../projects/momentum-and-stall-visibility/plan.md) | **Queued — nothing starts here.** It waits on the owner's rulings `MV-D1`–`MV-D4` ([inputs](../../../projects/momentum-and-stall-visibility/inputs.md#owner-decisions)) and on a separate start from this lane, which the owner has not given. `MV-1`, the evidence inventory and domain-neutral contract, is the first card. | `project/momentum-and-stall-visibility` from main, cut only on that start |
+| [Role appointments across local and AWS hosts](../../../projects/role-appointments/plan.md) | **Queued — placement prepared, no start.** This lane receives it (board [#175](https://github.com/banodoco/otto/issues/175)) alongside P4 Track X, off the accepted base `origin/main@9e33fa33`. It starts only on the owner's `AP-D1` (home and run authorization) plus an operator-host launch receipt; `AP-D2` rollout, production changes and live AWS qualification stay held. | `project/role-appointments` from `origin/main@9e33fa33`, cut only on that start |
 
 ## Queue
 
@@ -43,6 +44,7 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - [Declared transitions tasks](../../../projects/declared-transitions/tasks.md)
 - [Task dispatch and flow tasks](../../../projects/task-dispatch-and-flow/tasks.md)
 - [Momentum and stall visibility tasks](../../../projects/momentum-and-stall-visibility/tasks.md)
+- [Role appointments tasks](../../../projects/role-appointments/tasks.md)
 
 ## How it runs
 
@@ -100,6 +102,15 @@ This lane is assigned, **effective immediately**, the architecture-consolidation
 - **Board.** Run them on this lane's board [#175](https://github.com/banodoco/otto/issues/175). `P4-1` (frozen pins) and Track Y (`P4-2`, `P4-3`, `P4-4`, `P4-5b`) stay with architecture-consolidation.
 - **Fleet support.** Deployment and the **two-host contention proof** are supported by `#422` (`fleet-operations`): see its [brief](../../managed-workers/briefs/fleet-operations.md).
 
+## Assigned cross-release work — `role-appointments` (owner placement, 30 December 2026)
+
+This lane also receives the [Role appointments across local and AWS hosts](../../../projects/role-appointments/plan.md) project (Otto [#1248](https://github.com/banodoco/otto/pull/1248), merged `c5ec87ac`; reviews registered by [#1247](https://github.com/banodoco/otto/pull/1247)), placed here alongside the P4 Track X assignment above.
+
+- **Board and base.** It runs on this lane's board [#175](https://github.com/banodoco/otto/issues/175), off the accepted base `origin/main@9e33fa33`. No `project/role-appointments` branch exists yet.
+- **No start yet.** `AP-D1` (home and run authorization) and the accountable-manager / cleanup-owner binding stay **pending Owner confirmation and an operator-host launch receipt**; `AP-1` is not started and no host is provisioned. See the project's [run start](../../../projects/role-appointments/inputs.md#dependencies-and-ownership).
+- **Limits and holds.** Review budget is `RS1` + `R`, one round each on the `review` route; the `AP-2` `T`-route presentation check consumes no delivery review round. The `AP-D2` rollout, production changes, live AWS qualification and other release openings stay **held**. The parked Fleet lane (`#422`) and the historical [Otto Controller](../../../projects/otto-controller/plan.md) proposal are unchanged.
+- **Reserved paths.** `#1222`, `P3-F1m` and `#422` keep the shared-path custody recorded in the project's [inputs](../../../projects/role-appointments/inputs.md#path-reservations).
+
 ## Cut line and coordination
 
 - **Never slips:** DT-2 (typed refusals and the state reader), TD-2a/TD-2b and TD-3.
@@ -140,3 +151,4 @@ You are transitions-dispatch-manager, the dispatcher for the transitions-and-dis
 | includes-project | project:declared-transitions | included |
 | includes-project | project:task-dispatch-and-flow | included |
 | includes-project | project:momentum-and-stall-visibility | included |
+| includes-project | project:role-appointments | included |

@@ -1,0 +1,38 @@
+# Copy this with python3 -m otto.executor_conformance init DIR.
+# Replace the example flags, provider, event fields and install source.
+schema = "otto-cli-executor/1"
+id = "cli-starter"
+binary = "cli-starter"
+version_argv = ["--version"]
+argv = ["run", "--provider", "{provider}", "--model", "{model}", "--effort", "{effort}", "--json"]
+prompt = "stdin"
+
+[models]
+example = "example"
+[effort]
+high = "high"
+
+[process.exit]
+"0" = "success"
+[process.signal]
+SIGINT = "interrupted"
+SIGTERM = "interrupted"
+
+[output]
+format = "json"
+[output.complete_when]
+"/ok" = true
+[output.pointers]
+final = "/answer"
+model = "/model"
+usage = "/usage"
+
+[install]
+source = "https://example.invalid/replace-with-reviewed-release"
+version = @VERSION@
+artifact_sha256 = "@ARTIFACT_SHA256@"
+
+# This template is for verified, non-metered installations only.
+[billing]
+metered = false
+basis = "none"

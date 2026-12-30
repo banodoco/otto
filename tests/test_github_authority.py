@@ -33,7 +33,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from otto.hosts.worker_checkpoint import Assignment, CheckpointStore, Redactor  # noqa: E402
-from otto.packs.boards import comms  # noqa: E402
+from otto.packs.boards import boards, comms  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
     COORDINATOR,
     VERSION,
@@ -391,6 +391,41 @@ class RelayAdoptionRehearsalTests(unittest.TestCase):
         woken = authority.claim(bound.identity, "worker-b", "op-2",
                                 expected_generation=authority.generation(bound.identity))
         self.assertEqual((woken.generation, woken.predecessor), (2, "worker-a"))
+
+    def test_a_bot_echo_reads_as_context_and_never_re_wakes_the_worker(self):
+        # HC-4c.4: the app's own login is not the verified owner, so its comment --
+        # even a REQUEST addressed to this thread's coordinator seat -- is context:
+        # read, never obeyed, so a bot echo can never re-wake the worker.
+        bound = _binding(11)
+        echo = boards.format_message(boards.BoardMessage(
+            run=RUN, message_id="echo-1", from_role="hub-app[bot]", to_role=COORDINATOR,
+            message_type="REQUEST", reply_to=None, body="posted by the app itself",
+            from_session="hub-app", to_session=bound.route.session))
+        event = read_next(_ThreadReader([_owner_row(4, echo, author_id=OWNER_ID + 1,
+                                                    author="hub-app[bot]")]),
+                          binding=bound, owner_id=OWNER_ID, cursor=3)
+        self.assertEqual((event.comment_id, event.kind, event.actionable),
+                         (4, "context", False))
+
+    def test_a_stale_coordinator_takeover_is_fenced_after_the_seat_moves(self):
+        # HC-4c.4: the owner's takeover is one compare-and-swap that moves the
+        # coordinator seat to the next generation, so the fenced terminal's stale
+        # generation can no longer present a command.
+        bound = _binding(11)
+        authority = GitHubBackedAuthority(_Ref(_empty()), clock=lambda: 1000.0)
+        held = authority.claim(bound.identity, "term-a", "op-a", scope=COORDINATOR,
+                               expected_generation=0)
+        self.assertEqual((held.holder, held.generation), ("term-a", 1))
+        moved = authority.take_over(bound.identity, "term-b", "op-b",
+                                    expected_generation=1)
+        self.assertEqual((moved.holder, moved.generation, moved.predecessor),
+                         ("term-b", 2, "term-a"))
+        with self.assertRaises(StoreConflict):
+            authority.claim(bound.identity, "term-a", "op-a2", scope=COORDINATOR,
+                            expected_generation=1)
+        # The worker seat is independent: the coordinator takeover never touched it.
+        worker = authority.claim(bound.identity, "worker-a", "op-w", expected_generation=0)
+        self.assertEqual(worker.generation, 1)
 
 
 if __name__ == "__main__":

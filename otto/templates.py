@@ -227,6 +227,33 @@ def register_registry_factory(factory) -> None:
     _REGISTRY_FACTORY = factory
 
 
+_DOCUMENT_READERS = None
+
+
+def register_document_readers(discover_documents, effective_document) -> None:
+    """Declare the guidance pack's authored-document readers.
+
+    ``discover_documents`` resolves the one composed document inventory and
+    ``effective_document`` resolves an authored reference to its effective
+    replacement.  Both live with the guidance pack, and §2 forbids ``engine``
+    from importing ``packs``, so the pack hands them over at import.
+    """
+    global _DOCUMENT_READERS
+    _DOCUMENT_READERS = (discover_documents, effective_document)
+
+
+def _document_readers():
+    readers = _DOCUMENT_READERS
+    if readers is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+        readers = _DOCUMENT_READERS
+    if readers is None:
+        raise RuntimeError("no guidance document readers are registered")
+    return readers
+
+
 class _TemplateBindings:
     """Resolve dependencies once per discovery, without invoking their actions."""
 
@@ -243,11 +270,12 @@ class _TemplateBindings:
 
     @cached_property
     def commands(self):
-        from . import declarations, transitions
-        names = {entry.name for entry in transitions.workspace_registry(self.workspace)}
-        declared, _ = declarations.discover(self.workspace)
+        from .core.engine_seams import (discover, validate_declarations,
+                                        workspace_registry)
+        names = {entry.name for entry in workspace_registry(self.workspace)}
+        declared, _ = discover(self.workspace)
         if declared:
-            errors = declarations.validate_declarations(self.workspace, declared)
+            errors = validate_declarations(self.workspace, declared)
             paths = {entry.path for entry in declared}
             invalid = set()
             for error in errors:
@@ -260,7 +288,7 @@ class _TemplateBindings:
 
     @cached_property
     def _documents(self):
-        from .skills.documents import discover_documents
+        discover_documents, _ = _document_readers()
         return discover_documents(self.workspace.root, self.workspace.skill_config,
                                   composed=self.composed, include_replaced=True)
 
@@ -280,7 +308,7 @@ class _TemplateBindings:
         discovery run before guidance is installed) raises here instead of
         silently keeping a stale authored file.
         """
-        from .skills.documents import effective_document
+        _, effective_document = _document_readers()
         document = next((doc for doc in self._documents if doc.path == path), None)
         if document is None:
             return path
@@ -318,7 +346,6 @@ def load_manifest(path: Path, owner_root: Path, template_root: Path, *,
 
 def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_label: str,
                    bindings: _TemplateBindings | None) -> TemplateManifest:
-    from .skills.documents import effective_document
     owner_root = Path(owner_root).resolve()
     template_root = Path(template_root)
     path = Path(path)
@@ -376,6 +403,7 @@ def _load_manifest(path: Path, owner_root: Path, template_root: Path, owner_labe
         doc = guidance.get(address)
         if doc is None or doc.kind != "workstream":
             _error(where, f"template {name}: unknown workstream {address!r}")
+        _, effective_document = _document_readers()
         workstream = effective_document(doc, guidance).path
     else:
         workstream = _relative(owner_root, address, where,
@@ -1181,7 +1209,10 @@ def project_template_files(workspace: Workspace, template: str = "standard", *,
         lines[selection.location.line - 1] = f"**Template:** {template}\n"
     elif template != "standard":
         lines.insert(_h1(files["plan.md"]), f"\n**Template:** {template}\n")
-    from .packs.delivery.delivery_navigation import LINKS, block, enabled, marked
+    # The delivery-navigation block helpers are declared views the engine owns
+    # (§2 keeps ``engine`` from importing ``packs``); the delivery pack keeps the
+    # pre-move ``otto.packs.delivery.delivery_navigation`` path as an alias.
+    from .views import LINKS, block, enabled, marked
     if enabled(workspace.root) and not marked(files["plan.md"], "plan.md", LINKS):
         lines.insert(_h1(files["plan.md"]), "\n" + block(LINKS))
     files["plan.md"] = "".join(lines)
@@ -1823,6 +1854,28 @@ _PROJECTS_V1 = OrganisationTemplate(
 )
 
 
+#: Published catalogue digests grouped by the record schema each carried, so a
+#: read-only report can tell prose drift from schema drift.
+CATALOGUE_LEDGER = Path(__file__).resolve().parent / "catalogue_ledger.toml"
+
+
+def record_schema_digest(bundle: "OrganisationBundle") -> str:
+    """What of a catalogue decides how records are declared and read: all but its prose."""
+    digest = hashlib.sha256()
+    for relative, identity in sorted(bundle.resources.items()):
+        if not relative.endswith(".md"):
+            digest.update(relative.encode("utf-8") + b"\0" + identity.encode("ascii"))
+    digest.update(json.dumps(_digest_document(bundle.selection.name, bundle.entry),
+                             sort_keys=True).encode("utf-8"))
+    return digest.hexdigest()
+
+
+def same_record_schema(sha256: str, bundle: "OrganisationBundle") -> bool:
+    """Whether the ledger records the published ``sha256`` with ``bundle``'s record schema."""
+    ledger = tomllib.loads(CATALOGUE_LEDGER.read_text(encoding="utf-8"))
+    return sha256 in ledger.get(bundle.selection.name, {}).get(record_schema_digest(bundle), ())
+
+
 def legacy_selection(name: str, entry: OrganisationTemplate) -> bool:
     """Whether a pin predates the complete resource inventory.
 
@@ -2353,3 +2406,38 @@ def render_vision_summary(workspace: Workspace, root: Path) -> str:
         assessment = gap.fields.get("Assessment") or gap.status or "Not assessed"
         output.append(f"- {link(gap)} — {label(assessment)}; " + "; ".join(links))
     return "\n".join(output).rstrip() + "\n"
+
+
+def _register_organisation_services() -> None:
+    """Hand the organisation readers to the workspace reader's declared seam.
+
+    §2 keeps ``workspace`` from importing ``engine``, so ``otto.config`` resolves
+    a declared organisation's bundle, its effective ``[[packs]]`` selection and
+    its stale-pin digest check through the seam in
+    :mod:`otto.core.engine_seams` instead of importing this module.  The
+    composition root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_organisation_services
+    register_organisation_services(organisation_bundle, compose_selections, same_record_schema)
+
+
+_register_organisation_services()
+
+
+def _register_engine_callables() -> None:
+    """Hand this module's callables to the engine's declared seam.
+
+    ``checks`` reads ``_git`` / ``_base_commit`` / ``COMMON`` /
+    ``check_pack_shape`` while it compares a workspace against a pinned base and
+    ``views`` composes the engine's own ``vision_summary_view``.  §2 keeps the
+    ``engine`` stratum one-directional, so these arrive over the seam in
+    :mod:`otto.core.engine_seams` instead of a ``checks → templates`` /
+    ``views → templates`` import.  The composition root reconciles it on first
+    use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_template_callables
+    register_template_callables(_git, _base_commit, COMMON, check_pack_shape,
+                                vision_summary_view)
+
+
+_register_engine_callables()

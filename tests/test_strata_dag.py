@@ -161,7 +161,7 @@ FLAT_MODULES = {
     # The pulse command composes delivery and runtime readers with the GitHub adapter;
     # its event reader does the same, and its renderer reads their shared contract.
     # ``pulse_flow`` is the pure flow and bottleneck reduction beside them.
-    "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
+    "bootstrap": "executor_conformance pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
     "engine": ("checks views transitions declarations builtins effects conformance "
                "runs impact send templates shrinkage executor_manifest executor_runner pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
@@ -674,7 +674,7 @@ def _names(text: str) -> frozenset:
 BASELINE_EDGES = _pairs("""
 cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
     skills.builder skills.installer templates transitions views
-config -> checks skills
+config -> skills
 coordination -> hosts.issue_handoff
 gh -> effects
 hosts.fleet_observer -> wake
@@ -683,8 +683,6 @@ hosts.worker_helpers -> worker_brief
 hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
-records -> checks
-runtime.brief -> packs.boards.comms_inbox
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
 runtime.quick_chat -> packs.boards.boards packs.boards.comms
@@ -703,7 +701,6 @@ calibration.cli -> calibration.capture calibration.card calibration.controller
     calibration.providers
 calibration.controller -> runtime.allocation
 calibration.models -> runtime.allocation
-checks -> runtime.allocation runtime.routing skills.builder
 cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     hosts.session_index impact
     packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
@@ -713,8 +710,6 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
     usage wake
-config -> declarations packs.boards.correspondence runtime.schedules templates
-effects -> packs.boards.boards
 gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
@@ -723,29 +718,45 @@ packs.delivery.dispatch_ports -> hosts.schedule
 packs.delivery.dispatch_types -> packs.boards.health
 runtime.admission -> hosts.worker_limits
 skills.documents -> runtime.context
-templates -> packs.delivery.delivery_navigation skills.documents
-views -> packs.delivery.delivery_navigation packs.guidance.workstreams skills.documents
 wake -> packs.boards.comms
 """)
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence builtins checks config conformance declarations effects managed_models
-packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health packs.delivery.delivery_navigation packs.guidance.agent_tests
-packs.guidance.workstreams pipelines records relationships runtime runtime.allocation
-runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder skills.documents
-templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
+#: Peeling a pack *out* of the core path needs no entry here when what is left
+#: is acyclic: P3-F1l removed every core-path import of ``otto.packs.boards.*``
+#: (``config``/``effects``/``runtime.brief``), and the boards pack that remained
+#: (``boards`` ← ``comms``/``comms_inbox``/``correspondence``/``health``) has no
+#: cycle at all, so it is several singletons and not an SCC.  P3-F1m peeled the
+#: ``runtime`` pack out the same way — ``config`` read ``WAKE_OWNERS`` from
+#: ``runtime.schedules`` and ``checks`` read the routing and allocation readers
+#: directly — and both now reach a moved home in ``core`` or the engine's
+#: registration seam; unlike the boards pack, what is left of the runtime pack is
+#: still cyclic (its members reach ``config``/``views`` lazily), so it is frozen
+#: below instead of dissolving.  P3-F1n peeled the four remaining ``workspace``
+#: modules — ``config``, ``records``, ``pipelines``, ``relationships`` — off the
+#: core path the same way: the declared-table grammar moved to its one home in
+#: ``core.declared_table``, the ``otto.toml`` grammar and its walker to
+#: ``core.declaration_grammar``, and the engine callables ``config`` composes
+#: (``CheckPolicy``, ``_DeclaredBatchProvider``, ``rule_factory`` and the
+#: organisation trio) over the engine's declared seam in ``core.engine_seams``.
+#: Nothing new is deferred — with ``records``/``config`` no longer reaching
+#: ``checks``, the four are acyclic.  P3-F1o then dissolved the last core-path
+#: SCC, the eight ``engine`` modules (``builtins``, ``checks``, ``conformance``,
+#: ``declarations``, ``effects``, ``templates``, ``transitions``, ``views``), by
+#: handing their upward callables over the same declared seam in
+#: ``core.engine_seams``, so ``BASELINE_CORE_PATH_SCC_MEMBERS`` above is empty.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
 #: P4's stated scope; it is frozen so it is visible and cannot grow.  The
 #: runtime-substrate SCC frozen here at ``18f71ae0`` fused into the core-path
-#: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
-#: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
+#: SCC at ``17ef7d4d``; P3-F1n re-classified it back out, and it is frozen
+#: below under "runtime substrate"; the T1 delta inventory §8 records why.
+#: Nothing else is deferred.
 DEFERRED_SCCS = {
     "controller: P4-5a host-local leaf, frozen": _names("""
         controller controller.fence controller.runner controller.shadow"""),
@@ -776,6 +787,27 @@ DEFERRED_SCCS = {
         packs.delivery.dispatch_admission packs.delivery.dispatch_capacity
         packs.delivery.dispatch_config packs.delivery.dispatch_ports
         packs.delivery.dispatch_state"""),
+    # Isolated by P3-F1j: the engine's authored-document and workstream-section
+    # readers now arrive over the registration seams (``checks``, ``templates``,
+    # ``views``) the guidance pack fills at import, so the pack's own cycle fell
+    # out of the core-path SCC. No ``core``/``workspace``/``engine`` module is a
+    # member; frozen here so it cannot grow, and handed to P5 (pack-boundary
+    # consolidation) for dissolution.
+    "packs.guidance: isolated by P3-F1j, frozen for P5": _names("""
+        packs.guidance.agent_tests packs.guidance.workstreams skills.builder
+        skills.documents"""),
+    # Isolated by P3-F1m: the core path's three remaining imports of the runtime
+    # pack are gone (``config`` read ``WAKE_OWNERS`` from ``runtime.schedules``;
+    # ``checks`` read the routing and allocation readers directly), so the pack's
+    # own cycle fell out of the core-path SCC. ``WAKE_OWNERS`` moved to its one
+    # home in ``core.schedules`` and the two reader sets arrive over the engine's
+    # registration seam, which ``runtime.routing``/``runtime.allocation`` fill at
+    # import. It touches zero ``core``/``workspace``/``engine`` modules; frozen
+    # here so it cannot grow, and handed to P4 (the headless-runtime project,
+    # which owns ``runtime``) for dissolution.
+    "runtime pack: isolated by P3-F1m, frozen for P4": _names("""
+        adherence managed_models runtime runtime.allocation runtime.brief
+        runtime.lanes runtime.launch runtime.supervisor"""),
 }
 # END GENERATED BASELINE
 

@@ -23,11 +23,95 @@ from urllib.parse import unquote
 
 from .core.task_text import LINK
 from .core.documents import matches as _matches, FENCE as _FENCE
+#: The declared-table grammar has one home in ``core`` (P3-F1n), beside the
+#: record model ``otto.records`` annotates with it, so a workspace module names
+#: the shape without importing ``engine``.  Re-exported unchanged: the names
+#: ``otto.checks.DeclaredTable`` / ``otto.checks.RowRelation`` keep working.
+from .core.declared_table import DeclaredTable, RowRelation  # noqa: F401  (re-export)
 from .core.lifecycle import COMPLETION_ASSESSMENT
 from .markdown import read_text, markdown_heading_anchors
 from .pack_manifest import (OWNER_APPROVAL_REQUIRED, RATCHET_APPROVAL_ACTION,
                             RATCHET_PATH, ratchet_removal_scope, ratchet_scope,
                             ratchet_state, refused_review_operation)
+
+#: The guidance pack's generated-skill-package readers, declared at import (§2
+#: forbids ``engine`` from importing ``packs``).  ``(check_packages,
+#: output_root, expected_packages)``; see :func:`register_skill_package_readers`.
+_SKILL_PACKAGE_READERS = None
+
+
+def register_skill_package_readers(check_packages, output_root, expected_packages) -> None:
+    """Declare the readers the generated-skill-package check composes against.
+
+    ``check_packages`` reports currency drift in the published packages,
+    ``output_root`` locates them and ``expected_packages`` renders the expected
+    sources without publishing them.  This machinery lives with the guidance
+    pack and §2 forbids ``engine`` from importing ``packs``, so the pack hands
+    the three readers over at import instead of being imported here.
+    """
+    global _SKILL_PACKAGE_READERS
+    _SKILL_PACKAGE_READERS = (check_packages, output_root, expected_packages)
+
+
+def _skill_package_readers():
+    readers = _SKILL_PACKAGE_READERS
+    if readers is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_guidance()
+        readers = _SKILL_PACKAGE_READERS
+    if readers is None:
+        raise RuntimeError("no generated-skill-package readers are registered")
+    return readers
+
+
+#: The runtime pack's ``model-routing.yaml`` and ``model-allocation.yaml``
+#: readers, declared at import (§2 forbids ``engine`` from importing ``packs``).
+#: ``(DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES, load_routing,
+#: missing_required_routes)`` and ``(DEFAULT_FILENAME, load_allocation)``; see
+#: :func:`register_routing_readers` and :func:`register_allocation_readers`.
+_ROUTING_READERS = None
+_ALLOCATION_READERS = None
+
+
+def register_routing_readers(default_filename, required_rubric_routes, load, missing) -> None:
+    """Declare the runtime pack's routing readers.
+
+    ``default_filename`` names the document an operator edits, and
+    ``required_rubric_routes`` the bands every routing document must name;
+    ``load`` parses one and ``missing`` reports the bands a table omits.  Both
+    the ``model_routing`` and the ``allocation_valid`` checks read the document,
+    and §2 forbids ``engine`` from importing ``packs``, so the runtime pack
+    hands the four over at import instead of being imported here.
+    """
+    global _ROUTING_READERS
+    _ROUTING_READERS = (default_filename, required_rubric_routes, load, missing)
+
+
+def register_allocation_readers(default_filename, load) -> None:
+    """Declare the runtime pack's allocation reader.
+
+    ``default_filename`` names the workspace-owned sidecar ``allocation_valid``
+    reads and ``load`` parses it against a routing document; the pack hands
+    both over at import, for the same reason as
+    :func:`register_routing_readers`.
+    """
+    global _ALLOCATION_READERS
+    _ALLOCATION_READERS = (default_filename, load)
+
+
+def _runtime_readers():
+    routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
+    if routing is None or allocation is None:
+        # The composition root reconciles the seam; see ``otto/__init__.py``.
+        import otto
+        otto._compose_runtime()
+        routing, allocation = _ROUTING_READERS, _ALLOCATION_READERS
+    if routing is None:
+        raise RuntimeError("no model-routing readers are registered")
+    if allocation is None:
+        raise RuntimeError("no model-allocation readers are registered")
+    return routing, allocation
 
 
 @dataclass(frozen=True)
@@ -389,17 +473,18 @@ def _removed_sources(workspace, kind, tracked, subjects):
 
 def _software_changes(workspace, base, batch, name):
     """Yield the affected canonical records and the two document versions."""
-    from . import records, templates
+    from . import records
+    from .core.engine_seams import COMMON, _git
     from .core.records import Record
     from .ids import RecordRef, SourceLocation, identity_from_path
 
     root = workspace.root
     # Compare against a pinned tree, never executing an adapter from history.
     # Include additions outside the index and records absent from the candidate.
-    tracked = set(templates._git(root, "ls-tree", "-r", "--name-only", "-z",
-                                 base, "--", ".").split("\0"))
-    changed = set(templates._git(root, "diff", "--relative", "--no-renames",
-                                 "--name-only", "-z", base, "--", ".").split("\0"))
+    tracked = set(_git(root, "ls-tree", "-r", "--name-only", "-z",
+                       base, "--", ".").split("\0"))
+    changed = set(_git(root, "diff", "--relative", "--no-renames",
+                       "--name-only", "-z", base, "--", ".").split("\0"))
     kind = "gap" if name == "gap-boundary" else "project"
     subjects = [item for item in batch.records if item.ref.kind == kind]
     declaration = next((k for k in workspace.record_kinds if k.name == kind), None)
@@ -414,25 +499,25 @@ def _software_changes(workspace, base, batch, name):
 
     for record in subjects:
         path = record.source.path
-        files = templates.COMMON if kind == "project" else (Path(path).name,)
+        files = COMMON if kind == "project" else (Path(path).name,)
         paths = {file: Path(path).with_name(file).as_posix() for file in files}
         if path not in removed and all(p in tracked and p not in changed for p in paths.values()):
             continue
         after = {} if path in removed else {
             file: records._read_source(workspace, p) for file, p in paths.items()}
-        before = {file: templates._git(root, "cat-file", "blob", f"{base}:./{p}")
+        before = {file: _git(root, "cat-file", "blob", f"{base}:./{p}")
                   for file, p in paths.items() if p in tracked}
         yield declaration, record, before, after
 
 
 def _software_findings(workspace, context, name, body, assess, reviews, approvals):
-    from . import records, templates
+    from . import records
     from .core import lifecycle
     from .core.delivery import _state
+    from .core.engine_seams import _base_commit, _project_done
     from .core.records import Record
-    from .transitions import _project_done
 
-    base = templates._base_commit(workspace.root, context.base)
+    base = _base_commit(workspace.root, context.base)
     context = replace(context, base=base)
     batch = records.load_records(workspace)
     if name == "current-approval":
@@ -511,7 +596,7 @@ def _previous_project(kind, record, before):
 
 
 def _planning_changed(kind, record, before, after):
-    from .templates import read_task_rows
+    from .core.task_text import read_task_rows
 
     def scope(documents):
         return tuple(replace(row, progress="", line=0)
@@ -532,16 +617,15 @@ def _planning_changed(kind, record, before, after):
 
 
 def _require_evidence(record, required):
-    from .builtins import guard
     from .core.delivery import PLACEHOLDERS
-    from .declarations import RecordHandle
+    from .core.engine_seams import RecordHandle, builtins_module
     from .markdown import is_placeholder
 
     source = record.source.path
     handle = RecordHandle("evidence", record.ref, source, "", record)
     for field in required:
         value = record.fields.get(field)
-        if (guard("field-present", {"record": handle, "field": field}, source)
+        if (builtins_module.guard("field-present", {"record": handle, "field": field}, source)
                 or not isinstance(value, str)
                 or is_placeholder(value, PLACEHOLDERS | {"todo", "placeholder"})):
             raise ValueError(f"supply verified {field} evidence")
@@ -589,10 +673,8 @@ def _review_amended(ref, before, after, reviews):
 
 
 def _approval_errors(workspace, context, batch, approvals, required=None):
-    from .builtins import guard
     from .core.delivery import _present, _sha
-    from .declarations import DecisionEvidence, StateRead
-    from .templates import COMMON
+    from .core.engine_seams import COMMON, DecisionEvidence, StateRead, builtins_module
 
     def observe():
         # Capture immutable identities before resolving any approved content.
@@ -606,7 +688,7 @@ def _approval_errors(workspace, context, batch, approvals, required=None):
             if (not isinstance(decision, DecisionEvidence) or decision.found is not True
                     or not _present(decision.evidence) or values.get("subject") != ref
                     or not _present(purpose) or values.get("purpose") != purpose
-                    or not _present(actor) or guard("actor-allowed", values, str(ref))
+                    or not _present(actor) or builtins_module.guard("actor-allowed", values, str(ref))
                     or not _sha(head)):
                 raise ValueError(f"{ref}: obtain current authorised {purpose} approval "
                                  "on the exact head")
@@ -645,15 +727,14 @@ def skill_config(workspace):
 
 
 def _skill_findings(workspace, *, allow_missing_output=False, composed=None):
-    from .skills.builder import check_packages
+    check_packages, output_root, expected_packages = _skill_package_readers()
     config = skill_config(workspace)
     if allow_missing_output:
         # A clean checkout can declare generated output optional until built.
         # Still validate source rendering and the output path's safety. An
         # existing (even empty) output must pass the full currency check.
-        from .skills.builder import _output_root, expected_packages
         try:
-            if not _output_root(workspace.root, config).exists():
+            if not output_root(workspace.root, config).exists():
                 expected_packages(workspace.root, config, composed=composed)
                 return []
         except (OSError, UnicodeError, ValueError) as exc:
@@ -684,129 +765,6 @@ def _skill_findings(workspace, *, allow_missing_output=False, composed=None):
 _ROW_REF_EMPTY = frozenset({"", "—", "–", "-", "none"})
 _ROW_EMPTY = frozenset({"", "—", "–"})
 _ISSUE_URL = re.compile(r"^https?://github\.com/([^/]+)/([^/]+)/issues/(\d+)/?$")
-
-
-@dataclass(frozen=True)
-class RowRelation:
-    """One named direction a declared row column may emit.
-
-    ``direction="out"`` emits owner -> target; ``direction="in"`` emits
-    target -> owner (for example an issue row of a release ledger).
-    ``ref`` overrides the column binding's target kind when given.
-    """
-
-    column: str
-    relation: str
-    role: str
-    direction: str = "out"
-    ref: str | None = None
-
-    def __post_init__(self):
-        for label, value in (("column", self.column), ("relation", self.relation)):
-            if not isinstance(value, str) or not value or value != value.strip():
-                raise ValueError(f"row relation {label} must be a nonempty string")
-        if not isinstance(self.role, str) or not self.role or self.role != self.role.strip():
-            raise ValueError("row relation role must be a nonempty string")
-        if self.direction not in ("out", "in"):
-            raise ValueError("row relation direction must be 'out' or 'in'")
-        if self.ref is not None and (not isinstance(self.ref, str) or not self.ref):
-            raise ValueError("row relation ref must be a nonempty kind name")
-
-
-@dataclass(frozen=True)
-class DeclaredTable:
-    """Declaration of one logical table checked on every matching owner.
-
-    ``columns`` are DS-2 ``FieldBinding`` objects naming the authored cell
-    shapes; a ``ref`` column without a matching ``RowRelation`` is
-    validation-only. ``owner_when`` pairs of (field, value) restrict the
-    declaration to owners whose authored fields match (the witnessed
-    series field choosing between Posts layouts). Emission additionally
-    requires, when declared, the owner's status in
-    ``owner_emit_states``, the row's ``row_state_column`` value in
-    ``row_emit_states``, and a truthy ``gate`` hook result. ``gate`` is a
-    ``local:<name>`` declaration resolved through DS-6's lookup.
-    """
-
-    name: str
-    header: tuple[str, ...]
-    owner_kind: str
-    document: str = "."
-    heading: str | None = None
-    heading_level: int = 2
-    match: str = "one"
-    layout: str = "exclusive"
-    key_column: str | None = None
-    leading_token: bool = False
-    holder_column: str | None = None
-    columns: tuple = ()
-    relations: tuple = ()
-    unset: str | None = None
-    owner_emit_states: tuple[str, ...] | None = None
-    row_state_column: str | None = None
-    row_emit_states: tuple[str, ...] | None = None
-    owner_when: tuple = ()
-    gate: str | None = None
-
-    def __post_init__(self):
-        if not isinstance(self.name, str) or not self.name or self.name != self.name.strip():
-            raise ValueError("declared table name must be a nonempty string")
-        if not isinstance(self.owner_kind, str) or not self.owner_kind:
-            raise ValueError("declared table owner_kind must be a nonempty string")
-        header = tuple(self.header)
-        if (not header or not all(isinstance(c, str) and c for c in header)
-                or len(set(header)) != len(header)):
-            raise ValueError("declared table header must be unique nonempty columns")
-        object.__setattr__(self, "header", header)
-        if self.match not in ("one", "all"):
-            raise ValueError("declared table match must be 'one' or 'all'")
-        if self.layout not in ("exclusive", "omit"):
-            raise ValueError("declared table layout must be 'exclusive' or 'omit'")
-        columns = tuple(self.columns)
-        names = [column.name for column in columns]
-        if len(set(names)) != len(names):
-            raise ValueError("declared table column names must be unique")
-        unknown = [name for name in names if name not in header]
-        if unknown:
-            raise ValueError(f"declared table columns not in header: {unknown!r}")
-        object.__setattr__(self, "columns", columns)
-        relations = tuple(self.relations)
-        by_name = {column.name: column for column in columns}
-        for relation in relations:
-            if not isinstance(relation, RowRelation):
-                raise ValueError("declared table relations must be RowRelation values")
-            column = by_name.get(relation.column)
-            if column is None or column.type != "ref":
-                raise ValueError(
-                    f"row relation column {relation.column!r} must name a declared ref column")
-        object.__setattr__(self, "relations", relations)
-        if self.key_column is not None and self.key_column not in header:
-            raise ValueError(f"unknown table key column {self.key_column!r}")
-        if self.holder_column is not None and self.holder_column not in header:
-            raise ValueError(f"unknown table holder column {self.holder_column!r}")
-        if self.row_state_column is not None and self.row_state_column not in header:
-            raise ValueError(f"unknown table state column {self.row_state_column!r}")
-        if (self.row_state_column is None) != (self.row_emit_states is None):
-            raise ValueError("row_state_column and row_emit_states must be declared together")
-        for label, values in (("owner_emit_states", self.owner_emit_states),
-                              ("row_emit_states", self.row_emit_states)):
-            if values is not None:
-                values = tuple(values)
-                if not values or not all(isinstance(v, str) and v for v in values):
-                    raise ValueError(f"{label} must be nonempty declared state words")
-                object.__setattr__(self, label, values)
-        pairs = []
-        for pair in self.owner_when:
-            field_name, value = pair
-            if not isinstance(field_name, str) or not field_name or not isinstance(value, str):
-                raise ValueError("owner_when pairs must be (field, value) strings")
-            pairs.append((field_name, value))
-        object.__setattr__(self, "owner_when", tuple(pairs))
-
-    def applies_to(self, record) -> bool:
-        return (record.ref.kind == self.owner_kind
-                and all(record.fields.get(field) == value
-                        for field, value in self.owner_when))
 
 
 def _cell_is_empty(value: str, binding) -> bool:
@@ -2151,7 +2109,7 @@ def prose_floor(context, parser):
     The composition root builds the tree, since §2 forbids ``engine`` from
     importing ``bootstrap``; this reads only the shipped prose sources.
     """
-    from .templates import PACKAGE_ROOT
+    from .core.resources import PACKAGE_ROOT
     verbs = _subcommands(parser)
     global_options = _options(parser)
     root = Path(PACKAGE_ROOT)
@@ -2242,7 +2200,7 @@ def coverage_floor_findings(root):
 
 def coverage_floor(context):
     """Fail closed when coverage regresses below the committed floor."""
-    from .templates import PACKAGE_ROOT
+    from .core.resources import PACKAGE_ROOT
     return coverage_floor_findings(PACKAGE_ROOT)
 
 
@@ -2484,8 +2442,8 @@ def _pack_bytes_root(root: Path, selection) -> Path:
     vendored under its recorded workspace-relative path. ``<otto package
     dir>/otto/packs/<id>`` names nothing and is never consulted.
     """
+    from .core.resources import PACKAGE_ROOT
     from .inventory import resolve_pack
-    from .templates import PACKAGE_ROOT
 
     return resolve_pack(root, selection, package_root=PACKAGE_ROOT).root
 
@@ -2515,11 +2473,11 @@ def _base_ratchet(root: Path, base: str) -> dict[str, float]:
     """
     if not base:
         return {}
-    from . import templates
+    from .core.engine_seams import _git
     from .pack_manifest import parse_ratchet_state
 
     try:
-        text = templates._git(root, "show", f"{base}:{RATCHET_PATH}")
+        text = _git(root, "show", f"{base}:{RATCHET_PATH}")
     except (OSError, ValueError):
         return {}
     state, _ = parse_ratchet_state(text)
@@ -2536,10 +2494,10 @@ def _workspace_prefix(root: Path) -> str:
     outside any repository, or a broken Git, degrades to ``""`` — the
     repository-root case — so nothing here can crash a check.
     """
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        return templates._git(root, "rev-parse", "--show-prefix").strip()
+        return _git(root, "rev-parse", "--show-prefix").strip()
     except (OSError, ValueError):
         return ""
 
@@ -2554,10 +2512,10 @@ def _changed_paths(root: Path, base: str) -> "set[str] | None":
     """
     if not base:
         return None
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        diff = templates._git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
+        diff = _git(root, "diff", "--name-only", "--no-color", f"{base}...HEAD")
     except (OSError, ValueError):
         return None
     prefix = _workspace_prefix(root)
@@ -2703,10 +2661,10 @@ def _base_text(root: Path, base: str, path: str) -> str:
     ``path`` is workspace-relative, so the workspace prefix is restored before
     Git resolves the blob in the repository.
     """
-    from . import templates
+    from .core.engine_seams import _git
 
     try:
-        return templates._git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
+        return _git(root, "show", f"{base}:{_workspace_prefix(root)}{path}")
     except (OSError, ValueError):
         return ""
 
@@ -2928,10 +2886,10 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
     Isolated check selection can opt in to its own prerequisite diagnostics.
     """
     from . import views
-    from .conformance import PIPELINE_CONFORMANCE, check_pipeline_conformance
+    from .core.engine_seams import (PIPELINE_CONFORMANCE, check_pack_shape,
+                                    check_pipeline_conformance)
     from .records import load_records
     from .relationships import RelationshipIndex, RelationshipSchema
-    from .templates import check_pack_shape
 
     provider = getattr(workspace, "_declared_provider", None)
     if provider is not None and (declared_tables or grandfather_boundary is not None):
@@ -3075,12 +3033,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         return errors + views.check_registered(workspace, selected, [])
 
     def model_routing(context):
-        from .runtime.routing import (
-            DEFAULT_FILENAME,
-            REQUIRED_RUBRIC_ROUTES,
-            load_routing,
-            missing_required_routes,
-        )
+        routing, _ = _runtime_readers()
+        (DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES, load_routing,
+         missing_required_routes) = routing
         path = root / DEFAULT_FILENAME
         if not path.is_file():
             return []
@@ -3096,8 +3051,9 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         return []
 
     def allocation_valid(context):
-        from .runtime.allocation import DEFAULT_FILENAME as ALLOCATION_FILE, load_allocation
-        from .runtime.routing import DEFAULT_FILENAME as ROUTING_FILE, load_routing
+        routing, allocation = _runtime_readers()
+        ROUTING_FILE, _, load_routing, _ = routing
+        ALLOCATION_FILE, load_allocation = allocation
         # Workspace files only: a sidecar is read against the workspace's own
         # routing document and never the operator's agent directory. The sidecar
         # is opt-in, so a workspace without one passes; but a sidecar that is
@@ -3140,11 +3096,11 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         (``tests/test_strata_dag``)."""
         if not context.base:
             return []
-        from . import templates
+        from .core.engine_seams import _git
         from .shrinkage import analyze_diff
         try:
-            diff = templates._git(context.root, "diff", "--no-color", "--no-ext-diff",
-                                  f"{context.base}...HEAD")
+            diff = _git(context.root, "diff", "--no-color", "--no-ext-diff",
+                        f"{context.base}...HEAD")
         except ValueError as exc:
             return [f"shrinkage: cannot read the diff against {context.base!r}: {exc}"]
         report = analyze_diff(diff)
@@ -3203,8 +3159,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
         generic = _grandfather_registry(generic, grandfather_boundary)
     generic = _apply_policies(workspace, tuple(generic))
     local = _load_checks(workspace, (entry.id for entry in generic))
-    from . import transitions
-    from .transitions import delivery_selected, inactive_checks, register_checks
+    from .core.engine_seams import (delivery_selected, inactive_checks,
+                                    register_checks, workspace_registry as transitions_registry)
     if not delivery_selected(workspace):
         local_ids = {entry.id for entry in local}
         return generic + local + tuple(entry for entry in inactive_checks(workspace)
@@ -3218,8 +3174,8 @@ def workspace_registry(workspace, *, listing=False, include_prerequisite_errors=
                    for entry in common if entry.id not in local_ids)
     entries = generic + local + common
     if _check_delivery_clashes:
-        transitions.workspace_registry(workspace, composed=composed,
-                                       _check_ids={entry.id for entry in entries})
+        transitions_registry(workspace, composed=composed,
+                             _check_ids={entry.id for entry in entries})
     return entries
 
 
@@ -3295,3 +3251,19 @@ def main(argv=None, *, root=None, registry=None):
         parser.error("--base and one of --event or --body-file must be supplied together")
     context = Context(Path.cwd() if root is None else Path(root), args.base, args.event, args.body_file)
     return run_registry(context, entries)
+
+
+def _register_check_services() -> None:
+    """Hand this module's check services to the workspace reader's declared seam.
+
+    §2 keeps ``workspace`` from importing ``engine``, so ``otto.config`` builds
+    its ``[check_policies]`` entries from ``CheckPolicy`` and its loaded
+    workspace's declared-batch provider from ``_DeclaredBatchProvider`` through
+    the seam in :mod:`otto.core.engine_seams` instead of importing this module.
+    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    """
+    from .core.engine_seams import register_check_services
+    register_check_services(CheckPolicy, _DeclaredBatchProvider)
+
+
+_register_check_services()

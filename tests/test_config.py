@@ -8,9 +8,12 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from otto.config import load_workspace, read_declaration
+from otto.config import load_skill_config, load_workspace, read_declaration
+from otto.declarations import load_declaration_workspace
 from otto.ids import LocatedError
 from otto.repos import UnlistedRepository
+from otto import templates
+from otto.templates import organisation_bundle, record_schema_digest
 
 
 MINIMAL = '''version = 1
@@ -886,6 +889,123 @@ reply_within = "3h"
                     f'{key} = {value} }}]',
                     f"unknown key '{key}' in "
                     "bindings.boards-hosts-orchestrator.intake")
+
+
+
+class CatalogueSkewTests(unittest.TestCase):
+    """A stale ``[organisation]`` pin is refused, except by an explicit read-only load."""
+
+    STALE = "ab" * 32
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name).resolve()
+        self.pinned = organisation_bundle("software").selection
+        (self.root / "items").mkdir()
+        (self.root / "items/one").mkdir()
+        (self.root / "items/one/plan.md").write_text("# One\n", encoding="utf-8")
+        # Importing the adapter leaves a mark, so a test can tell whether workspace code ran.
+        (self.root / "reader.py").write_text(
+            "from pathlib import Path\n"
+            "from otto.records import RecordBatch\n"
+            "Path(__file__).with_name('ran').touch()\n"
+            "def records(workspace): return RecordBatch()\n"
+            "def checks(workspace): return ()\n"
+            "def views(workspace): return ((), [])\n", encoding="utf-8")
+
+    def declare(self, **pin):
+        pin = {"name": "software", "version": self.pinned.version,
+               "sha256": self.pinned.sha256, **pin}
+        (self.root / "otto.toml").write_text(
+            MINIMAL + "\n[organisation]\n" + "".join(f'{k} = "{v}"\n' for k, v in pin.items())
+            + RECORDS + ADAPTER, encoding="utf-8")
+
+    def lenient(self):
+        return load_workspace(self.root, validate_registrations=False, allow_catalogue_skew=True)
+
+    def test_every_default_loader_refuses_a_stale_pin(self):
+        self.declare(sha256=self.STALE)
+        for load in (load_workspace, load_declaration_workspace, load_skill_config):
+            with self.subTest(load.__name__), self.assertRaisesRegex(
+                    LocatedError, "sha256 does not match the installed catalogue"):
+                load(self.root)
+
+    def test_a_lenient_load_of_a_stale_pin_reads_declarations_and_never_runs_the_adapter(self):
+        self.declare(version="0", sha256=self.STALE)
+        workspace = self.lenient()
+        self.assertFalse((self.root / "ran").exists())
+        self.assertIsNone(workspace.config.adapters)
+        self.assertIsNone(workspace.config.checks)
+        self.assertIsNone(workspace.config.views)
+        self.assertEqual(workspace.sources["project"], ("items/one/plan.md",))
+        self.assertEqual(
+            workspace.config.catalogue_skew,
+            "PROVISIONAL catalogue_skew: organisation 'software' catalogue "
+            f"version differs from installed otto (declared 0, installed {self.pinned.version}); "
+            f"sha256 differs from installed otto (declared abababab, installed "
+            f"{self.pinned.sha256[:8]}); adapter reader.py not run")
+        # The tolerance belonged to that one read: the same root is still refused.
+        with self.assertRaises(LocatedError):
+            load_workspace(self.root)
+
+    def test_a_matching_pin_is_loaded_whole_even_when_skew_is_allowed(self):
+        self.declare()
+        workspace = self.lenient()
+        self.assertIsNone(workspace.config.catalogue_skew)
+        self.assertEqual(workspace.config.adapters.module, "reader.py")
+        self.assertTrue((self.root / "ran").exists())
+
+    def published(self):
+        """A ledger that lists :data:`STALE` beside the installed record schema."""
+        bundle = organisation_bundle("software")
+        ledger = self.root / "ledger.toml"
+        ledger.write_text(f'[software]\n{record_schema_digest(bundle)} = ["{self.STALE}"]\n',
+                          encoding="utf-8")
+        return patch.object(templates, "CATALOGUE_LEDGER", ledger)
+
+    def test_a_listed_pin_with_an_unchanged_record_schema_runs_the_adapter(self):
+        self.declare(sha256=self.STALE)
+        with self.published():
+            workspace = self.lenient()
+            with self.assertRaises(LocatedError):
+                load_workspace(self.root)
+        self.assertTrue((self.root / "ran").exists())
+        self.assertEqual(workspace.config.adapters.module, "reader.py")
+        self.assertNotIn("PROVISIONAL", workspace.config.catalogue_skew)
+        self.assertTrue(workspace.config.catalogue_skew.endswith("; record schema unchanged"))
+
+    def test_a_listed_pin_still_refuses_the_adapters_own_strict_reread(self):
+        self.declare(sha256=self.STALE)
+        (self.root / "reader.py").write_text(
+            "from pathlib import Path\nfrom otto.config import load_skill_config\n"
+            "load_skill_config(Path(__file__).parent)\n", encoding="utf-8")
+        with self.published():
+            workspace = self.lenient()
+        self.assertIsNone(workspace.config.adapters)
+        self.assertTrue(workspace.config.catalogue_skew.startswith("PROVISIONAL catalogue_skew: "))
+        self.assertTrue(workspace.config.catalogue_skew.endswith(
+            "; adapter reader.py refused the stale pin"))
+
+    def test_a_listed_pin_does_not_excuse_a_broken_adapter(self):
+        self.declare(sha256=self.STALE)
+        (self.root / "reader.py").write_text("raise RuntimeError('broken')\n", encoding="utf-8")
+        with self.published(), self.assertRaisesRegex(LocatedError, "broken"):
+            self.lenient()
+
+    def test_a_lenient_load_tolerates_nothing_but_a_well_formed_stale_pin(self):
+        for label, pin, message in (
+                ("unknown organisation", {"name": "nowhere", "sha256": self.STALE}, "nowhere"),
+                ("mistyped digest", {"sha256": "abc"}, "sha256 does not match"),
+                ("empty version", {"version": ""}, "version")):
+            with self.subTest(label):
+                self.declare(**pin)
+                with self.assertRaisesRegex(LocatedError, message):
+                    self.lenient()
+        self.declare(sha256=self.STALE)
+        (self.root / "reader.py").unlink()
+        with self.assertRaisesRegex(LocatedError, "adapter module does not exist"):
+            self.lenient()
 
 
 if __name__ == "__main__":
