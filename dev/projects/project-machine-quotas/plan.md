@@ -13,11 +13,11 @@
 
 **Owner:** Unassigned
 
-**Estimate:** Eleven delivery cards and two independent review stops. Re-estimate the provider integration after MQ-1 identifies the installed paths.
+**Estimate:** Eleven delivery cards (3 N, 6 X, 2 S) and two independent review stops. Re-estimate the provider integration after MQ-1 identifies the installed paths.
 
 **Waiting on:** Scope and run authority for this project and Otto Lead placement and staffing under [MQ-D0 and MQ-D1](inputs.md#owner-decisions). The [two existing launches](unblock.md) have their own authority and can proceed independently now.
 
-[First actions](unblock.md) · [Task order](tasks.md) · [Evidence and decisions](inputs.md) · [Allocation contract](allocation.md) · [Machine Allocations register](register.md)
+[Manager handoff](inputs.md#manager-handoff) · [First actions](unblock.md) · [Task order](tasks.md) · [Evidence and decisions](inputs.md) · [Allocation contract](allocation.md) · [Machine Allocations register](register.md)
 
 ## Outcome and scope
 

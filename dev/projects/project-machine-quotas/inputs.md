@@ -22,6 +22,27 @@
 
 **Phase:** planning
 
+## Manager handoff
+
+The owner will assign this project to a separate manager using the [project routing profile](manager-routing.yaml). The difficulty review at [4b13ebe7](https://github.com/banodoco/otto/tree/4b13ebe72751377bdfd2e5e6fe5afdf5427b88f3/dev/projects/project-machine-quotas) moved MQ-0A and MQ-8 to N and MQ-5 and MQ-7 to X. All proof obligations, two independent review stops and existing launch owners remain in force.
+
+1. **Confirm custody.** Read the [plan](plan.md), [task table](tasks.md) and [launch handoffs](unblock.md). Reconcile the accepted revision, current holders, existing requests and task events with Otto Lead. Record the owner's actual start instruction or delegation for MQ-D0, the Lead's placement and appointment for MQ-D1 and the Run start before MQ-1. Avoid duplicate claims. The existing owners can proceed with MQ-0A and MQ-0W independently.
+2. **Select this profile explicitly.** From the Otto repository root run the following [binding checks](../../../guidance/workstreams/start-session.md#resolve-bindings) on the accepted revision. These commands inspect the selection without launching workers.
+
+   ```bash
+   profile=projects/project-machine-quotas/manager-routing.yaml
+   python3 -B -m otto.managed_models --root dev --profile "$profile"
+   for route in N X S T plan_judgment
+   do
+     python3 -B -m otto.managed_models --root dev --profile "$profile" --route "$route"
+   done
+   python3 -B -m otto.managed_models --root dev --profile "$profile" --role reviewer
+   ```
+
+3. **Verify before dispatch.** Pin the profile path and SHA-256 in the run and use that same selection for dispatch and permit verification. Check model, provider, effort and helper availability on the actual worker hosts. Record requested and observed bindings separately. Hold only the affected work on a mismatch. Report the missing route to the Lead and obtain an explicit decision before any substitution. Keep other projects on their own profiles.
+4. **Manage the work.** Dispatch each ready card on the route in the [task table](tasks.md). Give every X and S worker N helpers for bounded investigation, fixtures, edits and tests. The primary worker owns the design, integration and proof. Run independent tasks concurrently where assignments, file leases and capacity permit. Keep each review read-only with a fresh reviewer independent of the authors. Record the exact revision and verdict and resolve any HOLD under the existing allowance.
+5. **Follow through.** Verify the [immediate Lead notifications](unblock.md#notify-otto-lead-immediately) and first work separately. Respect MQ-D2 and the existing rollout gates. Report remaining blockers with owners, continue eligible work and close only against [completion](plan.md#completion).
+
 ## What was verified
 
 - At the planning revision both projects had zero remote task refs. The review-limit check showed WOP-RS1, WOP-R, RS1 and R unused in their respective projects. [Workspace Practices](../workspace-operating-practices/inputs.md) still required actual session bindings and a recorded start. Recheck all live facts before acting.
