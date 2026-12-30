@@ -26,7 +26,9 @@ classes -- and hands every Git read and conditional push to the leaf.
 from __future__ import annotations
 
 import json
+import os
 import re
+import subprocess
 from pathlib import Path
 from typing import Any, Mapping
 
@@ -99,6 +101,19 @@ def _validate_document(document: Mapping[str, Any]) -> Mapping[str, Any]:
     return document
 
 
+class ControllerGit(GitTreeCas):
+    """Bound remote operations without changing the shared CAS transport."""
+
+    def _git(self, args, *, cwd=None, env=None):
+        try:
+            return subprocess.run(
+                ["git", *args], cwd=cwd, text=True, capture_output=True, input="",
+                timeout=4, env={**os.environ, **(env or {}), "GIT_TERMINAL_PROMPT": "0"})
+        except subprocess.TimeoutExpired as exc:
+            # In particular a lost push reply is not proof the push failed.
+            raise ControllerRefused(f"controller git {args[0]} timed out") from exc
+
+
 class GitCas:
     """One ref, read and written with compare-and-swap, as a local bare mirror.
 
@@ -120,8 +135,8 @@ class GitCas:
         self.blob = str(blob)
         # ``mirror`` is accepted for callers that used to pin the disposable
         # mirror's directory; the shared leaf owns its own, so it is not needed.
-        self._cas = GitTreeCas(self.remote, ref=self.ref, error=ControllerRefused,
-                               conflict=FenceConflict)
+        self._cas = ControllerGit(self.remote, ref=self.ref, error=ControllerRefused,
+                                  conflict=FenceConflict)
 
     # -- reads ------------------------------------------------------------ #
     def remote_sha(self) -> str | None:

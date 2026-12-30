@@ -12,9 +12,8 @@ The rule is deliberately simple and conservative:
 * a schedule's **period** is the smallest gap between two consecutive slot
   instants the declaration produces (``interval`` ``30m`` → 1800 s, ``cron``
   ``0 9 * * *`` → 86400 s, ``weekly`` ``mon 09:30`` → 7 d, ``once`` → none);
-* the **tick** is the finest period across the enabled schedules — the timer
-  wakes at least as often as the tightest declared cadence, so no declared slot
-  is ever evaluated late;
+* the **tick** also accounts for the phase of a cron row — five-minute
+  polls staggered across minutes 0–4 require minute resolution;
 * the tick is **rounded down** to the nearest cadence ``systemd`` can express
   exactly (and ``launchd`` can hold as an integer), so the rendered unit never
   asks for an interval the supervisor cannot keep.
@@ -28,6 +27,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from math import gcd
 from typing import Any, Iterable, Protocol
 
 __all__ = [
@@ -134,8 +134,16 @@ def on_calendar(seconds: int) -> str:
 
 def tick_for(specs: Iterable[Any]) -> Tick:
     """The cadence the declared ``specs`` need, generated rather than assumed."""
-    periods = [period for spec in specs
-               if (period := schedule_period_seconds(spec)) is not None]
+    periods = []
+    for spec in specs:
+        period = schedule_period_seconds(spec)
+        if period is None:
+            continue
+        if getattr(spec, "kind", None) == "cron":
+            first = spec.next_slot(_ANCHOR)
+            phase = int((_instant(first) - _ANCHOR).total_seconds())
+            period = gcd(period, phase)
+        periods.append(period)
     raw = min(periods) if periods else DEFAULT_TICK_SECONDS
     seconds = _round_down(max(raw, MIN_TICK_SECONDS))
     return Tick(seconds=seconds, on_calendar=on_calendar(seconds))

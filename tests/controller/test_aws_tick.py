@@ -1,0 +1,986 @@
+"""Focused proof for ``python -m deploy.aws.controller.tick`` and its pinned Step 0 bundle.
+
+No AWS account, network, real clock or sleep is used: the fleet is a stateful fake
+that follows the real fleet function's job rules (idempotent on job id +
+byte-identical request, ``Unconfirmed submission`` for a reserved id with no
+command), the clock is injected, and the shell scripts are run only against a
+throw-away ``HOME`` with every scratch path redirected.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import importlib
+import io
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+if str(_REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(_REPO_ROOT))
+
+from otto import adherence  # noqa: E402
+
+# ``deploy.*`` is imported for the duration of this module only. Other suites assert
+# that no ``deploy`` module is loaded in the shared test process (they model a wheel
+# without it), so the import happens in ``setUpModule`` and is purged afterwards.
+tick = Ec2FleetConfig = Ec2FleetTransport = FleetRefused = InvocationError = RetryPolicy = None
+
+
+def setUpModule() -> None:
+    global tick, Ec2FleetConfig, Ec2FleetTransport, FleetRefused, InvocationError, RetryPolicy
+    tick = importlib.import_module("deploy.aws.controller.tick")
+    transport = importlib.import_module("deploy.aws.driver.ec2_fleet_transport")
+    Ec2FleetConfig = transport.Ec2FleetConfig
+    Ec2FleetTransport = transport.Ec2FleetTransport
+    FleetRefused = transport.FleetRefused
+    InvocationError = transport.InvocationError
+    RetryPolicy = transport.RetryPolicy
+
+
+def tearDownModule() -> None:
+    for name in [name for name in sys.modules if name == "deploy" or name.startswith("deploy.")]:
+        del sys.modules[name]
+
+
+BUNDLE = _REPO_ROOT / "deploy" / "aws" / "controller"
+HOST = "i-0123456789abcdef0"
+OTHER_HOST = "i-0fedcba9876543210"
+PREFIX = ("s3://omp-astrid-storage-example/workspace/otto-controller/releases/"
+          + "a" * 40)
+ROUTING = "default_route: fast\nroutes:\n  fast:\n    model: local/fast-model\n    effort: low\n"
+SLOT = "lead@2026-12-30T10:00Z"
+INTENT = "intent-lead-174-20261230T1000Z"
+COMMAND = "11111111-2222-3333-4444-555555555555"
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+class Clock:
+    def __init__(self) -> None:
+        self.now = 1000.0
+        self.slept: list[float] = []
+
+    def monotonic(self) -> float:
+        return self.now
+
+    def sleep(self, seconds: float) -> None:
+        self.slept.append(seconds)
+        self.now += seconds
+
+
+class FakeFleet:
+    """The fleet function's job rules, in memory, with fault injection."""
+
+    def __init__(self, state_dir: Path | None = None, *, state: str = "running") -> None:
+        self.state_dir = state_dir
+        self.state = state
+        self.ready_after = 0          # ``ready`` answers False this many times first
+        self.calls: list[str] = []
+        self.jobs: dict[str, dict] = {}
+        self.submits: list[dict] = []
+        self.refuse: str | None = None          # raise FleetRefused on the first send
+        self.fault: str | None = None           # lost_before_command | lost_after_command
+        self.start_error: str | None = None
+        self.poll_script: list[dict] = [{"status": "Pending"},
+                                        {"status": "Success", "exit_code": 0, "stdout": ""}]
+        self.poll_error = False
+        self.message_texts: list[tuple[str, str]] = []
+        self.intent_durable_at_submit: bool | None = None
+
+    # -- host ----------------------------------------------------------------
+    def status(self, instance_id):
+        self.calls.append("status")
+        return {"instance": {"name": "w", "instance_id": instance_id, "state": self.state}}
+
+    def start_host(self, instance_id):
+        self.calls.append("start")
+        if self.start_error:
+            raise FleetRefused(self.start_error)
+        self.state = "running"
+        return {"instance": {"state": "pending"}}
+
+    def ready(self, instance_id):
+        self.calls.append("ready")
+        if self.ready_after > 0:
+            self.ready_after -= 1
+            return {"instance_id": instance_id, "ready": False}
+        return {"instance_id": instance_id, "ready": True}
+
+    def stop_host(self, instance_id):
+        self.calls.append("stop")
+        self.state = "stopped"
+        return {"instance": {"state": "stopping"}}
+
+    # -- jobs ----------------------------------------------------------------
+    def submit_job(self, *, instance_id, prompt, model, minutes, workspace, tools="on",
+                   job_id=None, owner=None, resume_job=None):
+        self.calls.append("submit")
+        request = {"instance_id": instance_id, "job_id": job_id, "prompt": prompt, "model": model,
+                   "minutes": minutes, "workspace": workspace, "tools": tools}
+        self.submits.append(request)
+        if self.state_dir is not None:
+            durable = [p.read_text() for p in (self.state_dir / "intents").glob("host-*.json")]
+            self.intent_durable_at_submit = any(job_id in text for text in durable)
+        digest = hashlib.sha256(json.dumps(request, sort_keys=True).encode()).hexdigest()
+        row = self.jobs.get(job_id)
+        if row is not None:
+            if row["digest"] != digest:
+                raise FleetRefused("Job ID already reserved for another request")
+            if not row.get("command_id"):
+                raise FleetRefused("Unconfirmed submission. Check with administrator before retrying")
+            return {"job_id": job_id, "command_id": row["command_id"], "status": "Pending"}
+        if self.refuse:
+            raise FleetRefused(self.refuse)
+        row = self.jobs[job_id] = {"digest": digest, "command_id": None, "polls": 0}
+        if self.fault == "lost_before_command":
+            raise InvocationError("aws lambda invoke failed (255): timed out")
+        row["command_id"] = COMMAND
+        if self.fault == "lost_after_command":
+            raise InvocationError("fleet function returned an empty response")
+        return {"job_id": job_id, "command_id": COMMAND, "status": "Pending"}
+
+    def poll_result(self, job_id, instance_id, command_id):
+        self.calls.append("poll")
+        if self.poll_error:
+            raise InvocationError("aws lambda invoke failed (255): throttled")
+        row = self.jobs.get(job_id)
+        if row is None or row["command_id"] != command_id:
+            raise FleetRefused("Unknown job or command")
+        index = min(row["polls"], len(self.poll_script) - 1)
+        row["polls"] += 1
+        return {"job_id": job_id, "command_id": command_id, **self.poll_script[index]}
+
+    def messages(self, job_id):
+        self.calls.append("messages")
+        return {"messages": [{"time": "2026-12-30T10:05:00Z", "role": role, "text": text}
+                             for role, text in self.message_texts]}
+
+
+class TickCase(unittest.TestCase):
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.state = self.tmp / "state"
+        self.routing = self.tmp / "model-routing.yaml"
+        self.routing.write_text(ROUTING, encoding="utf-8")
+        self.clock = Clock()
+        self.logs: list[str] = []
+
+    def args(self, *extra: str, host: str = HOST, workspace: str = "otto") -> list[str]:
+        return ["--host", host, "--role", "lead", "--target", "banodoco/otto#174",
+                "--workspace", workspace, "--routing-file", str(self.routing),
+                "--state-dir", str(self.state), "--release-prefix", PREFIX,
+                "--allowed-host", host, "--poll-interval", "1", *extra]
+
+    def env(self, **extra: str) -> dict[str, str]:
+        base = {"OTTO_SLOT_OB": SLOT, "OTTO_CONTROLLER_INTENT_ID": INTENT,
+                "OTTO_CONTROLLER_TIMEOUT_SECONDS": "900"}
+        base.update(extra)
+        return base
+
+    def run_tick(self, fleet, *extra: str, env=None, host: str = HOST, workspace: str = "otto"):
+        out = io.StringIO()
+        code = tick.main(self.args(*extra, host=host, workspace=workspace),
+                         env=self.env() if env is None else env, fleet=fleet,
+                         sleep=self.clock.sleep, monotonic=self.clock.monotonic, out=out, log=self.logs.append)
+        lines = out.getvalue().splitlines()
+        self.assertEqual(len(lines), 1, "exactly one receipt line on stdout")
+        return code, json.loads(lines[0])
+
+    def fleet(self, **kwargs) -> FakeFleet:
+        return FakeFleet(self.state, **kwargs)
+
+    def green_output(self, slot: str = SLOT) -> dict:
+        return {"status": "Success", "exit_code": 0, "stdout": (
+            f"tick-prelude: disk free=20000MiB (pruned=no)\n"
+            f"check-in: ok | slot={slot} | did=2 | blocked=0 | ack=none | next=none\n")}
+
+
+# --------------------------------------------------------------------------- #
+class BundleTests(TickCase):
+    def test_pins_match_the_shipped_files_and_agree_with_each_other(self):
+        digests = tick.verify_bundle(BUNDLE)
+        self.assertEqual(tick.TICK_PRELUDE_SHA256, _sha(BUNDLE / "tick-prelude.sh"))
+        pinned = (BUNDLE / "gh-overlay.sh.sha256").read_text().split()[0]
+        self.assertEqual(pinned, _sha(BUNDLE / "gh-overlay.sh"))
+        self.assertEqual(digests["overlay_sha256"], pinned)
+        self.assertIn(f"\nG={pinned}\n", (BUNDLE / "tick-prelude.sh").read_text())
+
+    def test_missing_or_drifted_files_refuse(self):
+        for victim, how, reason in (
+                ("tick-prelude.sh", "drift", "bundle_drift"),
+                ("gh-overlay.sh", "drift", "bundle_drift"),
+                ("gh-overlay.sh.sha256", "drift", "bundle_drift"),
+                ("tick-prelude.sh", "missing", "bundle_missing"),
+                ("gh-overlay.sh", "missing", "bundle_missing"),
+                ("gh-overlay.sh.sha256", "missing", "bundle_missing")):
+            with self.subTest(victim=victim, how=how):
+                work = self.tmp / f"{victim}-{how}"
+                shutil.copytree(BUNDLE, work, ignore=shutil.ignore_patterns("__pycache__"))
+                if how == "missing":
+                    (work / victim).unlink()
+                elif victim.endswith(".sha256"):
+                    (work / victim).write_text("0" * 64 + "  gh-overlay.sh\n")
+                else:
+                    with (work / victim).open("a") as handle:
+                        handle.write("# drift\n")
+                with self.assertRaises(tick.Refused) as caught:
+                    tick.verify_bundle(work)
+                self.assertEqual(caught.exception.reason, reason)
+
+    def test_a_drifted_bundle_launches_nothing(self):
+        fleet = self.fleet()
+        real = tick.verify_bundle
+        try:
+            tick.verify_bundle = lambda directory=None: (_ for _ in ()).throw(
+                tick.Refused("bundle_drift", "tick-prelude.sh does not match its pin"))
+            code, receipt = self.run_tick(fleet)
+        finally:
+            tick.verify_bundle = real
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (4, "failed", "bundle_drift"))
+        self.assertFalse(receipt["launched"])
+        self.assertEqual(fleet.calls, [])
+
+    def test_scripts_parse_under_every_available_bash(self):
+        shells = [shutil.which("bash")]
+        if Path("/bin/bash").exists():
+            shells.append("/bin/bash")
+        for shell in {item for item in shells if item}:
+            for name in ("tick-prelude.sh", "gh-overlay.sh"):
+                with self.subTest(shell=shell, script=name):
+                    done = subprocess.run([shell, "-n", str(BUNDLE / name)],
+                                          capture_output=True, text=True)
+                    self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_no_legacy_paths_and_no_floating_main(self):
+        for name in ("tick-prelude.sh", "gh-overlay.sh", "tick.py"):
+            text = (BUNDLE / name).read_text().lower()
+            with self.subTest(file=name):
+                for banned in ("personal-relay", "/opt/personal", "relay-cli", "otto_float",
+                               "otto_canary_ref", "float_bin", "otto_tools"):
+                    self.assertNotIn(banned, text)
+        prelude = (BUNDLE / "tick-prelude.sh").read_text()
+        # Hygiene thresholds and the never-force cleanup survive the cutover.
+        self.assertIn("DISK_WARN_PCT=\"${TICK_PRELUDE_DISK_WARN_PCT:-70}\"", prelude)
+        self.assertIn("DISK_STOP_PCT=\"${TICK_PRELUDE_DISK_STOP_PCT:-90}\"", prelude)
+        self.assertIn("-mindepth 1 -maxdepth 1", prelude)
+        self.assertNotIn("worktree remove --force", prelude)
+        self.assertNotIn("worktree remove -f", prelude)
+        self.assertIn("tomllib", prelude)
+
+
+# --------------------------------------------------------------------------- #
+class Step0Tests(TickCase):
+    def test_both_files_come_from_the_one_release_prefix_and_are_verified_before_running(self):
+        for workspace, mode in (("astrid-dev", "astrid"), ("astrid", "astrid"),
+                                ("otto", "repo otto"), ("home", "repo"), (None, "repo")):
+            with self.subTest(workspace=workspace):
+                line = tick.step0_lines(workspace=workspace, release_prefix=PREFIX)[1]
+                self.assertEqual(tick.prelude_mode(workspace), mode)
+                self.assertIn(f"bash $P/tick-prelude.sh {mode})", line)
+                self.assertIn(f"R={PREFIX};", line)
+                self.assertIn(f"S={tick.TICK_PRELUDE_SHA256}", line)
+                self.assertIn("$R/tick-prelude.sh", line)
+                self.assertIn("$R/gh-overlay.sh", line)
+                self.assertNotIn("/opt/", line)
+                # The verifier runs before the only `bash $P/...`.
+                self.assertLess(line.index("if v;then"), line.index("bash $P/"))
+                self.assertIn(tick.PRELUDE_FAULT_MARKER, line)
+
+    def test_a_floating_or_foreign_prefix_is_refused(self):
+        for bad in ("s3://b/workspace/otto-controller/releases/latest",
+                    "s3://b/workspace/otto-controller/releases/main",
+                    "s3://b/workspace/personal-relay/release",
+                    "https://example.com/releases/" + "a" * 40,
+                    PREFIX + "/", ""):
+            with self.subTest(prefix=bad), self.assertRaises(tick.Refused):
+                tick.step0_lines(workspace="otto", release_prefix=bad)
+
+    def test_worst_case_prompt_fits_the_fleet_cap_without_elision(self):
+        for workspace in ("astrid-dev", "a-very-long-workspace-name-for-otto-repo-mode"):
+            with self.subTest(workspace=workspace):
+                prompt = tick.render_wake_prompt(
+                    role="initiative-lead", target="peteromallet/2nd-Renaissance-Man#1",
+                    host=HOST, workspace=workspace, lane="a-long-lane-name-x" * 2,
+                    slot="astrid-initiative-lead-deep-12h@2026-12-30T10:00Z", model="vendor/model-id",
+                    route="thorough", brief_sha256="b" * 64,
+                    reference_docs=["releases/r1.md", "vision.md", "README.md"],
+                    event_comment_ids=list(range(100, 130)), deep=True, minutes=120,
+                    fault_board="peteromallet/2nd-Renaissance-Man#1", release_prefix=PREFIX)
+                self.assertLessEqual(len(prompt.encode()), tick.PROMPT_LIMIT_BYTES)
+                for marker in ("Post-launch actions", "**1.", "**2.", "**3.", "**4.", "check-in:"):
+                    self.assertIn(marker, prompt)
+
+    def test_a_prompt_that_cannot_fit_refuses_instead_of_truncating(self):
+        with self.assertRaises(tick.Refused) as caught:
+            tick.render_wake_prompt(
+                role="lead", target="banodoco/otto#174", host=HOST, workspace="otto", lane=None,
+                slot=SLOT, model="m/x", route=None, brief_sha256="b" * 64,
+                reference_docs=["docs/" + "x" * 3000 + ".md"], event_comment_ids=[], deep=False,
+                minutes=60, fault_board="banodoco/otto#174", release_prefix=PREFIX)
+        self.assertEqual(caught.exception.reason, "prompt_too_large")
+
+
+# --------------------------------------------------------------------------- #
+class LifecycleTests(TickCase):
+    def test_green_run_both_workspace_modes_submit_home_and_persist_before_submit(self):
+        for workspace, mode in (("astrid-dev", "astrid"), ("otto", "repo otto")):
+            with self.subTest(workspace=workspace):
+                self.state = self.tmp / f"state-{workspace}"
+                fleet = self.fleet(state="stopped")
+                fleet.poll_script = [{"status": "Pending"}, self.green_output()]
+                code, receipt = self.run_tick(fleet, workspace=workspace)
+                self.assertEqual((code, receipt["status"], receipt["outcome"]), (0, "ok", "green"))
+                self.assertEqual(fleet.calls[:4], ["status", "start", "ready", "submit"])
+                sent = fleet.submits[0]
+                self.assertEqual(sent["workspace"], "home")       # never fleet workspace=astrid
+                self.assertEqual(sent["job_id"], tick.derive_job_id(INTENT))
+                self.assertTrue(fleet.intent_durable_at_submit)    # job id persisted BEFORE submit
+                self.assertIn(f"bash $P/tick-prelude.sh {mode})", sent["prompt"])
+                self.assertLessEqual(len(sent["prompt"].encode()), tick.PROMPT_LIMIT_BYTES)
+                self.assertTrue(receipt["launched"])
+                self.assertEqual(receipt["fleet_workspace"], "home")
+                self.assertEqual(receipt["slot_ob"], SLOT)
+                self.assertEqual(receipt["intent_id"], INTENT)
+                self.assertEqual(receipt["adherence"]["verdict"], "GREEN")
+                self.assertEqual(receipt["adherence"]["checkin_state"], "ok")
+                self.assertEqual(receipt["stopped"], {"ok": True, "kept_warm": True})
+                self.assertNotIn("stop", fleet.calls)
+
+    def test_adherence_is_recorded_once_through_otto_adherence(self):
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        self.run_tick(fleet)
+        ticks, error = adherence.read_ticks(self.state)
+        self.assertIsNone(error)
+        self.assertEqual(len(ticks), 1)
+        self.assertEqual((ticks[0].outcome, ticks[0].ok, ticks[0].window), ("ran", True, SLOT))
+        self.assertEqual(ticks[0].model_id, "local/fast-model")
+        self.assertEqual(set(ticks[0].markers), set(adherence.REQUIRED_MARKERS))
+        detail = json.loads(ticks[0].detail)
+        self.assertEqual(detail["job_id"], tick.derive_job_id(INTENT))
+        # Replaying the same intent after the terminal record adds nothing.
+        code, replay = self.run_tick(fleet)
+        self.assertEqual((code, replay["status"]), (0, "ok"))
+        self.assertEqual(len(adherence.read_ticks(self.state)[0]), 1)
+        self.assertEqual(len(fleet.submits), 1)
+
+    def test_a_running_host_is_not_started_and_a_job_id_from_the_controller_is_used(self):
+        fleet = self.fleet(state="running")
+        fleet.poll_script = [self.green_output()]
+        job = "c" * 32
+        code, receipt = self.run_tick(fleet, env=self.env(OTTO_CONTROLLER_JOB_ID=job))
+        self.assertEqual(code, 0)
+        self.assertNotIn("start", fleet.calls)
+        self.assertEqual(fleet.submits[0]["job_id"], job)
+        self.assertEqual(receipt["job_id"], job)
+
+    def test_only_an_allowed_target_is_ever_started(self):
+        fleet = self.fleet(state="stopped")
+        out = io.StringIO()
+        code = tick.main(["--host", OTHER_HOST, "--role", "lead", "--target", "banodoco/otto#174",
+                          "--routing-file", str(self.routing), "--state-dir", str(self.state),
+                          "--release-prefix", PREFIX, "--allowed-host", HOST],
+                         env=self.env(), fleet=fleet, sleep=self.clock.sleep,
+                         monotonic=self.clock.monotonic, out=out,
+                         log=lambda line: None)
+        receipt = json.loads(out.getvalue())
+        self.assertEqual((code, receipt["reason"], receipt["launched"]), (4, "host_not_allowed", False))
+        self.assertEqual(fleet.calls, [])
+        # No allow-list at all is a refusal too, never an open door.
+        out = io.StringIO()
+        code = tick.main(["--host", HOST, "--role", "lead", "--target", "banodoco/otto#174",
+                          "--routing-file", str(self.routing), "--state-dir", str(self.state),
+                          "--release-prefix", PREFIX],
+                         env=self.env(), fleet=fleet, sleep=self.clock.sleep,
+                         monotonic=self.clock.monotonic, out=out,
+                         log=lambda line: None)
+        self.assertEqual((code, json.loads(out.getvalue())["reason"]), (4, "no_allowed_hosts"))
+        self.assertEqual(fleet.calls, [])
+
+    def test_allowed_hosts_may_come_from_the_environment(self):
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        out = io.StringIO()
+        code = tick.main(["--host", HOST, "--role", "lead", "--target", "banodoco/otto#174",
+                          "--routing-file", str(self.routing), "--state-dir", str(self.state),
+                          "--release-prefix", PREFIX],
+                         env=self.env(OTTO_CONTROLLER_ALLOWED_HOSTS=f"{OTHER_HOST}, {HOST}"),
+                         fleet=fleet, sleep=self.clock.sleep, monotonic=self.clock.monotonic, out=out, log=lambda line: None)
+        self.assertEqual(code, 0)
+
+    def test_host_that_never_becomes_ready_defers_without_a_submit(self):
+        fleet = self.fleet(state="stopped")
+        fleet.ready_after = 10 ** 6
+        code, receipt = self.run_tick(fleet, "--ready-timeout", "60")
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (75, "deferred", "not_ready"))
+        self.assertFalse(receipt["launched"])
+        self.assertNotIn("submit", fleet.calls)
+        self.assertLessEqual(sum(self.clock.slept), 60 + 5)
+
+    def test_start_failure_defers_without_a_submit(self):
+        fleet = self.fleet(state="stopped")
+        fleet.start_error = "Instance not visible in this fleet"
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["reason"]), (75, "start_failed"))
+        self.assertNotIn("submit", fleet.calls)
+
+    def test_transition_refusal_is_retried_then_succeeds(self):
+        fleet = self.fleet(state="stopped")
+        attempts = {"n": 0}
+        real = fleet.start_host
+
+        def flaky(instance_id):
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise FleetRefused("Wait for the current state transition before retrying")
+            return real(instance_id)
+
+        fleet.start_host = flaky
+        fleet.poll_script = [self.green_output()]
+        code, _ = self.run_tick(fleet)
+        self.assertEqual((code, attempts["n"]), (0, 3))
+        self.assertEqual(self.clock.slept.count(tick.TRANSITION_SLEEP), 2)
+
+    def test_dry_run_makes_no_fleet_call_and_writes_nothing(self):
+        fleet = self.fleet()
+        code, receipt = self.run_tick(fleet, "--dry-run")
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (0, "ok", "dry-run"))
+        self.assertEqual(fleet.calls, [])
+        self.assertFalse(receipt["launched"])
+        self.assertEqual(receipt["would_run"]["prelude_mode"], "repo otto")
+        self.assertFalse(self.state.exists())
+
+
+# --------------------------------------------------------------------------- #
+class RecoveryTests(TickCase):
+    def test_same_job_is_resumed_after_a_poll_deadline_never_resubmitted(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "InProgress"}]
+        code, first = self.run_tick(fleet)
+        self.assertEqual((code, first["status"], first["reason"]), (1, "unknown", "deadline"))
+        job_id, command_id = first["job_id"], first["command_id"]
+        self.assertEqual(command_id, COMMAND)
+        self.assertTrue(first["launched"])
+        self.assertEqual(len(fleet.submits), 1)
+        # The restart: same intent, the job has meanwhile finished.
+        fleet.poll_script = [self.green_output()]
+        fleet.jobs[job_id]["polls"] = 0
+        code, second = self.run_tick(fleet)
+        self.assertEqual((code, second["status"]), (0, "ok"))
+        self.assertEqual((second["job_id"], second["command_id"]), (job_id, command_id))
+        self.assertTrue(second["adopted"])
+        self.assertEqual(len(fleet.submits), 1, "recovery must not submit a second time")
+
+    def test_lost_reply_after_the_fleet_stored_the_command_resubmits_byte_identically(self):
+        fleet = self.fleet()
+        fleet.fault = "lost_after_command"
+        code, first = self.run_tick(fleet)
+        self.assertEqual((code, first["status"], first["reason"]), (1, "unknown", "submission_unconfirmed"))
+        self.assertIsNone(first["command_id"])
+        fleet.fault = None
+        fleet.poll_script = [self.green_output()]
+        code, second = self.run_tick(fleet)
+        self.assertEqual((code, second["status"]), (0, "ok"))
+        self.assertEqual(len(fleet.jobs), 1, "one job, ever")
+        self.assertEqual(fleet.submits[0], fleet.submits[1], "the resubmission is byte-identical")
+
+    def test_unknown_submission_is_never_launched_a_second_time(self):
+        fleet = self.fleet()
+        fleet.fault = "lost_before_command"
+        code, first = self.run_tick(fleet)
+        self.assertEqual((code, first["status"]), (1, "unknown"))
+        fleet.fault = None
+        code, second = self.run_tick(fleet)
+        # The fleet itself answers `Unconfirmed submission`; that is still unknown.
+        self.assertEqual((code, second["status"], second["reason"]), (1, "unknown", "submission_unconfirmed"))
+        self.assertEqual(len(fleet.jobs), 1)
+        self.assertEqual(second["job_id"], first["job_id"])
+
+    def test_transport_refusal_before_reservation_is_a_proven_no_launch(self):
+        for message in ("Fleet busy. Retry shortly", "SSM not online. Retry shortly",
+                        "Instance must be running", "Instance not visible in this fleet"):
+            with self.subTest(message=message):
+                self.state = self.tmp / ("s-" + re.sub(r"\W", "", message)[:12])
+                fleet = self.fleet()
+                fleet.refuse = message
+                code, receipt = self.run_tick(fleet)
+                self.assertEqual((code, receipt["status"], receipt["reason"]),
+                                 (75, "deferred", "submit_refused"))
+                self.assertFalse(receipt["launched"])
+                self.assertEqual(fleet.jobs, {})
+                # Nothing is left behind to block the retry, which then simply succeeds.
+                fleet.refuse = None
+                fleet.poll_script = [self.green_output()]
+                code, retry = self.run_tick(fleet)
+                self.assertEqual((code, retry["status"]), (0, "ok"))
+
+    def test_other_refusals_are_unknown_not_a_proof_of_no_launch(self):
+        fleet = self.fleet()
+        fleet.refuse = "fleet function errored: Unhandled"
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"]), (1, "unknown"))
+
+    def test_a_job_in_flight_on_the_host_defers_a_different_obligation(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "InProgress"}]
+        self.run_tick(fleet)                                   # leaves intent A running
+        other = self.env(OTTO_CONTROLLER_INTENT_ID="intent-other", OTTO_SLOT_OB="other@2026-12-30T11:00Z")
+        code, receipt = self.run_tick(fleet, env=other)
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (75, "deferred", "job_in_flight"))
+        self.assertEqual(len(fleet.submits), 1)
+        # Once A is terminal the other obligation proceeds.
+        job = next(iter(fleet.jobs))
+        fleet.jobs[job]["polls"] = 0
+        fleet.poll_script = [self.green_output()]
+        code, receipt = self.run_tick(fleet, env=other)
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        self.assertEqual(len(fleet.submits), 2)
+
+    def test_host_lock_defers_without_touching_the_fleet(self):
+        fleet = self.fleet()
+        held = tick.HostLock(self.state, HOST)
+        self.assertTrue(held.acquire())
+        self.addCleanup(held.release)
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (75, "deferred", "host_locked"))
+        self.assertEqual(fleet.calls, [])
+
+    def test_an_unreadable_intent_store_refuses_rather_than_risking_a_second_job(self):
+        path = self.state / "intents" / f"host-{HOST}.json"
+        path.parent.mkdir(parents=True)
+        path.write_text("{not json")
+        fleet = self.fleet()
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["reason"]), (4, "intent_store_unreadable"))
+        self.assertNotIn("submit", fleet.calls)
+
+    def test_a_crash_is_always_a_receipt_and_is_classified_by_what_could_have_been_sent(self):
+        real_put = tick.IntentStore.put
+        try:
+            # Before the intent is durable nothing can have been sent: a refusal.
+            def never_durable(self, record):
+                raise OSError("disk full")
+
+            tick.IntentStore.put = never_durable
+            fleet = self.fleet()
+            code, receipt = self.run_tick(fleet)
+            self.assertEqual((code, receipt["status"], receipt["reason"]), (4, "failed", "internal_error"))
+            self.assertNotIn("submit", fleet.calls)
+
+            # After the submit the job may exist: unknown, and its identity is kept.
+            self.state = self.tmp / "later"
+            calls = {"n": 0}
+
+            def dies_after_submit(self, record):
+                calls["n"] += 1
+                if calls["n"] > 1:
+                    raise OSError("disk full")
+                return real_put(self, record)
+
+            tick.IntentStore.put = dies_after_submit
+            fleet = self.fleet()
+            code, receipt = self.run_tick(fleet)
+            self.assertEqual((code, receipt["status"], receipt["reason"]), (1, "unknown", "internal_error"))
+            self.assertEqual(receipt["job_id"], tick.derive_job_id(INTENT))
+        finally:
+            tick.IntentStore.put = real_put
+
+    def test_poll_errors_end_the_poll_as_unknown_and_keep_the_job(self):
+        fleet = self.fleet()
+        fleet.poll_error = True
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (1, "unknown", "poll_failed"))
+        self.assertEqual(receipt["command_id"], COMMAND)
+
+
+# --------------------------------------------------------------------------- #
+class RealTransportTests(TickCase):
+    """The adapter over the real ``Ec2FleetTransport``, with only the AWS call faked."""
+
+    def transport(self, handler):
+        config = Ec2FleetConfig(function_arn="fleet-fn", aws_bin="aws")
+
+        def invoker(invocation):
+            return handler(json.loads(invocation.payload))
+
+        return Ec2FleetTransport(config, invoker=invoker, sleeper=lambda s: None,
+                                 retry=RetryPolicy(max_attempts=2, base_delay=0, max_delay=0, jitter=0))
+
+    def test_full_lifecycle_over_the_real_transport(self):
+        seen: list[dict] = []
+
+        def handler(request):
+            seen.append(request)
+            action = request["action"]
+            if action == "status":
+                return {"instance": {"state": "stopped"}}
+            if action == "start":
+                return {"instance": {"state": "pending"}}
+            if action == "ready":
+                return {"instance_id": request["instance_id"], "ready": True}
+            if action == "run":
+                return {"instance_id": request["instance_id"], "job_id": request["job_id"],
+                        "command_id": COMMAND, "status": "Pending"}
+            if action == "result":
+                return {"status": "Success", "exit_code": 0, "stdout": self.green_output()["stdout"]}
+            if action == "messages":
+                return {"messages": []}
+            raise AssertionError(action)
+
+        code, receipt = self.run_tick(self.transport(handler))
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        self.assertEqual([r["action"] for r in seen if r["action"] != "result"],
+                         ["status", "start", "ready", "run", "messages"])
+        run = next(r for r in seen if r["action"] == "run")
+        self.assertEqual((run["workspace"], run["tools"], run["job_id"]),
+                         ("home", "on", tick.derive_job_id(INTENT)))
+        self.assertLessEqual(len(run["prompt"].encode()), tick.PROMPT_LIMIT_BYTES)
+
+    def test_fleet_error_replies_are_classified_by_what_they_prove(self):
+        for error, status, code_expected in (
+                ("Fleet busy. Retry shortly", "deferred", 75),
+                ("SSM not online. Retry shortly", "deferred", 75),
+                ("Unconfirmed submission. Check with administrator before retrying", "unknown", 1),
+                ("Job ID already reserved for another request", "unknown", 1)):
+            with self.subTest(error=error):
+                self.state = self.tmp / ("t-" + re.sub(r"\W", "", error)[:10])
+
+                def handler(request, error=error):
+                    if request["action"] == "status":
+                        return {"instance": {"state": "running"}}
+                    if request["action"] == "ready":
+                        return {"ready": True}
+                    return {"error": error}
+
+                code, receipt = self.run_tick(self.transport(handler))
+                self.assertEqual((code, receipt["status"]), (code_expected, status))
+
+
+# --------------------------------------------------------------------------- #
+class AdoptOnlyTests(TickCase):
+    def test_adopt_only_polls_a_known_job_and_never_submits_or_starts(self):
+        fleet = self.fleet(state="stopped")
+        job = "d" * 32
+        fleet.jobs[job] = {"digest": "x", "command_id": COMMAND, "polls": 0}
+        fleet.poll_script = [self.green_output()]
+        code, receipt = self.run_tick(
+            fleet, "--command-id", COMMAND,
+            env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1", OTTO_CONTROLLER_JOB_ID=job))
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        self.assertTrue(receipt["adopted"])
+        self.assertFalse(receipt["launched"])
+        self.assertEqual(set(fleet.calls) - {"poll", "messages"}, set())
+
+    def test_adopt_only_reports_a_failed_terminal_job(self):
+        fleet = self.fleet()
+        job = "d" * 32
+        fleet.jobs[job] = {"digest": "x", "command_id": COMMAND, "polls": 0}
+        fleet.poll_script = [{"status": "Failed", "exit_code": 1, "error_code": "job_failed"}]
+        code, receipt = self.run_tick(
+            fleet, "--command-id", COMMAND,
+            env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1", OTTO_CONTROLLER_JOB_ID=job))
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (3, "failed", "red"))
+
+    def test_adopt_only_without_a_command_id_is_unknown_and_submits_nothing(self):
+        fleet = self.fleet()
+        code, receipt = self.run_tick(
+            fleet, env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1", OTTO_CONTROLLER_JOB_ID="e" * 32))
+        self.assertEqual((code, receipt["status"], receipt["reason"]), (1, "unknown", "adopt_unreachable"))
+        self.assertEqual(fleet.calls, [])
+
+    def test_adopt_only_finds_the_command_in_the_local_intent(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "InProgress"}]
+        _, first = self.run_tick(fleet)
+        fleet.jobs[first["job_id"]]["polls"] = 0
+        fleet.poll_script = [self.green_output()]
+        code, receipt = self.run_tick(fleet, env=self.env(OTTO_CONTROLLER_ADOPT_ONLY="1"))
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        self.assertEqual(len(fleet.submits), 1)
+
+
+# --------------------------------------------------------------------------- #
+class VerdictTests(TickCase):
+    def test_a_failed_job_is_red_exit_3(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Failed", "exit_code": 1, "error_code": "job_failed"}]
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (3, "failed", "red"))
+        self.assertTrue(receipt["launched"])
+        self.assertEqual(receipt["adherence"]["verdict"], "RED")
+        ticks, _ = adherence.read_ticks(self.state)
+        self.assertEqual(ticks[0].outcome, "failed")
+
+    def test_a_job_killed_on_its_deadline_is_a_timeout(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "TimedOut", "exit_code": 124, "error_code": "timeout"}]
+        _, receipt = self.run_tick(fleet)
+        self.assertEqual(receipt["adherence"]["red_reason"], "timeout")
+
+    def test_missing_receipt_never_flips_an_exit_zero_run_to_red(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": "all done"}]
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["adherence"]["verdict"]), (0, "GREEN"))
+        self.assertFalse(receipt["adherence"]["reporting_complete"])
+        self.assertTrue(receipt["adherence"]["missing_receipt"])
+
+    def test_only_the_workers_own_checkin_for_this_slot_counts(self):
+        fleet = self.fleet()
+        wrong = "check-in: ok | slot=someone@2026-12-30T10:00Z | did=1 | blocked=0 | ack=none | next=none"
+        right = f"check-in: blocked | slot={SLOT} | did=0 | blocked=2 | ack=none | next=none"
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": wrong}]
+        fleet.message_texts = [("user", right), ("assistant", right)]
+        _, receipt = self.run_tick(fleet)
+        self.assertEqual(receipt["check_in"]["slot"], SLOT)
+        self.assertEqual(receipt["adherence"]["checkin_state"], "blocked")
+        self.assertTrue(receipt["adherence"]["blocked"])
+
+        self.state = self.tmp / "state2"
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": wrong}]
+        fleet.message_texts = [("user", right)]       # the prompt side never counts
+        _, receipt = self.run_tick(fleet)
+        self.assertIsNone(receipt["check_in"])
+
+    def test_host_evidence_from_the_gate_is_parsed_into_the_receipt(self):
+        fleet = self.fleet()
+        out = (
+            "tick-prelude: astrid-setup-state status=failed stage=apt exit=100 rev=abc\n"
+            "tick-prelude: DISK_HYGIENE_CRITICAL used=95%\n"
+            "tick-prelude: readback prelude=aa overlay=bb wrapper=cc gh_path=/home/u/.local/bin/gh helper=omp-git-credential\n"
+            "OTTO_ACTIVE_WORKERS=2\n")
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": out}]
+        _, receipt = self.run_tick(fleet)
+        facts = receipt["host_evidence"]
+        self.assertEqual(facts["setup_state"]["status"], "failed")
+        self.assertEqual(facts["disk_hygiene"], "critical")
+        self.assertEqual(facts["readback"]["helper"], "omp-git-credential")
+        self.assertEqual(receipt["adherence"]["active_workers"], 2)
+        self.assertIn("host_setup_failed", " ".join(receipt["reasons"]))
+
+    def test_stay_warm_by_default_and_stop_only_on_request_with_no_detached_worker(self):
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        self.run_tick(fleet, "--stop-after-tick")
+        self.assertEqual(fleet.calls.count("stop"), 1)
+
+        self.state = self.tmp / "busy"
+        fleet = self.fleet()
+        out = self.green_output()
+        out["stdout"] += "OTTO_ACTIVE_WORKERS=1\n"
+        fleet.poll_script = [out]
+        _, receipt = self.run_tick(fleet, "--stop-after-tick")
+        self.assertEqual(fleet.calls.count("stop"), 0)
+        self.assertEqual(receipt["stopped"]["deferred"], "active_workers")
+
+    def test_a_stop_failure_never_changes_the_jobs_verdict(self):
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        fleet.stop_host = lambda instance_id: (_ for _ in ()).throw(InvocationError("boom"))
+        code, receipt = self.run_tick(fleet, "--stop-after-tick")
+        self.assertEqual((code, receipt["stopped"]["ok"]), (0, False))
+
+
+# --------------------------------------------------------------------------- #
+class InputTests(TickCase):
+    def test_usage_errors_exit_2_with_a_receipt_and_no_fleet_call(self):
+        fleet = self.fleet()
+        cases = (
+            (["--host", "nope", "--role", "lead", "--target", "banodoco/otto#1"], {}),
+            (["--host", HOST, "--role", "lead", "--target", "not-a-board"], {}),
+            (["--host", HOST, "--role", "Lead!", "--target", "banodoco/otto#1"], {}),
+            (["--host", HOST, "--role", "lead", "--target", "banodoco/otto#1"],
+             {"OTTO_CONTROLLER_JOB_ID": "XYZ"}),
+            (["--host", HOST, "--role", "lead", "--target", "banodoco/otto#1", "--minutes", "5"], {}),
+            (["--role", "lead"], {}),
+        )
+        for argv, env in cases:
+            with self.subTest(argv=argv, env=env):
+                out = io.StringIO()
+                code = tick.main(argv, env=env, fleet=fleet, out=out)
+                receipt = json.loads(out.getvalue())
+                self.assertEqual((code, receipt["outcome"], receipt["launched"]), (2, "usage", False))
+        self.assertEqual(fleet.calls, [])
+
+    def test_unknown_route_and_missing_routing_refuse_before_any_fleet_call(self):
+        fleet = self.fleet()
+        code, receipt = self.run_tick(fleet, "--route", "nope")
+        self.assertEqual((code, receipt["reason"]), (4, "unknown_route"))
+        self.routing.unlink()
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["reason"]), (4, "no_routing_file"))
+        self.assertEqual(fleet.calls, [])
+
+    def test_a_model_override_needs_no_routing_file(self):
+        self.routing.unlink()
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        code, receipt = self.run_tick(fleet, "--model", "vendor/exact-model")
+        self.assertEqual(code, 0)
+        self.assertEqual(fleet.submits[0]["model"], "vendor/exact-model")
+        self.assertIsNone(receipt["route"])
+
+    def test_timeout_budget_sets_the_fleet_window_and_the_poll_deadline(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "InProgress"}]
+        code, receipt = self.run_tick(fleet, env=self.env(OTTO_CONTROLLER_TIMEOUT_SECONDS="5400"))
+        self.assertEqual((code, receipt["reason"]), (1, "deadline"))
+        self.assertEqual(fleet.submits[0]["minutes"], 85)
+        self.assertEqual(receipt["timeout_seconds"], 5400.0)
+        self.assertGreaterEqual(sum(self.clock.slept), 5390)
+        self.assertLessEqual(sum(self.clock.slept), 5400 + 5)
+
+    def test_event_comment_ids_ride_in_the_prompt_and_the_receipt(self):
+        fleet = self.fleet()
+        fleet.poll_script = [self.green_output()]
+        _, receipt = self.run_tick(fleet, "--event-comment-id", "42", "--event-comment-id", "41", "--deep")
+        self.assertEqual(receipt["event_comment_ids"], [41, 42])
+        prompt = fleet.submits[0]["prompt"]
+        self.assertTrue(prompt.startswith(
+            "Event wake: read & answer #174 comments 41, 42 first (reply_to each)."))
+        self.assertIn("DEEP DIVE", prompt)
+
+    def test_receipts_never_carry_secrets_or_control_characters(self):
+        fleet = self.fleet()
+        fleet.refuse = "Fleet busy ghp_abcdefghijklmnopqrstuvwxyz0123456789 \x1b[31m AKIAABCDEFGHIJKLMNOP"
+        _, receipt = self.run_tick(fleet)
+        text = json.dumps(receipt)
+        self.assertNotIn("ghp_", text)
+        self.assertNotIn("AKIA", text)
+        self.assertNotIn("\\u001b", text)
+
+
+# --------------------------------------------------------------------------- #
+@unittest.skipUnless(shutil.which("bash") and hasattr(os, "geteuid") and os.geteuid() != 0,
+                     "needs bash and an unprivileged user")
+class ShellTests(unittest.TestCase):
+    """The shipped scripts, run for real against a throw-away HOME."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        self.env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.home), "LANG": "C.UTF-8",
+            "TICK_PRELUDE_SCRATCH_ROOT": str(self.scratch),
+            "TICK_PRELUDE_MIN_FREE_KIB": "0",       # never prune the machine running the test
+            "AWS_REGION": "us-east-1", "GIT_TERMINAL_PROMPT": "0",
+            "AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": os.devnull,
+            "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+        }
+
+    def prelude(self, bundle: Path = BUNDLE, **extra: str) -> subprocess.CompletedProcess:
+        env = {**self.env, **extra}
+        return subprocess.run(["bash", str(bundle / "tick-prelude.sh"), "repo", "otto"],
+                              cwd=self.home, env=env, capture_output=True, text=True, timeout=120)
+
+    def test_overlay_sha_flag_prints_the_wrapper_digest_and_installs_nothing(self):
+        done = subprocess.run(["bash", str(BUNDLE / "gh-overlay.sh"), "--sha256"], env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertRegex(done.stdout.strip(), r"^[0-9a-f]{64}$")
+        self.assertFalse((self.home / ".local" / "bin" / "gh").exists())
+
+    def test_overlay_refuses_a_global_git_config_this_user_does_not_own_outright(self):
+        link = self.tmp / "elsewhere.gitconfig"
+        link.write_text("[user]\n\tname = x\n")
+        (self.home / ".gitconfig").symlink_to(link)
+        done = subprocess.run(["bash", str(BUNDLE / "gh-overlay.sh")], env=self.env,
+                              capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("nothing changed", done.stderr)
+        self.assertFalse((self.home / ".local" / "bin" / "gh").exists())
+        self.assertEqual(link.read_text(), "[user]\n\tname = x\n")
+
+    def test_prelude_runs_clean_to_stdout_and_reads_its_state_back(self):
+        done = self.prelude()
+        # stdout is eval'd by the wake: nothing but env lines may ever be written to it.
+        self.assertEqual(done.stdout, "")
+        self.assertIn("tick-prelude: disk free=", done.stderr)
+        match = re.search(r"tick-prelude: readback (.+)", done.stderr)
+        self.assertIsNotNone(match, done.stderr)
+        facts = dict(item.partition("=")[::2] for item in match.group(1).split())
+        self.assertEqual(facts["prelude"], tick.TICK_PRELUDE_SHA256)
+        self.assertEqual(facts["overlay"], _sha(BUNDLE / "gh-overlay.sh"))
+        # The overlay really installed from the verified sibling: three identical wrappers.
+        wrapper = facts["wrapper"]
+        self.assertRegex(wrapper, r"^[0-9a-f]{64}$")
+        for name, key in (("github-worker.py", "worker_py"), ("gh", "gh_wrapper"),
+                          ("omp-git-credential", "credential_wrapper")):
+            self.assertEqual(facts[key], wrapper, name)
+            self.assertEqual(_sha(self.home / ".local" / "bin" / name), wrapper)
+        self.assertEqual(facts["helper"], "omp-git-credential")
+
+    def test_a_drifted_overlay_is_never_executed(self):
+        work = self.tmp / "bundle"
+        shutil.copytree(BUNDLE, work, ignore=shutil.ignore_patterns("__pycache__"))
+        with (work / "gh-overlay.sh").open("a") as handle:
+            handle.write("\ntouch \"$HOME/pwned\"\n")
+        done = self.prelude(work)
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertFalse((self.home / "pwned").exists())
+        self.assertFalse((self.home / ".local" / "bin" / "gh").exists())
+        self.assertIn("gh is not authenticated", done.stderr)
+
+    def test_a_previously_working_wrapper_survives_a_failed_install(self):
+        work = self.tmp / "bundle"
+        shutil.copytree(BUNDLE, work, ignore=shutil.ignore_patterns("__pycache__"))
+        (work / "gh-overlay.sh").write_text("#!/bin/sh\nexit 1\n")     # drifted: must not run
+        bin_dir = self.home / ".local" / "bin"
+        bin_dir.mkdir(parents=True)
+        previous = "#!/bin/sh\n# omp-astrid-github previous working wrapper\nexit 0\n"
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            (bin_dir / name).write_text(previous)
+            (bin_dir / name).chmod(0o700)
+        done = self.prelude(work)
+        self.assertIn("kept the installed wrapper", done.stderr)
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            self.assertEqual((bin_dir / name).read_text(), previous)
+
+    def test_prelude_leaves_a_git_config_it_cannot_own_untouched(self):
+        link = self.tmp / "foreign.gitconfig"
+        link.write_text("[user]\n\tname = x\n")
+        (self.home / ".gitconfig").symlink_to(link)
+        done = self.prelude()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("is not owned by this user", done.stderr)
+        self.assertEqual(link.read_text(), "[user]\n\tname = x\n")
+        self.assertFalse((self.home / ".local" / "bin" / "gh").exists())
+
+    def test_scratch_cleanup_never_touches_a_dirty_checkout(self):
+        # Force the prune path: MIN_FREE far above any real disk.
+        stale = self.scratch / "astrid-stale"
+        (stale / "work").mkdir(parents=True)
+        subprocess.run(["git", "init", "-q", str(stale / "work")], check=True)
+        (stale / "work" / "dirty.txt").write_text("unpushed work")
+        old = 1_000_000_000
+        os.utime(stale, (old, old))
+        plain = self.scratch / "pytest-old"
+        plain.mkdir()
+        os.utime(plain, (old, old))
+        done = self.prelude(TICK_PRELUDE_MIN_FREE_KIB=str(1 << 40))
+        self.assertIn("pruned=yes", done.stderr)
+        self.assertTrue((stale / "work" / "dirty.txt").exists(), "a checkout is never pruned")
+        self.assertFalse(plain.exists(), "plain stale scratch is")
+        self.assertTrue(self.scratch.exists(), "the scratch root itself is never removed")
+
+
+if __name__ == "__main__":
+    unittest.main()
