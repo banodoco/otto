@@ -674,7 +674,7 @@ def _names(text: str) -> frozenset:
 BASELINE_EDGES = _pairs("""
 cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
     skills.builder skills.installer templates transitions views
-config -> checks skills
+config -> skills
 coordination -> hosts.issue_handoff
 gh -> effects
 hosts.fleet_observer -> wake
@@ -683,7 +683,6 @@ hosts.worker_helpers -> worker_brief
 hosts.worker_start -> worker_brief
 idle_detection -> hosts.worker_health
 impact -> packs.guidance.agent_tests
-records -> checks
 runtime.launch -> hosts.base
 runtime.lead_digest -> git
 runtime.quick_chat -> packs.boards.boards packs.boards.comms
@@ -711,7 +710,6 @@ cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
     runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
     runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
     usage wake
-config -> declarations templates
 gh -> packs.boards.boards
 hosts.worker_start -> session_logs.inventory
 packs.boards.boards -> hosts
@@ -725,8 +723,7 @@ wake -> packs.boards.comms
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-builtins checks config conformance declarations effects pipelines records relationships
-templates transitions views
+builtins checks conformance declarations effects templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
@@ -740,7 +737,16 @@ templates transitions views
 #: directly — and both now reach a moved home in ``core`` or the engine's
 #: registration seam; unlike the boards pack, what is left of the runtime pack is
 #: still cyclic (its members reach ``config``/``views`` lazily), so it is frozen
-#: below instead of dissolving.
+#: below instead of dissolving.  P3-F1n peeled the four remaining ``workspace``
+#: modules — ``config``, ``records``, ``pipelines``, ``relationships`` — off the
+#: core path the same way: the declared-table grammar moved to its one home in
+#: ``core.declared_table``, the ``otto.toml`` grammar and its walker to
+#: ``core.declaration_grammar``, and the engine callables ``config`` composes
+#: (``CheckPolicy``, ``_DeclaredBatchProvider``, ``rule_factory`` and the
+#: organisation trio) over the engine's declared seam in ``core.engine_seams``.
+#: Nothing new is deferred — with ``records``/``config`` no longer reaching
+#: ``checks``, the four are acyclic and the core-path SCC is exactly the eight
+#: ``engine`` modules.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
