@@ -118,6 +118,7 @@ def digest(entries):
 # from intentional new emitted relationships on adoption (F7).
 PROBE = """
 import json
+import otto.bootstrap
 from pathlib import Path
 from otto.config import load_workspace
 from otto.records import load_records
@@ -151,6 +152,7 @@ print(json.dumps({"records": records, "edges": edges}, sort_keys=True))
 # discriminating control.
 GRAPH_PROBE = """
 import json
+import otto.bootstrap
 from pathlib import Path
 root = Path.cwd()
 from otto.config import load_workspace

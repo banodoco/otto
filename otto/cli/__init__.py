@@ -52,7 +52,10 @@ from . import gh as gh_handler
 from . import graph as graph_handler
 from . import schedule as schedule_handler
 from . import transitions as transitions_handler
-from .. import __version__, checks, exits, transitions, views
+from .. import checks, exits, transitions, views
+# ``cli`` may not import the bare ``otto`` root (§2), so the version the
+# console reports is reached through the composition-root package.
+from ..bootstrap import __version__
 from ..pack_cli import compose_workspace
 from ..config import load_skill_config, load_workspace
 from ..pipelines import list_pipelines, show_pipeline

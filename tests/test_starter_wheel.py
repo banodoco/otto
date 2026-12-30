@@ -81,6 +81,7 @@ class StarterWheelTests(unittest.TestCase):
             run(otto, "new", empty)
             self.assertEqual(run(otto, "check", cwd=empty), "")
             run(python, "-I", "-c",
+                "import otto.bootstrap; "
                 "from otto.config import load_workspace; "
                 "assert load_workspace('.').config.organisation is None", cwd=empty)
             for relative in ("README.md", "agent/start.md", "agent/stand-up.md",
@@ -92,7 +93,7 @@ class StarterWheelTests(unittest.TestCase):
             workspace = scratch / "new-workspace"
             run(otto, "new", workspace, "--name", "wheel-workspace", "--template", "projects")
             run(python, "-I", "-c",
-                "from otto.config import load_workspace; "
+                "import otto.bootstrap; from otto.config import load_workspace; "
                 "from otto.templates import organisation_selection; "
                 "assert load_workspace('.').config.organisation == organisation_selection('projects')",
                 cwd=workspace)
@@ -106,7 +107,7 @@ class StarterWheelTests(unittest.TestCase):
             # Both new instances consume the same installed manifest path;
             # no checkout or starter copy is the authority for their contents.
             run(python, "-I", "-c",
-                "from otto.config import load_workspace; "
+                "import otto.bootstrap; from otto.config import load_workspace; "
                 "from otto.templates import create_project; "
                 "create_project(load_workspace('.'), 'standard-draft'); "
                 "create_project(load_workspace('.'), 'loop-draft', template='loop')",
@@ -125,7 +126,7 @@ class StarterWheelTests(unittest.TestCase):
             # Resolve the current installed guidance from the same Python as
             # Otto, outside the checkout; the interview has one source.
             guidance = Path(run(python, "-I", "-c",
-                                'from otto.templates import PACKAGE_ROOT; '
+                                'import otto.bootstrap; from otto.templates import PACKAGE_ROOT; '
                                 'print(PACKAGE_ROOT / "guidance")',
                                 cwd=workspace).strip()).resolve()
             self.assertTrue(guidance.is_relative_to(venv_dir.resolve()), guidance)

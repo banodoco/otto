@@ -11,6 +11,10 @@ import unittest
 import venv
 import zipfile
 
+# Enter the one composition root first: ``views`` reads the guidance documents
+# and role sections through a declared seam the guidance pack fills (see the
+# note below), and the root publishes that pack's gated activator.
+import otto.bootstrap  # noqa: F401
 from otto import views
 from otto.config import load_workspace
 from otto.ids import RecordRef

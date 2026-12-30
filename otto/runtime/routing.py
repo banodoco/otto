@@ -1326,7 +1326,7 @@ def _register_routing_readers() -> None:
     §2 forbids ``engine`` from importing ``packs``: the ``model_routing`` and
     ``allocation_valid`` checks read the ``model-routing.yaml`` document this
     pack owns, so the engine carries the seam between them.  The composition
-    root reconciles it on first use; see ``otto/__init__.py``.
+    root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from ..checks import register_routing_readers
     register_routing_readers(DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES,

@@ -9,7 +9,8 @@
 #     narrows what it contributes but a workspace cannot drop the wheel copy.
 #   * Importing a ``boards`` module registers nothing. The one behaviour handed to
 #     Core -- the turn-1 inbox renderers (``comms_inbox.activate``) -- is
-#     activated by the composition root (``otto._compose_boards``) on first use,
+#     activated by the composition root
+#     (``otto.bootstrap.composition.compose_boards``) on first use,
 #     and only for a pack in the effective selection; ``import otto`` and
 #     ``import otto.cli`` import no ``boards`` module.
 #   * The modules are NOT reached only through that door. Core modules

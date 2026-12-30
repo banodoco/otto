@@ -75,7 +75,7 @@ Return the result and limits.
 CASES = ("lead-check-in", "owner-go-refusal", "review-stop-selection", "worker-handoff")
 SOURCE_CLI = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
               "from otto.cli import main; raise SystemExit(main())")
-CREATE = ("import sys; from otto.config import load_workspace; "
+CREATE = ("import sys; import otto.bootstrap; from otto.config import load_workspace; "
           "from otto.templates import create_project; "
           "create_project(load_workspace('.'), sys.argv[1], template=sys.argv[2])")
 HANDOFF = """from otto.packs.boards.boards import BoardMessage, format_message, parse_message

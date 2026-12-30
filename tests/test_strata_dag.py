@@ -40,8 +40,17 @@ by its path.  An unclassified module fails the test.
 **Edge model.**  ``import a.b.c`` / ``from a.b import c`` resolve to the longest
 existing module (a submodule when ``c`` is one).  Importing a submodule also
 executes its ancestor packages' ``__init__``, so those edges are added too, for
-SCC detection only (not for the allowlist).  Edges to the bare ``otto`` root
-(``__version__`` only) and to anything outside ``otto`` are ignored.
+SCC detection only (not for the allowlist).  The graph is **complete**: the bare
+``otto`` root is a node (classified ``core``, a leaf holding ``__version__``) and
+a one-component target such as ``import otto`` or ``from otto import
+__version__`` is an edge, function-body imports included.  The implicit
+ancestor edges stop below the root — importing ``otto.a.b`` always runs
+``otto/__init__``, but crediting that edge would close a cycle with every module
+the root imports and fabricate SCCs — so a root-mediated cycle is found only
+through the root's own explicit imports.  The root has none: ``otto/__init__.py``
+is **not** a second composition root, ``bootstrap`` is the only one
+(``root_imports`` below must stay empty).  Edges to anything outside ``otto``
+are ignored.
 """
 from __future__ import annotations
 
@@ -145,6 +154,10 @@ LEGACY_PACKAGES = {
 #: A legacy-package member that belongs elsewhere than its package.
 MODULE_OVERRIDES = {
     "otto.calibration.cli": "cli",  # the ``otto calibrate`` command surface
+    # The bare package root: ``__version__`` only.  It is a leaf every stratum may
+    # read; ``root_imports`` rejects any import it makes, so it cannot become a
+    # second wiring root.
+    "otto": "core",
 }
 
 #: The top-level ``otto/*.py`` modules, by the stratum each is destined for.
@@ -258,7 +271,7 @@ class Edge(NamedTuple):
 
 
 def discover_modules(root: Path = REPO_ROOT) -> dict[str, Path]:
-    """Dotted name -> source file for every module under ``otto/`` except the bare root."""
+    """Dotted name -> source file for every module under ``otto/``, the bare root included."""
     found = {}
     for path in sorted((root / PACKAGE).rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -266,8 +279,7 @@ def discover_modules(root: Path = REPO_ROOT) -> dict[str, Path]:
         parts = list(path.relative_to(root).with_suffix("").parts)
         if parts[-1] == "__init__":
             parts.pop()
-        if len(parts) > 1:
-            found[".".join(parts)] = path
+        found[".".join(parts)] = path
     return found
 
 
@@ -290,7 +302,7 @@ def _ancestors(module: str) -> Iterable[str]:
 
 def _longest_module(name: str, modules: dict) -> str | None:
     parts = name.split(".")
-    while len(parts) > 1:
+    while parts:
         candidate = ".".join(parts)
         if candidate in modules:
             return candidate
@@ -439,6 +451,7 @@ class Analysis(NamedTuple):
     core_path_scc_members: frozenset
     side_sccs: frozenset   # frozenset of frozensets: non-trivial SCCs outside the core path
     where: dict            # (src, dst) -> "path:line" of the first occurrence
+    root_imports: set = frozenset()  # (otto, dst): the bare root importing anything
 
 
 def analyse(root: Path = REPO_ROOT) -> Analysis:
@@ -471,8 +484,9 @@ def analyse(root: Path = REPO_ROOT) -> Analysis:
             members |= scc
         else:
             side.add(scc)
+    root_imports = {(edge.src, edge.dst) for edge in edges if edge.src == PACKAGE and not edge.implicit}
     return Analysis(unclassified, module_edges, lazy_edges, cli_imports,
-                    frozenset(members), frozenset(side), where)
+                    frozenset(members), frozenset(side), where, root_imports)
 
 
 # --------------------------------------------------------------------------- #
@@ -553,10 +567,22 @@ class StrataDagTests(unittest.TestCase):
     # -- SCCs --------------------------------------------------------------- #
 
     def test_no_non_trivial_scc_in_core_workspace_engine(self):
-        found = set(self.analysis.core_path_scc_members)
-        baseline = set(BASELINE_CORE_PATH_SCC_MEMBERS)
-        problems = _ratchet_problems("module in a non-trivial core/workspace/engine SCC", found, baseline)
-        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+        # §2 is zero, not "equal to a frozen count": there is no baseline to match.
+        self.assertEqual(BASELINE_CORE_PATH_SCC_MEMBERS, frozenset())
+        self.assertEqual(sorted(self.analysis.core_path_scc_members), [],
+                         "a non-trivial core/workspace/engine SCC (complete graph, root included)")
+
+    def test_the_graph_is_complete_and_the_package_root_is_not_a_wiring_root(self):
+        modules = discover_modules()
+        self.assertIn(PACKAGE, modules)
+        self.assertEqual(classify(PACKAGE), Place(CORE))
+        # Complete graph: the root is a node and function-body ``import otto`` /
+        # ``from otto import __version__`` are edges to it.
+        into_root = {(e.src, e.lazy) for e in collect_edges() if e.dst == PACKAGE}
+        self.assertIn(("otto.skills.documents", True), into_root)
+        # ``otto/__init__.py`` is not a second composition root: it imports nothing.
+        self.assertEqual(sorted(self.analysis.root_imports), [],
+                         "otto/__init__.py wires modules: move the import to otto.bootstrap")
 
     def test_runtime_and_host_sccs_are_deferred_to_p4_and_cannot_grow(self):
         found = {tuple(sorted(scc)) for scc in self.analysis.side_sccs}
@@ -622,6 +648,47 @@ class MechanismTests(unittest.TestCase):
             "otto/workspace/b.py": "def g():\n    from .a import x\n",
         })
         self.assertEqual(analyse(root).core_path_scc_members, {"otto.workspace.a", "otto.workspace.b"})
+
+    def test_the_root_counts_without_fabricating_implicit_parent_cycles(self):
+        root = self._tree({
+            "otto/core/__init__.py": "",
+            "otto/core/a.py": "from otto import __version__\n",
+            "otto/core/b.py": "def f():\n    import otto\n    from . import a\n",
+        })
+        edges = {(e.src, e.dst, e.lazy, e.implicit) for e in collect_edges(root)}
+        # One-component targets are edges, lazy or not ...
+        self.assertIn(("otto.core.a", "otto", False, False), edges)
+        self.assertIn(("otto.core.b", "otto", True, False), edges)
+        # ... the root is never the target of an implicit ancestor edge ...
+        self.assertFalse([e for e in edges if e[1] == "otto" and e[3]])
+        # ... so a leaf root closes no cycle and imports nothing.
+        result = analyse(root)
+        self.assertEqual(result.core_path_scc_members, frozenset())
+        self.assertEqual(result.root_imports, set())
+
+    def test_a_second_wiring_root_and_a_lazy_root_mediated_cycle_are_rejected(self):
+        root = self._tree({
+            "otto/__init__.py": "def _compose():\n    from .core import ids\n",
+            "otto/core/__init__.py": "",
+            "otto/core/ids.py": "import otto\n",
+            "otto/packs/__init__.py": "",
+            "otto/packs/guidance/__init__.py": "",
+            "otto/packs/guidance/w.py": "x = 1\n",
+        })
+        result = analyse(root)
+        # The root's function-body import is a root import and closes ids -> otto -> ids.
+        self.assertEqual(result.root_imports, {("otto", "otto.core.ids")})
+        self.assertEqual(result.core_path_scc_members, {"otto", "otto.core.ids"})
+        # Importing a pack from the root is also an upward core -> packs edge.
+        wired = self._tree({
+            "otto/__init__.py": "def _compose():\n    from .packs.guidance import w\n",
+            "otto/packs/__init__.py": "",
+            "otto/packs/guidance/__init__.py": "",
+            "otto/packs/guidance/w.py": "x = 1\n",
+        })
+        found = analyse(wired)
+        self.assertEqual(found.root_imports, {("otto", "otto.packs.guidance.w")})
+        self.assertEqual(found.lazy_edges, {("otto", "otto.packs.guidance.w")})
 
     def test_sibling_packs_need_a_declared_capability(self):
         root = self._tree({

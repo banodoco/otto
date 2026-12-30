@@ -120,6 +120,7 @@ def seed_pre_catalogue_declaration(test, root):
 
 PROJECT_PROBE = """
 import json
+import otto.bootstrap
 from otto.config import load_workspace
 from otto.records import load_records
 workspace = load_workspace(".")
@@ -134,6 +135,7 @@ print(json.dumps({
 BOARD_PROBE = """
 from dataclasses import asdict
 import json
+import otto.bootstrap
 from pathlib import Path
 from otto.packs.boards.boards import BoardFormatError, format_message, parse_message
 from otto.config import load_workspace
@@ -540,7 +542,8 @@ class StarterUpgradeTests(unittest.TestCase):
                 write(filename, target.read_bytes() + tail.encode("utf-8"))
             project = workspace / "projects/sample"
             run(python, "-I", "-c",
-                "from otto.config import load_workspace; from otto.templates import create_project; "
+                "import otto.bootstrap; from otto.config import load_workspace; "
+                "from otto.templates import create_project; "
                 "create_project(load_workspace('.'), 'sample', title='Sample delivery')",
                 cwd=workspace)
             self.replace_once(project / "plan.md", "**Status:** queued", "**Status:** active")

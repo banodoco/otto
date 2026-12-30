@@ -197,7 +197,7 @@ def _register_engine_callables() -> None:
     ``check_pipeline_conformance``.  §2 keeps the ``engine`` stratum
     one-directional, so these arrive over the seam in
     :mod:`otto.core.engine_seams` instead of a ``checks → conformance`` import.
-    The composition root reconciles it on first use; see ``otto/__init__.py``.
+    The composition root reconciles it on first use; see ``otto.bootstrap.composition``.
     """
     from .core.engine_seams import register_conformance_callables
     register_conformance_callables(PIPELINE_CONFORMANCE, check_pipeline_conformance)

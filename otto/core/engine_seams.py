@@ -12,15 +12,28 @@ loads a workspace:
   ``compose_selections`` / ``same_record_schema`` trio.
 
 Rather than reach ``engine`` directly -- an illegal upward edge -- each engine
-module hands its own callables over here at import and ``otto/__init__.py``
-composes this seam on first use, exactly as it composes the guidance, boards and
-runtime pack seams.  The objects handed over are the very same objects; nothing
-is copied, wrapped or re-declared.
+module hands its own callables over here at import and the composition root
+(``otto.bootstrap.composition.compose``) imports them, exactly as it composes the
+guidance, boards and runtime pack seams.  The objects handed over are the very
+same objects; nothing is copied, wrapped or re-declared.
 
 ``otto.config`` reaches them by importing the name (``from .core.engine_seams
-import CheckPolicy``): the first access composes the seam through
-:func:`__getattr__`, so reading a workspace never has to import an engine module
-itself, and an isolated ``import otto.config`` still loads no ``engine``.
+import CheckPolicy``): :func:`__getattr__` resolves it once composition has
+happened and raises ``RuntimeError`` before, so reading a workspace never imports
+an engine module itself and an isolated ``import otto.config`` still loads no
+``engine``.
+
+The same seam carries the *pack* activators an engine accessor runs on first
+use (``otto.views``' guidance readers and inbox renderers, ``otto.templates``'
+document readers, ``otto.checks``' skill-package and sidecar readers and
+``otto.declarations``' packaged rule factories).  §2 forbids ``engine`` from
+importing ``bootstrap``, so :func:`activate` is the only route: the composition
+root publishes its four gated activators here (:func:`register_activators`) and
+each accessor calls :func:`activate` by family name.  Entering the root imports
+no pack; the pack is imported only when an accessor is first reached, and only
+if the effective PK-S selection holds it.  An accessor reached before the root
+is entered raises ``RuntimeError`` naming ``compose``, exactly as the engine
+callables do.
 
 The same seam also carries the ``engine`` stratum's own upward calls (P3-F1o).
 Eight engine modules used to import one another in both directions -- a
@@ -171,12 +184,43 @@ def register_conformance_callables(pipeline_conformance,
     _SEAMS["check_pipeline_conformance"] = check_pipeline_conformance
 
 
+#: The composition root's per-family pack activators, keyed by the family name an
+#: engine accessor asks for (``guidance``, ``packaged_rules``, ``boards``,
+#: ``runtime``).  Empty until the root is entered; :func:`activate` refuses a
+#: family the root never published, so an unfilled seam still fails loudly rather
+#: than silently half-wiring.
+_ACTIVATORS: dict = {}
+
+
+def register_activators(**activators) -> None:
+    """Publish the composition root's per-family pack activators.
+
+    Called by :func:`otto.bootstrap.composition.compose`; each keyword is one
+    family name and its selection-gated activator.  Idempotent.
+    """
+    _ACTIVATORS.update(activators)
+
+
+def activate(family: str) -> None:
+    """Run the composition root's activator for one pack-seam ``family``.
+
+    An engine accessor calls this on first use, so the pack behind the seam is
+    imported (and selection-gated) only then.  Before the root is entered no
+    family is published and this raises ``RuntimeError`` naming ``compose``.
+    """
+    try:
+        activator = _ACTIVATORS[family]
+    except KeyError:
+        raise RuntimeError(f"the {family!r} pack seam is not registered; call "
+                           "otto.bootstrap.composition.compose() first") from None
+    activator()
+
+
 def __getattr__(name: str):
     """Resolve one declared engine callable, composing the seam on first access."""
     if name not in SEAM_NAMES:
         raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
     if name not in _SEAMS:
-        # The composition root reconciles the seam; see ``otto/__init__.py``.
-        import otto
-        otto._compose_engine_seams()
+        raise RuntimeError(f"engine seam {name!r} is not registered; call "
+                           "otto.bootstrap.composition.compose() first")
     return _SEAMS[name]
