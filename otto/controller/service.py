@@ -306,7 +306,8 @@ class ControllerService:
         held.update(j["target"] for j in active.values() if j.get("retry_at") and j["target"])
         return {"complete": True, "tick_at": _iso(now), "holder": self.runner.holder,
                 "schedules": schedules, "errors": errors, "held_hosts": sorted(held),
-                "launches": [row["launch"] for row in rows.values() if "launch" in row],
+                "launches": [{**rows[sid]["launch"], "schedule_id": spec.name}
+                             for sid, spec in self.specs.items() if "launch" in rows[sid]],
                 "backlog": {"active": len(active), "owed": sum("owed" in r for r in rows.values()),
                             "pending_notify": len(state["pending"])}}
 

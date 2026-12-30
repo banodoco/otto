@@ -156,7 +156,7 @@ class ServiceTest(unittest.TestCase):
 
     def test_clock_deep_and_board_share_host_and_empty_poll_is_not_a_wake(self):
         service = self.service([board("a", "host"), clock_row("b", "host"),
-                                clock_row("c", "host", target_instance="host")])
+                                clock_row("c", "host", target_instance="host", name="otto-c-clock")])
         service.tick()
         self.finish(service)
         self.assertEqual([f"b@{SLOT}"], self.launched)
@@ -173,7 +173,8 @@ class ServiceTest(unittest.TestCase):
         self.finish(service)
         report = service.tick()
         self.assertEqual(f"a@{SLOT}", self.launched[-1])
-        self.assertEqual({"b", "c"}, {j["schedule_id"] for j in report["launches"]})
+        # observe.py resolves a launch to its role by the schedule *name* it publishes.
+        self.assertEqual({"b", "otto-c-clock"}, {j["schedule_id"] for j in report["launches"]})
 
     def test_adoption_occupies_capacity_and_only_polls_original_job(self):
         seen = []
