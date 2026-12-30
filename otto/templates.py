@@ -1645,7 +1645,7 @@ def organisation_templates(*packs) -> Mapping[str, OrganisationTemplate]:
     ``[[packs]]``). Nothing is written or pinned until a workspace declares
     ``[organisation]`` naming one.
     """
-    base = _selected_templates(wheel_default())
+    base = _selected_templates(wheel_default(PACKS_ROOT))
     if len(packs) == 1 and isinstance(packs[0], ComposedInventory):
         packs = packs[0]
     return MappingProxyType({name: value.entry for name, value in _layered(base, packs).items()})
