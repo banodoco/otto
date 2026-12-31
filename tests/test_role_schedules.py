@@ -17,9 +17,10 @@ import unittest
 # Entering the composition root wires the engine seams ``otto.config`` reads
 # through, exactly as the other declaration suites reach them.
 import otto.bootstrap  # noqa: F401
-from otto.config import load_workspace
+from otto.config import _cron_error, load_workspace
 from otto.core.workspace import Clock, Schedule
 from otto.ids import LocatedError
+from otto.runtime.role_spec import parse_cron_minutes
 
 
 MINIMAL = '''version = 1
@@ -348,6 +349,42 @@ message = "check-ins/curator-pulse.md"
 '''
                 self.refuse(text, f'{name} = "{value}"',
                             f"role.curator.check_ins.pulse.{name} {reason}")
+
+
+class CronConformanceTests(unittest.TestCase):
+    """The declaration's cron dialect is the runtime's (URS-1).
+
+    The declaration (``otto/config.py::_cron_error``) and the runtime
+    (``otto/runtime/role_spec.py::parse_cron_minutes``) must accept exactly the
+    same numeric five-field dialect — weekend ``0``/``7`` Sunday, ``N``, ``N-M``,
+    ``N,M`` and ``/S`` alike — or a row one writer calls valid is a value another
+    reader silently zeroes. ``#1351`` proved the weekday parity inside the runtime;
+    this pins the declaration to the same reader.
+    """
+
+    #: Expressions the diff between the two readers would have to explain, in
+    #: both directions: accepted forms (including both Sunday spellings) and every
+    #: refusal the declaration's own table names.
+    CASES = (
+        "5 * * * *", "*/5 0 * * *", "0 0 1 1 0", "0 0 1 1 7",
+        "1-5/2 * * * *", "0,15,30,45 * * * *", "0 9-17 * * 1-5", "59 23 31 12 6",
+        "*/ * * * *", "1-5/ * * * *", "*/0 * * * *", "60 * * * *",
+        "5 24 * * *", "5 * 0 * *", "5 * 32 * *", "5 * * 0 *",
+        "5 * * 13 *", "5 * * * 8", "5-1 * * * *", "5 * *", "mon * * * *",
+    )
+
+    def test_the_declaration_and_the_runtime_read_one_cron_dialect(self):
+        for expression in self.CASES:
+            with self.subTest(expression=expression):
+                try:
+                    parse_cron_minutes(expression)
+                except ValueError:
+                    runtime_accepts = False
+                else:
+                    runtime_accepts = True
+                self.assertEqual(
+                    _cron_error(expression) is None, runtime_accepts,
+                    f"the declaration and the runtime disagree on {expression!r}")
 
 
 if __name__ == "__main__":
