@@ -261,10 +261,12 @@ class DeferralVsAmbiguityTest(_AdapterCase):
         key = reservation.key
 
         with self.assertRaises(ReservationRefused):
-            adapter.defer_no_launch(key, "relay-host-a", reservation.generation)
+            adapter.defer_no_launch(key, "relay-host-a", reservation.generation,
+                                    intent_id=reservation.intent_id)
 
         deferred = adapter.defer_no_launch(
             key, "relay-host-a", reservation.generation,
+            intent_id=reservation.intent_id,
             no_launch_evidence={"reason": "host lock busy", "returncode": 75})
         self.assertEqual(DEFERRED_NO_LAUNCH, deferred.state)
         self.assertNotIn(DEFERRED_NO_LAUNCH, SPENT_STATES, "a deferral carries proof nothing ran")
@@ -282,7 +284,8 @@ class DeferralVsAmbiguityTest(_AdapterCase):
         adapter = self.adapter()
         reservation = adapter.reserve_due(spec, "2026-01-01T12:00:17Z")
         marked = adapter.mark_ambiguous(reservation.key, "relay-host-a", reservation.generation,
-                                        {"error": "launcher died"})
+                                        {"error": "launcher died"},
+                                        intent_id=reservation.intent_id)
         self.assertEqual(AMBIGUOUS, marked.state)
         self.assertIn(AMBIGUOUS, SPENT_STATES)
         self.assertEqual(REQUIRES_RECONCILIATION,
@@ -297,7 +300,7 @@ class DeferralVsAmbiguityTest(_AdapterCase):
         adapter = self.adapter()
         reservation = adapter.reserve_due(spec, "2026-01-01T12:00:17Z")
         failed = adapter.fail(reservation.key, "relay-host-a", reservation.generation,
-                              {"returncode": 1})
+                              {"returncode": 1}, intent_id=reservation.intent_id)
         self.assertEqual(FAILED, failed.state)
         with self.assertRaises(ReservationRefused):
             adapter.reserve_due(spec, "2026-01-01T12:59:00Z")

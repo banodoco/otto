@@ -286,13 +286,14 @@ class RelayFenceAdapter:
     def record_outcome(self, key: ScheduleSlotKey | str, holder: str, generation: int, state: str,
                        receipt: Mapping[str, Any] | None = None, *,
                        no_launch_evidence: Mapping[str, Any] | None = None,
-                       intent_id: str | None = None,
+                       intent_id: str,
                        schedule_id: str | None = None) -> SlotReservation:
         """Record ``state`` for the slot; delegate straight to the fence.
 
         ``deferred_no_launch`` requires ``no_launch_evidence`` — the fence
         refuses a deferral without proof nothing ran, exactly as it would record
-        an ``ambiguous`` row instead.
+        an ``ambiguous`` row instead. ``intent_id`` binds the callback to the
+        reservation it resolves.
         """
         resolved = self._key(key, schedule_id)
         return self.fence_for(resolved.schedule_id).record_outcome(
@@ -300,6 +301,7 @@ class RelayFenceAdapter:
             no_launch_evidence=no_launch_evidence, intent_id=intent_id)
 
     def defer_no_launch(self, key: ScheduleSlotKey | str, holder: str, generation: int, *,
+                        intent_id: str,
                         no_launch_evidence: Mapping[str, Any] | None = None,
                         schedule_id: str | None = None) -> SlotReservation:
         """Record an exit-75 deferral — ``deferred_no_launch``, evidence required.
@@ -313,24 +315,24 @@ class RelayFenceAdapter:
                 "nothing ran is recorded as ambiguous")
         return self.record_outcome(key, holder, generation, DEFERRED_NO_LAUNCH,
                                    no_launch_evidence=no_launch_evidence,
-                                   schedule_id=schedule_id)
+                                   intent_id=intent_id, schedule_id=schedule_id)
 
     def complete(self, key: ScheduleSlotKey | str, holder: str, generation: int,
-                 receipt: Mapping[str, Any] | None = None, *,
+                 receipt: Mapping[str, Any] | None = None, *, intent_id: str,
                  schedule_id: str | None = None) -> SlotReservation:
         """Record a known successful outcome — terminal and spent."""
         return self.record_outcome(key, holder, generation, COMPLETED, receipt,
-                                   schedule_id=schedule_id)
+                                   intent_id=intent_id, schedule_id=schedule_id)
 
     def fail(self, key: ScheduleSlotKey | str, holder: str, generation: int,
-             receipt: Mapping[str, Any] | None = None, *,
+             receipt: Mapping[str, Any] | None = None, *, intent_id: str,
              schedule_id: str | None = None) -> SlotReservation:
         """Record a known non-zero outcome — terminal and spent, never relaunched."""
         return self.record_outcome(key, holder, generation, FAILED, receipt,
-                                   schedule_id=schedule_id)
+                                   intent_id=intent_id, schedule_id=schedule_id)
 
     def mark_ambiguous(self, key: ScheduleSlotKey | str, holder: str, generation: int,
-                       receipt: Mapping[str, Any] | None = None, *,
+                       receipt: Mapping[str, Any] | None = None, *, intent_id: str,
                        schedule_id: str | None = None) -> SlotReservation:
         """Record an unknown launch outcome: fail closed, never auto-relaunch.
 
@@ -340,4 +342,4 @@ class RelayFenceAdapter:
         """
         resolved = self._key(key, schedule_id)
         return self.fence_for(resolved.schedule_id).mark_ambiguous(
-            resolved, str(holder), int(generation), receipt)
+            resolved, str(holder), int(generation), receipt, intent_id=intent_id)

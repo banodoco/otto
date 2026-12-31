@@ -323,7 +323,8 @@ class ClockAndReplayTest(_Base):
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         store.reserve_slot(key, "host-a", 1, "intent-a")
         store.record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
-                             no_launch_evidence={"reason": "host lock busy"})
+                             no_launch_evidence={"reason": "host lock busy"},
+                             intent_id="intent-a")
         runner = self.runner([{"id": SCHEDULE, "kind": "once", "schedule": SLOT,
                                "owner": "o", "command": "true"}], store, self.launcher(),
                              holder="host-a")
@@ -413,7 +414,8 @@ class ClockAndReplayTest(_Base):
         spec = self.spec(kind="interval", schedule="1h", last_run_at=SLOT, notify_on="always",
                          command="python -m deploy.aws.controller.tick --host h")
         previous = old.reserve_due(spec, now, ttl_s=30)
-        old.complete(SLOT, "relay", previous.generation, {"status": "ok"})
+        old.complete(SLOT, "relay", previous.generation, {"status": "ok"},
+                     intent_id=previous.intent_id)
         store = ScheduleStore(str(self.remote), [SCHEDULE], clock=clock)
         self.addCleanup(store.close)
         with self.assertRaises(ReservationRefused):
