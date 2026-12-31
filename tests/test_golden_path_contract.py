@@ -69,6 +69,7 @@ CHAIRMAN_ID = "otto:roles/chairman"
 OVERLAY_ID = "workspace:otto-dev:shared/workstreams/check-in"
 
 _CANDIDATE = {}
+_PINNED_BEFORE = (ROOT / "dev" / "otto.toml").read_text(encoding="utf-8")
 
 
 def candidate():
@@ -79,7 +80,7 @@ def candidate():
                                      SkillConfig("otto-", Path("guidance"), Path(".generated/skills")))
         scratch = tempfile.mkdtemp(prefix="per1-dev-")
         dev = Path(scratch) / "dev"
-        shutil.copytree(ROOT / "dev", dev, ignore=shutil.ignore_patterns("evidence"))
+        shutil.copytree(ROOT / "dev", dev, ignore=shutil.ignore_patterns("evidence", ".generated"))
         selection = templates.organisation_selection("software")
         declaration = (dev / "otto.toml").read_text(encoding="utf-8")
         (dev / "otto.toml").write_text(
@@ -128,11 +129,15 @@ class CandidateGuidance(unittest.TestCase):
         for identity in (CHECK_IN_ID, META_ID, CHAIRMAN_ID):
             self.assertIn(identity, found["package"])
         self.assertIn(OVERLAY_ID, found["workspace"])
-        # The dev workspace's pin is a fallback, never moved here: only the disposable copy
-        # was rebound to this candidate's organisation selection.
+        # The dev workspace's pin is a fallback, never moved by this test: only the disposable
+        # copy was rebound to this candidate's organisation selection.
         pinned = (ROOT / "dev" / "otto.toml").read_text(encoding="utf-8")
-        self.assertIn('commit = "fb38a210786d5c8293cb13bed00c1dfb4333950e"', pinned)
-        self.assertNotIn(templates.organisation_selection("software").sha256, pinned)
+        self.assertEqual(pinned, _PINNED_BEFORE)
+        self.assertRegex(pinned, r'(?m)^commit = "[0-9a-f]{40}"$')
+        self.assertIn(
+            templates.organisation_selection("software").sha256,
+            (Path(found["scratch"]) / "dev" / "otto.toml").read_text(encoding="utf-8"),
+        )
 
 
 class Loop(unittest.TestCase):
