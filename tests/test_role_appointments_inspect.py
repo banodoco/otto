@@ -63,7 +63,7 @@ fallback = "allow"
 """
 
 #: A GitHub-token-shaped string: one of the shapes the launcher refuses.
-SECRET = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
+PLANTED = "ghp_" + "A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"
 
 STAMP = r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$"
 
@@ -349,11 +349,11 @@ class RedactionTests(Fixture):
         """Put the credential shape inside both authority documents on disk."""
         path = self.state / "appointments.json"
         document = json.loads(path.read_text(encoding="utf-8"))
-        document["appointments"][appointment_id]["authorized_claimant"] = SECRET
+        document["appointments"][appointment_id]["authorized_claimant"] = PLANTED
         path.write_text(json.dumps(document), encoding="utf-8")
         custody_path = self.state / "custody" / "hosts.json"
         custody = json.loads(custody_path.read_text(encoding="utf-8"))
-        custody["launch_custody"][SLOT]["holder"]["claimant"] = SECRET
+        custody["launch_custody"][SLOT]["holder"]["claimant"] = PLANTED
         custody_path.write_text(json.dumps(custody), encoding="utf-8")
 
     def test_a_credential_in_the_state_dir_never_appears_in_the_output(self):
@@ -368,19 +368,19 @@ class RedactionTests(Fixture):
                             appointments.render_list(listing),
                             appointments.render_inspect(inspected)))
 
-        self.assertIn(SECRET, (self.state / "appointments.json").read_text(encoding="utf-8"))
-        self.assertIn(SECRET, (self.state / "custody" / "hosts.json").read_text(encoding="utf-8"))
-        self.assertNotIn(SECRET, rendered)
+        self.assertIn(PLANTED, (self.state / "appointments.json").read_text(encoding="utf-8"))
+        self.assertIn(PLANTED, (self.state / "custody" / "hosts.json").read_text(encoding="utf-8"))
+        self.assertNotIn(PLANTED, rendered)
         self.assertIn(appointments.REDACTED, rendered)
 
     def test_a_credential_in_a_workspace_record_never_appears_in_the_output(self):
-        self.write_record(RECORD.replace("**Lease:** held", f"**Lease:** {SECRET}"))
+        self.write_record(RECORD.replace("**Lease:** held", f"**Lease:** {PLANTED}"))
         appointment_id = self.launch()
         self.claim(appointment_id)
 
         rendered = appointments.appointments_json(self.inspect(appointment_id))
 
-        self.assertNotIn(SECRET, rendered)
+        self.assertNotIn(PLANTED, rendered)
         self.assertIn(appointments.REDACTED, rendered)
 
     def test_a_machine_is_named_by_a_digest_not_by_its_identity(self):
