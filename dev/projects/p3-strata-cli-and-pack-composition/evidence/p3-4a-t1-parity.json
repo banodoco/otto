@@ -350,7 +350,7 @@
    "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
    "guidance/workstreams/release-lane-delivery.md": "26174cee2000b3e2abb8cda71006ac1252ba48ab978950c6ad58bbd5608d33fc",
    "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-   "guidance/workstreams/reliability-audit.md": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+   "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
    "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
    "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
    "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -515,7 +515,7 @@
    "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
    "guidance/workstreams/release-lane-delivery.md": "26174cee2000b3e2abb8cda71006ac1252ba48ab978950c6ad58bbd5608d33fc",
    "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-   "guidance/workstreams/reliability-audit.md": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+   "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
    "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
    "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
    "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -638,7 +638,7 @@
    "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
    "guidance/workstreams/release-lane-delivery.md": "26174cee2000b3e2abb8cda71006ac1252ba48ab978950c6ad58bbd5608d33fc",
    "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-   "guidance/workstreams/reliability-audit.md": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+   "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
    "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
    "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
    "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -707,7 +707,7 @@
  "selections": {
   "hub": {
    "name": "hub",
-   "sha256": "a0e02f7148e47ef7e588f1afe15974d652c3aa34c28f840f9834822b6c08123e",
+   "sha256": "b9b3e71b333b77cb772a29b0ca48d8694d1019cd60b1cfcf85520e06e50bff33",
    "version": "1"
   },
   "marketing": {
@@ -722,7 +722,7 @@
   },
   "software": {
    "name": "software",
-   "sha256": "fff4e8fe76e8eff354cf75739710dad23c53bd2a4f362d242e67d879251f9276",
+   "sha256": "66091abd7aeda602ad993461e0b002e170287ed1114f6df4430ef857eedcae72",
    "version": "1"
   }
  },
@@ -837,7 +837,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "a7b6bb7ef72981bf5b4ac5fce39eaa2abc7c264edced3b2d9b3d93eb4f7de06c",
+   "otto.toml": "6657f44590af52e8b2ab94ab7a4a89450c93a2e28b30dbf9d82a89760dc0e98f",
    "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
    "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
    "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -906,7 +906,7 @@
    "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
    "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
    "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-   "otto.toml": "38ae5844208e3bad5361d8df6e3c58ffda14fd680f2ce1ccf3ee04574c0aff9a",
+   "otto.toml": "b41108899171d7f0dac8aa47895b0b81f79484e71eee9c561a6cd2abe9f8932e",
    "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
    "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
    "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",

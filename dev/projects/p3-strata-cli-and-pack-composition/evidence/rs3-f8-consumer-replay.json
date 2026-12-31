@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "a0e02f7148e47ef7e588f1afe15974d652c3aa34c28f840f9834822b6c08123e",
+      "sha256": "b9b3e71b333b77cb772a29b0ca48d8694d1019cd60b1cfcf85520e06e50bff33",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "fff4e8fe76e8eff354cf75739710dad23c53bd2a4f362d242e67d879251f9276",
+      "sha256": "66091abd7aeda602ad993461e0b002e170287ed1114f6df4430ef857eedcae72",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "a7b6bb7ef72981bf5b4ac5fce39eaa2abc7c264edced3b2d9b3d93eb4f7de06c",
+      "otto.toml": "6657f44590af52e8b2ab94ab7a4a89450c93a2e28b30dbf9d82a89760dc0e98f",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "38ae5844208e3bad5361d8df6e3c58ffda14fd680f2ce1ccf3ee04574c0aff9a",
+      "otto.toml": "b41108899171d7f0dac8aa47895b0b81f79484e71eee9c561a6cd2abe9f8932e",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1189,7 +1189,7 @@
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "26174cee2000b3e2abb8cda71006ac1252ba48ab978950c6ad58bbd5608d33fc",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/reliability-audit.md": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+       "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -3698,14 +3698,14 @@
        "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 26174cee2000); review the diff and resolve it explicitly"
       },
       {
-       "after": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
-       "after_sha256": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+       "after": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
+       "after_sha256": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/reliability-audit.md\n",
         "+++ after/guidance/workstreams/reliability-audit.md\n",
-        "@@ -0,0 +1,62 @@\n",
+        "@@ -0,0 +1,77 @@\n",
         "+---\n",
         "+description: Run the independent six-hour deep dive over stalled lanes, diagnose why the accountable role did not unblock them, equip that role, and prove the dispatcher on real tasks.\n",
         "+skill: true\n",
@@ -3735,7 +3735,7 @@
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Read the raw evidence first, lane by lane.** Before opening Pulse, its history or any role's summary, read each declared active lane's own records and note what was read and as of when. A lane whose evidence is missing, stale or partial is `UNKNOWN`: an exception, never a clean pass, and never inferred from silence or from another lane.\n",
+        "+1. **Read the raw evidence first, lane by lane.** Before opening Pulse, its history or any role's summary, read each declared active lane's own records and note what was read and as of when. A lane whose evidence is missing, stale or partial is `UNKNOWN`: an exception, never a clean pass, and never inferred from silence or from another lane. The raw read includes each lane's `READY` and `blocked` counts, every open pull request's merge state and age, the reservations that make one lane wait on another's item, each worker host's tool readiness, the latest owner packet, the scheduled pass's own run record and the clock the ages are read against.\n",
         "+2. **Sweep each lane.** Is dependency-free eligible work actually starting? Are there dead or stalled workers (a stopped session, or `did=0` for two consecutive cycles), stale reservations, expired permits, failed handoffs, check-ins with no progress between them, unnecessary holds blocking independent work, technical failures or outdated Otto pins? Judge each expected task on its own evidence: **unrelated work moving, even in the same lane, never clears a missed task.** Keep the original due time and first miss across retries and handoffs.\n",
         "+3. **Overlay Pulse and history.** Compare the raw facts with the snapshot, the interventions and your prior findings. A stall Pulse missed is itself a finding.\n",
         "+4. **Record the chain for every genuine problem**, each step separately with its evidence or `not shown`: (1) **detection**; (2) **receipt** by the responsible agent; (3) its **response** (explained, fixed or escalated); (4) the **record** of that response; (5) **actual recovery** of the original condition. When recovery is overdue, also check (6) that the **supervisor noticed** and acted. An acknowledgement, a revised deadline, unrelated progress or a former holder's [`resolved:`](check-in.md#closed-loop-carry-over) never satisfies step 5.\n",
@@ -3754,6 +3754,21 @@
         "+7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).\n",
         "+8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).\n",
         "+\n",
+        "+## The evidence join — what a `PASS` requires\n",
+        "+\n",
+        "+A pass may report detection or routing `PASS` only when **every live failure it read has a verified join** from the raw fact to recorded custody: the accountable holder, the recorded `REQUEST`, `INTERVENTION`, holder change or escalation, the recipient's receipt, and a date after the failure began. **Comment volume, hourly `ok` check-ins, a Lead's \"stay parked\" or \"no worker dispatched\" order, a launch that returned `ok`, and a former pass's `PASS` establish none of it** — a lane can report punctually and honestly on a frozen state, or be ordered quiet while its blocker ages.\n",
+        "+\n",
+        "+| Raw fact | Required join |\n",
+        "+| --- | --- |\n",
+        "+| A lane at **`READY=0` with `blocked>0`** | Every named blocker — including another lane's pull request — joined to the item that owns it and the holder accountable for it. A join that names only unrelated movement joins nothing. |\n",
+        "+| An **expired or zero-delta open loop** | Its original due time and the action taken on this miss: a first miss changes the holder or mechanism, a second miss escalates. A repeat nudge or a new ETA is neither. |\n",
+        "+| A **pull request `DIRTY` or conflicting for more than six hours**, and every **cross-lane reservation** that blocks a lane | The holder of the conflicting or reserving item, the request to resolve it, and its receipt. A jam the pass can see and has `NO RECORDED ACTION` for is a failure of the pass. |\n",
+        "+| **Host tool readiness** — a version below the declared pin, `PIN_DRIFT`, `FLOAT_BROKEN`, or no working `otto pulse` under the worker's own identity | The repair or request with its receipt. A launch that returned `ok` does not show the tools work. |\n",
+        "+| A **purported owner escalation** (\"the owner was already asked\") | The item in the **latest** owner packet, read now. An earlier, superseded bundle or a former pass's claim proves nothing: a refreshed packet can drop what a previous one carried. Not found → the claim is false for this pass; re-ask. |\n",
+        "+| The **scheduled pass's own run** | A successful run record. A failed or unread run means the monitoring itself did not work. |\n",
+        "+\n",
+        "+**Verdict.** A read fact with no verified join, an owner hand-off not found in the latest packet, or a failed scheduled run is **`FAIL`**; an unread clock, section, count or packet is **`UNKNOWN`**. Neither is `PASS`, and a healthy sibling lane never offsets either. Report the exact links that are missing, not a softened summary.\n",
+        "+\n",
         "+## Where you may act now\n",
         "+\n",
         "+You may act directly on the **condition** — never on the lane's own work — only while one of these two conditions holds:\n",
@@ -3767,7 +3782,7 @@
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain, its missing thing and the role to be equipped, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.\n"
+        "+Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain, its missing thing and the role to be equipped, every live failure has its verified evidence join or the pass is not `PASS`, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.\n"
        ],
        "headings": [
         {
@@ -3792,10 +3807,17 @@
          "status": "added"
         },
         {
-         "after_sha256": "a5d004930af88d2b4d80d1ca31f7153da1542b892158a938e9e295be4aa7601e",
+         "after_sha256": "1096e5f4d3f7d422db4849ff42d5b73429941ffc57e305f1bfeeedb027623116",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
+         "status": "added"
+        },
+        {
+         "after_sha256": "70d3fa479e45ab51ffc6edf6c9744632796b7d96eb45a7fb65e8f23d947a9e73",
+         "anchor": "the-evidence-join--what-a-pass-requires",
+         "before_sha256": null,
+         "heading": "The evidence join — what a `PASS` requires",
          "status": "added"
         },
         {
@@ -3806,7 +3828,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "244bd5e083a7e091f83d977c5ba5196406394e8bc15b50b92ce26b55ae1819c1",
+         "after_sha256": "ddf5a7e6de067003bd48004147863fe8b0a42fa886b64b6f0377d929cadfc6c1",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -3817,7 +3839,7 @@
        "key": "guidance/workstreams/reliability-audit.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 347e7e5037c4); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly"
       },
       {
        "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -4370,11 +4392,11 @@
        "before": null
       },
       ".generated/skills/otto-reliability-audit/.astrid-marketing-generated": {
-       "after": "c473efe52e35bfb41307f8de462e3ea5882c2ec716827aa86848e7d18680badc",
+       "after": "4eb0e81d942f888ba1ec701f3b0f9332aec91c45295b567f1baff59f3312b619",
        "before": null
       },
       ".generated/skills/otto-reliability-audit/SKILL.md": {
-       "after": "0433a0840bffc61f33b80e0e9d2e94ee718ce8ec78069345ee73e0a659a2ca57",
+       "after": "67cf5ab3debbbfa50a945119d4bfe029438515f964fa744f19ce2ee3b02f0165",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -4446,7 +4468,7 @@
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 26174cee2000); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 347e7e5037c4); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
@@ -4856,7 +4878,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "a0e02f7148e47ef7e588f1afe15974d652c3aa34c28f840f9834822b6c08123e",
+      "sha256": "b9b3e71b333b77cb772a29b0ca48d8694d1019cd60b1cfcf85520e06e50bff33",
       "version": "1"
      },
      "marketing": {
@@ -4871,7 +4893,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "fff4e8fe76e8eff354cf75739710dad23c53bd2a4f362d242e67d879251f9276",
+      "sha256": "66091abd7aeda602ad993461e0b002e170287ed1114f6df4430ef857eedcae72",
       "version": "1"
      }
     },
@@ -4986,7 +5008,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "a7b6bb7ef72981bf5b4ac5fce39eaa2abc7c264edced3b2d9b3d93eb4f7de06c",
+      "otto.toml": "6657f44590af52e8b2ab94ab7a4a89450c93a2e28b30dbf9d82a89760dc0e98f",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -5055,7 +5077,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "38ae5844208e3bad5361d8df6e3c58ffda14fd680f2ce1ccf3ee04574c0aff9a",
+      "otto.toml": "b41108899171d7f0dac8aa47895b0b81f79484e71eee9c561a6cd2abe9f8932e",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5684,7 +5706,7 @@
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
        "guidance/workstreams/release-lane-delivery.md": "26174cee2000b3e2abb8cda71006ac1252ba48ab978950c6ad58bbd5608d33fc",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
-       "guidance/workstreams/reliability-audit.md": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+       "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
        "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
@@ -8193,14 +8215,14 @@
        "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 26174cee2000); review the diff and resolve it explicitly"
       },
       {
-       "after": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
-       "after_sha256": "347e7e5037c40944f6726305cdab5be4abaed72e6bf702ff699a80eea3504a18",
+       "after": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
+       "after_sha256": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/reliability-audit.md\n",
         "+++ after/guidance/workstreams/reliability-audit.md\n",
-        "@@ -0,0 +1,62 @@\n",
+        "@@ -0,0 +1,77 @@\n",
         "+---\n",
         "+description: Run the independent six-hour deep dive over stalled lanes, diagnose why the accountable role did not unblock them, equip that role, and prove the dispatcher on real tasks.\n",
         "+skill: true\n",
@@ -8230,7 +8252,7 @@
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Read the raw evidence first, lane by lane.** Before opening Pulse, its history or any role's summary, read each declared active lane's own records and note what was read and as of when. A lane whose evidence is missing, stale or partial is `UNKNOWN`: an exception, never a clean pass, and never inferred from silence or from another lane.\n",
+        "+1. **Read the raw evidence first, lane by lane.** Before opening Pulse, its history or any role's summary, read each declared active lane's own records and note what was read and as of when. A lane whose evidence is missing, stale or partial is `UNKNOWN`: an exception, never a clean pass, and never inferred from silence or from another lane. The raw read includes each lane's `READY` and `blocked` counts, every open pull request's merge state and age, the reservations that make one lane wait on another's item, each worker host's tool readiness, the latest owner packet, the scheduled pass's own run record and the clock the ages are read against.\n",
         "+2. **Sweep each lane.** Is dependency-free eligible work actually starting? Are there dead or stalled workers (a stopped session, or `did=0` for two consecutive cycles), stale reservations, expired permits, failed handoffs, check-ins with no progress between them, unnecessary holds blocking independent work, technical failures or outdated Otto pins? Judge each expected task on its own evidence: **unrelated work moving, even in the same lane, never clears a missed task.** Keep the original due time and first miss across retries and handoffs.\n",
         "+3. **Overlay Pulse and history.** Compare the raw facts with the snapshot, the interventions and your prior findings. A stall Pulse missed is itself a finding.\n",
         "+4. **Record the chain for every genuine problem**, each step separately with its evidence or `not shown`: (1) **detection**; (2) **receipt** by the responsible agent; (3) its **response** (explained, fixed or escalated); (4) the **record** of that response; (5) **actual recovery** of the original condition. When recovery is overdue, also check (6) that the **supervisor noticed** and acted. An acknowledgement, a revised deadline, unrelated progress or a former holder's [`resolved:`](check-in.md#closed-loop-carry-over) never satisfies step 5.\n",
@@ -8249,6 +8271,21 @@
         "+7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).\n",
         "+8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).\n",
         "+\n",
+        "+## The evidence join — what a `PASS` requires\n",
+        "+\n",
+        "+A pass may report detection or routing `PASS` only when **every live failure it read has a verified join** from the raw fact to recorded custody: the accountable holder, the recorded `REQUEST`, `INTERVENTION`, holder change or escalation, the recipient's receipt, and a date after the failure began. **Comment volume, hourly `ok` check-ins, a Lead's \"stay parked\" or \"no worker dispatched\" order, a launch that returned `ok`, and a former pass's `PASS` establish none of it** — a lane can report punctually and honestly on a frozen state, or be ordered quiet while its blocker ages.\n",
+        "+\n",
+        "+| Raw fact | Required join |\n",
+        "+| --- | --- |\n",
+        "+| A lane at **`READY=0` with `blocked>0`** | Every named blocker — including another lane's pull request — joined to the item that owns it and the holder accountable for it. A join that names only unrelated movement joins nothing. |\n",
+        "+| An **expired or zero-delta open loop** | Its original due time and the action taken on this miss: a first miss changes the holder or mechanism, a second miss escalates. A repeat nudge or a new ETA is neither. |\n",
+        "+| A **pull request `DIRTY` or conflicting for more than six hours**, and every **cross-lane reservation** that blocks a lane | The holder of the conflicting or reserving item, the request to resolve it, and its receipt. A jam the pass can see and has `NO RECORDED ACTION` for is a failure of the pass. |\n",
+        "+| **Host tool readiness** — a version below the declared pin, `PIN_DRIFT`, `FLOAT_BROKEN`, or no working `otto pulse` under the worker's own identity | The repair or request with its receipt. A launch that returned `ok` does not show the tools work. |\n",
+        "+| A **purported owner escalation** (\"the owner was already asked\") | The item in the **latest** owner packet, read now. An earlier, superseded bundle or a former pass's claim proves nothing: a refreshed packet can drop what a previous one carried. Not found → the claim is false for this pass; re-ask. |\n",
+        "+| The **scheduled pass's own run** | A successful run record. A failed or unread run means the monitoring itself did not work. |\n",
+        "+\n",
+        "+**Verdict.** A read fact with no verified join, an owner hand-off not found in the latest packet, or a failed scheduled run is **`FAIL`**; an unread clock, section, count or packet is **`UNKNOWN`**. Neither is `PASS`, and a healthy sibling lane never offsets either. Report the exact links that are missing, not a softened summary.\n",
+        "+\n",
         "+## Where you may act now\n",
         "+\n",
         "+You may act directly on the **condition** — never on the lane's own work — only while one of these two conditions holds:\n",
@@ -8262,7 +8299,7 @@
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain, its missing thing and the role to be equipped, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.\n"
+        "+Every declared lane is checked or named `UNKNOWN`, every genuine problem has its chain, its missing thing and the role to be equipped, every live failure has its verified evidence join or the pass is not `PASS`, and the dispatcher is proven or explicitly unproven. A pass with no exceptions and nothing new records only its cursor.\n"
        ],
        "headings": [
         {
@@ -8287,10 +8324,17 @@
          "status": "added"
         },
         {
-         "after_sha256": "a5d004930af88d2b4d80d1ca31f7153da1542b892158a938e9e295be4aa7601e",
+         "after_sha256": "1096e5f4d3f7d422db4849ff42d5b73429941ffc57e305f1bfeeedb027623116",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
+         "status": "added"
+        },
+        {
+         "after_sha256": "70d3fa479e45ab51ffc6edf6c9744632796b7d96eb45a7fb65e8f23d947a9e73",
+         "anchor": "the-evidence-join--what-a-pass-requires",
+         "before_sha256": null,
+         "heading": "The evidence join — what a `PASS` requires",
          "status": "added"
         },
         {
@@ -8301,7 +8345,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "244bd5e083a7e091f83d977c5ba5196406394e8bc15b50b92ce26b55ae1819c1",
+         "after_sha256": "ddf5a7e6de067003bd48004147863fe8b0a42fa886b64b6f0377d929cadfc6c1",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -8312,7 +8356,7 @@
        "key": "guidance/workstreams/reliability-audit.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 347e7e5037c4); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly"
       },
       {
        "after": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
@@ -8865,11 +8909,11 @@
        "before": null
       },
       ".generated/skills/otto-reliability-audit/.astrid-marketing-generated": {
-       "after": "c473efe52e35bfb41307f8de462e3ea5882c2ec716827aa86848e7d18680badc",
+       "after": "4eb0e81d942f888ba1ec701f3b0f9332aec91c45295b567f1baff59f3312b619",
        "before": null
       },
       ".generated/skills/otto-reliability-audit/SKILL.md": {
-       "after": "0433a0840bffc61f33b80e0e9d2e94ee718ce8ec78069345ee73e0a659a2ca57",
+       "after": "67cf5ab3debbbfa50a945119d4bfe029438515f964fa744f19ce2ee3b02f0165",
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
@@ -8941,7 +8985,7 @@
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 26174cee2000); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 347e7e5037c4); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
