@@ -590,6 +590,19 @@ def job_id_for(intent_id: str) -> str:
     return hashlib.sha256(intent_id.encode()).hexdigest()[:32]
 
 
+def _reported_tool_readiness(adapter: Mapping[str, Any]) -> Any:
+    """The adapter's own readiness record, at the top level or inside ``adherence``.
+
+    ``None`` means the adapter reported nothing — as opposed to a record it did
+    report, which may itself carry an ``unknown`` status.
+    """
+    reported = adapter.get("tool_readiness")
+    if reported is None:
+        adherence = adapter.get("adherence")
+        reported = adherence.get("tool_readiness") if isinstance(adherence, Mapping) else None
+    return reported
+
+
 def tool_readiness_of(adapter: Mapping[str, Any], *, host: str | None, slot: str,
                       checked_at: Any) -> dict[str, Any]:
     """The adapter's own bounded tool-readiness record, or an explicit unknown.
@@ -606,10 +619,7 @@ def tool_readiness_of(adapter: Mapping[str, Any], *, host: str | None, slot: str
     time the *launch* finished), and a ``ready`` proof from some other host reads
     as ``unknown`` for this one. Only a missing record is dated ``checked_at``.
     """
-    reported = adapter.get("tool_readiness")
-    if reported is None:
-        adherence = adapter.get("adherence")
-        reported = adherence.get("tool_readiness") if isinstance(adherence, Mapping) else None
+    reported = _reported_tool_readiness(adapter)
     if reported is None:
         return readiness.missing(host=host, slot=slot, checked_at=checked_at)
     clean = readiness.sanitize(reported, host=host, slot=slot)
@@ -826,6 +836,7 @@ class ShellLauncher:
         elif returncode == DEFERRED_EXIT_CODE:
             status = "deferred"
         adapter = {}
+        quiet_intake = False
         if spec.adapter in ("tick", "intake") and not spawn_error:
             try:
                 payload = json.loads(stdout or "")
@@ -870,6 +881,17 @@ class ShellLauncher:
             if (timed_out or not confirmed or reported in ("unknown", "ambiguous")
                     or (status == "deferred" and not no_launch_proven)):
                 status, returncode = "unknown", 1
+            # A quiet board-wake canary — an ``intake`` pass that neither launched
+            # nor adopted a wake and reported no readiness of its own — was never
+            # asked about the worker tooling, so it publishes *no* record rather
+            # than a manufactured ``unknown``. ``observe.build_liveness`` reads an
+            # absent record as "never asked" (a role keeps reading from its
+            # launches), where an ``unknown`` row poisons every role the canary
+            # covers. A launched or adopted ``intake`` wake, and every ``tick``
+            # schedule, still report in full.
+            quiet_intake = (spec.adapter == "intake" and woke is False
+                            and adapter.get("adopted") is not True
+                            and _reported_tool_readiness(adapter) is None)
         receipt: dict[str, Any] = {
             "status": status,
             "returncode": returncode,
@@ -888,8 +910,8 @@ class ShellLauncher:
             "duration_s": round((finished - started).total_seconds(), 3),
             "timeout_s": timeout,
             "timed_out": timed_out,
-            "tool_readiness": tool_readiness_of(adapter, host=spec.target,
-                                                slot=key.canonical_utc_slot, checked_at=finished),
+            "tool_readiness": None if quiet_intake else tool_readiness_of(
+                adapter, host=spec.target, slot=key.canonical_utc_slot, checked_at=finished),
         }
         if returncode == DEFERRED_EXIT_CODE and adapter.get("outcome") == DEFERRED_NO_LAUNCH:
             receipt["outcome"] = DEFERRED_NO_LAUNCH
