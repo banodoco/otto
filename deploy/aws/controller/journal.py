@@ -44,6 +44,9 @@ class Work:
     command_id: str = ''
     intent_id: str = ''
     reply_digest: str = ''
+    # A safe reference to the admission this operation was resolved under — the
+    # shared allocator's frozen-decision digest. Never message content.
+    decision: str = ''
     batch: str = ''
 
     def __post_init__(self):
@@ -55,7 +58,7 @@ class Work:
         _check(self.job_id == '' or _JOB.fullmatch(self.job_id))
         _check(self.command_id == '' or _COMMAND.fullmatch(self.command_id))
         _check(self.intent_id == '' or _JOB.fullmatch(self.intent_id))
-        for value in (self.batch, self.reply_digest):
+        for value in (self.batch, self.reply_digest, self.decision):
             _check(value == '' or _SHA.fullmatch(value))
         if self.kind in ('owner', 'wake'):
             _check(self.comment_id > 0 and self.stream.startswith(

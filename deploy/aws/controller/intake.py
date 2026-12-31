@@ -33,6 +33,7 @@ from otto.core.github_names import repository_name
 from otto.core.git_cas import canonical_utc_slot
 from otto.hosts.omp_controller import ControllerError
 from otto.packs.boards import comms
+from otto.runtime import allocation as allocation_mod
 from otto.runtime import github_authority, quick_chat, routing, sweep
 from otto.session_logs import read_session
 
@@ -451,8 +452,49 @@ def _readback(reader, cfg, target, work, marker):
     return source, next(iter(receipts), None)
 
 
-def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_invoke, post=_post):
-    """One admitted session at most. Unknown invocation or send is held, not replayed."""
+def _admitted(route, *, env):
+    """The shared allocator's decision for one owner reply, and its reference.
+
+    A new reply is admitted exactly as a scheduled launch is: ``model-routing.yaml``
+    from the same sources, the ``model-allocation.yaml`` rails beside it and the
+    ``$OTTO_ROUTING_STATE`` overrides, credit windows and cooldowns decide it. The
+    answer is produced by the native ``omp`` executor on the controller host, so the
+    target is the controller's own ``ec2``: a rail this path cannot deliver to is
+    reported unavailable rather than run as a bare model id. An unusable decision
+    raises :class:`AllocationError`; nothing here substitutes a fallback.
+    """
+    routing_table = routing.load_routing(env=env)
+    decision = allocation_mod.select_route(route, routing=routing_table, env=env, target="ec2")
+    return decision["binding"]["model"], allocation_mod.decision_digest(
+        decision["binding"], decision["selection"])
+
+
+def _still_admitted(work, route, *, env):
+    """Whether the policy now in force still yields the decision ``work`` froze.
+
+    A resumed session is never re-resolved: this compares the digest in force now
+    with the reference recorded when the reply was admitted. A missing reference, a
+    moved decision, or a policy that can no longer be evaluated is not the same
+    admission, so the caller holds the reply instead of executing anything.
+    """
+    if not work.decision:
+        return False
+    try:
+        return _admitted(route, env=env)[1] == work.decision
+    except (allocation_mod.AllocationError, OSError):
+        return False
+
+
+def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_invoke, post=_post,
+                env=os.environ):
+    """One admitted session at most. An unknown send is held, never re-posted.
+
+    A *new* owner reply is admitted through the shared allocator, so the workspace's
+    routing, rails, overrides and credit windows decide it exactly as they decide a
+    scheduled launch. A *resumed* session keeps the decision it was admitted with —
+    it is never re-resolved, re-executed or re-posted, and holds when the policy in
+    force no longer produces that decision.
+    """
     state = journal.read()
     threads = _threads(cfg)
     blocked = set()
@@ -469,12 +511,13 @@ def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_i
         used = digest(stream, 'used')
         lease = authority.current(key.key)
         if not receipt:
-            if work.phase not in ('queued', 'reply'):
-                continue  # unknown submit/send: reconcile only, never retry blind
+            if work.phase not in ('queued', 'invoking', 'reply'):
+                continue  # unknown send: reconcile the receipt only, never re-post blind
             require(source and hashlib.sha256(source.body.encode()).hexdigest() == work.digest,
                     'owner instruction changed or missing')
             if lease and lease.released_at is None:
-                if work.phase != 'reply' or lease.operation_id != op or lease.holder != holder:
+                if work.phase not in ('invoking', 'reply') or lease.operation_id != op \
+                        or lease.holder != holder:
                     continue
                 if not lease.live(time.time()):
                     lease = authority.release(key.key, holder, generation=lease.generation)
@@ -484,13 +527,17 @@ def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_i
                 if not session:
                     continue
                 options, _ = session
-                model = routing.resolve_model(cfg['model_route'])
+                model, decision = _admitted(cfg['model_route'], env=env)
+            elif not _still_admitted(work, cfg['model_route'], env=env):
+                continue  # the policy moved: hold, never re-resolve or re-execute
             if not lease or lease.released_at is not None:
                 authority.bind_thread(key)
                 lease = authority.claim(key.key, holder, op, expected_generation=lease.generation if lease else 0,
                                         ttl_seconds=900)
             if work.phase == 'queued':
-                work = journal.update(lambda s: _replace(s, work, phase='invoking'))
+                # The reference is durable before the effect: a later pass reads it
+                # back rather than re-resolving this operation.
+                work = journal.update(lambda s: _replace(s, work, phase='invoking', decision=decision))
                 invoke(options, model, source, op)
             body = marker + '\n' + _native_reply(target, stream, state_dir, work)
             if work.phase == 'invoking':
