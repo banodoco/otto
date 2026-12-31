@@ -29,7 +29,11 @@ Four subcommands, all offline and deterministic:
 ``handoff``
     The frozen cut-line import: ``handoff.json`` with the adopted/held/owed
     record the controller seeds its Git control ref from, plus the journal cursor
-    seed (``board:<wake>``, ``inbox:<repo_id>:<issue>``, ``<mon-id>``).
+    seed (``board:<wake>``, ``inbox:<repo_id>:<issue>``, ``<mon-id>``). An
+    ``owed`` entry is a deferred occurrence the relay never launched: it carries
+    the attempt's ``intent_id`` and that attempt's ``no_launch_evidence``, and a
+    deferral without a slot, without proof, or with any submission evidence is
+    refused rather than dropped or replayed.
 
 Everything the operator never wants in version control — identity, board
 bindings, repo ids, models — arrives in a **private bindings file** passed with
@@ -1239,21 +1243,103 @@ def _slot_of(row: Mapping[str, Any]) -> str | None:
     return None
 
 
-def _owed_slots(row: Mapping[str, Any]) -> list[str]:
-    """An unlaunched deferred attempt, not an interrupted submission."""
-    deferred = (str(row.get("last_slot_status") or "").lower() == "deferred"
-                or str(row.get("last_status") or "").lower() == "deferred")
-    if not deferred:
+#: The one non-launch outcome a deferred attempt may carry: the fence's own
+#: ``deferred_no_launch`` state. A bare ``deferred`` status is not proof.
+DEFERRED_NO_LAUNCH = "deferred_no_launch"
+#: Fields that prove a submission was attempted. An owed occurrence carries none.
+SUBMISSION_FIELDS = ("job_id", "command_id")
+#: Fields that prove a process ran. An owed occurrence carries none, or an
+#: explicit ``false``.
+LAUNCH_FIELDS = ("launched", "pid")
+
+
+def _deferred(row: Mapping[str, Any]) -> bool:
+    """Is this frozen row an attempt the relay deferred instead of submitting?"""
+    return (str(row.get("last_slot_status") or "").lower() == "deferred"
+            or str(row.get("last_status") or "").lower() == "deferred")
+
+
+def _no_launch_evidence(row: Mapping[str, Any], sid: str, intent: str) -> dict:
+    """The affirmative, attempt-specific proof that a deferred attempt never ran.
+
+    ``no_launch_evidence`` is the fence's own record
+    (:meth:`otto.controller.fence.ScheduleStore.record_outcome`): a non-empty
+    mapping naming the non-launch outcome, asserting that nothing woke and
+    nothing was adopted, and stating where and when the absence was observed.
+    It belongs to one attempt, so its ``intent_id`` must be this row's. A
+    missing, empty, unreadable or mismatched record is refused — never read as
+    proof, and never silently dropped.
+    """
+    evidence = row.get("no_launch_evidence")
+    if not isinstance(evidence, Mapping) or not evidence:
+        raise ConvertRefused(
+            f"{sid}: a deferred attempt needs non-empty no_launch_evidence; "
+            "a bare deferred status is not proof that nothing ran")
+    if str(evidence.get("outcome") or "") != DEFERRED_NO_LAUNCH:
+        raise ConvertRefused(f"{sid}: no_launch_evidence must record "
+                             f"outcome={DEFERRED_NO_LAUNCH!r}")
+    if evidence.get("woke") is not False or evidence.get("adopted") is not False:
+        raise ConvertRefused(f"{sid}: no_launch_evidence must assert woke=False and adopted=False")
+    if evidence.get("intent_id") != intent:
+        raise ConvertRefused(f"{sid}: no_launch_evidence belongs to another attempt")
+    source = evidence.get("source")
+    if not isinstance(source, str) or not source.strip():
+        raise ConvertRefused(f"{sid}: no_launch_evidence must name its source")
+    observed = evidence.get("observed_at")
+    if not isinstance(observed, str):
+        raise ConvertRefused(f"{sid}: no_launch_evidence must record observed_at")
+    parse_instant(observed, f"{sid} no_launch_evidence observed_at")
+    return dict(evidence)
+
+
+def _owed_entries(sid: str, row: Mapping[str, Any]) -> list[dict]:
+    """The deferred occurrences a converted controller still owes, with their proof.
+
+    A deferred row is an occurrence the relay never launched, so the controller
+    owes it — but only when the frozen row proves it: the attempt is named by
+    ``intent_id``, the row carries that attempt's ``no_launch_evidence``, and
+    the row shows no submission and no launch at all. The slot, the intent and
+    the proof are carried onto the ``owed`` entry. A missing slot, a missing or
+    mismatched proof, or any submission evidence refuses the whole handoff: a
+    deferred occurrence is never silently dropped and never replayed as an
+    interrupted submission.
+    """
+    if not _deferred(row):
         return []
+    inflight = row.get("inflight") or {}
+    for field in SUBMISSION_FIELDS:
+        if row.get(field) or inflight.get(field):
+            raise ConvertRefused(
+                f"{sid}: a deferred attempt also carries {field}; an interrupted "
+                "submission is never owed as an unlaunched occurrence")
+    for field in LAUNCH_FIELDS:
+        for source in (row, inflight):
+            if field in source and source[field] is not False:
+                raise ConvertRefused(
+                    f"{sid}: a deferred attempt carries ambiguous {field}={source[field]!r}; "
+                    "no launch evidence may be present")
     slot = row.get("original_slot_at") if isinstance(row.get("original_slot_at"), str) else None
     slot = slot or (row.get("last_slot_at") if isinstance(row.get("last_slot_at"), str) else None)
-    return [parse_instant(slot, "a deferred slot")] if slot else []
+    if not slot:
+        raise ConvertRefused(f"{sid}: a deferred attempt carries no original or last slot; "
+                             "reconcile the occurrence before the handoff")
+    intent = row.get("intent_id")
+    if not isinstance(intent, str) or not intent.strip():
+        raise ConvertRefused(f"{sid}: a deferred attempt needs the intent_id it belongs to")
+    return [{"schedule_id": sid, "canonical_utc_slot": parse_instant(slot, "a deferred slot"),
+             "intent_id": intent, "no_launch_evidence": _no_launch_evidence(row, sid, intent)}]
 
 
 def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *,
                   cut_line: str, intents: Sequence[Mapping[str, Any]] = (),
                   resolutions: Sequence[str] = ()) -> dict:
-    """Only pollable imports transfer. Spend explicitly verified absences, never replay them."""
+    """Only pollable imports transfer. Spend explicitly verified absences, never replay them.
+
+    An ``owed`` entry is a deferred occurrence the relay never launched; it
+    carries the ``intent_id`` and the ``no_launch_evidence`` that prove the
+    non-launch, and an unproven or ambiguous deferral refuses the handoff
+    rather than reaching the controller as an unexplained debt.
+    """
     by_id = {row.schedule_id: row for row in conversion.rows}
     live = _live_intents(intents, conversion.rows, cut_line)
     resolved = _resolutions(resolutions)
@@ -1282,15 +1368,19 @@ def build_handoff(conversion: Conversion, frozen: Sequence[Mapping[str, Any]], *
     for row in frozen:
         sid = str(row.get("id") or row.get("name") or "")
         inflight = row.get("inflight") or {}
+        if not isinstance(inflight, Mapping):
+            raise ConvertRefused(f"{sid}: the inflight record is not an object")
         active = inflight.get("state") in ("reserved", "running", "inflight", "dispatched")
+        entries = _owed_entries(sid, row)
         if not row.get("enabled", True) and not active:
+            if entries:
+                raise ConvertRefused(f"{sid}: a disabled row cannot carry a deferred occurrence")
             continue
         converted = by_id.get(sid)
         if converted is None:
             raise ConvertRefused(f"frozen row {sid!r} is not in the converted document")
         if not active:
-            for slot in _owed_slots(row):
-                owed.append({"schedule_id": sid, "canonical_utc_slot": slot})
+            owed.extend(entries)
             continue
         host, slot = converted.host, _slot_of(row)
         if not host or not slot or slot > cut_line or (host, slot) in claimed:

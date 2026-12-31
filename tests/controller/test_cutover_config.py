@@ -132,6 +132,38 @@ def fixture_rows() -> list[dict]:
     return json.loads(read(SCHEDULES))["tasks"]
 
 
+#: One deferred attempt's identity: the intent the relay recorded when it
+#: deferred the occurrence instead of submitting it.
+DEFERRED_INTENT = "b7" * 16
+
+
+def deferred_evidence(**changes) -> dict:
+    """The fence's own non-launch record for :data:`DEFERRED_INTENT`.
+
+    ``woke``/``adopted`` are the affirmative negative launch assertions, and
+    ``source``/``observed_at`` say who observed the absence and when.
+    """
+    return {"outcome": "deferred_no_launch", "intent_id": DEFERRED_INTENT, "woke": False,
+            "adopted": False, "source": "relay-board-deferral",
+            "observed_at": "2026-12-30T14:00:12Z", **changes}
+
+
+def deferred_row(**changes) -> dict:
+    """The live ``otto-lead-1h`` row, deferred and proven, with ``changes`` applied.
+
+    A value of ``None`` removes the key, so a test can drop a proof or a slot.
+    """
+    row = next(r for r in fixture_rows() if r["name"] == "otto-lead-1h")
+    row.update({"last_slot_status": "deferred", "last_slot_at": "2026-12-30T14:00:11Z",
+                "intent_id": DEFERRED_INTENT, "no_launch_evidence": deferred_evidence()})
+    for key, value in changes.items():
+        if value is None:
+            row.pop(key, None)
+        else:
+            row[key] = value
+    return row
+
+
 def enabled(rows) -> list[dict]:
     return [row for row in rows if row.get("enabled")]
 
@@ -591,8 +623,11 @@ class HandoffTest(unittest.TestCase):
         for index, row in enumerate(rows):
             if row.get("inflight") and row["name"] != "astrid-r18-fixes-1h":
                 row["inflight"]["job_id"] = f"{index:032x}"
-        by_name["otto-lead-1h"]["last_slot_status"] = "deferred"
-        by_name["otto-lead-1h"]["last_slot_at"] = "2026-12-30T14:00:11Z"
+        deferred = by_name["otto-lead-1h"]
+        deferred["last_slot_status"] = "deferred"
+        deferred["last_slot_at"] = "2026-12-30T14:00:11Z"
+        deferred["intent_id"] = DEFERRED_INTENT
+        deferred["no_launch_evidence"] = deferred_evidence()
         self.source = self.directory / "schedules.json"
         self.source.write_text(json.dumps({"tasks": rows}), encoding="utf-8")
 
@@ -706,8 +741,12 @@ class HandoffTest(unittest.TestCase):
         unresolved_hosts = {entry["target_instance"] for entry in unresolved}
         self.assertEqual(3, len(unresolved_hosts))
         deferred = by_name["otto-lead-1h"]
+        # The debt carries the proof it was admitted on: this attempt's intent
+        # and the non-launch record, not a bare deferred status.
         self.assertEqual([{"schedule_id": deferred["id"],
-                           "canonical_utc_slot": "2026-12-30T14:00:11Z"}], record["owed"])
+                           "canonical_utc_slot": "2026-12-30T14:00:11Z",
+                           "intent_id": DEFERRED_INTENT,
+                           "no_launch_evidence": deferred_evidence()}], record["owed"])
         # A host is held only for an adopted job whose submission identity is
         # unknown. The reconciled job and the owed (deferred, never launched)
         # slot are tracked without holding anything, so nothing is held forever.
@@ -720,6 +759,20 @@ class HandoffTest(unittest.TestCase):
         # Every held host has an adopted entry that explains it.
         for host in record["held_hosts"]:
             self.assertTrue([entry for entry in unresolved if entry["target_instance"] == host])
+
+    def test_an_unproven_deferred_row_refuses_the_whole_handoff(self):
+        rows = json.loads(read(self.source))
+        row = next(row for row in rows["tasks"] if row["name"] == "otto-lead-1h")
+        row.pop("no_launch_evidence")
+        self.source.write_text(json.dumps(rows), encoding="utf-8")
+        code, _, stderr = run_convert(
+            "handoff", "--source", self.source, "--state-dir", self.directory / "state",
+            "--cut-line", self.CUT, "--bindings", BINDINGS, "--intents-dir", self.intents,
+            "--json")
+        self.assertEqual(2, code)
+        self.assertIn(row["id"], stderr)
+        self.assertIn("no_launch_evidence", stderr)
+        self.assertFalse((self.directory / "state" / "handoff.json").exists())
 
     def _orphan(self, schedule: str):
         row = {row.name: row for row in convert.load_conversion(
@@ -896,6 +949,84 @@ class HandoffTest(unittest.TestCase):
             "--ledger", self.ledger, "--board-state-dir", self.board_state)
         self.assertEqual(2, code)
         self.assertIn("does not match the archived ledger", stderr)
+
+
+class OwedDeferralTest(unittest.TestCase):
+    """A deferred occurrence is owed only when the frozen row proves nothing ran.
+
+    A bare ``deferred`` status is not proof: the row must name the attempt and
+    carry the fence's own non-launch record for it. Anything else — no slot, no
+    proof, a mismatched proof, or any submission or launch evidence — refuses
+    the handoff instead of dropping the occurrence or replaying it as an
+    interrupted submission.
+    """
+
+    CUT = "2026-12-30T14:30:00Z"
+
+    def owed(self, **changes) -> list[dict]:
+        handoff = convert.build_handoff(convert.load_conversion(SCHEDULES, owners=OWNERS),
+                                        [deferred_row(**changes)], cut_line=self.CUT)
+        return handoff["owed"]
+
+    def refused(self, **changes) -> str:
+        with self.assertRaises(convert.ConvertRefused) as caught:
+            self.owed(**changes)
+        return str(caught.exception)
+
+    def test_a_proven_no_launch_deferral_is_owed_with_its_intent_and_proof(self):
+        self.assertEqual([{"schedule_id": "5b951fafd18e",
+                           "canonical_utc_slot": "2026-12-30T14:00:11Z",
+                           "intent_id": DEFERRED_INTENT,
+                           "no_launch_evidence": deferred_evidence()}], self.owed())
+
+    def test_an_explicit_false_launch_assertion_is_still_owed(self):
+        self.assertEqual(self.owed(), self.owed(launched=False))
+
+    def test_a_row_deferred_by_its_last_status_is_owed_too(self):
+        self.assertEqual(1, len(self.owed(last_slot_status="LAUNCHED", last_status="deferred")))
+
+    def test_a_launched_row_owes_nothing(self):
+        self.assertEqual([], self.owed(last_slot_status="LAUNCHED", last_status="ok"))
+
+    def test_a_deferred_row_with_no_slot_is_refused_rather_than_dropped(self):
+        self.assertIn("no original or last slot", self.refused(last_slot_at=None))
+        self.assertIn("no original or last slot", self.refused(last_slot_at=None, original_slot_at=None))
+
+    def test_a_deferred_row_without_non_launch_proof_is_refused(self):
+        self.assertIn("non-empty no_launch_evidence", self.refused(no_launch_evidence=None))
+        self.assertIn("non-empty no_launch_evidence", self.refused(no_launch_evidence={}))
+        self.assertIn("non-empty no_launch_evidence", self.refused(no_launch_evidence="proven"))
+        self.assertIn("outcome=", self.refused(no_launch_evidence=deferred_evidence(outcome="interrupted")))
+        self.assertIn("woke=False", self.refused(no_launch_evidence=deferred_evidence(woke=True)))
+        self.assertIn("woke=False", self.refused(no_launch_evidence=deferred_evidence(woke=None)))
+        self.assertIn("woke=False", self.refused(no_launch_evidence=deferred_evidence(adopted=True)))
+        self.assertIn("must name its source", self.refused(no_launch_evidence=deferred_evidence(source=" ")))
+        self.assertIn("must record observed_at", self.refused(no_launch_evidence=deferred_evidence(observed_at=None)))
+        self.assertIn("observed_at", self.refused(no_launch_evidence=deferred_evidence(observed_at="yesterday")))
+
+    def test_proof_that_belongs_to_another_attempt_is_refused(self):
+        self.assertIn("another attempt",
+                      self.refused(no_launch_evidence=deferred_evidence(intent_id="c3" * 16)))
+
+    def test_a_deferred_row_without_an_intent_is_refused(self):
+        self.assertIn("intent_id", self.refused(intent_id=None))
+        self.assertIn("intent_id", self.refused(intent_id="   "))
+        self.assertIn("intent_id", self.refused(intent_id=17))
+
+    def test_submission_evidence_on_a_deferred_row_is_refused(self):
+        self.assertIn("job_id", self.refused(job_id="a" * 32))
+        self.assertIn("command_id", self.refused(command_id="e12515ad-07d4-4174-ac35-b1d26e840ce6"))
+        self.assertIn("job_id", self.refused(inflight={"state": "reserved", "job_id": "a" * 32}))
+        self.assertIn("command_id", self.refused(
+            inflight={"state": "reserved", "command_id": "e12515ad-07d4-4174-ac35-b1d26e840ce6"}))
+
+    def test_an_ambiguous_launch_disposition_is_refused(self):
+        self.assertIn("launched", self.refused(launched=True))
+        self.assertIn("launched", self.refused(launched="unknown"))
+        self.assertIn("pid", self.refused(inflight={"state": "reserved", "pid": 4321}))
+
+    def test_an_unreadable_inflight_record_is_refused(self):
+        self.assertIn("not an object", self.refused(inflight="reserved"))
 
 
 class DeploymentSurfaceTest(unittest.TestCase):
