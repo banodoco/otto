@@ -353,20 +353,21 @@
 # records first appear in the companion records pull request, and the guard
 # reads a declared pack's records and this manifest at the trusted base
 # (`git show <base>:...`), so a pack whose records first appear in a pull
-# request cannot be read there. This entry lands first precisely so the records
-# PR is compared against a real declaration instead of an exemption.
+# request cannot be read there. This entry lands first so the pack is declared
+# -- here, as an exemption -- instead of dropping silently out of the guard's
+# coverage while its records are still in a pull request.
 #
 # Declared exempt (`{ stops = [] }`) rather than allocated, and deliberately:
 # the pack is a **design** (Astra Max's one-way-to-wake-a-role proposal, checked
 # against `banodoco/otto@93a263b` and retained verbatim beside its records). It
 # proposes one read-only route `review` round (`RS1`, over the normalized
-# schedule model, the durable command path and the event/due join, taken before
-# any cutover) plus one **uncounted** route `T` taste read on the rendered
+# declaration, its refusals and the shared host-backend execution path, taken
+# before any cutover) plus one **uncounted** route `T` taste read on the rendered
 # `otto schedule list`/`show` output that consumes no round and has no entry
 # here -- and the owner has not allocated either: `URS-D1` in its inputs.md is
 # the open decision that records them, together with the lane and the holder,
-# and `URS-D2`-`URS-D5` decide the surface, the command authority, the
-# local/AWS executor port and the cutover deletions. A later manifest edit
+# and `URS-D2`-`URS-D5` decide the declaration surface, the command authority,
+# the shared executor and the cutover deletions. A later manifest edit
 # declares the agreed stops once they are recorded. Registration grants no run
 # or spend.
 "unified-role-schedules" = { stops = [] }
