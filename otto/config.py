@@ -821,10 +821,84 @@ def compose_organisation_declarations(data: dict, bundle) -> dict:
             composed["relation_kinds"] = [
                 *authored,
                 *(entry for entry in fragment_relations if entry.get("name") not in named)]
+    fragment_role = declarations.get("role")
+    if isinstance(fragment_role, Mapping):
+        composed["role"] = _compose_role_defaults(fragment_role, composed.get("role"))
     for section, value in declarations.items():
-        if section not in ("kinds", "relation_kinds"):
+        if section not in ("kinds", "relation_kinds", "role"):
             composed.setdefault(section, value)
     return composed
+
+
+def _compose_role_defaults(fragment: Mapping, authored) -> dict:
+    """Compose ``[role.<id>]`` defaults by role ID, then by named row.
+
+    A template ships a role's inherited check-in defaults once and every
+    workspace that binds the role inherits the same rows; a workspace that names
+    the same role adds or overrides only what it writes, so one role's delta
+    never shadows a sibling's rows. ``check_ins`` compose by name and then by
+    field — an authored check-in names only the fields it moves and keeps the
+    inherited clock or message it does not — and ``lines`` compose by name, a
+    fragment line with an unclaimed name being inherited. Every other key the
+    authored body names wins whole. An authored value that is not a table is
+    left untouched for the existing validators to refuse at its own line.
+    """
+    if authored is None:
+        return {name: dict(body) if isinstance(body, Mapping) else body
+                for name, body in fragment.items()}
+    if not isinstance(authored, Mapping):
+        return authored
+    merged: dict = {name: dict(body) if isinstance(body, Mapping) else body
+                    for name, body in fragment.items()}
+    for name, body in authored.items():
+        inherited = merged.get(name)
+        if isinstance(inherited, Mapping) and isinstance(body, Mapping):
+            merged[name] = _compose_role_body(inherited, body)
+        else:
+            merged[name] = body
+    return merged
+
+
+def _compose_role_body(fragment: Mapping, authored: Mapping) -> dict:
+    """Merge one role: authored fields win, named rows compose by name."""
+    merged = dict(fragment)
+    for key, value in authored.items():
+        if key == "check_ins" and isinstance(value, Mapping) \
+                and isinstance(merged.get(key), Mapping):
+            inherited = merged[key]
+            composed_ins = dict(inherited)
+            for name, body in value.items():
+                base = inherited.get(name)
+                composed_ins[name] = (_compose_check_in(base, body)
+                                      if isinstance(base, Mapping)
+                                      and isinstance(body, Mapping) else body)
+            merged[key] = composed_ins
+        elif key == "lines" and isinstance(value, list) \
+                and isinstance(merged.get(key), list):
+            claimed = {row.get("name") for row in value if isinstance(row, Mapping)}
+            merged[key] = [
+                *value,
+                *(row for row in merged[key]
+                  if not isinstance(row, Mapping) or row.get("name") not in claimed)]
+        else:
+            merged[key] = value
+    return merged
+
+
+def _compose_check_in(fragment: Mapping, authored: Mapping) -> dict:
+    """Merge one inherited check-in: authored fields win, the clock stays atomic.
+
+    An authored check-in names only the fields it moves. When it names a clock
+    the inherited selector is dropped rather than kept beside it, so a moved
+    ``cron`` never leaves a stale ``at`` or ``interval`` behind — the one atomic
+    choice the resolver and ``otto check`` both enforce.
+    """
+    merged = {**fragment, **authored}
+    if any(name in authored for name in CHECK_IN_CLOCKS):
+        for name in CHECK_IN_CLOCKS:
+            if name not in authored:
+                merged.pop(name, None)
+    return merged
 
 
 class WorkspaceReader:

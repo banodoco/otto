@@ -12,12 +12,13 @@ neither surface keeps today's behaviour exactly.
 """
 from pathlib import Path
 import tempfile
+import tomllib
 import unittest
 
 # Entering the composition root wires the engine seams ``otto.config`` reads
 # through, exactly as the other declaration suites reach them.
 import otto.bootstrap  # noqa: F401
-from otto.config import _cron_error, load_workspace
+from otto.config import _cron_error, compose_organisation_declarations, load_workspace
 from otto.core.workspace import Clock, Schedule
 from otto.ids import LocatedError
 from otto.runtime.role_spec import parse_cron_minutes
@@ -349,6 +350,157 @@ message = "check-ins/curator-pulse.md"
 '''
                 self.refuse(text, f'{name} = "{value}"',
                             f"role.curator.check_ins.pulse.{name} {reason}")
+
+
+class _FakeEntry:
+    def __init__(self, declarations):
+        self.declarations = tuple(declarations)
+
+
+class _FakeBundle:
+    """The narrow surface ``organisation_declarations`` reads: fragment text by path."""
+
+    def __init__(self, fragments):
+        self.entry = _FakeEntry(fragments)
+        self.contents = dict(fragments)
+
+
+class LoaderCompositionTests(unittest.TestCase):
+    """A template's role defaults compose by role ID (URS-1).
+
+    ``compose_organisation_declarations`` layers a selected organisation's
+    declarations beneath the workspace's. A ``[role.<id>]`` default declared once
+    in a fragment must reach every workspace that binds the role even when that
+    workspace authors its own role table, so the template can tell a role what to
+    do without the workspace restating it — while a workspace's own delta for one
+    field leaves every sibling row byte-identical.
+    """
+
+    FRAGMENT = 'templates/delivery/declarations.toml'
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        self.config = self.root / "otto.toml"
+
+    def load(self, text):
+        self.config.write_text(text, encoding="utf-8")
+        return load_workspace(self.root).config.schedules
+
+    #: A fragment's inherited defaults: one role with two check-ins.
+    DEFAULTS = '''
+[role.curator.check_ins.pulse]
+workstream = "check-in"
+message = "check-ins/curator-pulse.md"
+cron = "5 * * * *"
+
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+interval = "6h"
+'''
+
+    def compose(self, workspace_text, fragment_text=None):
+        bundle = _FakeBundle({self.FRAGMENT: fragment_text or self.DEFAULTS})
+        return compose_organisation_declarations(tomllib.loads(workspace_text), bundle)
+
+    def test_a_workspace_that_authors_its_role_still_inherits_the_template_defaults(self):
+        workspace = MINIMAL + '''
+[role.curator]
+lines = []
+
+[bindings.catalogue]
+role = "curator"
+'''
+        # The composed role table is exactly the effective declaration a fresh
+        # creation would have written: the workspace's ``lines`` beside the
+        # fragment's two inherited check-ins.
+        effective = MINIMAL + '''
+[role.curator]
+lines = []
+
+[role.curator.check_ins.pulse]
+workstream = "check-in"
+message = "check-ins/curator-pulse.md"
+cron = "5 * * * *"
+
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+interval = "6h"
+
+[bindings.catalogue]
+role = "curator"
+'''
+        self.assertEqual(self.compose(workspace), tomllib.loads(effective))
+        # ...and the effective declaration resolves through the real resolver.
+        schedules = self.load(effective)
+        self.assertEqual(schedules.resolved[("catalogue", "deep")],
+                         Schedule("catalogue", "deep", "audit", "check-ins/curator-deep.md",
+                                  Clock("interval", "6h")))
+
+    def test_an_authored_check_in_moves_one_field_and_inherits_the_rest(self):
+        workspace = MINIMAL + '''
+[role.curator.check_ins.pulse]
+cron = "5 */2 * * *"
+
+[bindings.catalogue]
+role = "curator"
+'''
+        composed = self.compose(workspace)["role"]["curator"]["check_ins"]
+        self.assertEqual(composed["pulse"],
+                         {"workstream": "check-in",
+                          "message": "check-ins/curator-pulse.md",
+                          "cron": "5 */2 * * *"})
+        # The sibling check-in the workspace never named is untouched.
+        self.assertEqual(composed["deep"],
+                         {"workstream": "audit", "message": "check-ins/curator-deep.md",
+                          "interval": "6h"})
+
+    def test_a_moved_clock_replaces_the_inherited_one_rather_than_adding_a_second(self):
+        workspace = MINIMAL + '''
+[role.curator.check_ins.pulse]
+at = "2027-01-01T00:00:00Z"
+'''
+        composed = self.compose(workspace)["role"]["curator"]["check_ins"]["pulse"]
+        self.assertEqual(composed, {"workstream": "check-in",
+                                    "message": "check-ins/curator-pulse.md",
+                                    "at": "2027-01-01T00:00:00Z"})
+        self.assertNotIn("cron", composed)
+
+    def test_a_fragment_line_with_an_unclaimed_name_is_inherited(self):
+        workspace = MINIMAL + '''
+[[role.curator.lines]]
+name = "status"
+to = "owner"
+purpose = "report"
+tier = "standard"
+when = "every check-in"
+reply_within = "30m"
+'''
+        fragment = '''
+[[role.curator.lines]]
+name = "escalate"
+to = "owner"
+purpose = "escalate"
+tier = "interrupt"
+when = "a blocking finding"
+'''
+        composed = self.compose(workspace, fragment_text=fragment)["role"]["curator"]["lines"]
+        self.assertEqual([row["name"] for row in composed], ["status", "escalate"])
+
+    def test_a_fragment_with_no_role_table_leaves_the_workspace_untouched(self):
+        workspace = MINIMAL + '''
+[role.curator]
+lines = []
+'''
+        composed = self.compose(workspace, fragment_text='[kinds.release]\nname = "releases"\n')
+        self.assertEqual(composed["role"], {"curator": {"lines": []}})
+
+    def test_a_malformed_authored_role_table_is_left_for_the_validators(self):
+        workspace = 'version = 1\nrole = "curator"\n\n[workspace]\nname = "sample"\n'
+        self.assertEqual(self.compose(workspace)["role"], "curator")
 
 
 class CronConformanceTests(unittest.TestCase):
