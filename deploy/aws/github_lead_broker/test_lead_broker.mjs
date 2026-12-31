@@ -2111,15 +2111,22 @@ test("base rules are exact names or a one-segment prefix wildcard, and fail clos
  * Trusted landing verdict (release/<N>/main) and the middle-segment base rule
  * ------------------------------------------------------------------ */
 
-test("a middle `*` matches exactly one release segment and never main, a path or a nested branch", () => {
+test("a middle `*` matches exactly one segment and never main, a path or a nested branch", () => {
   const rules = ["release/*/main"];
-  for (const branch of ["release/19/main", "release/20/main", "release/21/main", "release/19.1/main", "release/r_2-x/main"]) {
+  // The release line names the ids the landing policy evaluates (`^release/[0-9]+/main$`): digits alone.
+  for (const branch of ["release/19/main", "release/20/main", "release/21/main", "release/0/main", "release/007/main"]) {
     assert.equal(baseAllowed(rules, branch), true, branch);
   }
   for (const branch of ["main", "release/main/main", "release/19/plan-80", "release/19/a/main", "release//main",
-    "release/19/main/extra", "release/main", "hotfix/19/main", "release/19 /main", "release/1\\9/main", null, ""]) {
+    "release/19/main/extra", "release/main", "hotfix/19/main", "release/19 /main", "release/1\\9/main",
+    "release/foo/main", "release/19.1/main", "release/r_2-x/main", "release/1e2/main", "release/19a/main", null, ""]) {
     assert.equal(baseAllowed(rules, branch), false, String(branch));
   }
+  // A middle `*` that is not the release line keeps the wider segment alphabet.
+  for (const branch of ["hotfix/19/main", "hotfix/19-1/main", "hotfix/r_2-x/main"]) {
+    assert.equal(baseAllowed(["hotfix/*/main"], branch), true, branch);
+  }
+  assert.equal(baseAllowed(["hotfix/*/main"], "hotfix/main/main"), false);
   // The same form is available in the flat list; the trailing form is not widened there.
   const map = parseLeadRoleMap(JSON.stringify({
     flat: { repositories: [REPO], base_branches: ["main", "release/*/main", "release/19/*"] },
@@ -2136,7 +2143,8 @@ const VERDICT_BINDING = (over = {}) => {
 const verdictRun = (over = {}) => ({
   id: 9001, name: VERDICT_NAME, head_sha: SHA, app: { id: VERDICT_APP_ID, slug: "banodoco-otto-lead" },
   status: "completed", conclusion: "success", external_id: VERDICT_BINDING(),
-  html_url: "https://github.com/example-org/product/runs/9001", output: { title: "landing", summary: "no new failures" },
+  html_url: "https://github.com/example-org/product/runs/9001",
+  output: { title: "landing", summary: "verdict_reason=ok\nno new failures" },
   ...over,
 });
 
@@ -2161,6 +2169,57 @@ function verdictEnv(rule = {}) {
 const landing = (opts, over = {}) => send(
   { baseRef: "release/19/main", mergeBody: { sha: MERGE_SHA, merged: true }, ...verdictEnv(), checkRuns: [verdictRun()], ...opts },
   ASSUMED_V, request({ repo: PRODUCT, ...over }));
+
+/**
+ * The same role, with `trusted_verdict_checks` set to a raw value: the whole
+ * key (`whole`), or the single `PRODUCT` rule list.
+ */
+function verdictEnvRaw(value, { whole = false } = {}) {
+  const env = verdictEnv();
+  const map = JSON.parse(env.envOverrides.LEAD_ROLE_MAP_JSON);
+  map["verdict-lead"].trusted_verdict_checks = whole ? value : { [PRODUCT]: value };
+  env.envOverrides.LEAD_ROLE_MAP_JSON = JSON.stringify(map);
+  return env;
+}
+
+test("a success is read as a pass only with a `verdict_reason=ok` header on the first line", async () => {
+  const cases = [
+    // the publisher's own shape: the machine header first, prose after it
+    ["verdict_reason=ok", true],
+    ["verdict_reason=ok\nseventeen files changed, no new failures", true],
+    ["  verdict_reason=ok  ", true],
+    [undefined, false],
+    ["", false],
+    ["no new failures", false],
+    ["no new failures\nverdict_reason=ok", false],
+    ["verdict_reason=ok now", false],
+    ["verdict_reason=OK", false],
+    ["verdict_reason=waive_everything", false],
+    ["verdict_reason=new_failure", false],
+    ["verdict_reason=waiting_for_evidence", false],
+    ["verdict-reason=ok", false],
+    [null, false],
+  ];
+  for (const [summary, passes] of cases) {
+    const { response, payload, stores } = await landing({ checkRuns: [verdictRun({ output: { title: "landing", summary } })] });
+    if (passes) {
+      assert.equal(response.statusCode, 200, `${summary}: ${response.body}`);
+      assert.equal(payload.github.landing_verdict_merge, true);
+      continue;
+    }
+    assert.equal(response.statusCode, 409, `${summary}: ${response.body}`);
+    assert.equal(payload.error, "verdict_binding_mismatch", String(summary));
+    assert.equal(payload.owner, "landing verdict publisher");
+    assert.equal(payload.verdict.reason, "verdict_binding_mismatch");
+    assert.equal(mutated(stores), false, `${summary}: nothing is written on a refusal`);
+  }
+  // a summary object that carries no header at all is the same refusal
+  for (const output of [undefined, null, {}, { summary: 7 }]) {
+    const { response, payload } = await landing({ checkRuns: [verdictRun({ output })] });
+    assert.equal(response.statusCode, 409, JSON.stringify(output));
+    assert.equal(payload.error, "verdict_binding_mismatch");
+  }
+});
 
 test("a trusted success on release/19/main and a future release/20/main merges as a two-parent MERGE at the pinned head", async () => {
   for (const release of ["release/19/main", "release/20/main"]) {
@@ -2352,23 +2411,73 @@ test("a merge that is not the verified two-parent candidate is reported, never t
   assert.equal(unconfirmed.payload.error, "automerge_failed");
 });
 
-test("a per-rule SQUASH is honoured and invalid opt-in rules leave the strict default", async () => {
+test("a per-rule SQUASH is honoured", async () => {
   const squash = await landing({ mergeCommit: { sha: MERGE_SHA, tree: { sha: TREE_SHA }, parents: [{ sha: BASE_SHA }] },
     ...verdictEnv({ merge_method: "SQUASH" }) });
   assert.equal(squash.response.statusCode, 200, squash.response.body);
   assert.equal(JSON.parse(squash.stores.githubCalls.find((call) => call.method === "PUT" && call.url.endsWith("/merge")).body).merge_method, "squash");
-  for (const bad of [{ app_id: "6338541" }, { app_id: 0 }, { app_id: 1.5 }, { check_name: "" }, { check_name: undefined }, { base: "*" },
-    { merge_method: "FORCE" }]) {
-    const { payload, stores } = await landing({ checkRuns: [verdictRun()], ...verdictEnv(bad) });
-    // With no readable opt-in the base is held under the strict guard it already had (none here),
-    // so it merges by the default queue, never by trusting the verdict.
+});
+
+test("an unreadable trusted_verdict_checks rule refuses closed, never back to an ungated queue", async () => {
+  // Before, every one of these was dropped, leaving the base it was written to
+  // guard with an auto-merge queue and no gate at all.
+  for (const bad of [{ app_id: "6338541" }, { app_id: 0 }, { app_id: 1.5 }, { app_id: undefined },
+    { check_name: "" }, { check_name: undefined }, { check_name: " landing / no-regressions" },
+    { base: "*" }, { base: "release*" }, { base: "*/main" }, { base: "release/*/*" }, { base: 7 },
+    { base: undefined }, { merge_method: "FORCE" }]) {
+    const { response, payload, stores } = await landing({ checkRuns: [verdictRun()], ...verdictEnv(bad) });
+    assert.equal(response.statusCode, 403, `${JSON.stringify(bad)}: ${response.body}`);
+    assert.equal(payload.error, "invalid_verdict_config");
+    assert.equal(payload.retryable, false);
+    assert.ok(payload.next_action.length > 0, JSON.stringify(bad));
+    // the trusted verdict is never even read, and nothing is written
     assert.equal(stores.githubCalls.some((call) => call.url.includes("check_name=")), false, JSON.stringify(bad));
-    assert.notEqual(payload.github?.landing_verdict_merge, true, JSON.stringify(bad));
+    assert.equal(mutated(stores), false, JSON.stringify(bad));
   }
-  // opting a repository the role does not hold is ignored
+  // a rule list that is not a list, or holds something that is not a rule
+  for (const value of ["nope", {}, 7, true, [null], ["nope"], [[]], [{ base: "release/*/main" }, "nope"]]) {
+    const { response, payload } = await landing({ checkRuns: [verdictRun()], ...verdictEnvRaw(value) });
+    assert.equal(response.statusCode, 403, `${JSON.stringify(value)}: ${response.body}`);
+    assert.equal(payload.error, "invalid_verdict_config");
+  }
+  // a key that is not a map refuses every repository the role holds
+  for (const whole of ["nope", [], 7, true]) {
+    for (const [repo, baseRef] of [[PRODUCT, "release/19/main"], [ASTRID, "main"]]) {
+      const { response, payload, stores } = await send(
+        { baseRef, ...verdictEnvRaw(whole, { whole: true }) }, ASSUMED_V, request({ repo }));
+      assert.equal(response.statusCode, 403, `${JSON.stringify(whole)} ${repo}: ${response.body}`);
+      assert.equal(payload.error, "invalid_verdict_config");
+      assert.equal(mutated(stores), false);
+    }
+  }
+  // the refusal is scoped to the repository with the unreadable entry: another
+  // repository the same role holds keeps exactly the guard it was configured with
+  const scoped = await send({ ...verdictEnvRaw([{ base: "release/*/main" }]) }, ASSUMED_V, request({ repo: ASTRID }));
+  assert.equal(scoped.response.statusCode, 200, scoped.response.body);
+  assert.equal(scoped.payload.github.state, "queued_waiting_on_required_reviews_or_checks");
+  // and a readable map is untouched
+  const good = await landing({ checkRuns: [verdictRun()] });
+  assert.equal(good.response.statusCode, 200, good.response.body);
+  assert.equal(good.payload.github.landing_verdict_merge, true);
   const map = parseLeadRoleMap(JSON.stringify({
-    r: { repositories: [PRODUCT], base_branches: ["main"],
-      trusted_verdict_checks: { [ASTRID]: [{ base: "main", check_name: "x", app_id: 1 }] } },
+    asked: { repositories: [PRODUCT], base_branches: ["main"], trusted_verdict_checks: { [PRODUCT]: [{ base: "release/*/main" }] } },
+    silent: { repositories: [PRODUCT], base_branches: ["main"] },
+    // opting a repository the role does not hold is ignored, and never refuses this role
+    unheld: { repositories: [PRODUCT], base_branches: ["main"],
+      trusted_verdict_checks: { [ASTRID]: [{ base: "main" }] } },
   }));
-  assert.deepEqual(Object.keys(map.r.trusted_verdicts), []);
+  assert.deepEqual(map.asked.invalid_verdict_repos, [PRODUCT]);
+  assert.deepEqual(Object.keys(map.asked.trusted_verdicts), []);
+  assert.deepEqual(map.silent.invalid_verdict_repos, []);
+  // a readable rule beside an unreadable one is kept, and the repository still refuses closed
+  const kept = parseLeadRoleMap(JSON.stringify({
+    r: { repositories: [PRODUCT], allowed_repo_bases: { [PRODUCT]: ["release/*/main"] },
+      trusted_verdict_checks: { [PRODUCT]: [
+        { base: "release/*/main", check_name: "landing / no-regressions", app_id: 1 },
+        { base: "release/19/plan-80" },
+      ] } },
+  }));
+  assert.deepEqual(kept.r.invalid_verdict_repos, [PRODUCT]);
+  assert.deepEqual(kept.r.trusted_verdicts[PRODUCT].map((rule) => rule.base), ["release/*/main"]);
+  assert.deepEqual(map.unheld.invalid_verdict_repos, []);
 });
