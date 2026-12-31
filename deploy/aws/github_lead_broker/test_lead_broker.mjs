@@ -56,6 +56,7 @@ import { createHash, generateKeyPairSync } from "node:crypto";
 import { readFileSync } from "node:fs";
 
 import {
+  baseAllowed,
   basesFor,
   callerArn,
   createHandler,
@@ -113,6 +114,13 @@ const ASSUMED_D = `arn:aws:sts::${ACCOUNT}:assumed-role/release-lead-18/i-0abcde
 const PLANNING = "example-org/planning";
 const PRODUCT = "example-org/product";
 const CI_APP = { id: 10, slug: "ci" };
+/** A release lead holding the trusted-verdict opt-in on every `release/N/main`. */
+const ASSUMED_V = `arn:aws:sts::${ACCOUNT}:assumed-role/verdict-lead/i-0abcde1234567890`;
+const ASTRID = "example-org/astrid-dev";
+const TREE_SHA = "e".repeat(40);
+const MERGE_SHA = "d".repeat(40);
+const VERDICT_APP_ID = 6338541;
+const VERDICT_NAME = "landing / no-regressions";
 const ACTIONS = { id: 15368, slug: "github-actions" };
 const suite = (id, app, conclusion = "success") => ({
   id, app, head_sha: SHA, status: "completed", conclusion, latest_check_runs_count: 1,
@@ -184,6 +192,7 @@ function world(opts = {}) {
     events,
     quota,
     quotaInputs: [],
+    namedReads: 0,
     secretReads: 0,
     paramReads: 0,
   };
@@ -266,7 +275,8 @@ function world(opts = {}) {
       state: opt(opts, "state", "open"),
       draft: opt(opts, "draft", false),
       user: { login: opt(opts, "author", AUTHOR) },
-      head: { sha: opt(opts, "headSha", SHA) },
+      head: { sha: opt(opts, "headSha", SHA), repo: { full_name: pullReads > 1 && opts.rereadHeadRepo ? opts.rereadHeadRepo : opt(opts, "headRepo", PRODUCT) } },
+      mergeable_state: pullReads > 1 && opts.rereadMergeableState ? opts.rereadMergeableState : opt(opts, "mergeableState", "unstable"),
       base: {
         ref: pullReads > 1 && opts.rereadBaseRef ? opts.rereadBaseRef : opt(opts, "baseRef", "main"),
         // The base commit is returned too, and can move between the two reads
@@ -398,6 +408,11 @@ function world(opts = {}) {
       const lacksChecks = opts.checkReadsRequireChecksScope && mintedPermissions?.checks !== "read";
       if (lacksChecks) {
         route = { status: 403, body: { message: "Resource not accessible by integration" } };
+      } else if (url.includes("/check-runs?") && new URL(url).searchParams.has("check_name")) {
+        // The trusted landing verdict: every run of one exact name, any publisher.
+        stores.namedReads += 1;
+        const items = stores.namedReads > 1 && opts.rereadVerdictRuns ? opts.rereadVerdictRuns : opt(opts, "checkRuns", [GREEN_RUN]);
+        route = listing(url, "check_runs", items);
       } else if (url.includes("/check-runs?")) {
         const all = new URL(url).searchParams.get("filter") === "all";
         route = listing(url, "check_runs", (!all && opts.latestChecks) || opt(opts, "checkRuns", [GREEN_RUN]));
@@ -406,6 +421,13 @@ function world(opts = {}) {
       } else {
         route = listing(url, "statuses", opt(opts, "statuses", []));
       }
+    } else if (method === "GET" && /\/git\/commits\/[0-9a-f]{40}$/.test(url)) {
+      const sha = url.slice(-40);
+      const commits = {
+        [SHA]: { sha, tree: { sha: opt(opts, "headTree", TREE_SHA) }, parents: [{ sha: BASE_SHA }] },
+        [MERGE_SHA]: opt(opts, "mergeCommit", { sha, tree: { sha: TREE_SHA }, parents: [{ sha: BASE_SHA }, { sha: SHA }] }),
+      };
+      route = commits[sha] ? { status: 200, body: commits[sha] } : { status: 404, body: { message: "Not Found" } };
     } else if (url === `${API}/repos/${PRODUCT}/actions/runs/42`) {
       route = { status: opts.workflowStatus ?? 200, body: opts.workflow };
     } else if (url.startsWith(`${API}/repos/${PRODUCT}/actions/runs/42/jobs?`)) {
@@ -2068,7 +2090,7 @@ test("comment_pr refuses a number that is not a pull request", async () => {
 
 test("base rules are exact names or a one-segment prefix wildcard, and fail closed", () => {
   const map = parseLeadRoleMap(JSON.stringify({
-    wild: { repositories: [REPO], allowed_repo_bases: { [REPO]: ["*", "/*", "release*", "release/*/main"] } },
+    wild: { repositories: [REPO], allowed_repo_bases: { [REPO]: ["*", "/*", "release*", "*/main", "release/*/*", "release/*/main/*", "re*lease/19/main"] } },
     flat: { repositories: [REPO], base_branches: ["release/*", "main"] },
     unreadableGuard: { repositories: [REPO], base_branches: ["main"], require_green_checks: "release/19/*" },
     unreadableActions: { repositories: [REPO], base_branches: ["main"], allowed_actions: "close_pr" },
@@ -2083,4 +2105,270 @@ test("base rules are exact names or a one-segment prefix wildcard, and fail clos
   assert.equal(map.flat.actions.includes("comment_pr"), false);
   // Once per-repository bases are stated, the flat list grants nothing.
   assert.deepEqual(basesFor(map.perRepo, "approve_and_automerge", OTHER_REPO), []);
+});
+
+/* ------------------------------------------------------------------ *
+ * Trusted landing verdict (release/<N>/main) and the middle-segment base rule
+ * ------------------------------------------------------------------ */
+
+test("a middle `*` matches exactly one release segment and never main, a path or a nested branch", () => {
+  const rules = ["release/*/main"];
+  for (const branch of ["release/19/main", "release/20/main", "release/21/main", "release/19.1/main", "release/r_2-x/main"]) {
+    assert.equal(baseAllowed(rules, branch), true, branch);
+  }
+  for (const branch of ["main", "release/main/main", "release/19/plan-80", "release/19/a/main", "release//main",
+    "release/19/main/extra", "release/main", "hotfix/19/main", "release/19 /main", "release/1\\9/main", null, ""]) {
+    assert.equal(baseAllowed(rules, branch), false, String(branch));
+  }
+  // The same form is available in the flat list; the trailing form is not widened there.
+  const map = parseLeadRoleMap(JSON.stringify({
+    flat: { repositories: [REPO], base_branches: ["main", "release/*/main", "release/19/*"] },
+  }));
+  assert.deepEqual(map.flat.base_branches, ["main", "release/*/main"]);
+});
+
+const VERDICT_BINDING = (over = {}) => {
+  const f = { repo: PRODUCT, pr: 7, base_ref: "release/19/main", base: BASE_SHA, head: SHA, tree: TREE_SHA, ...over };
+  return `landing-verdict/v1|repo=${f.repo}|pr=${f.pr}|base_ref=${f.base_ref}|base=${f.base}|head=${f.head}|tree=${f.tree}`;
+};
+
+/** The publisher's check run for the fixture candidate; `over` makes it wrong in one way. */
+const verdictRun = (over = {}) => ({
+  id: 9001, name: VERDICT_NAME, head_sha: SHA, app: { id: VERDICT_APP_ID, slug: "banodoco-otto-lead" },
+  status: "completed", conclusion: "success", external_id: VERDICT_BINDING(),
+  html_url: "https://github.com/example-org/product/runs/9001", output: { title: "landing", summary: "no new failures" },
+  ...over,
+});
+
+function verdictEnv(rule = {}) {
+  return {
+    envOverrides: {
+      LEAD_ROLE_MAP_JSON: JSON.stringify({
+        "verdict-lead": {
+          repositories: [PRODUCT, ASTRID],
+          allowed_actions: ["approve_and_automerge", "ready_pr"],
+          allowed_repo_bases: { [PRODUCT]: ["release/*/main", "release/19/plan-80"], [ASTRID]: ["main"] },
+          require_green_checks: ["release/19/plan-80"],
+          trusted_verdict_checks: {
+            [PRODUCT]: [{ base: "release/*/main", check_name: VERDICT_NAME, app_id: VERDICT_APP_ID, merge_method: "MERGE", ...rule }],
+          },
+        },
+      }),
+    },
+  };
+}
+
+const landing = (opts, over = {}) => send(
+  { baseRef: "release/19/main", mergeBody: { sha: MERGE_SHA, merged: true }, ...verdictEnv(), checkRuns: [verdictRun()], ...opts },
+  ASSUMED_V, request({ repo: PRODUCT, ...over }));
+
+test("a trusted success on release/19/main and a future release/20/main merges as a two-parent MERGE at the pinned head", async () => {
+  for (const release of ["release/19/main", "release/20/main"]) {
+    const base_ref = release;
+    const { response, payload, stores, events, objects } = await landing(
+      { baseRef: release, checkRuns: [verdictRun({ external_id: VERDICT_BINDING({ base_ref }) })] });
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(payload.github.state, "merged");
+    assert.equal(payload.github.merge_method, "MERGE");
+    assert.equal(payload.github.landing_verdict_merge, true);
+    assert.deepEqual(payload.github.landing_verdict.merge_parents, [BASE_SHA, SHA]);
+    assert.equal(payload.github.landing_verdict.run_id, 9001);
+    assert.equal(payload.github.landing_verdict.evidence_url, "https://github.com/example-org/product/runs/9001");
+    assert.equal(payload.github.green_checks_merge, undefined);
+    // A synchronous, head-pinned REST merge: never the deferred GraphQL auto-merge.
+    assert.equal(stores.githubCalls.some((call) => call.url === GRAPHQL), false);
+    const merge = stores.githubCalls.find((call) => call.method === "PUT" && call.url.endsWith("/pulls/7/merge"));
+    assert.deepEqual(JSON.parse(merge.body), { sha: SHA, merge_method: "merge" });
+    // The raw all-checks read is replaced by the verdict, and the verdict is read before any write.
+    assert.equal(stores.githubCalls.some((call) => call.url.includes("/check-suites")), false);
+    const read = events.findIndex((event) => event.includes("check_name="));
+    assert.ok(read !== -1 && read < events.findIndex((event) => event.endsWith("/reviews")), events.join("\n"));
+    const result = [...objects.entries()].find(([key]) => key.endsWith(".result.json"))[1];
+    assert.equal(result.landing_verdict.app_id, VERDICT_APP_ID);
+    assert.equal(result.merge_sha, MERGE_SHA);
+  }
+});
+
+test("raw red checks do not block a trusted verdict, and no other base inherits the opt-in", async () => {
+  // red product jobs beside the verdict are diagnostic only
+  const red = { id: 5, name: "unit", head_sha: SHA, app: ACTIONS, status: "completed", conclusion: "failure" };
+  const ok = await landing({ checkRuns: [red, verdictRun()] });
+  assert.equal(ok.response.statusCode, 200, ok.response.body);
+  // product main is not a base the role holds at all
+  const main = await landing({ baseRef: "main" });
+  assert.equal(main.response.statusCode, 403);
+  assert.equal(main.payload.error, "base_branch_not_allowed");
+  assert.equal(mutated(main.stores), false);
+  // a base the role holds but did not opt in keeps the strict all-checks-green guard
+  const strict = await landing({ baseRef: "release/19/plan-80", checkRuns: [red, GREEN_RUN] });
+  assert.equal(strict.response.statusCode, 409);
+  assert.equal(strict.payload.error, "checks_not_green");
+  assert.equal(mutated(strict.stores), false);
+  const green = await landing({ baseRef: "release/19/plan-80", checkRuns: [GREEN_RUN], mergeBody: undefined });
+  assert.equal(green.response.statusCode, 200, green.response.body);
+  assert.equal(green.payload.github.green_checks_merge, true);
+  assert.equal(green.payload.github.merge_method, "SQUASH");
+  assert.equal(green.payload.github.landing_verdict_merge, undefined);
+  // another repository on its own main still queues a SQUASH auto-merge
+  const astrid = await send({ ...verdictEnv() }, ASSUMED_V, request({ repo: ASTRID }));
+  assert.equal(astrid.response.statusCode, 200, astrid.response.body);
+  assert.equal(astrid.payload.github.state, "queued_waiting_on_required_reviews_or_checks");
+  const queued = astrid.stores.githubCalls.find((call) => call.url === GRAPHQL && String(call.body).includes("enablePullRequestAutoMerge"));
+  assert.equal(JSON.parse(queued.body).variables.mergeMethod, "SQUASH");
+});
+
+test("a role that was never opted in keeps the default behaviour on release branches", async () => {
+  const { response, payload, stores } = await send({ baseRef: "release/19/main", checkRuns: [verdictRun()] }, ASSUMED_C, request({ repo: PRODUCT }));
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(payload.error, "checks_not_green");
+  assert.equal(stores.githubCalls.some((call) => call.url.includes("check_name=")), false);
+  assert.equal(mutated(stores), false);
+});
+
+test("a forged same-named verdict from any other publisher is never evidence", async () => {
+  for (const app of [ACTIONS, { id: 10, slug: "ci" }, { id: VERDICT_APP_ID + 1, slug: "banodoco-otto-lead" }, null]) {
+    const { response, payload, stores } = await landing({ checkRuns: [verdictRun({ app, id: 9002 })] });
+    assert.equal(response.statusCode, 403, response.body);
+    assert.equal(payload.error, "authority");
+    assert.equal(mutated(stores), false);
+  }
+  // beside a genuine failure it still cannot lift it
+  const both = await landing({ checkRuns: [verdictRun({ conclusion: "failure", output: { summary: "verdict_reason=new_failure" } }), verdictRun({ app: ACTIONS, id: 9999 })] });
+  assert.equal(both.payload.error, "new_failure");
+  assert.equal(mutated(both.stores), false);
+});
+
+test("an unfinished, neutral, skipped or failed verdict is refused with its structured reason", async () => {
+  const fail = (reason, extra = {}) => verdictRun({ conclusion: "failure", output: { summary: `${reason}\nthree new failures` }, ...extra });
+  const cases = [
+    [[], "waiting_for_evidence", true],
+    [[verdictRun({ status: "in_progress", conclusion: null })], "waiting_for_evidence", true],
+    [[verdictRun({ status: "queued", conclusion: null })], "waiting_for_evidence", true],
+    [[verdictRun({ conclusion: "neutral" })], "waiting_for_evidence", true],
+    [[verdictRun({ conclusion: "skipped" })], "waiting_for_evidence", true],
+    [[verdictRun({ conclusion: "neutral", output: { summary: "verdict_reason=missing_coverage" } })], "missing_coverage", false],
+    [[fail("verdict_reason=new_failure")], "new_failure", false],
+    [[fail("verdict_reason=missing_coverage")], "missing_coverage", false],
+    [[fail("verdict_reason=hard_gate")], "hard_gate", false],
+    [[fail("verdict_reason=stale_base")], "stale_base", false],
+    [[fail("verdict_reason=authority")], "authority", false],
+    [[fail("verdict_reason=waiting_for_evidence")], "waiting_for_evidence", true],
+    [[fail("no reason here")], "new_failure", false],
+    [[fail("verdict_reason=waive_everything")], "new_failure", false],
+    [[verdictRun({ conclusion: "timed_out" })], "new_failure", false],
+    [[verdictRun({ conclusion: "cancelled", output: null })], "new_failure", false],
+    [[verdictRun({ conclusion: "action_required" })], "new_failure", false],
+    // the newest trusted run is the verdict: a later red rerun withdraws an earlier green
+    [[verdictRun(), fail("verdict_reason=new_failure", { id: 9100 })], "new_failure", false],
+  ];
+  for (const [checkRuns, error, retryable] of cases) {
+    const { response, payload, stores } = await landing({ checkRuns });
+    assert.equal(response.statusCode, 409, `${error}: ${response.body}`);
+    assert.equal(payload.error, error);
+    assert.equal(payload.retryable, retryable);
+    assert.equal(payload.verdict.check_name, VERDICT_NAME);
+    assert.equal(payload.verdict.app_id, VERDICT_APP_ID);
+    assert.equal(mutated(stores), false, `${error}: nothing is written on a refusal`);
+  }
+  const evidence = await landing({ checkRuns: [verdictRun({ conclusion: "failure", output: { summary: "verdict_reason=hard_gate" } })] });
+  assert.equal(evidence.payload.evidence_url, "https://github.com/example-org/product/runs/9001");
+  assert.equal(evidence.payload.owner, "pull request author");
+  // a newer green rerun supersedes an older red one
+  const rerun = await landing({ checkRuns: [fail("verdict_reason=new_failure"), verdictRun({ id: 9100 })] });
+  assert.equal(rerun.response.statusCode, 200, rerun.response.body);
+});
+
+test("a verdict bound to another base, head, tree, pull request or repository is refused", async () => {
+  const OLD = "f".repeat(40);
+  const cases = [
+    [{ base: OLD }, {}, "stale_base"],
+    [{}, { baseSha: OLD }, "stale_base"],                                  // the base raced the verdict
+    [{ head: OLD }, {}, "verdict_binding_mismatch"],
+    [{ tree: OLD }, {}, "verdict_binding_mismatch"],
+    [{}, { headTree: OLD }, "verdict_binding_mismatch"],
+    [{ pr: 8 }, {}, "verdict_binding_mismatch"],
+    [{ repo: ASTRID }, {}, "verdict_binding_mismatch"],
+    [{ base_ref: "release/20/main" }, {}, "verdict_binding_mismatch"],
+    [{ base: OLD, tree: OLD }, {}, "verdict_binding_mismatch"],
+  ];
+  for (const [binding, world_, error] of cases) {
+    const { response, payload, stores } = await landing({ checkRuns: [verdictRun({ external_id: VERDICT_BINDING(binding) })], ...world_ });
+    assert.equal(response.statusCode, 409, `${error}: ${response.body}`);
+    assert.equal(payload.error, error, JSON.stringify([binding, world_]));
+    assert.equal(mutated(stores), false);
+  }
+  for (const external_id of [undefined, "", "landing-verdict/v2|x=y", "garbage", `${VERDICT_BINDING()}|extra=1`, VERDICT_BINDING().replace("|tree=", "|tree= ")]) {
+    const { payload, stores } = await landing({ checkRuns: [verdictRun({ external_id })] });
+    assert.equal(payload.error, "verdict_binding_mismatch", String(external_id));
+    assert.equal(mutated(stores), false);
+  }
+  // a stale head is refused by the existing pin before any verdict is read
+  const stale = await landing({ headSha: MOVED_SHA });
+  assert.equal(stale.payload.error, "head_sha_mismatch");
+  assert.equal(mutated(stale.stores), false);
+});
+
+test("a draft, behind or conflicting pull request is refused even with a passing verdict", async () => {
+  for (const [opts, error] of [[{ draft: true }, "draft_pull_request"], [{ mergeableState: "behind" }, "stale_base"], [{ mergeableState: "dirty" }, "stale_base"],
+    [{ headRepo: null }, "github_error"]]) {
+    const { payload, stores } = await landing(opts);
+    assert.equal(payload.error, error, JSON.stringify(opts));
+    assert.equal(mutated(stores), false);
+  }
+});
+
+test("a verdict withdrawn or a base moved after the approval stops the merge", async () => {
+  const moved = await landing({ rereadBaseSha: MOVED_SHA });
+  assert.equal(moved.response.statusCode, 502);
+  assert.equal(moved.payload.error, "automerge_failed");
+  assert.equal(moved.stores.githubCalls.some((call) => call.method === "PUT" && call.url.endsWith("/merge")), false);
+  const withdrawn = await landing({
+    rereadVerdictRuns: [verdictRun(), verdictRun({ id: 9100, conclusion: "failure", output: { summary: "verdict_reason=new_failure" } })],
+  });
+  assert.equal(withdrawn.payload.error, "automerge_failed");
+  assert.match(withdrawn.payload.message, /new_failure/);
+  assert.equal(withdrawn.stores.githubCalls.some((call) => call.method === "PUT" && call.url.endsWith("/merge")), false);
+  const forked = await landing({ rereadHeadRepo: "someone/fork" });
+  assert.equal(forked.payload.error, "automerge_failed");
+  assert.equal(forked.stores.githubCalls.some((call) => call.method === "PUT" && call.url.endsWith("/merge")), false);
+});
+
+test("a merge that is not the verified two-parent candidate is reported, never trusted", async () => {
+  const OTHER = "9".repeat(40);
+  const wrong = [
+    [{ sha: MERGE_SHA, tree: { sha: TREE_SHA }, parents: [{ sha: SHA }] }, /parents/],                           // squashed, not merged
+    [{ sha: MERGE_SHA, tree: { sha: TREE_SHA }, parents: [{ sha: SHA }, { sha: BASE_SHA }] }, /parents/],       // wrong order
+    [{ sha: MERGE_SHA, tree: { sha: OTHER }, parents: [{ sha: BASE_SHA }, { sha: SHA }] }, /tree/],
+  ];
+  for (const [mergeCommit, pattern] of wrong) {
+    const { response, payload } = await landing({ mergeCommit });
+    assert.equal(response.statusCode, 502);
+    assert.equal(payload.error, "merge_verification_failed");
+    assert.equal(payload.merged, true);
+    assert.equal(payload.merge_sha, MERGE_SHA);
+    assert.match(payload.message, pattern);
+  }
+  const unconfirmed = await landing({ mergeBody: { sha: MERGE_SHA, merged: false } });
+  assert.equal(unconfirmed.payload.error, "automerge_failed");
+});
+
+test("a per-rule SQUASH is honoured and invalid opt-in rules leave the strict default", async () => {
+  const squash = await landing({ mergeCommit: { sha: MERGE_SHA, tree: { sha: TREE_SHA }, parents: [{ sha: BASE_SHA }] },
+    ...verdictEnv({ merge_method: "SQUASH" }) });
+  assert.equal(squash.response.statusCode, 200, squash.response.body);
+  assert.equal(JSON.parse(squash.stores.githubCalls.find((call) => call.method === "PUT" && call.url.endsWith("/merge")).body).merge_method, "squash");
+  for (const bad of [{ app_id: "6338541" }, { app_id: 0 }, { app_id: 1.5 }, { check_name: "" }, { check_name: undefined }, { base: "*" },
+    { merge_method: "FORCE" }]) {
+    const { payload, stores } = await landing({ checkRuns: [verdictRun()], ...verdictEnv(bad) });
+    // With no readable opt-in the base is held under the strict guard it already had (none here),
+    // so it merges by the default queue, never by trusting the verdict.
+    assert.equal(stores.githubCalls.some((call) => call.url.includes("check_name=")), false, JSON.stringify(bad));
+    assert.notEqual(payload.github?.landing_verdict_merge, true, JSON.stringify(bad));
+  }
+  // opting a repository the role does not hold is ignored
+  const map = parseLeadRoleMap(JSON.stringify({
+    r: { repositories: [PRODUCT], base_branches: ["main"],
+      trusted_verdict_checks: { [ASTRID]: [{ base: "main", check_name: "x", app_id: 1 }] } },
+  }));
+  assert.deepEqual(Object.keys(map.r.trusted_verdicts), []);
 });
