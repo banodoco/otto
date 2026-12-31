@@ -7,6 +7,7 @@ factory assembly belong to their respective consumers, not to configuration.
 from __future__ import annotations
 
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timedelta
 import errno
 from fnmatch import fnmatchcase
 import importlib.util
@@ -60,12 +61,12 @@ from .core.inputs import capture_workspace_inputs
 from .core.workspace import (
     DEFAULT_CHECK_IN, DEFAULT_ISOLATION, DEFAULT_PUBLIC_SUMMARY,
     RUNTIME_CAPABILITIES, RUNTIME_ISOLATIONS,
-    AdapterRegistration, AccountingConfig, CheckRegistration, CommsBinding,
-    CommsConfig, CommsLine, ContributionConfig, DispatchRegistration,
-    EffectiveSetting, FieldBinding, IntakeSelector, OrchestrationConfig,
-    OrganisationSelection, PackSelection, Pin, RecordKind, RuntimeConfig,
-    TransitionRegistration, UnverifiedRuntime, ViewRegistration,
-    runtime_capability_schema,
+    AdapterRegistration, AccountingConfig, CheckIn, CheckRegistration, Clock,
+    CommsBinding, CommsConfig, CommsLine, ContributionConfig,
+    DispatchRegistration, EffectiveSetting, FieldBinding, IntakeSelector,
+    OrchestrationConfig, OrganisationSelection, PackSelection, Pin, RecordKind,
+    RuntimeConfig, Schedule, ScheduleConfig, TransitionRegistration,
+    UnverifiedRuntime, ViewRegistration, runtime_capability_schema,
 )
 from .outcomes import Outcome, Refused
 
@@ -326,6 +327,76 @@ COMMS_BINDING_KEYS = frozenset({"role", "board", "wake_owner", "run", "binding_i
 #: The relative recipient terms a declared ``to`` may name beside a bound role.
 COMMS_RELATIVE_TERMS = frozenset({"self", "parent"})
 
+#: Every key a ``[role.<id>]`` body may carry: the abstract comms lines (CL-1)
+#: and the inherited check-in defaults (URS-1). One home, because both readers
+#: walk the one table.
+ROLE_KEYS = frozenset({"lines", "check_ins"})
+#: The clock selectors, in canonical order. A check-in names exactly one — or
+#: none, while a ``[[schedules]]`` delta is still to supply it.
+CHECK_IN_CLOCKS = ("cron", "interval", "at")
+#: Every key a ``[role.<id>.check_ins.<name>]`` inherited default may carry.
+CHECK_IN_KEYS = frozenset({"workstream", "message", *CHECK_IN_CLOCKS, "enabled"})
+#: The identity a binding already owns. A persisted ``[[schedules]]`` row names
+#: the binding and the check-in, and never repeats one of these.
+SCHEDULE_IDENTITY_KEYS = ("role", "scope", "board", "host", "session", "grant", "generation")
+#: Every key a ``[[schedules]]`` row may carry: the ``(binding, id)`` it moves,
+#: and the deltas it moves. Nothing else, so no row can restate an assignment.
+SCHEDULE_KEYS = frozenset({"binding", "id", *CHECK_IN_CLOCKS, "message", "enabled"})
+
+#: The five cron fields, in order, and the inclusive range a value of each names.
+_CRON_FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31),
+                ("month", 1, 12), ("day of week", 0, 7))
+
+
+def _cron_term_error(term: str, low: int, high: int) -> str | None:
+    """Why one comma-separated cron term is unreadable, or ``None`` when it is."""
+    body, _, step = term.partition("/")
+    if step and (not step.isdigit() or int(step) < 1):
+        return f"has a step {step!r} that is not a positive number"
+    if body == "*":
+        return None
+    first, dash, last = body.partition("-")
+    for text in (first, last) if dash else (first,):
+        if not text.isdigit():
+            return f"names {text!r}, which is not a number"
+        if not low <= int(text) <= high:
+            return f"names a value outside {low}..{high}"
+    if dash and int(first) > int(last):
+        return f"runs backwards from {first!r} to {last!r}"
+    return None
+
+
+def _cron_error(expression: str) -> str | None:
+    """Why ``expression`` is not a five-field cron, or ``None`` when it is.
+
+    The dialect is the numeric one the packaged rows and the controller's
+    staggered-schedule reader already read (``*``, ``N``, ``N-M``, ``N,M``,
+    ``/S``, with ``0``/``7`` Sunday); a name, a six-field expression or an
+    out-of-range value is refused here rather than half-read by a consumer.
+    """
+    fields = expression.split()
+    if len(fields) != 5:
+        return f"expected five fields, got {len(fields)}"
+    for (name, low, high), text in zip(_CRON_FIELDS, fields):
+        for term in text.split(","):
+            if not term:
+                return f"{name} field {text!r} has an empty term"
+            reason = _cron_term_error(term, low, high)
+            if reason is not None:
+                return f"{name} field {text!r} {reason}"
+    return None
+
+
+def _instant_error(value: str) -> str | None:
+    """Why ``value`` is not a UTC ISO-8601 instant, or ``None`` when it is."""
+    try:
+        moment = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return "is not an ISO-8601 instant such as '2027-01-01T14:00:00Z'"
+    if moment.tzinfo is None or moment.utcoffset() != timedelta(0):
+        return "must name UTC, as a trailing 'Z' or '+00:00'"
+    return None
+
 
 @dataclass(frozen=True)
 class WorkspaceConfig:
@@ -372,6 +443,9 @@ class WorkspaceConfig:
     # The declared comms lines and their assignment bindings (CL-1); empty for
     # a workspace that declares neither, which keeps today's behaviour.
     comms: CommsConfig = field(default_factory=CommsConfig)
+    # The inherited check-in defaults and the schedules they resolve to (URS-1);
+    # empty for a workspace that declares neither surface.
+    schedules: ScheduleConfig = field(default_factory=ScheduleConfig)
     # The workspace's declared standing-permission ledger (SP-1): the path this
     # workspace enrols, or ``None`` to resolve the packaged nested-pyramid
     # defaults. Absence is the unenrolled case and changes nothing.
@@ -1567,8 +1641,8 @@ class WorkspaceReader:
             "version", "otto", "workspace", "paths", "ids", "record_kinds", "kinds",
             "relation_kinds", "adapters", "checks", "views", "transitions", "skills", "link_anchors",
             "issues", "boards", "check_policies", "guidance", "delivery", "dispatch", "organisation",
-            "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "contribution",
-            "permissions", "packs", "accounting", "task_events"},
+            "runtime", "orchestration", "repos", "surfaces", "role", "bindings", "schedules",
+            "contribution", "permissions", "packs", "accounting", "task_events"},
             ("version", "workspace"))
         if type(data["version"]) is not int:
             self.fail(("version",), "version must be an integer")
@@ -1688,6 +1762,9 @@ class WorkspaceReader:
                                  surfaces=self.surfaces_declaration(data.get("surfaces", [])),
                                  comms=self.comms_declaration(data.get("role"),
                                                               data.get("bindings")),
+                                 schedules=self.role_schedules_declaration(
+                                     data.get("role"), data.get("bindings"),
+                                     data.get("schedules")),
                                  dispatch=self.dispatch_registration(data["dispatch"], transitions)
                                  if "dispatch" in data else None,
                                  permissions=self.permissions_declaration(data.get("permissions")),
@@ -2022,7 +2099,7 @@ class WorkspaceReader:
         lines: dict[str, tuple[CommsLine, ...]] = {}
         for abstract, entry in role_table.items():
             location = role_key + (abstract,)
-            body = self.table(entry, location, {"lines"}, ("lines",))
+            body = self.table(entry, location, ROLE_KEYS, ("lines",))
             declared = self.tables(body["lines"], location + ("lines",))
             seen: set[str] = set()
             parsed: list[CommsLine] = []
@@ -2223,6 +2300,144 @@ class WorkspaceReader:
         if not _DURATION.fullmatch(value):
             self.fail(key, f"{self.label(key)} must be a duration such as '3h' or '30m'")
         return value
+
+    def role_schedules_declaration(self, raw_role, raw_bindings, raw_schedules) -> ScheduleConfig:
+        """Read the inherited check-in defaults and their ``[[schedules]]`` deltas (URS-1).
+
+        Two surfaces, one resolver, zero second truth.  ``[role.<id>.check_ins.<name>]``
+        is the inherited default — ``workstream``, ``message``, at most one clock
+        and ``enabled`` — so a pinned template can tell every binding of a role
+        what to do and when without naming an assignment.  ``[[schedules]]`` is
+        the workspace's delta: a row names one ``binding`` and one ``id`` and the
+        fields it moves, and never an identity fact the binding already owns.
+        Deltas merge **by ``(binding, id)``**, never by table order or a generic
+        deep merge, so one binding's change leaves every sibling's row identical.
+
+        Every refusal here fires when the workspace is instantiated and on
+        ``otto check``, never at wake time: an unknown ``binding``, a check-in its
+        role does not declare, a repeated identity field, a second clock selector
+        on one row, an unknown key, a cron that is not five numeric fields, an
+        interval that is not a duration, an ``at`` that is not one UTC instant,
+        and a declared **active** check-in with no remaining clock (a check-in
+        that is off is parked, and one no binding instantiates is inert).  A
+        workspace that declares neither surface keeps today's behaviour exactly.
+        """
+
+        role_key = ("role",)
+        role_table = self.table(raw_role if raw_role is not None else {}, role_key)
+        check_ins: dict[str, tuple[CheckIn, ...]] = {}
+        for abstract, entry in role_table.items():
+            location = role_key + (abstract,)
+            body = self.table(entry, location, ROLE_KEYS)
+            declared = self.table(body.get("check_ins", {}), location + ("check_ins",))
+            parsed: list[CheckIn] = []
+            for name, raw in declared.items():
+                parsed.append(self._check_in_default(name, raw, location + ("check_ins", name)))
+            check_ins[abstract] = tuple(parsed)
+
+        binding_key = ("bindings",)
+        binding_table = self.table(raw_bindings if raw_bindings is not None else {},
+                                   binding_key)
+        roles: dict[str, str] = {}
+        for assignment, entry in binding_table.items():
+            location = binding_key + (assignment,)
+            body = self.table(entry, location, COMMS_BINDING_KEYS, ("role",))
+            roles[assignment] = self.string(body["role"], location + ("role",))
+
+        # Resolve the inherited defaults first, so every binding of a role starts
+        # from the same rows and only a named ``(binding, id)`` can move one.
+        resolved: dict[tuple[str, str], Schedule] = {}
+        for assignment, role in roles.items():
+            for default in check_ins.get(role, ()):
+                resolved[(assignment, default.name)] = Schedule(
+                    binding=assignment, id=default.name, workstream=default.workstream,
+                    message=default.message, clock=default.clock, enabled=default.enabled)
+
+        rows = self.tables(raw_schedules if raw_schedules is not None else [],
+                           ("schedules",))
+        for index, entry in enumerate(rows):
+            where = ("schedules", index)
+            self._refuse_schedule_identity(entry, where)
+            row = self.table(entry, where, SCHEDULE_KEYS, ("binding", "id"))
+            binding = self.string(row["binding"], where + ("binding",))
+            if binding not in roles:
+                self.fail(where + ("binding",),
+                          f"{self.label(where + ('binding',))} names unknown binding "
+                          f"{binding!r}; declare it as [bindings.{binding}]")
+            name = self.string(row["id"], where + ("id",))
+            role = roles[binding]
+            declared = check_ins.get(role, ())
+            if name not in {default.name for default in declared}:
+                self.fail(where + ("id",),
+                          f"{self.label(where + ('id',))} names unknown check-in {name!r}; "
+                          f"role {role!r} declares "
+                          + (", ".join(default.name for default in declared) or "none"))
+            inherited = resolved[(binding, name)]
+            resolved[(binding, name)] = replace(
+                inherited,
+                message=self.walk(row["message"], F("str", line=True), where + ("message",))
+                if "message" in row else inherited.message,
+                clock=self._clock(row, where) or inherited.clock,
+                enabled=self.boolean(row["enabled"], where + ("enabled",))
+                if "enabled" in row else inherited.enabled)
+
+        for (binding, name), schedule in resolved.items():
+            if schedule.enabled and schedule.clock is None:
+                key = ("role", roles[binding], "check_ins", name)
+                self.fail(key, f"{self.label(key)} is an active check-in for binding "
+                               f"{binding!r} with no clock; name cron, interval or at, "
+                               "or set enabled = false")
+        return ScheduleConfig(check_ins=MappingProxyType(check_ins),
+                              resolved=MappingProxyType(resolved))
+
+    def _check_in_default(self, name, raw, where: KeyPath) -> CheckIn:
+        """One ``[role.<id>.check_ins.<name>]`` default, with no executable form."""
+        table = self.table(raw, where, CHECK_IN_KEYS, ("workstream", "message"))
+        return CheckIn(
+            name=name,
+            workstream=self.string(table["workstream"], where + ("workstream",)),
+            message=self.walk(table["message"], F("str", line=True), where + ("message",)),
+            clock=self._clock(table, where),
+            enabled=self.boolean(table["enabled"], where + ("enabled",))
+            if "enabled" in table else True)
+
+    def _clock(self, table: Mapping, where: KeyPath) -> Clock | None:
+        """The one atomic clock a row names, or ``None`` while it names none."""
+        declared = [name for name in table if name in CHECK_IN_CLOCKS]
+        if len(declared) > 1:
+            # The selector written last is the extra one, so the refusal names
+            # the field a reader can delete.
+            key = where + (declared[1],)
+            self.fail(key, f"{self.label(key)} is a second clock selector; a schedule "
+                           "names exactly one of " + ", ".join(CHECK_IN_CLOCKS[:-1])
+                           + " or " + CHECK_IN_CLOCKS[-1])
+        if not declared:
+            return None
+        name = declared[0]
+        key = where + (name,)
+        value = self.string(table[name], key)
+        if name == "cron":
+            reason = _cron_error(value)
+            if reason is not None:
+                self.fail(key, f"{self.label(key)} is not a five-field cron "
+                               f"expression: {reason}")
+        elif name == "interval":
+            if not _DURATION.fullmatch(value):
+                self.fail(key, f"{self.label(key)} must be a duration such as '30m' or '3h'")
+        else:
+            reason = _instant_error(value)
+            if reason is not None:
+                self.fail(key, f"{self.label(key)} {reason}")
+        return Clock(name, value)
+
+    def _refuse_schedule_identity(self, entry: Mapping, where: KeyPath) -> None:
+        """A persisted schedule names its binding and id, and restates no identity."""
+        for name in SCHEDULE_IDENTITY_KEYS:
+            if name in entry:
+                key = where + (name,)
+                self.fail(key, f"{self.label(key)} is an identity field: a persisted "
+                               "schedule names its binding and id and repeats no role, "
+                               "scope, board, host, session, grant or generation")
 
     def dispatch_registration(self, raw, transitions):
         key = ("dispatch",)
