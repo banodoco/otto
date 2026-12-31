@@ -1134,3 +1134,69 @@ future_work = true
             claim["body"] = "CLAIM orchestrator@other lane=orch;"
             with self.assertRaises(ValueError):
                 _recheck_claim(route, slot, 19)
+
+    def test_confirm_claim_reads_live_board_without_stale_snapshot_or_lane_suffix(self):
+        from dataclasses import replace
+        from datetime import timedelta
+        from otto.pulse_review_cli import Observations, _confirm_claim
+
+        route = replace(self.routes["holder"], host_bound=True)
+        slot_at = datetime(2026, 12, 31, 5, 48, 0, tzinfo=timezone.utc)
+        slot = "slot:holder@" + slot_at.strftime("%Y-%m-%dT%H:%M:%SZ")
+        # Snapshot has zero posts (simulates post.at >= end or a large-board snapshot miss),
+        # and the live CLAIM has no `lane=` suffix (reproducing astrid-dev#4869/8245695212).
+        stale_observations = Observations(self.workspace, {"holder": route})
+        live_at = (slot_at + timedelta(minutes=1, seconds=45)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        live_claim = {
+            "id": 8245695212,
+            "user": {"type": "Bot", "login": "holder-bot[bot]"},
+            "body": "CLAIM orchestrator@h2",
+            "created_at": live_at,
+            "updated_at": live_at,
+        }
+        seen_urls = []
+
+        def reader(url):
+            seen_urls.append(url)
+            return [live_claim]
+
+        self.assertEqual(
+            _confirm_claim(route, stale_observations, slot, read_source=reader),
+            8245695212,
+        )
+        self.assertTrue(any("since=2026-12-31T05:42:00Z" in url for url in seen_urls))
+
+        # Edited claim is refused.
+        edited = dict(live_claim, updated_at=(slot_at + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=lambda _u: [edited])
+
+        # Newer claim from another session supersedes and is refused.
+        other = dict(live_claim, id=8245695999, body="CLAIM orchestrator@other lane=orch;",
+                     created_at=(slot_at + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+                     updated_at=(slot_at + timedelta(minutes=2)).strftime("%Y-%m-%dT%H:%M:%SZ"))
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=lambda _u: [live_claim, other])
+
+        # Claim older than slot - 5m is refused.
+        old_at = (slot_at - timedelta(minutes=5, seconds=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        old = dict(live_claim, created_at=old_at, updated_at=old_at)
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=lambda _u: [old])
+
+        # Mismatched slot= binding is refused.
+        wrong_slot = dict(live_claim, body="CLAIM orchestrator@h2 slot=other@2026-12-31T05:48:00Z;")
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=lambda _u: [wrong_slot])
+
+        # Non-bot or untrusted author is refused.
+        human = dict(live_claim, user={"type": "User", "login": "holder-bot[bot]"})
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=lambda _u: [human])
+
+        # Live board read error fails closed.
+        def failing(_url):
+            raise OSError("network down")
+
+        with self.assertRaises(ValueError):
+            _confirm_claim(route, stale_observations, slot, read_source=failing)
