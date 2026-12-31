@@ -15,9 +15,7 @@
 
 **Estimate:** One lane. Re-estimate after the two model checks and a live routing probe.
 
-**Ready now:** the minimum `HC-3` contact resolver — offline fixtures only. Its sole prerequisite, `HC-2`, is ticked (see [inputs](inputs.md#reconciled-findings-hc-2)); `D3` already carries its strict interim rule for shared-login display; and it needs **no** live send, staging, AWS or Hub-write credential. Ambiguity still disables Send.
-
-**Held, and only here:** `HC-4d` and the production release wait on **live Hub write access, a private Railway staging project and the owner's production go**; the owner's ruling on shared-login display is still pending and blocks no offline work. Nothing else in this project waits on them.
+**Waiting on:** nothing for the minimum `HC-3` contact resolver — offline fixtures only. Its sole prerequisite `HC-2` is ticked (see [inputs](inputs.md#reconciled-findings-hc-2)) and `D3` already carries its strict interim rule for shared-login display, so it needs no live send, staging, AWS or Hub-write credential. Only `HC-4d` and the production release wait — on **live Hub write access, a private Railway staging project and the owner's production go**. The owner's ruling on shared-login display is still pending and blocks no offline work.
 
 ## Outcome and scope
 
