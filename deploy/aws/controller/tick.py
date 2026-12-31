@@ -68,6 +68,7 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -109,7 +110,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "88b3d36caacde9558c49cae5dbfa071312e4530102b050bfd8c32bbc73b1cb89"
+TICK_PRELUDE_SHA256 = "627a3374d672c0873a68bcce1ac77f3d45f32a00732b39b2865526d45d9e0e9a"
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
@@ -188,6 +189,12 @@ _SETUP_STATE = re.compile(
     r"tick-prelude: astrid-setup-state status=(\S+) stage=(\S*) exit=(\S*) rev=(\S*)")
 _READBACK = re.compile(r"tick-prelude: readback (.+)")
 _TOOL_READINESS = re.compile(r"tick-prelude: TOOL_READINESS_JSON (\{[^\n]*\})")
+#: The gate also writes its readiness JSON to the job's artifact directory. The fleet
+#: keeps only the last 6,000 bytes of stdout, so on a long job the stdout marker is
+#: clipped off; the artifact is read back from the fleet's ``outputs`` instead.
+TOOL_READINESS_ARTIFACT = "tool-readiness.json"
+ARTIFACT_LIMIT = 4096
+_ARTIFACT_URL = re.compile(r"\Ahttps://[A-Za-z0-9.-]+\.amazonaws\.com/")
 _HEX40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _SECRET = re.compile(
     r"(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_./+=-]{12,}"
@@ -487,6 +494,34 @@ def collect_evidence(fleet, job_id: str, terminal: Mapping[str, Any]) -> tuple[s
             parts.append(message["text"])
     text = "\n".join(parts)
     return text[-EVIDENCE_LIMIT:], text
+
+
+def fetch_artifact(url: str) -> str:
+    """The first :data:`ARTIFACT_LIMIT` bytes behind a presigned artifact URL."""
+    with urllib.request.urlopen(url, timeout=10) as reply:  # noqa: S310 - https amazonaws.com only
+        return reply.read(ARTIFACT_LIMIT + 1).decode("utf-8", "replace")
+
+
+def readiness_artifact(fleet, job_id: str) -> str:
+    """The gate's readiness line as the job's artifact carries it, or ``""``.
+
+    Read only when the stdout tail no longer holds the marker. Everything about the
+    artifact is untrusted until :func:`parse_tool_readiness` bounds it, so a missing
+    verb, listing, file, fetch or a multi-line body is simply no evidence.
+    """
+    try:
+        listing = fleet.outputs(job_id)
+        for item in (listing.get("files") if isinstance(listing, Mapping) else None) or []:
+            url = item.get("url") if isinstance(item, Mapping) else None
+            if (isinstance(item, Mapping) and item.get("name") == TOOL_READINESS_ARTIFACT
+                    and isinstance(url, str) and _ARTIFACT_URL.match(url)
+                    and isinstance(item.get("size"), int) and 0 < item["size"] <= ARTIFACT_LIMIT):
+                body = fetch_artifact(url).strip()
+                if body.startswith("{") and "\n" not in body and len(body) <= ARTIFACT_LIMIT:
+                    return f"tick-prelude: TOOL_READINESS_JSON {body}"
+    except Exception:  # noqa: BLE001 - a missing artifact costs evidence, never the verdict
+        pass
+    return ""
 
 
 def find_checkin(text: str, slot: str | None) -> dict | None:
@@ -1133,8 +1168,10 @@ class Tick:
             owes_check_in=bool(record.get("slot_ob") or q.slot), evidence=evidence,
             job_id=record["job_id"], require_dispatch=q.require_dispatch)
         facts = host_evidence(evidence)
-        readiness = parse_tool_readiness(worker_text or evidence, host=q.host, slot=slot,
-                                         now=self.now())
+        gate_text = worker_text or evidence
+        if not _TOOL_READINESS.search(gate_text):
+            gate_text = f"{gate_text}\n{readiness_artifact(self.fleet, record['job_id'])}"
+        readiness = parse_tool_readiness(gate_text, host=q.host, slot=slot, now=self.now())
         if facts.get("prelude_fault"):
             # The gate never ran verified: whatever else the output says about the
             # tooling cannot speak for a host nobody proved, so it is a fault.

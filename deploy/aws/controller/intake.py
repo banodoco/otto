@@ -154,6 +154,12 @@ def _launch_tick(args, batch, adopting, submitted):
     return code, None if reported is None else readiness.sanitize(reported)
 
 
+def _settled_tooling(state, stream, job):
+    """The tool readiness this stream's settled wake ``job`` recorded, or ``None``."""
+    held = state.tooling.get(stream)
+    return held['tool_readiness'] if held and held['job_id'] == job else None
+
+
 def board(journal, reader, route, self_login, args, *, env=os.environ, clock=time.time,
           launch=_launch_tick):
     require(route.wake and route.wake_owner == 'controller', 'route is not controller-owned')
@@ -169,7 +175,7 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
             require(stream in state.cursors and job and intent, 'missing recovery identity')
             outcome = state.progress.get(terminal)
             if outcome is not None:
-                return outcome, []
+                return outcome, [], _settled_tooling(state, stream, job)
             batch = [w for w in state.pending.values() if w.kind == 'wake' and
                      (w.job_id == job or w.intent_id == intent or
                       (w.stream == stream and w.phase == 'invoking'))]
@@ -177,19 +183,24 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
                 require(all(w.stream == stream and w.phase == 'invoking' and
                             w.job_id == job and w.intent_id == intent for w in batch),
                         'conflicting job evidence')
-                return None, batch
+                return None, batch, None
             # Every tick must win the claim CAS first. Seal this job in the
             # same CAS that observes no claim, fencing out a late original.
             require(not env.get('OTTO_CONTROLLER_COMMAND_ID'), 'unmatched command')
             state.progress[terminal] = 75
-            return 75, []
+            return 75, [], None
 
-        outcome, batch = journal.update(recover)
+        outcome, batch, tooling = journal.update(recover)
         if batch:
             return _run_batch(journal, stream, args, batch, True, launch, clock)
-        return outcome, {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
-                         'intent_id': intent, 'outcome': {75: 'deferred_no_launch',
-                         TICK_REFUSED: 'absent'}.get(outcome, 'reconciled')}
+        result = {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
+                  'intent_id': intent, 'outcome': {75: 'deferred_no_launch',
+                  TICK_REFUSED: 'absent'}.get(outcome, 'reconciled')}
+        if tooling is not None and outcome in (0, 3):
+            # The wake settled in an earlier pass that crashed before its receipt: the
+            # verdict that pass recorded is the one adopted, never a fresh unknown.
+            result['tool_readiness'] = tooling
+        return outcome, result
     trusted = {name for name in route.trusted if name.lower() != self_login.lower()}
     read = board_reader.read_board(
         reader, repository=route.repository, root_issue=route.issue, run=route.run,
@@ -279,6 +290,8 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
         if code not in (TICK_REFUSED, 75):
             state.progress[digest(stream, 'wake')] = int(clock())
         state.progress[digest(stream, 'terminal', batch[0].job_id)] = code
+        if tooling is not None and code in (0, 3):
+            state.tooling[stream] = {'job_id': batch[0].job_id, 'tool_readiness': tooling}
 
     journal.update(settle)
     result = {'woke': not adopting and code in (0, 3), 'adopted': adopting and code in (0, 3),

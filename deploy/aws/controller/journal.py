@@ -13,6 +13,7 @@ import re
 from typing import Callable, TypeVar
 from uuid import uuid4
 
+from otto.core import tool_readiness
 from otto.core.git_cas import GitCasConflict, GitCasRefused, GitTreeCas
 
 REF = 'refs/otto/coordination/intake'
@@ -83,6 +84,12 @@ class State:
     done: dict[str, str] = field(default_factory=dict)
     progress: dict[str, int] = field(default_factory=dict)
     version: int = 1
+    #: The last settled wake of each stream and the bounded tool readiness its tick
+    #: reported, kept beside the exit code in ``progress`` so a wake adopted after a
+    #: crash still carries the verdict the original run proved. One slot per stream.
+    #: Absent from the wire while empty, so a ledger written before it existed (and
+    #: its seed) reads and hashes exactly as before.
+    tooling: dict[str, dict] = field(default_factory=dict)
 
     def offer(self, work: Work):
         key = work.operation_id
@@ -110,15 +117,21 @@ class State:
             _check(_SHA.fullmatch(key) and _SHA.fullmatch(value))
         for key, value in self.progress.items():
             _check(_SHA.fullmatch(key) and type(value) is int and value >= 0)
+        for stream, value in self.tooling.items():
+            _check(stream in self.cursors and isinstance(value, dict) and value.keys() == {'job_id', 'tool_readiness'}
+                   and _JOB.fullmatch(value['job_id'])
+                   and value['tool_readiness'] == tool_readiness.sanitize(value['tool_readiness']))
 
     def encode(self) -> bytes:
         self.validate()
-        return json.dumps(self, default=vars, sort_keys=True, separators=(',', ':')).encode()
+        wire = {key: value for key, value in vars(self).items() if key != 'tooling' or value}
+        return json.dumps(wire, default=vars, sort_keys=True, separators=(',', ':')).encode()
 
     @classmethod
     def decode(cls, raw: bytes) -> State:
         data = json.loads(raw)
-        _check(isinstance(data, dict) and data.keys() == cls.__dataclass_fields__.keys())
+        _check(isinstance(data, dict) and (data.keys() | {'tooling'}) == cls.__dataclass_fields__.keys()
+               and data.keys() <= cls.__dataclass_fields__.keys())
         data['pending'] = {key: Work(**row) for key, row in data['pending'].items()}
         state = cls(**data)
         state.validate()

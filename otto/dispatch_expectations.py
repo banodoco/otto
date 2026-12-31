@@ -96,10 +96,18 @@ def _held(previous, observed, at):
     that is undated, older than the failure, stale or for another host, leaves the
     recorded failure in place; only :func:`otto.core.tool_readiness.recovers`
     clears it. A different host owes nothing to the old one's record.
+
+    A pass that omits the host altogether (the supervisor could not read it) is not
+    an observation of a healthy one: the recorded failed host stands as it was last
+    observed, with its original ``observed_at``, so the fault is neither dropped nor
+    re-dated.
     """
     old = previous.host if previous else None
-    if (observed is None or old is None or old.host != observed.host
-            or not tool_readiness.is_failed(old.tool_readiness)):
+    if old is None or not tool_readiness.is_failed(old.tool_readiness):
+        return observed
+    if observed is None:
+        return old
+    if old.host != observed.host:
         return observed
     kept = tool_readiness.merge(old.tool_readiness, observed.tool_readiness, end=at)
     return replace(observed, tool_readiness=tool_readiness.ToolReadiness.from_dict(kept))

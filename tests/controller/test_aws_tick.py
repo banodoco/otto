@@ -120,6 +120,7 @@ class FakeFleet:
         self.poll_error = False
         self.message_texts: list[tuple[str, str]] = []
         self.intent_durable_at_submit: bool | None = None
+        self.artifacts: list[dict] = []
 
     # -- host ----------------------------------------------------------------
     def status(self, instance_id):
@@ -190,6 +191,10 @@ class FakeFleet:
         if not row or not row["command_id"]:
             return {"lookup": "unconfirmed" if row else "absent"}
         return {"lookup": "in_progress", "command_id": row["command_id"]}
+
+    def outputs(self, job_id):
+        self.calls.append("outputs")
+        return {"files": self.artifacts}
 
     def messages(self, job_id):
         self.calls.append("messages")
@@ -528,7 +533,7 @@ class RecoveryTests(TickCase):
         self.assertEqual(len(fleet.submits), 1)
         self.assertTrue(second["adopted"])
         self.assertFalse(second["launched"])
-        self.assertEqual(fleet.calls[-3:], ["lookup", "poll", "messages"])
+        self.assertEqual(fleet.calls[-4:], ["lookup", "poll", "messages", "outputs"])
 
     def test_unknown_submission_is_never_launched_a_second_time(self):
         fleet = self.fleet()
@@ -729,7 +734,7 @@ class RealTransportTests(TickCase):
         code, receipt = self.run_tick(self.transport(handler))
         self.assertEqual((code, receipt["status"]), (0, "ok"))
         self.assertEqual([r["action"] for r in seen if r["action"] != "result"],
-                         ["status", "start", "ready", "run", "messages"])
+                         ["status", "start", "ready", "run", "messages", "outputs"])
         run = next(r for r in seen if r["action"] == "run")
         self.assertEqual((run["workspace"], run["tools"], run["job_id"]),
                          ("home", "on", tick.derive_job_id(INTENT)))
@@ -768,7 +773,7 @@ class AdoptOnlyTests(TickCase):
         self.assertEqual((code, receipt["status"]), (0, "ok"))
         self.assertTrue(receipt["adopted"])
         self.assertFalse(receipt["launched"])
-        self.assertEqual(set(fleet.calls) - {"poll", "messages"}, set())
+        self.assertEqual(set(fleet.calls) - {"poll", "messages", "outputs"}, set())
 
     def test_adopt_only_reports_a_failed_terminal_job(self):
         fleet = self.fleet()
@@ -879,6 +884,67 @@ class ToolReadinessTests(TickCase):
                 stamp = (datetime.now(timezone.utc) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
                 receipt = self.wake(self.marker(checked_at=stamp))
                 self.assertEqual(receipt["tool_readiness"]["fault"], "TOOL_READINESS_STALE")
+                self.assertEqual(receipt["adherence"]["delivery"], "unverified")
+
+    URL = "https://bucket.s3.amazonaws.com/workspace/jobs/j/tool-readiness.json?X-Amz-Signature=x"
+
+    def long_job(self, body: str, *, files=None, fetch=None, line=None) -> tuple[dict, FakeFleet]:
+        """A wake whose agent printed 20 KB after Step 0, so the fleet's 6,000-byte tail lost the line."""
+        fleet = self.fleet()
+        stdout = ((line if line is not None else self.marker()) + "agent chatter\n" * 1400)[-6000:]
+        self.assertNotIn("TOOL_READINESS_JSON", stdout)
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": stdout}]
+        fleet.artifacts = files if files is not None else [
+            {"name": "tool-readiness.json", "size": len(body), "url": self.URL}]
+        with mock.patch.object(tick, "fetch_artifact", fetch or (lambda url: body + "\n")):
+            code, receipt = self.run_tick(fleet, env=self.env())
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        return receipt, fleet
+
+    def artifact(self, **fields) -> str:
+        return self.marker(**fields).removeprefix("tick-prelude: TOOL_READINESS_JSON ").strip()
+
+    def test_readiness_survives_the_fleets_6000_byte_stdout_tail_through_the_artifact(self):
+        from otto.controller.runner import tool_readiness_of
+        failed = self.artifact(status="failed", observed_pin=None, fault="PIN_DRIFT,PULSE_UNAVAILABLE")
+        receipt, fleet = self.long_job(failed)
+        self.assertIn("outputs", fleet.calls)
+        ready = receipt["tool_readiness"]
+        self.assertEqual((ready["status"], ready["fault"], ready["host"]),
+                         ("failed", "PIN_DRIFT,PULSE_UNAVAILABLE", HOST))
+        self.assertEqual(receipt["adherence"]["delivery"], "tool_fault")
+        # ...and into the runner, as a fault, never a healthy launch.
+        held = tool_readiness_of(receipt, host=HOST, slot=SLOT, checked_at=datetime.now(timezone.utc))
+        self.assertEqual((held["status"], held["fault"]), ("failed", "PIN_DRIFT,PULSE_UNAVAILABLE"))
+        # A proven-ready artifact is still healthy.
+        receipt, _ = self.long_job(self.artifact())
+        self.assertEqual((receipt["tool_readiness"]["status"], receipt["adherence"]["delivery"]),
+                         ("ready", "healthy"))
+
+    def test_a_marker_still_in_the_tail_never_asks_the_fleet_for_artifacts(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Success", "exit_code": 0, "stdout": self.marker() + "short job\n"}]
+        code, receipt = self.run_tick(fleet, env=self.env())
+        self.assertEqual(receipt["tool_readiness"]["status"], "ready")
+        self.assertNotIn("outputs", fleet.calls)
+
+    def test_a_missing_foreign_oversized_or_unfetchable_artifact_is_unknown_never_ready(self):
+        body = self.artifact()
+        cases = {
+            "no artifact": dict(files=[]),
+            "another file": dict(files=[{"name": "other.json", "size": 5, "url": self.URL}]),
+            "a foreign host": dict(files=[{"name": "tool-readiness.json", "size": len(body),
+                                           "url": "https://evil.example/tool-readiness.json"}]),
+            "oversized": dict(files=[{"name": "tool-readiness.json", "size": 1 << 20, "url": self.URL}]),
+            "an unfetchable file": dict(fetch=lambda url: (_ for _ in ()).throw(OSError("denied"))),
+            "a multi-line body": dict(fetch=lambda url: body + "\n" + body),
+            "forged but stale": dict(fetch=lambda url: self.artifact(checked_at="2020-01-01T00:00:00Z")),
+        }
+        for name, extra in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                receipt, _ = self.long_job(body, **extra)
+                self.assertEqual(receipt["tool_readiness"]["status"], "unknown")
                 self.assertEqual(receipt["adherence"]["delivery"], "unverified")
 
     def test_a_ready_line_beside_the_prelude_fault_marker_is_still_a_tool_fault(self):
@@ -1473,6 +1539,30 @@ class ToolReadinessShellTests(unittest.TestCase):
                                            now=datetime.now(timezone.utc))
         self.assertEqual((parsed["status"], parsed["fault"]), ("failed", "PRELUDE_FAULT"))
         self.assertFalse(tick.tool_ready(parsed))
+
+    def test_the_gate_writes_the_same_marker_to_the_artifact_directory_the_fleet_returns(self):
+        out = self.tmp / "omp-out"
+        out.mkdir()
+        done = self.prelude(OMP_OUT=str(out))
+        written = json.loads((out / "tool-readiness.json").read_text())
+        self.assertEqual(written, self.readiness(done))
+        self.assertFalse((out / "tool-readiness.json.tmp").exists())
+        # With 20 KB of agent output after Step 0 the fleet's last 6,000 bytes hold none
+        # of the stdout marker, and the controller still proves the verdict from the file.
+        stdout = (evaluated(done) + "agent chatter\n" * 1400)[-6000:]
+        self.assertEqual(tick.parse_tool_readiness(stdout, host=HOST, slot=SLOT,
+                                                   now=datetime.now(timezone.utc))["fault"],
+                         "TOOL_READINESS_ABSENT")
+        fleet = mock.Mock(outputs=lambda job: {"files": [{
+            "name": "tool-readiness.json", "size": (out / "tool-readiness.json").stat().st_size,
+            "url": "https://bucket.s3.amazonaws.com/x"}]})
+        with mock.patch.object(tick, "fetch_artifact", lambda url: (out / "tool-readiness.json").read_text()):
+            line = tick.readiness_artifact(fleet, "j" * 32)
+        parsed = tick.parse_tool_readiness(line, host=HOST, slot=SLOT, now=datetime.now(timezone.utc))
+        self.assertEqual((parsed["status"], parsed["fault"]), (written["status"], written["fault"]))
+        self.assertEqual(parsed["status"], "ready")
+        # No artifact directory: the stdout marker is untouched and nothing breaks.
+        self.assertEqual(self.readiness(self.prelude())["status"], "ready")
 
     def test_a_marker_on_stderr_alone_is_not_evidence_the_fleet_would_ever_return(self):
         done = self.prelude()

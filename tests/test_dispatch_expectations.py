@@ -130,6 +130,31 @@ class InventoryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             record(self.root, reports)
 
+    def test_a_pass_that_omits_the_host_keeps_a_recorded_tooling_fault_but_not_a_healthy_host(self):
+        def host(status, at):
+            return dict(host="fleet-1", observed_at=self.iso(at), reachable=True, running=True,
+                        tool_readiness=dict(status=status, host="fleet-1", checked_at=self.iso(at - 5),
+                                            fault="PIN_DRIFT" if status == "failed" else None,
+                                            **({} if status == "failed" else
+                                               dict(declared_pin="a" * 40, observed_pin="a" * 40))))
+
+        def pass_(at, observed=None):
+            self.proof.write_text(json.dumps({"complete": True, "events": [], "through": self.iso(at)}))
+            report = dict(observed_at=self.iso(at), valid_until=self.iso(at + 20), complete=True,
+                          expectations=[])
+            return record(self.root, dict(report, host=observed) if observed else report)
+
+        # A healthy host that a later pass could not read is simply unobserved...
+        pass_(0, host("ready", 0))
+        self.assertIsNone(pass_(1).host)
+        # ...but a failed one stands, as last observed, until proof clears it.
+        pass_(2, host("failed", 2))
+        kept = pass_(3).host
+        self.assertEqual((kept.host, kept.observed_at, kept.tool_readiness.status),
+                         ("fleet-1", self.time(2), "failed"))
+        self.assertEqual(pass_(4, host("ready", 4)).host.tool_readiness.status, "ready")
+        self.assertIsNone(pass_(5).host)
+
     def test_old_healthy_binding_is_not_a_new_expectation(self):
         self.update(0, [dict(self.card, binding="old", observed_binding_only=True)])
         self.assertFalse(self.read(0))

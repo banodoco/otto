@@ -62,6 +62,25 @@ class OnlyProofClearsAFailure(unittest.TestCase):
         self.assertEqual(newer, readiness.merge(FAILED, newer, end=stamp(0)))
         self.assertEqual(proof(at=-1), readiness.merge(proof("unknown", at=-20), proof(at=-1)))
 
+    def test_a_delayed_older_failure_never_overwrites_a_newer_one(self):
+        # failed 12:00 -> delayed failed 11:30 -> ready 11:45 stays failed; ready 12:05 clears.
+        held = proof("failed", at=0, fault="NEWEST")
+        held = readiness.merge(held, proof("failed", at=-30, fault="DELAYED"), end=stamp(6))
+        self.assertEqual(("failed", "NEWEST", stamp(0)), (held["status"], held["fault"], held["checked_at"]))
+        held = readiness.merge(held, proof(at=-15), end=stamp(6))
+        self.assertEqual(("failed", "NEWEST"), (held["status"], held["fault"]))
+        held = readiness.merge(held, proof(at=5), end=stamp(6))
+        self.assertEqual(("ready", stamp(5)), (held["status"], held["checked_at"]))
+
+    def test_a_delayed_failure_cannot_displace_the_newer_proof_that_cleared_it_nor_an_undated_one_a_dated_failure(self):
+        cleared = proof(at=5)
+        self.assertEqual(cleared, readiness.merge(cleared, proof("failed", at=-30, fault="DELAYED")))
+        failed = proof("failed", at=0, fault="DATED")
+        self.assertEqual(failed, readiness.merge(failed, proof("failed", at=None, fault="UNDATED")))
+        # An undated record held yet carries no time to defend: a dated one replaces it.
+        undated = proof("failed", at=None, fault="UNDATED")
+        self.assertEqual(failed, readiness.merge(undated, failed))
+
     def test_a_failure_that_never_named_its_host_is_cleared_by_any_named_host(self):
         unbound = proof("failed", at=-30, host=None)
         self.assertEqual("ready", readiness.merge(unbound, proof(at=-5), end=stamp(0))["status"])

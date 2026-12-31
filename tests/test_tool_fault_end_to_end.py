@@ -16,6 +16,7 @@ from __future__ import annotations
 from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from functools import partial
+import importlib.util
 import io
 import json
 import os
@@ -34,6 +35,11 @@ from otto.core import tool_readiness
 from otto.dispatch_expectations import record
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from test_pulse_portfolio import Fixture, GitHub
+
+OBSERVER_PATH = Path(__file__).resolve().parents[1] / "examples" / "dispatch-observer" / "astrid.py"
+_SPEC = importlib.util.spec_from_file_location("astrid_dispatch_observer_e2e", OBSERVER_PATH)
+observer = importlib.util.module_from_spec(_SPEC)
+_SPEC.loader.exec_module(observer)
 
 HOST = "i-0123456789abcdef0"
 OTHER_HOST = "i-0fedcba9876543210"
@@ -67,15 +73,18 @@ class Controller:
                                                        checked_at=finished)}
         ControllerService._record_status(self.state, SCHEDULE, receipt)
 
-    def published(self, *, at: float) -> dict:
+    def status(self, *, at: float) -> dict:
+        """The whole ``status.json`` the controller publishes."""
         tick = moment(at)
-        status = observe.build_status({
+        return observe.build_status({
             "complete": True, "tick_at": _iso(tick), "holder": "controller",
             "schedules": [{"name": SCHEDULE, "enabled": True, "role": "lead", "host": HOST,
                            "last_run_at": _iso(tick), "last_status": "ok",
                            "tool_readiness": self.state["schedules"][SCHEDULE].get("tool_readiness")}]},
             published_at=tick)
-        return status["schedules"][0]
+
+    def published(self, *, at: float) -> dict:
+        return self.status(at=at)["schedules"][0]
 
     def observation(self, *, at: float, reachable: bool = True) -> dict:
         """The host observation the dispatch source writes from the published row."""
@@ -190,6 +199,58 @@ class OrdinaryPulse(Source, unittest.TestCase):
         self.controller.settle({"tool_readiness": later}, at=-10)
         self.observe(self.controller.observation(at=-10), at=-10)
         self.assertFault()
+
+    def observer_pass(self, *argv: str, status: dict | None = None) -> dict:
+        """One real ``examples/dispatch-observer/astrid.py`` pass, recorded by the real recorder."""
+        folder = Path(self.enterContext(TemporaryDirectory()))
+        (folder / "pulse-reviews.toml").write_text(
+            '[bindings.orchestrator]\nrun = "release-1"\nscope = "lane:l"\nrole = "orchestrator"\n')
+        args = ["--astrid-checkout", str(folder), "--dispatch-checkout", str(folder),
+                "--state-dir", str(folder), "--permit", str(folder), "--schedules", str(folder),
+                "--schedule-id", SCHEDULE, "--lane", "l", "--dispatcher", "orchestrator",
+                "--run", "release-1", "--start-within", "60", "--valid-for", "300"]
+        if status is not None:
+            (folder / "status.json").write_text(json.dumps(status))
+            args += ["--controller-status", str(folder / "status.json")]
+        rules = {"state": "paused", "go": "owner"}
+        dispatch = SimpleNamespace(scope=lambda scope: ("brief", "text", rules),
+                                   lane_dispatcher=lambda text: {"session": "s"})
+        out = io.StringIO()
+        with patch.object(observer, "_astrid", return_value=dispatch), redirect_stdout(out):
+            self.assertEqual(observer.main([*args, *argv]), 0)
+        snapshot = json.loads(out.getvalue())
+        self.proof_file.write_text(json.dumps({"complete": True, "events": [],
+                                               "through": moment(30).isoformat()}))
+        record(self.root, snapshot)
+        return snapshot
+
+    def test_the_real_observer_bridges_the_controller_fault_and_keeps_it_when_it_cannot_read_the_host(self):
+        self.controller.settle({"tool_readiness": FAULT}, at=-240)
+        snapshot = self.observer_pass(status=self.controller.status(at=-1))
+        self.assertEqual((snapshot["host"]["host"], snapshot["host"]["tool_readiness"]["status"]),
+                         (HOST, "failed"))
+        self.assertFault()
+
+        # Later passes that cannot read the host (no status, or one that stopped
+        # publishing) say nothing about it: the recorded fault is neither dropped nor
+        # re-dated, and the snapshot they write has no host of its own.
+        stale = self.controller.status(at=-2000)
+        for name, status in (("no status given", None), ("a stale status", stale)):
+            with self.subTest(name):
+                self.assertNotIn("host", self.observer_pass(status=status))
+                self.assertFault()
+
+        # A delayed, older failure reordered ahead of the newer record changes nothing...
+        delayed = self.controller.status(at=-1)
+        self.controller.settle({"tool_readiness": proof("failed", at=-900, fault="OLD")}, at=-100)
+        row = self.controller.published(at=-1)["tool_readiness"]
+        self.assertEqual("PIN_DRIFT,PULSE_UNAVAILABLE", row["fault"])
+        self.assertEqual(delayed["schedules"][0]["tool_readiness"]["fault"], row["fault"])
+
+        # ...and only strictly newer, fresh, same-host proof read by the real observer clears it.
+        self.controller.settle({"tool_readiness": proof(at=-80)}, at=-70)
+        self.observer_pass(status=self.controller.status(at=-1))
+        self.assertCleared()
 
     def test_an_undated_proof_from_the_controller_cannot_be_stamped_into_one(self):
         self.controller.settle({"tool_readiness": FAULT}, at=-240)
