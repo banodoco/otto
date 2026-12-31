@@ -18,7 +18,11 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from otto.controller.cas import ControllerRefused  # noqa: E402
-from otto.controller.runner import ScheduleSpec  # noqa: E402
+from otto.controller.runner import (  # noqa: E402
+    ScheduleSpec,
+    _cron_next,
+    _weekly_expression,
+)
 from otto.core.cron_weekdays import cron_weekdays  # noqa: E402
 from otto.runtime.schedules import check_staggered_schedules  # noqa: E402
 
@@ -26,6 +30,10 @@ from otto.runtime.schedules import check_staggered_schedules  # noqa: E402
 WED = datetime(2026, 12, 30, 12, 0, tzinfo=timezone.utc)
 MONDAY, SUNDAY, TUESDAY, SATURDAY = ("2027-01-04", "2027-01-03", "2027-01-05", "2027-01-02")
 MON, TUE, WED_, THU, FRI, SAT, SUN = range(7)      # Python weekdays
+
+
+def _at(text):
+    return datetime.fromisoformat(text.replace("Z", "+00:00")).astimezone(timezone.utc)
 
 
 def first_slot(kind, schedule):
@@ -104,6 +112,67 @@ class CollisionAudit(unittest.TestCase):
     def test_an_unreadable_weekday_is_an_invalid_schedule_finding(self):
         findings = check_staggered_schedules([{"id": "a", "kind": "cron", "schedule": "10 0 * * 9"}])
         self.assertEqual([f["code"] for f in findings], ["INVALID_SCHEDULE"])
+
+
+class ConventionalNumericWeekdayTest(unittest.TestCase):
+    """A numeric weekday field is conventional cron, not Monday-first.
+
+    The ``_cron_next`` reader underneath the controller's slots takes a five-field
+    expression; a conventional numeric weekday it reads as Sunday 0/7 … Saturday 6,
+    never as Python's Monday-first ``weekday()``.
+    """
+
+    def test_numeric_zero_selects_sunday_not_monday(self):
+        # ``0`` is Sunday; ``1`` is Monday. A Monday-first reader maps 0 -> Mon.
+        self.assertEqual(_at("2026-01-04T09:00:00Z"),
+                         _cron_next("0 9 * * 0", _at("2026-01-03T00:00:00Z")))
+        self.assertEqual(_at("2026-01-05T09:00:00Z"),
+                         _cron_next("0 9 * * 1", _at("2026-01-03T00:00:00Z")))
+
+    def test_numeric_seven_is_also_sunday(self):
+        self.assertEqual(_cron_next("0 9 * * 0", _at("2026-01-03T00:00:00Z")),
+                         _cron_next("0 9 * * 7", _at("2026-01-03T00:00:00Z")))
+
+    def test_numeric_six_selects_saturday(self):
+        self.assertEqual(_at("2026-01-10T09:00:00Z"),
+                         _cron_next("0 9 * * 6", _at("2026-01-05T00:00:00Z")))
+
+    def test_a_numeric_weekday_range_is_monday_to_friday(self):
+        # ``1-5`` is Mon–Fri under the conventional calendar (Python 0–4).
+        self.assertEqual(_at("2026-01-05T09:00:00Z"),
+                         _cron_next("0 9 * * 1-5", _at("2026-01-04T00:00:00Z")))
+        self.assertEqual(_at("2026-01-06T09:00:00Z"),
+                         _cron_next("0 9 * * 1-5", _at("2026-01-05T09:00:00Z")))
+        # Friday + 3 days is the next weekday, never the intervening weekend.
+        self.assertEqual(_at("2026-01-12T09:00:00Z"),
+                         _cron_next("0 9 * * 1-5", _at("2026-01-09T09:00:00Z")))
+
+
+class NamedAndNumericAgreeTest(unittest.TestCase):
+    """A named declaration and the equivalent numeric one select one day."""
+
+    def test_named_matches_numeric(self):
+        for name, numeric in (("mon", "1"), ("tue", "2"), ("wed", "3"),
+                              ("thu", "4"), ("fri", "5"), ("sat", "6"),
+                              ("sun", "0")):
+            with self.subTest(name=name):
+                self.assertEqual(_cron_next(f"0 9 * * {numeric}", _at("2026-01-03T00:00:00Z")),
+                                 _cron_next(f"0 9 * * {name}", _at("2026-01-03T00:00:00Z")))
+
+    def test_a_named_weekly_declaration_renders_the_conventional_number(self):
+        self.assertEqual("30 9 * * 1", _weekly_expression("mon 09:30"))
+        self.assertEqual("0 0 * * 0", _weekly_expression("sun"))
+
+    def test_a_named_weekly_declaration_resolves_to_its_own_day(self):
+        spec = ScheduleSpec.from_mapping({"id": "w", "kind": "weekly",
+                                          "schedule": "mon 09:30"})
+        # The window covers Sunday 2026-01-04 through Tuesday 2026-01-06.
+        self.assertEqual(["2026-01-05T09:30:00Z"],
+                         spec.due_slots(_at("2026-01-04T00:00:00Z"), _at("2026-01-06T00:00:00Z")))
+        sunday = ScheduleSpec.from_mapping({"id": "s", "kind": "weekly",
+                                            "schedule": "sun 09:30"})
+        self.assertEqual(["2026-01-04T09:30:00Z"],
+                         sunday.due_slots(_at("2026-01-04T00:00:00Z"), _at("2026-01-06T00:00:00Z")))
 
 
 if __name__ == "__main__":
