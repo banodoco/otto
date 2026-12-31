@@ -285,24 +285,10 @@
 # stops once they are recorded.
 "pulse-units" = { stops = [] }
 
-# --- github-identity-consolidation (records PR pending, 28 December 2026) ---
-# Change: policy amendment ahead of the pack's records, the same pattern as
-# structured-sense-checks (#621), actor-agenda, momentum-and-stall-visibility,
-# the unified-pulse-and-task-events (#1021) and pulse-units (#1087) entries
-# above. The pack is queued and unallocated: its records first appear in the
-# companion records pull request, and the guard reads a declared pack's records
-# and this manifest at the trusted base (`git show <base>:...`), so a pack whose
-# records first appear in a pull request cannot be read there. It is declared
-# exempt ({ stops = [] }) here rather than letting it drop silently out of
-# coverage.
-#
-# The pack proposes three read-only `RS1`/`RS2`/`RS3` review rounds, one per
-# stop, plus one uncounted UX read of the setup and refusal output that consumes
-# no round. The owner has not allocated rounds (GI-D1 in its inputs.md), so a
-# later manifest edit declares the agreed stops once they are recorded.
-#
-# Queued, unallocated; proposed rounds await owner allocation.
-"github-identity-consolidation" = { stops = [] }
+# GitHub identity consolidation. One independent review at each boundary:
+# offline candidate, isolated scratch evidence, and named retirements.
+# The separate setup UX read consumes no security review.
+"github-identity-consolidation" = { stops = ["RS1", "RS2", "RS3"], routes = ["review", "review", "review"], counters = false }
 
 # --- pulse-escalation-and-reliability (records PR #1260, 30 December 2026) ---
 # Change: policy amendment ahead of the pack's records, the same pattern as
