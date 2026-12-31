@@ -54,7 +54,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Pulse recovery and verified outcomes](pulse-recovery/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
 | [Pluggable measurement for &#96;otto pulse&#96;](pulse-units/plan.md) (queued) | No lane declared |
 | [Reusable release and lane delivery](release-lane-delivery/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
-| [Role appointments across local and AWS hosts](role-appointments/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
+| [Role appointments across local and AWS hosts](role-appointments/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Shared GitHub reads](shared-github-reads/plan.md) (active) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -64,7 +64,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Unified pulse and task events](unified-pulse-and-task-events/plan.md) (queued) | No lane declared |
-| [Declarable roles, check-ins and reminders](unified-role-schedules/plan.md) (queued) | No lane declared |
+| [Declarable roles, check-ins and reminders](unified-role-schedules/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
 | [Workspace operating practices and the software template](workspace-operating-practices/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Workspace practices](../releases/organisations/briefs/workspace-practices.md) (queued) |

@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-runtime-and-allocation; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [Declarable roles, check-ins and reminders](../../../projects/unified-role-schedules/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** runtime-and-allocation
