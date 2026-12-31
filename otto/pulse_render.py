@@ -2048,14 +2048,15 @@ def _jam_word(doc, ref) -> str:
     if word := JAM_STATES.get(state, ''):
         return word
     return CONFLICT_WORD if any(
-        str(dep.get('id') or '') == str(ref or '') and dep.get('merge_state') == 'conflicting'
+        str(dep.get('id') or '').casefold() == str(ref or '').casefold()
+        and dep.get('merge_state') == 'conflicting'
         for row in doc.get('obligations') or () for dep in row.get('dependencies') or ()) else ''
 
 
 def _pull_row(doc, ref):
     """The document's own ``open_prs`` row for ``ref``, or ``None`` when it listed none."""
     return next((row for row in doc.get('open_prs') or ()
-                 if str(row.get('id') or '') == str(ref or '')), None)
+                 if str(row.get('id') or '').casefold() == str(ref or '').casefold()), None)
 
 
 def _jam_records(doc, row) -> list[dict]:

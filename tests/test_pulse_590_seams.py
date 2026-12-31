@@ -7,6 +7,7 @@ than a paraphrase of it.
 """
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import timedelta
 import json
 from pathlib import Path
@@ -16,7 +17,8 @@ import unittest
 from otto.core.observations import CONFLICTING, MERGEABLE, UNKNOWN
 from otto.packs.boards.checkin import parse_pulse
 from otto.packs.delivery.dispatch_types import ScopeGraph
-from otto.pulse import (MERGE_READ_CAP, _merge_candidates, _read_merge_states, build_pulse)
+from otto.pulse import (MERGE_READ_CAP, _merge_candidates, _read_merge_states, _with_conflicts,
+                        build_pulse)
 from otto.pulse_claims import extract_board_claims
 from otto.pulse_events import (CardRow, PulseEventsBundle, _Declared, _loop_asks, _loops, _Post,
                                _canonical_ref, _review_states, collect_pulse_events)
@@ -36,6 +38,9 @@ LANE = 'lane:runtime-and-allocation'
 LEDGER_AT = instant('2026-12-30T07:46:45Z')
 ADDENDUM_AT = instant('2026-12-30T07:47:22Z')
 STATUS_AT = instant('2026-12-30T22:48:57Z')
+#: The 02:44Z check-in and the check-in-less delta posted forty-seven seconds after it.
+CHECKIN_AT = instant('2026-12-30T02:47:30Z')
+DELTA_AT = instant('2026-12-30T02:48:17Z')
 GRAPH = ScopeGraph('workspace:w', {'release:org': (LANE,)}, {LANE: ('project:ma', 'project:wr')},
                    {'project:ma': ('task:ma/MA-6',), 'project:wr': ('task:wr/WR-8',)})
 DECLARED = _Declared({BOARD: {LANE}}, {ROLE: {LANE}}, set(), {}, [])
@@ -143,6 +148,37 @@ class OpenObligationsSurviveAddenda(unittest.TestCase):
         claims = claims_of(done, *self.posts(), end=ADDENDUM_AT + timedelta(minutes=30))
         self.assertNotIn('ma-6', claims)
         self.assertEqual(sorted(claims), ['hc-4c.2', 'ma-7b', 'wr-8', 'wr-9'])
+
+
+class AnAddendumWithoutACheckInClosesNothing(unittest.TestCase):
+    """``#590/8207788808``, then ``8207805127``: a STATUS delta that carries no ``check-in:``."""
+
+    OPEN = ['hc-4c.2', 'ma-6', 'ma-7b', 'wr-8', 'wr-9']
+
+    def posts(self):
+        return (comment(8207788808, CHECKIN_AT, verbatim(8207788808)),
+                comment(8207805127, DELTA_AT, verbatim(8207805127)))
+
+    def test_the_delta_leaves_every_open_wait_and_its_first_deadline_standing(self):
+        end = DELTA_AT + timedelta(minutes=20)
+        alone = claims_of(self.posts()[0], end=end)
+        both = claims_of(*self.posts(), end=end)
+        self.assertEqual(sorted(alone), self.OPEN)
+        self.assertEqual(sorted(both), self.OPEN)
+        self.assertEqual({topic: (claim.due, claim.at, claim.awaiting) for topic, claim in both.items()},
+                         {topic: (claim.due, claim.at, claim.awaiting) for topic, claim in alone.items()})
+        self.assertEqual({claim.due for claim in both.values()}, {'2026-12-30T06:00Z'})
+
+    def test_only_a_resolved_line_or_the_age_of_the_last_report_ends_the_carried_wait(self):
+        end = DELTA_AT + timedelta(minutes=20)
+        done = comment(1, DELTA_AT + timedelta(minutes=5), f'resolved: {BOARD}:ma-6', kind='DECISION')
+        self.assertEqual(sorted(claims_of(*self.posts(), done, end=end)),
+                         ['hc-4c.2', 'ma-7b', 'wr-8', 'wr-9'])
+        self.assertEqual(claims_of(*self.posts(), end=CHECKIN_AT + timedelta(hours=25)), {})
+
+    def test_an_edited_or_failed_report_is_still_no_ledger(self):
+        edited = comment(8207805127, DELTA_AT, verbatim(8207805127))._replace(edited=True)
+        self.assertEqual(claims_of(self.posts()[0], edited, end=DELTA_AT + timedelta(minutes=20)), {})
 
 
 MIRROR = 'banodoco/otto#174'
@@ -350,5 +386,72 @@ class LateConflictsReachTheOpenReviewRow(unittest.TestCase):
         self.assertEqual(dict(events.reviews)['org/app#7'], 'ready')
 
 
+class MixedCaseRepositories(unittest.TestCase):
+    """``banodoco/VibeComfy`` is one repository however a receipt, a board line or GitHub spells it."""
+
+    REPO = 'banodoco/VibeComfy'
+    BODY = (f'check-in: ok | did=0 | blocked=1\nactivity: waiting\nREADY=0\n'
+            f'LOOP: {BOARD}:comfy | PENDING | owner=lead | '
+            f'receipt=https://github.com/banodoco/VibeComfy/pull/261 | expect=merge@2026-12-31T06:00:00Z')
+
+    class Source:
+        def __init__(self):
+            self.asked = []
+
+        def merge_states(self, numbers):
+            self.asked.append(list(numbers))
+            return {number: {'merge_state': CONFLICTING} for number in numbers}
+
+    def pr(self, **extra):
+        return Change(f'{self.REPO}#261', 'in-review', STATUS_AT - timedelta(hours=2), LANE,
+                      pr_number=261, **extra)
+
+    def test_conflict_enrichment_attaches_to_the_obligation_and_the_open_review(self):
+        end = STATUS_AT + timedelta(hours=1)
+        claims = claims_of(comment(1, STATUS_AT, self.BODY), end=end)
+        # The receipt URL's own spelling is a join key, never what GitHub is asked.
+        self.assertEqual(claims['comfy'].awaiting, ('banodoco/vibecomfy#261',))
+        listed = [self.pr()]
+        refs = _merge_candidates(list(claims.values()), listed, {}, {}, end)
+        self.assertEqual(refs, [f'{self.REPO}#261'])
+        source = self.Source()
+        workspace = SimpleNamespace(repositories=SimpleNamespace(entries=[SimpleNamespace(ref=self.REPO)]))
+        with mock.patch('otto.pulse.repository_source', return_value=source) as made:
+            # Whatever the spelling of the reference, the declared one is asked, once.
+            words, gaps = _read_merge_states(workspace, None, ['banodoco/vibecomfy#261', *refs])
+        made.assert_called_once_with(self.REPO, None)
+        self.assertEqual((words, gaps, source.asked), ({f'{self.REPO}#261': CONFLICTING}, [], [[261]]))
+        # A word keyed in either spelling reaches the open review.
+        for key in (f'{self.REPO}#261', 'banodoco/vibecomfy#261'):
+            self.assertIs(_with_conflicts(listed, {key: CONFLICTING})[0].conflicted, True)
+        document = build_pulse(GRAPH, end=end, scope=LANE, events=PulseEventsBundle(
+            board_claims=tuple(claims.values())), changes=_with_conflicts(listed, words),
+            merge_states=words)
+        obligation, = document.obligations
+        self.assertEqual([(d.id, d.merge_state) for d in obligation.dependencies],
+                         [(f'{self.REPO}#261', CONFLICTING)])
+        self.assertEqual(obligation.owning_pr, f'{self.REPO}#261')
+        text = render_pulse(document)
+        self.assertIn('VibeComfy#261 conflicts', text)
+
+    def test_a_late_word_in_another_case_reclassifies_the_open_review_in_the_events(self):
+        # collect_pulse_events joins by the casefolded id, so a lowercase word still lands.
+        review = base_events.review(7, 2, checks='SUCCESS')
+        mixed = replace(review, id='Org/App#7')
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name) / 'ws'
+        root.mkdir()
+        base_events.fixture(root)
+        workspace = base_events.load_workspace(root)
+        scope_graph, records, _ = base_events.workspace_scope_graph(workspace)
+        events = collect_pulse_events(
+            workspace, graph=scope_graph, changes=[mixed], since=base_events.SINCE,
+            end=base_events.END, read=base_events.Reader(), records=records,
+            board_codec=base_events.CODEC, merge_words=lambda claims, notes, states: {'org/app#7': CONFLICTING})
+        self.assertEqual(dict(events.reviews)['Org/App#7'], 'conflicts')
+
+
 if __name__ == '__main__':
     unittest.main()
+

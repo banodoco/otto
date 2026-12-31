@@ -87,7 +87,9 @@ class HoldReviewTests(unittest.TestCase):
         self.assertEqual((row.id, row.scope, row.refs), (SUBJECT, 'project:widget', (first.url,)))
         self.assertIn('12h', row.reason)
         self.assertFalse(holds(later))
-        self.assertFalse(holds(first, post(3, 80, 'released'), later))
+        # A bare note closes nothing; only ``resolved:`` does.
+        self.assertTrue(holds(first, post(3, 80, 'released'), later))
+        self.assertFalse(holds(first, post(3, 80, 'resolved: ' + TOPIC), later))
 
     def test_early_idle_survives_housekeeping_with_stable_identity_and_revision(self):
         first = status(1, 130)

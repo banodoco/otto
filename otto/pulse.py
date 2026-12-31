@@ -1999,13 +1999,17 @@ def _read_merge_states(workspace, read, refs) -> tuple[dict, list]:
     cannot say, or a read that fails, leaves a pull request out: its state stays
     ``unknown``, which no reader takes for clean.
     """
-    declared = {entry.ref.casefold() for entry in workspace.repositories.entries}
+    # A repository is asked, and its answers keyed, by the spelling the workspace declares:
+    # a reference may spell it in any case (a receipt URL, a board line), and GitHub names
+    # one repository however it is spelled.
+    declared = {entry.ref.casefold(): entry.ref for entry in workspace.repositories.entries}
     asked: dict[str, list[int]] = {}
     spent = 0
     # The bound counts only what is asked: an undeclared or repeated reference spends none.
-    for ref in dict.fromkeys(refs):
+    for ref in refs:
         repo, _, number = ref.partition('#')
-        if repo.casefold() in declared and number.isdigit() and spent < MERGE_READ_CAP:
+        repo = declared.get(repo.casefold())
+        if repo and number.isdigit() and spent < MERGE_READ_CAP and int(number) not in asked.get(repo, ()):
             asked.setdefault(repo, []).append(int(number))
             spent += 1
     words, gaps = {}, []
@@ -2026,8 +2030,9 @@ def _read_merge_states(workspace, read, refs) -> tuple[dict, list]:
 def _with_conflicts(changes, words):
     """``changes`` whose open pull requests carry the conflict ``words`` read for them."""
     known = {CONFLICTING: True, MERGEABLE: False}
-    return [replace(c, conflicted=known[words[c.id]])
-            if c.step == 'in-review' and c.conflicted is None and words.get(c.id) in known else c
+    read = {ref.casefold(): word for ref, word in words.items()}
+    return [replace(c, conflicted=known[read[c.id.casefold()]])
+            if c.step == 'in-review' and c.conflicted is None and read.get(c.id.casefold()) in known else c
             for c in changes]
 
 
@@ -2059,7 +2064,7 @@ def _live_dependencies(refs, changes, notes, states) -> list[str]:
                     or change.conflicted is not None):
                 break
         else:
-            ask.append(ref)
+            ask.append(found[0].id if found else ref)
     return ask
 
 

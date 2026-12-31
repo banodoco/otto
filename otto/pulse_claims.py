@@ -271,6 +271,13 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
         # Older hand-written next= stamps include redundant zero seconds.
         # Keep the canonical relay grammar and checked publisher unchanged.
         tick = _report(_CLOCK.sub(r'\1Z', post.body), checkin)
+        if not tick and not post.edited and post.url:
+            # A same-role STATUS with no check-in line is an addendum, not a new report: it
+            # closes nothing. The ledger it follows stands, with its first due times, until
+            # a ``resolved:`` line or the age of the last report ends it.
+            active[key] = {ref: hold for ref, hold in previous.items()
+                           if post.at - hold.last.at <= timedelta(hours=24)}
+            continue
         if not tick or post.edited or not post.url or tick['state'] == 'failed':
             continue
         try:
