@@ -20,7 +20,7 @@ from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Mapping
 
 from ..core import tool_readiness as readiness
 from .cas import ControllerGit, ControllerRefused, canonical_utc_slot
@@ -108,6 +108,32 @@ def _owe(row: dict, slot: str) -> None:
     row["owed"] = max(slot, old or slot)
 
 
+def _validate_debt(sid: str, item: Mapping[str, Any]) -> None:
+    """Imported debt is retry authority only with the attempt's own non-launch proof.
+
+    An ``owed`` occurrence reopens a slot the relay deferred, so — exactly as
+    :meth:`GitCasScheduleFence.record_outcome` requires ``no_launch_evidence``
+    for a ``deferred_no_launch`` row — the handoff must name the attempt and
+    carry affirmative evidence that nothing ran. A debt with no intent, no
+    proof, a mismatched intent, a wrong outcome or any truthy launch indicator
+    is refused, never admitted as an unexplained occurrence.
+    """
+    intent = item.get("intent_id")
+    if not isinstance(intent, str) or not intent.strip():
+        raise ControllerRefused(f"{sid}: imported debt needs the intent_id it belongs to")
+    evidence = item.get("no_launch_evidence")
+    if not isinstance(evidence, Mapping) or not evidence:
+        raise ControllerRefused(f"{sid}: imported debt needs no_launch_evidence; a deferral "
+                                "without proof nothing ran is not retry authority")
+    if str(evidence.get("outcome") or "") != DEFERRED_NO_LAUNCH:
+        raise ControllerRefused(f"{sid}: no_launch_evidence must record "
+                                f"outcome={DEFERRED_NO_LAUNCH!r}")
+    if evidence.get("woke") is not False or evidence.get("adopted") is not False:
+        raise ControllerRefused(f"{sid}: no_launch_evidence must assert woke=False and adopted=False")
+    if evidence.get("intent_id") != intent:
+        raise ControllerRefused(f"{sid}: no_launch_evidence belongs to another attempt")
+
+
 def _seed(handoff: dict, specs: dict[str, ScheduleSpec]) -> dict:
     frozen = canonical_utc_slot(handoff["frozen_at"])
     state: dict[str, Any] = {
@@ -143,6 +169,7 @@ def _seed(handoff: dict, specs: dict[str, ScheduleSpec]) -> dict:
         sid, slot = item["schedule_id"], canonical_utc_slot(item["canonical_utc_slot"])
         if slot > frozen or state["active"].get(sid, {}).get("slot") == slot:
             raise ControllerRefused("invalid handoff debt")
+        _validate_debt(sid, item)
         _owe(state["schedules"][sid], slot)
     return state
 
