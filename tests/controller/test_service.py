@@ -664,6 +664,51 @@ def _contend(root, barrier, holder):
 PINS = {"declared_pin": "a" * 40, "observed_pin": "a" * 40}
 
 
+class LaunchRecordTest(ServiceCase):
+    """A launch is published with the run's own start, finish and exit code."""
+
+    def launch_of(self, reply, returncode):
+        def popen(argv, **kwargs):
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (json.dumps(reply), ""),
+                                   returncode=returncode)
+        service = self.service([clock_row("s", "h")], popen=popen)
+        service.tick()
+        self.finish(service)
+        report = service.tick()
+        launch, = report["launches"]
+        return launch
+
+    def test_a_green_launch_carries_its_run_clock_and_a_zero_exit(self):
+        launch = self.launch_of({"status": "ok", "launched": True}, 0)
+        self.assertEqual(("ok", 0), (launch["status"], launch["returncode"]))
+        self.assertEqual(launch["at"], launch["finished_at"])
+        self.assertLessEqual(launch["started_at"], launch["finished_at"])
+
+    def test_a_red_launch_carries_its_exit_code(self):
+        launch = self.launch_of({"status": "failed", "launched": True}, 3)
+        self.assertEqual(("failed", 3), (launch["status"], launch["returncode"]))
+        self.assertLessEqual(launch["started_at"], launch["finished_at"])
+
+    def test_a_timed_out_or_refused_run_is_not_published_as_a_launch_at_all(self):
+        # Neither woke anything: no launch row, so nothing to attach an exit code to.
+        for reply, code in (({"status": "failed", "launched": False, "outcome": "refused"}, 4),
+                            ({}, 124)):
+            with self.subTest(returncode=code):
+                self.setUp()
+
+                def popen(argv, code=code, reply=reply, **kwargs):
+                    def communicate(timeout):
+                        if code == 124 and timeout:
+                            raise subprocess.TimeoutExpired(argv, timeout)
+                        return json.dumps(reply), ""
+                    return SimpleNamespace(pid=999999, communicate=communicate, returncode=code,
+                                           kill=lambda: None)
+                service = self.service([clock_row("s", "h")], popen=popen)
+                service.tick()
+                self.finish(service)
+                self.assertEqual([], service.tick()["launches"])
+
+
 class ToolReadinessTest(ServiceCase):
     """Wave 3 / N4: a launch never speaks for the tooling on the host it ran on."""
 

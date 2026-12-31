@@ -145,10 +145,23 @@ def _schedule_row(row: Any, index: int) -> dict:
 
 
 def _launch_row(row: Any) -> dict:
+    """One launch: its slot, job and status, and the run's own clock and exit code.
+
+    ``at`` is the finish time and stays so for every existing reader. ``started_at``,
+    ``finished_at`` and ``returncode`` are published only as the controller recorded
+    them: a value that is absent, not a timestamp or not an integer is ``null``,
+    never inferred from ``at`` or from the status.
+    """
     if not isinstance(row, Mapping):
         raise ObserveRefused("launches must be objects")
-    return {field: (None if row.get(field) is None else notify.redact(row[field])[:128])
-            for field in ("schedule_id", "canonical_utc_slot", "job_id", "status", "at")}
+    out = {field: (None if row.get(field) is None else notify.redact(row[field])[:128])
+           for field in ("schedule_id", "canonical_utc_slot", "job_id", "status", "at")}
+    for field in ("started_at", "finished_at"):
+        moment = _parse_ts(row.get(field))
+        out[field] = None if moment is None else _iso(moment)
+    code = row.get("returncode")
+    out["returncode"] = code if type(code) is int else None
+    return out
 
 
 def _latest(rows: Sequence[Mapping[str, Any]], states: frozenset[str] | None = None) -> str | None:
