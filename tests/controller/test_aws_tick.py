@@ -360,6 +360,27 @@ class Step0Tests(TickCase):
                 for marker in ("Post-launch actions", "**1.", "**2.", "**3.", "**4.", "check-in:"):
                     self.assertIn(marker, prompt)
 
+    def test_step_2_sends_the_check_in_line_below_the_run_header_block(self):
+        """The directive says *body after the ``run:`` header*, never line 1 of the comment.
+
+        ``#590``, ``#422``, ``#175``, ``#863``: wakes that read "first line" put
+        ``check-in:`` above the opening header block, where envelope readers stop at the
+        first blank line and never see it.
+        """
+        prompt = tick.render_wake_prompt(
+            role="lead", target="banodoco/otto#174", host=HOST, workspace="otto", lane=None,
+            slot=SLOT, model="m/x", route=None, brief_sha256="b" * 64, reference_docs=[],
+            event_comment_ids=[], deep=False, minutes=60, fault_board="banodoco/otto#174",
+            release_prefix=PREFIX)
+        self.assertIn("First line of the message body (after the run:… header block and one "
+                      "blank line)", prompt)
+        self.assertNotIn("First line of your final comment", prompt)
+        # The whole directive stays one contract line, so the marker and the body order
+        # are read together rather than split across the section.
+        step = next(line for line in prompt.splitlines() if line.startswith("**2. Check-in.**"))
+        self.assertIn(f"check-in: <ok|idle|blocked|failed> | slot={SLOT} | did=<n> | "
+                      "blocked=<n> | ack=<ids|none> | next=<UTC|none>", step)
+
     def test_a_prompt_that_cannot_fit_refuses_instead_of_truncating(self):
         with self.assertRaises(tick.Refused) as caught:
             tick.render_wake_prompt(

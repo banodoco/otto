@@ -371,8 +371,9 @@ def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | No
             *step0_lines(workspace=workspace, release_prefix=release_prefix),
             "**1. Turn-1 CLAIM/STATUS.**",
             f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
-            "**2. Check-in.** First line of your final comment on "
-            f"{target}, exactly: check-in: <ok|idle|blocked|failed> | slot={slot} | did=<n> | "
+            "**2. Check-in.** First line of the message body (after the run:… header block "
+            f"and one blank line) of your final comment on {target}, exactly: "
+            f"check-in: <ok|idle|blocked|failed> | slot={slot} | did=<n> | "
             "blocked=<n> | ack=<ids|none> | next=<UTC|none>",
             f"**3. Execution.** Read the documents above first, run your role's own wake "
             f"procedure for this target, stop within {minutes} minutes and push before you stop.",
