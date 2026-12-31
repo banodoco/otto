@@ -49,6 +49,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
+from ..core import tool_readiness as readiness
 from .cas import ControllerRefused, canonical_utc_slot
 from .fence import (
     AMBIGUOUS,
@@ -76,6 +77,7 @@ __all__ = [
     "DEFAULT_LAUNCH_TIMEOUT_S",
     "FAILURE_ACTIONS",
     "DEFERRED_EXIT_CODE",
+    "tool_readiness_of",
 ]
 
 #: The launcher's "the host lock is busy; nothing ran" exit code, matching the
@@ -592,6 +594,25 @@ def job_id_for(intent_id: str) -> str:
     return hashlib.sha256(intent_id.encode()).hexdigest()[:32]
 
 
+def tool_readiness_of(adapter: Mapping[str, Any], *, host: str, slot: str,
+                      checked_at: Any) -> dict[str, Any]:
+    """The adapter's own bounded tool-readiness record, or an explicit unknown.
+
+    The tick reports whether the worker tooling on the host it ran on was usable
+    — at the top level of its receipt or inside ``adherence``. A receipt that
+    reports nothing is ``unknown``, never ``ready``, so an older tick cannot read
+    as a healthy toolchain, and the record is bounded and de-secreted here before
+    it reaches any receipt, control ref or published document.
+    """
+    reported = adapter.get("tool_readiness")
+    if reported is None:
+        adherence = adapter.get("adherence")
+        reported = adherence.get("tool_readiness") if isinstance(adherence, Mapping) else None
+    if reported is None:
+        return readiness.missing(host=host, slot=slot, checked_at=checked_at)
+    return readiness.sanitize(reported, host=host, slot=slot, checked_at=checked_at)
+
+
 def _notification(receipt: dict[str, Any], policy: Any) -> None:
     requested = receipt["status"] != "deferred" and _notify_wanted(policy, receipt["returncode"])
     receipt.update(notify_requested=requested, queued=requested, delivered=None)
@@ -848,6 +869,8 @@ class ShellLauncher:
             "duration_s": round((finished - started).total_seconds(), 3),
             "timeout_s": timeout,
             "timed_out": timed_out,
+            "tool_readiness": tool_readiness_of(adapter, host=self.host,
+                                                slot=key.canonical_utc_slot, checked_at=finished),
         }
         if returncode == DEFERRED_EXIT_CODE and adapter.get("outcome") == DEFERRED_NO_LAUNCH:
             receipt["outcome"] = DEFERRED_NO_LAUNCH

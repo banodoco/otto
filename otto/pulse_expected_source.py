@@ -13,6 +13,7 @@ from pathlib import Path
 import sqlite3
 import stat
 
+from .core.tool_readiness import ToolReadiness
 from .pulse_expected import DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot, HostObservation
 
 DIRECTORY = "OTTO_PULSE_EXPECTED_DIR"
@@ -73,6 +74,21 @@ def _expectation(row):
     return ExpectedDispatch(**{**row, "refs": tuple(row["refs"])})
 
 
+def host(data):
+    """The host observation a stored snapshot carries, or ``None``.
+
+    A snapshot written before tool readiness existed has no such key, and reads
+    as an unknown readiness rather than a ready one.
+    """
+    observation = data.get("host")
+    if observation is None:
+        return None
+    reported = observation.get("tool_readiness")
+    return HostObservation(**{**observation, "observed_at": timestamp(observation["observed_at"]),
+                             "tool_readiness": None if reported is None
+                             else ToolReadiness.from_dict(reported)})
+
+
 def latest(db, root, verifier, end):
     cutoff = end.astimezone(timezone.utc).isoformat(timespec="microseconds")
     row = db.execute(
@@ -90,8 +106,7 @@ def latest(db, root, verifier, end):
         tuple(DispatchEvidence(**{**event, "observed_at": timestamp(event["observed_at"])})
               for event in data["evidence"]),
         frozenset({verifier}),
-        HostObservation(**{**data["host"], "observed_at": timestamp(data["host"]["observed_at"])})
-        if data.get("host") is not None else None,
+        host(data),
     )
 
 

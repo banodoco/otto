@@ -80,7 +80,9 @@ class MemoryRef:
         self.blobs = dict(self.blobs)
 
 
-class ServiceTest(unittest.TestCase):
+class ServiceCase(unittest.TestCase):
+    """The shared harness: fake time, real fences, one in-memory control ref."""
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -126,6 +128,8 @@ class ServiceTest(unittest.TestCase):
         for future in [*service.jobs.values(), *service.hooks.values()]:
             future.result(timeout=5)
 
+
+class ServiceTest(ServiceCase):
     def test_four_live_jobs_fifth_debt_and_another_control_pass_while_full(self):
         barrier = threading.Barrier(5)
         release = threading.Event()
@@ -655,6 +659,122 @@ def _contend(root, barrier, holder):
     finally:
         service.close()
         store.close()
+
+
+PINS = {"declared_pin": "a" * 40, "observed_pin": "a" * 40}
+
+
+class ToolReadinessTest(ServiceCase):
+    """Wave 3 / N4: a launch never speaks for the tooling on the host it ran on."""
+
+    def popen_from(self, replies):
+        """One scripted tick receipt per launch; the payload is the adapter's JSON."""
+        remaining = iter(replies)
+        launched = []
+
+        def popen(argv, **kwargs):
+            result = next(remaining)
+            launched.append(result)
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (json.dumps(result), ""),
+                                   returncode=0)
+        popen.launched = launched
+        return popen
+
+    def readiness(self):
+        return self.state["schedules"]["s"]["tool_readiness"]
+
+    def test_a_green_launch_never_clears_a_failure_and_only_a_ready_proof_recovers_it(self):
+        failed = {"status": "failed", "sender_ready": False, "fault": "omp_missing"} | PINS
+        recovery = {"status": "ready", "sender_ready": True} | PINS
+        popen = self.popen_from([
+            {"status": "ok", "launched": True, "tool_readiness": failed},
+            {"status": "ok", "launched": True},                                  # exit 0, no proof
+            {"status": "ok", "launched": True, "adherence": {"tool_readiness": {"status": "unknown"}}},
+            {"status": "ok", "launched": True, "tool_readiness": recovery},
+        ])
+        service = self.service([clock_row("s", "h", kind="cron", schedule="* * * * *")], popen=popen)
+        states, reports = [], []
+        for _ in range(5):
+            reports.append(service.tick())
+            self.finish(service)
+            row = self.state["schedules"]["s"]
+            states.append(row["tool_readiness"]["status"] if "tool_readiness" in row else None)
+            self.clock.advance(60)
+        # A failed record, then two green launches that prove nothing about the
+        # tooling, then the one record that does.
+        self.assertEqual([None, "failed", "failed", "failed", "ready"], states)
+        failed_report = next(report for report in reports if report["tooling"]["status"] == "failed")
+        self.assertEqual("failed", failed_report["schedules"][0]["tool_readiness"]["status"])
+        self.assertEqual(["omp_missing"], [fault["fault"] for fault in failed_report["tooling"]["faults"]])
+        self.assertTrue([error for error in failed_report["errors"] if error.startswith("tooling s:")],
+                        failed_report["errors"])
+        self.assertEqual("ready", reports[-1]["tooling"]["status"])
+
+    def test_the_execution_receipt_carries_the_bounded_record(self):
+        popen = self.popen_from([{"status": "ok", "launched": True, "tool_readiness": {
+            "status": "failed", "sender_ready": False, "fault": "ghp_" + "z" * 30,
+            "executable": "/" + "x" * 400} | PINS}])
+        service = self.service([clock_row("s", "h")], popen=popen)
+        service.tick()
+        self.finish(service)
+        record = self.fences["s"].reservation("s", SLOT).receipt["tool_readiness"]
+        self.assertEqual(("failed", False, SLOT, service.runner.launcher.host),
+                         (record["status"], record["sender_ready"], record["slot"], record["host"]))
+        self.assertIsNone(record["fault"], "a credential-shaped fault is dropped, never published")
+        self.assertEqual(200, len(record["executable"]))
+        self.assertEqual({"status", "host", "slot", "declared_pin", "observed_pin", "executable",
+                          "workspace_root", "sender_ready", "fault", "checked_at"}, set(record))
+
+    def test_an_older_tick_that_reports_nothing_reads_unknown_never_ready(self):
+        popen = self.popen_from([{"status": "ok", "launched": True}, {"status": "ok", "launched": True}])
+        service = self.service([clock_row("s", "h", kind="cron", schedule="* * * * *")], popen=popen)
+        service.tick()
+        self.finish(service)
+        self.clock.advance(60)
+        report = service.tick()
+        self.finish(service)
+        self.assertEqual(("unknown", None), (self.readiness()["status"], self.readiness()["sender_ready"]))
+        self.assertEqual({"status": "unknown", "checked": 1, "faults": []}, report["tooling"])
+        self.assertEqual([], [error for error in report["errors"] if error.startswith("tooling ")],
+                         "absent proof is not a proven fault")
+
+    def test_an_adoption_poll_that_reports_nothing_invents_no_readiness(self):
+        job = "a" * 32
+        seed = handoff(held_hosts=["h"], adopted=[dict(schedule_id="old", target_instance="h",
+                       canonical_utc_slot=FROZEN, intent_id="old", job_id=job, command_id=None)])
+
+        def popen(argv, **kwargs):
+            result = json.dumps({"status": "ok", "job_id": job, "adopted": True, "launched": False})
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (result, ""), returncode=0)
+
+        service = self.service([clock_row("old", "h", schedule=FROZEN)], seed=seed, popen=popen)
+        service.tick()
+        self.finish(service)
+        service.tick()
+        self.finish(service)
+        row = self.state["schedules"]["old"]
+        self.assertEqual("unknown", row["tool_readiness"]["status"])
+        self.assertIsNotNone(row["tool_readiness"]["fault"])
+        self.assertEqual("ok", row["last_status"], "the poll itself still succeeded")
+
+    def test_an_adoption_poll_that_reports_failed_tooling_surfaces_it(self):
+        job = "b" * 32
+        seed = handoff(held_hosts=["h"], adopted=[dict(schedule_id="old", target_instance="h",
+                       canonical_utc_slot=FROZEN, intent_id="old", job_id=job, command_id=None)])
+
+        def popen(argv, **kwargs):
+            result = json.dumps({"status": "ok", "job_id": job, "adopted": True, "launched": False,
+                                 "tool_readiness": {"status": "failed", "sender_ready": False,
+                                                    "fault": "workspace_root_missing"} | PINS})
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (result, ""), returncode=0)
+
+        service = self.service([clock_row("old", "h", schedule=FROZEN)], seed=seed, popen=popen)
+        report = service.tick()
+        self.finish(service)
+        report = service.tick()
+        self.assertEqual("failed", self.state["schedules"]["old"]["tool_readiness"]["status"])
+        self.assertEqual(["workspace_root_missing"],
+                         [fault["fault"] for fault in report["tooling"]["faults"]])
 
 
 class ProcessRaceTest(unittest.TestCase):

@@ -22,6 +22,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any, Callable
 
+from ..core import tool_readiness as readiness
 from .cas import ControllerGit, ControllerRefused, canonical_utc_slot
 from .fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAILED, RESERVED, ScheduleSlotKey
 from .runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _flag_value, _iso,
@@ -242,8 +243,15 @@ class ControllerService:
         if event := receipt.get("pending_notify"):
             if event["id"] not in state["delivered"]:
                 state["pending"][event["id"]] = event
-        state["schedules"][sid]["last_status"] = (
+        row = state["schedules"][sid]
+        row["last_status"] = (
             "interrupted" if receipt.get("outcome") == "interrupted" else receipt["status"])
+        # One durable record per schedule, and only proof replaces it. An
+        # ``exit 0`` launch, an adoption poll or an older tick that reports no
+        # readiness at all leaves a recorded failure standing.
+        held = readiness.merge(row.get("tool_readiness"), receipt.get("tool_readiness"))
+        if held is not None:
+            row["tool_readiness"] = held
 
     def _collect(self, state: dict, now: datetime) -> list[str]:
         # Keep completed futures until the control CAS succeeds. A write with
@@ -474,7 +482,8 @@ class ControllerService:
             schedules.append({
                 "name": spec.name, "enabled": spec.enabled, "host": spec.target, "role": spec.role,
                 "next_run_at": spec.next_slot(now + timedelta(seconds=1)),
-                "last_run_at": row.get("last_run_at"), "last_status": row.get("last_status")})
+                "last_run_at": row.get("last_run_at"), "last_status": row.get("last_status"),
+                "tool_readiness": row.get("tool_readiness")})
         held = set(state["held_hosts"])
         held.update(j["target"] for j in active.values() if j.get("retry_at") and j["target"])
         for sid, job in active.items():
@@ -484,9 +493,16 @@ class ControllerService:
             if job.get("reason") == "lookup_unsupported":
                 errors.append(f"{sid}: fleet result lookup unsupported for job {job['job_id']}; "
                               "upgrade fleet or verify --reconcile-command-id / --confirm-absent")
+        readiness_rows = {sid: row["tool_readiness"] for sid, row in rows.items()
+                          if row.get("tool_readiness") is not None}
+        tooling = readiness.summarize(readiness_rows, end=now)
+        for fault in tooling["faults"]:
+            errors.append(f"tooling {fault['schedule_id']}: {fault['fault']}"
+                          + (f" on {fault['host']}" if fault["host"] else ""))
         delivery = self.delivery or {"status": "degraded", "pending": len(state["pending"]),
                                      "oldest_pending_age_s": 0, "last_error": "no drain health receipt"}
         return {"complete": True, "tick_at": _iso(now), "holder": self.runner.holder,
+                "tooling": tooling,
                 "schedules": schedules, "errors": errors, "held_hosts": sorted(held),
                 "delivery": {**delivery, "degraded_since": state.get("delivery_degraded_since")},
                 "launches": [{**rows[sid]["launch"], "schedule_id": spec.name}

@@ -13,10 +13,11 @@ from pathlib import Path
 import sqlite3
 import unittest
 
+from otto.core.tool_readiness import ToolReadiness
 from otto.pulse import build_pulse
 from otto.pulse_events import PulseV2
 from otto.pulse_expected import (ExpectedDispatch, ExpectedDispatchSnapshot, HostObservation,
-                                 host_healthy, reduce_expected_dispatches)
+                                 host_healthy, reduce_expected_dispatches, tool_ready)
 from otto.pulse_expected_source import encode, latest
 from otto.pulse_render import render_pulse
 from test_pulse_events import END, ago, stamp
@@ -56,6 +57,21 @@ class HostObservationRules(unittest.TestCase):
             fields = dict(host='fleet-1', observed_at=SEEN, reachable=True, running=True)
             with self.assertRaises(ValueError, msg=bad):
                 HostObservation(**{**fields, **bad})
+
+    def test_the_host_carries_a_bounded_readiness_record_or_nothing_at_all(self):
+        # Additive: an older source reports no tooling, so the host answers the
+        # reachability question exactly as it did and the readiness question is
+        # simply unanswered — never answered "ready".
+        plain = HostObservation('fleet-1', SEEN, True, True)
+        self.assertIsNone(plain.tool_readiness)
+        self.assertIs(host_healthy(snapshot(observed=plain), end=END), True)
+        self.assertIsNone(tool_ready(snapshot(observed=plain), end=END))
+        self.assertEqual(ToolReadiness(status='ready'),
+                         HostObservation('fleet-1', SEEN, True, True,
+                                         tool_readiness=ToolReadiness(status='ready')).tool_readiness)
+        for bad in ({'status': 'ready'}, 'ready', True):
+            with self.assertRaises(ValueError, msg=bad):
+                HostObservation('fleet-1', SEEN, True, True, tool_readiness=bad)
 
     def test_the_source_reads_the_observation_the_snapshot_carries_and_nothing_else(self):
         database = sqlite3.connect(':memory:')
