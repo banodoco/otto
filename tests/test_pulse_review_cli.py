@@ -595,6 +595,84 @@ trusted = ["human"]
         with self.assertRaisesRegex(ValueError, "cannot replace"):
             _routes(self.workspace)
 
+    def write_pilot(self, declaration=""):
+        """A review-only pilot binding for the holder, with one optional extra line."""
+        (self.root / "otto.toml").write_text(CONFIG.split("[role.lead]")[0] + """
+[role.owner]
+lines = []
+[bindings.owner]
+role = "owner"
+trusted = ["human"]
+""")
+        holder = CONFIG[CONFIG.index("[bindings.holder]"):].replace(
+            "[bindings.holder]", "[bindings.holder]\n" + declaration)
+        (self.root / "pulse-reviews.toml").write_text('workspace = "sample"\n' + holder)
+        self.workspace = load_workspace(self.root)
+
+    def pilot_route(self, declaration=""):
+        self.write_pilot(declaration)
+        return _routes(self.workspace)["holder"]
+
+    def test_declared_schedule_id_slot_is_accepted_for_host_bound_route(self):
+        from otto.pulse_review_cli import _confirm_claim, _recheck_claim, _slot
+        route = self.pilot_route('schedule_ids = ["c3adf0709206"]')
+        self.assertTrue(route.host_bound)
+        self.assertEqual(route.schedule_ids, ("c3adf0709206",))
+        now = self.now()
+        slot = "c3adf0709206@" + now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        with patch("otto.pulse_review_cli._check_session"):
+            _slot(route, slot, "h2", now)
+        # The legacy `slot:<assignment>@<UTC>` form is still accepted alongside it.
+        with patch("otto.pulse_review_cli._check_session"):
+            _slot(route, "slot:holder@" + now.strftime("%Y-%m-%dT%H:%M:%SZ"), "h2", now)
+        # The claim readers already split `<schedule-id>@<UTC>` on the last `@`.
+        stamp = now.isoformat()
+        comment = {"id": 7, "created_at": stamp, "updated_at": stamp,
+                   "body": f"CLAIM {route.role}@{route.session} slot={slot};",
+                   "user": {"type": "Bot", "login": "holder-bot"}}
+        read = lambda endpoint: [comment]
+        self.assertEqual(_confirm_claim(route, None, slot, read_source=read), 7)
+        _recheck_claim(route, slot, 7, read_source=read)
+        # The full managed check-in path accepts the declared schedule-id slot.
+        self.holder[-1] = self.checkin[self.checkin.index("S1")] = slot
+        with patch("otto.pulse_review_cli._check_session"), \
+                patch("otto.pulse_review_cli._confirm_claim", return_value=33), \
+                patch("otto.pulse_review_cli._recheck_claim"):
+            self.invoke("pulse", *self.holder, "--json", "--full")
+
+    def test_undeclared_schedule_id_slot_is_rejected_and_fails_closed(self):
+        from otto.pulse_review_cli import _slot
+        now = self.now()
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        route = self.pilot_route('schedule_ids = ["c3adf0709206"]')
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+            _slot(route, "other-id@" + stamp, "h2", now)
+        # With no declared schedule IDs only the legacy form is accepted.
+        closed = self.pilot_route()
+        self.assertEqual(closed.schedule_ids, ())
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+            _slot(closed, "c3adf0709206@" + stamp, "h2", now)
+        with patch("otto.pulse_review_cli._check_session"):
+            _slot(closed, "slot:holder@" + stamp, "h2", now)
+
+    def test_invalid_schedule_ids_binding_is_rejected_at_load_time(self):
+        for declaration in ('schedule_ids = "c3adf0709206"',
+                            'schedule_ids = {a = "c3adf0709206"}',
+                            'schedule_ids = [""]',
+                            'schedule_ids = ["has space"]',
+                            'schedule_ids = ["embedded@at"]',
+                            'schedule_ids = ["-leading"]',
+                            'schedule_ids = [7]'):
+            with self.subTest(declaration=declaration):
+                self.write_pilot(declaration)
+                with self.assertRaisesRegex(ValueError, "Invalid schedule_ids for holder"):
+                    _routes(self.workspace)
+        # An empty list, and duplicates that dedupe in order, are valid.
+        self.assertEqual(self.pilot_route("schedule_ids = []").schedule_ids, ())
+        self.assertEqual(self.pilot_route('schedule_ids = ["b", "a", "b"]').schedule_ids, ("b", "a"))
+
     def test_worker_board_requires_direct_trusted_block_and_exact_documented_reply(self):
         from dataclasses import replace
         from otto.pulse_review_sources import worker_replies

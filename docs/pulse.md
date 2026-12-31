@@ -326,6 +326,11 @@ for review routing. If the lane's own issue retains its original run, set
 Use that value for `comms check-in --run`. Both values are bound to the review
 receipt. The board, host, trusted claim and recipient checks still apply.
 
+A host-bound pilot may also list `schedule_ids = ["c3adf0709206"]` to declare
+the schedule IDs whose `<id>@<UTC>` slots it accepts alongside the legacy
+`slot:<assignment>@<UTC>` form, for example `c3adf0709206@2026-12-31T19:44:00Z`.
+Leave it unset to accept only the legacy form. An undeclared ID is refused.
+
 To include worker handoffs, a lane pilot can list up to 32 same-repository
 `worker_boards` such as `["org/workspace#25"]` and set `worker_since` to the
 UTC start of its responsibility, for example `"2026-12-29T08:00:00Z"`.
