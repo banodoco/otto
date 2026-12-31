@@ -30,7 +30,7 @@ One declared tick, taken at five multiples ([the cadences](../guidance/settings.
 | --- | --- | --- |
 | `3h` | Did the fleet move? Observe and report only; no board write. | [Owner report](../guidance/workstreams/backstop-report.md) |
 | `6h` | Why was a stall not unblocked? Raw evidence first; opens the `SYSTEM-FINDING` and routes one corrective request. | [Unblocking deep dive](../guidance/workstreams/reliability-audit.md) |
-| `12h` | Why is moving work slower than it should be? Opens the `SYSTEM-FINDING`; bounded engineering only under the custody check. | [Speed and throughput audit](../guidance/workstreams/backstop-throughput.md) |
+| `12h` | Why is moving work slower than it should be? Parallel `N` scouts gather the raw wall-clock, custody, permit and concurrency facts first, a `plan_judgment` seat turns them into the structural speedups and sequencing wins and pushes its own fact-finding back to `N`; opens the `SYSTEM-FINDING`; bounded engineering only under the custody check. | [Speed and throughput audit](../guidance/workstreams/backstop-throughput.md) |
 | `24h` | Did each mature adopted fix work? Is one detector, sampled from outside, still catching its class? | [The `24h` verdict](../guidance/workstreams/backstop-system-fix.md#the-24h-verdict) |
 | `7d` | The daily pass, then: has the system grown complexity no verdict justifies? | [The Monday synthesis](../guidance/workstreams/backstop-system-fix.md#the-monday-synthesis) |
 

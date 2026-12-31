@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "b9b3e71b333b77cb772a29b0ca48d8694d1019cd60b1cfcf85520e06e50bff33",
+      "sha256": "ffdf762a2a576939abd6e2e0cfeaa2d9b4c4ba208d498d7a01421c216bfa3cd6",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "66091abd7aeda602ad993461e0b002e170287ed1114f6df4430ef857eedcae72",
+      "sha256": "8fea2c65f0528f5678260bad07bdd453b3dda209c3c7ec963a4d2c2cee3aa858",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "6657f44590af52e8b2ab94ab7a4a89450c93a2e28b30dbf9d82a89760dc0e98f",
+      "otto.toml": "8a0ea93c6b22a96ba254ccb5cc9129231d216724fb51fd6001ff13bd91a98f06",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "b41108899171d7f0dac8aa47895b0b81f79484e71eee9c561a6cd2abe9f8932e",
+      "otto.toml": "a68b5e72be29f454f16519d932e1ec014739e08100c2724653f8dcda32f907ee",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1140,7 +1140,7 @@
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
        "guidance/workstreams/backstop-report.md": "29ede43ea1bc0255cb9fe90f54a2559f3a1a5ffe0f16acaf6606ae1cfb79f484",
        "guidance/workstreams/backstop-system-fix.md": "8c6baa4717355ed5ebe31ae2aa4b94c8fba195fd3b62dae32ae6a64228102185",
-       "guidance/workstreams/backstop-throughput.md": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
+       "guidance/workstreams/backstop-throughput.md": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
        "guidance/workstreams/battle-test/bake.md": "387ec965fac3773dd9b7902f342387410caa1cf0a74847a6f8fe92a0348285fe",
@@ -2486,14 +2486,14 @@
        "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 8c6baa471735); review the diff and resolve it explicitly"
       },
       {
-       "after": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
-       "after_sha256": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
+       "after": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
+       "after_sha256": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-throughput.md\n",
         "+++ after/guidance/workstreams/backstop-throughput.md\n",
-        "@@ -0,0 +1,55 @@\n",
+        "@@ -0,0 +1,57 @@\n",
         "+---\n",
         "+description: Audit the lanes that are already moving for wall-clock cycle time, custody, permit and concurrency friction, and drive the throughput repair inside an authorized scope.\n",
         "+skill: true\n",
@@ -2506,6 +2506,8 @@
         "+Every twelve hours by default, ask of work that **is** progressing: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — through [the custody and handback gate](#the-custody-and-handback-gate) — drives the engineering that removes the friction.\n",
         "+\n",
         "+Its object is a **delay**, not a lane: a card waiting on a review, a claim that came late, a permit that lapsed, a ceiling that binds. A **missed obligation or a stall is the [unblocking deep dive](reliability-audit.md)'s finding**, even inside a lane that is otherwise moving; a **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
+        "+\n",
+        "+It runs in **two tiers**: parallel read-only route `N` scouts gather every raw wall-clock fact first — the cycle times, the waits, the custody, permit and concurrency state, the incumbent writers — and **all** of it is then handed to the high-judgment `plan_judgment` read (route `S`), which synthesizes the structural speedups and sequencing wins and delegates its own fact-finding back to `N`. Nothing is judged from a summary, and no judgment seat grinds raw lookups its helpers can return.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
@@ -2521,13 +2523,13 @@
         "+\n",
         "+## Inputs\n",
         "+\n",
-        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
+        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the controller's slot utilization, the open findings on the same mechanisms, every incumbent writer, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`. The raw read is [fanned out](#procedure) to the `N` scouts; nothing is judged before they return.\n",
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card you could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
-        "+2. **Add the standing facts beside the numbers:** who holds custody and since when, which reservations or permits were held, expired or re-issued, and the lane's declared concurrency ceiling against the number of cards actually in flight. A permit that lapsed before the next start and a slot ceiling reached while work waited are measurements, not opinions.\n",
-        "+3. **Attribute every gap — serialization or idle.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
+        "+1. **Fan the raw read out to `N` scouts — evidence first, judgment later.** Before anything is judged, dispatch the pass's own cheap, read-only route `N` (`default_route`) helpers **in parallel**, one narrow slice each, over the raw sources and never a summary. They return a number, a timestamp and a link, or the literal `UNKNOWN`; a scout reports facts and offers no verdict. Between them they cover: one row per card, built from the raw timestamps — `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap); the CI, review-start, review-verdict and merge waits those figures rest on; **custody locks** with their holder and duration; **permit lapses** and re-issues; the lane's **declared concurrency ceiling and slots** against the cards actually in flight, and the **controller's slot utilization**; the **open findings** on the same mechanisms; every **incumbent writer** — an active writer, an open pull request or an open intervention on the same mechanism; and the previous pass's measurements. Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card a scout could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
+        "+2. **Hand every raw fact to the `plan_judgment` read — the synthesis is a judgment route's job.** Give the independent `plan_judgment` seat (route `S` where a design decision is load-bearing) the **complete** gathered context and nothing narrower. It separates **policy serialization** from **avoidable friction**, reads each figure as a delta against the prior cycle, and names the highest-leverage **structural speedups** and **sequencing wins**, with the wall-clock minutes each is worth, ranked as step 4 below requires. **It never does its own footwork.** Any further fact-finding — a git or pull-request detail, a file, a verification sweep — is stated as a question and delegated back to an `N` scout, dispatched by the orchestrating Backstop session; where that seat runs read-only it returns the question and the pass answers it with a scout. It never opens the raw tree itself and never spends its context on a lookup an `N` helper could return, so its attention stays on the high-level judgment. A figure the scouts could not source stays `UNKNOWN`.\n",
+        "+3. **Attribute every gap — serialization or idle, by that read rather than by impression.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
         "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
         "+5. **Sense-check before building.** A **load-bearing** change — dispatch, scheduling, concurrency, custody or permit semantics, anything whose wrong assumption would survive its own proof — takes an independent `plan_judgment` or `review` read on the actual candidate before implementation ([choose the check](sense-check.md#choose-the-check)). A small, reversible change proceeds on the lead critic's read alone. Splitting the load-bearing part out is usually the cheaper answer.\n",
         "+6. **Drive the repair through the gate, inside an authorized scope.** Commission it only after [the custody and handback gate](#the-custody-and-handback-gate) clears, and only under a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery. Inside that scope run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
@@ -2566,14 +2568,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "d0af87edbca1525940a1a3680c9b123a2b6a046fbd870ee0d23efc5e22ed2551",
+         "after_sha256": "356b4c13587faa93dee39be7ec53ca6e935a25d92388b6589a31aab8a6bc9f5c",
          "anchor": "inputs",
          "before_sha256": null,
          "heading": "Inputs",
          "status": "added"
         },
         {
-         "after_sha256": "4b051f842771e8594669bb319357ab16600e45977108ca41977bd49e54cd7dd8",
+         "after_sha256": "94b6c6d5cc03e5fa38d5cdbf52ba9bc11c4f7c37b0aa5d725b044bb935f8156a",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
@@ -2598,7 +2600,7 @@
        "key": "guidance/workstreams/backstop-throughput.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> bd1e6d78c613); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> d470f664a5c3); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -4176,11 +4178,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/.astrid-marketing-generated": {
-       "after": "ba1497be77f3813fd12729787e780e617c3c2cdd88bf33e5f33ce60ff30f9ee2",
+       "after": "73c6bf06e77d1952113bd2fc783aaaa4714a32ad1dcd62dee59b0228e2dfac26",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/SKILL.md": {
-       "after": "7b0997c52cfb43ad45eebae7231d81b0159df807b7bfaeeae0bcf64dca5f3402",
+       "after": "7b98d0c8d16ebbf3b72c96c41668206b6dcf664821fc63cc4d8617faf0f57d7e",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
@@ -4454,7 +4456,7 @@
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 8c6baa471735); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> bd1e6d78c613); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> d470f664a5c3); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
@@ -4878,7 +4880,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "b9b3e71b333b77cb772a29b0ca48d8694d1019cd60b1cfcf85520e06e50bff33",
+      "sha256": "ffdf762a2a576939abd6e2e0cfeaa2d9b4c4ba208d498d7a01421c216bfa3cd6",
       "version": "1"
      },
      "marketing": {
@@ -4893,7 +4895,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "66091abd7aeda602ad993461e0b002e170287ed1114f6df4430ef857eedcae72",
+      "sha256": "8fea2c65f0528f5678260bad07bdd453b3dda209c3c7ec963a4d2c2cee3aa858",
       "version": "1"
      }
     },
@@ -5008,7 +5010,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "6657f44590af52e8b2ab94ab7a4a89450c93a2e28b30dbf9d82a89760dc0e98f",
+      "otto.toml": "8a0ea93c6b22a96ba254ccb5cc9129231d216724fb51fd6001ff13bd91a98f06",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -5077,7 +5079,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "b41108899171d7f0dac8aa47895b0b81f79484e71eee9c561a6cd2abe9f8932e",
+      "otto.toml": "a68b5e72be29f454f16519d932e1ec014739e08100c2724653f8dcda32f907ee",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5657,7 +5659,7 @@
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
        "guidance/workstreams/backstop-report.md": "29ede43ea1bc0255cb9fe90f54a2559f3a1a5ffe0f16acaf6606ae1cfb79f484",
        "guidance/workstreams/backstop-system-fix.md": "8c6baa4717355ed5ebe31ae2aa4b94c8fba195fd3b62dae32ae6a64228102185",
-       "guidance/workstreams/backstop-throughput.md": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
+       "guidance/workstreams/backstop-throughput.md": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
        "guidance/workstreams/battle-test/audit.md": "6afbc686b507aeba9238ddb2859f2056a0a0637196f763cb8ae3f90df19be67f",
        "guidance/workstreams/battle-test/bake.md": "387ec965fac3773dd9b7902f342387410caa1cf0a74847a6f8fe92a0348285fe",
@@ -7003,14 +7005,14 @@
        "summary": "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 8c6baa471735); review the diff and resolve it explicitly"
       },
       {
-       "after": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
-       "after_sha256": "bd1e6d78c6130236935163e5f4a73b56bcd103707c2db37462a5534be33c518e",
+       "after": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
+       "after_sha256": "d470f664a5c366ce9e5e2bd7405d53345853c380d625c4bbe3e5f6c765b853d5",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-throughput.md\n",
         "+++ after/guidance/workstreams/backstop-throughput.md\n",
-        "@@ -0,0 +1,55 @@\n",
+        "@@ -0,0 +1,57 @@\n",
         "+---\n",
         "+description: Audit the lanes that are already moving for wall-clock cycle time, custody, permit and concurrency friction, and drive the throughput repair inside an authorized scope.\n",
         "+skill: true\n",
@@ -7023,6 +7025,8 @@
         "+Every twelve hours by default, ask of work that **is** progressing: **why is it not moving faster?** [Mr. Backstop](../roles/mr-backstop.md) runs it. It measures real wall-clock time between the events a card passes through, separates natural serialization from actionable friction, and — through [the custody and handback gate](#the-custody-and-handback-gate) — drives the engineering that removes the friction.\n",
         "+\n",
         "+Its object is a **delay**, not a lane: a card waiting on a review, a claim that came late, a permit that lapsed, a ceiling that binds. A **missed obligation or a stall is the [unblocking deep dive](reliability-audit.md)'s finding**, even inside a lane that is otherwise moving; a **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner.\n",
+        "+\n",
+        "+It runs in **two tiers**: parallel read-only route `N` scouts gather every raw wall-clock fact first — the cycle times, the waits, the custody, permit and concurrency state, the incumbent writers — and **all** of it is then handed to the high-judgment `plan_judgment` read (route `S`), which synthesizes the structural speedups and sequencing wins and delegates its own fact-finding back to `N`. Nothing is judged from a summary, and no judgment seat grinds raw lookups its helpers can return.\n",
         "+\n",
         "+## When to use\n",
         "+\n",
@@ -7038,13 +7042,13 @@
         "+\n",
         "+## Inputs\n",
         "+\n",
-        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`.\n",
+        "+Raw timestamps, never a summary: the card's ready, claim, reserve and release events; commit and pull-request timestamps; CI run start and end; **review start** and verdict; merge; and the next card's claim. With them: the workspace's declared permits, reservation and custody records, the lane's declared concurrency and slots, the controller's slot utilization, the open findings on the same mechanisms, every incumbent writer, the prior audit's numbers, and the schedule that sets the timers. Read the previous pass's measurements so every figure is a delta, and re-read a number you cannot source as `UNKNOWN`. The raw read is [fanned out](#procedure) to the `N` scouts; nothing is judged before they return.\n",
         "+\n",
         "+## Procedure\n",
         "+\n",
-        "+1. **Measure before judging.** Build one row per card from the raw timestamps: `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap). Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card you could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
-        "+2. **Add the standing facts beside the numbers:** who holds custody and since when, which reservations or permits were held, expired or re-issued, and the lane's declared concurrency ceiling against the number of cards actually in flight. A permit that lapsed before the next start and a slot ceiling reached while work waited are measurements, not opinions.\n",
-        "+3. **Attribute every gap — serialization or idle.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
+        "+1. **Fan the raw read out to `N` scouts — evidence first, judgment later.** Before anything is judged, dispatch the pass's own cheap, read-only route `N` (`default_route`) helpers **in parallel**, one narrow slice each, over the raw sources and never a summary. They return a number, a timestamp and a link, or the literal `UNKNOWN`; a scout reports facts and offers no verdict. Between them they cover: one row per card, built from the raw timestamps — `ready → claimed`, `claimed → first commit`, `first commit → PR opened`, `PR opened → checks green`, `checks green → review started`, `review started → verdict`, `verdict → merged`, and `merged → next claim` (the inter-card dead gap); the CI, review-start, review-verdict and merge waits those figures rest on; **custody locks** with their holder and duration; **permit lapses** and re-issues; the lane's **declared concurrency ceiling and slots** against the cards actually in flight, and the **controller's slot utilization**; the **open findings** on the same mechanisms; every **incumbent writer** — an active writer, an open pull request or an open intervention on the same mechanism; and the previous pass's measurements. Report minutes; a missing timestamp is `UNKNOWN`, never zero, and a card a scout could not read is an exception. The three review phases matter separately: a fast green with a late review start is a different fault from a slow review.\n",
+        "+2. **Hand every raw fact to the `plan_judgment` read — the synthesis is a judgment route's job.** Give the independent `plan_judgment` seat (route `S` where a design decision is load-bearing) the **complete** gathered context and nothing narrower. It separates **policy serialization** from **avoidable friction**, reads each figure as a delta against the prior cycle, and names the highest-leverage **structural speedups** and **sequencing wins**, with the wall-clock minutes each is worth, ranked as step 4 below requires. **It never does its own footwork.** Any further fact-finding — a git or pull-request detail, a file, a verification sweep — is stated as a question and delegated back to an `N` scout, dispatched by the orchestrating Backstop session; where that seat runs read-only it returns the question and the pass answers it with a scout. It never opens the raw tree itself and never spends its context on a lookup an `N` helper could return, so its attention stays on the high-level judgment. A figure the scouts could not source stays `UNKNOWN`.\n",
+        "+3. **Attribute every gap — serialization or idle, by that read rather than by impression.** **Natural serialization** is a wait something declared: a genuine dependency, a declared one-worker-per-lane rule, a required external gate, a ceiling the workspace set. **Actionable friction** is idle time nothing declared required — a dead gap between cards, a custody lock nobody released, a lapsed permit, a queue with no feeder, **a review that started late because nobody claimed it**, a ceiling that binds while an unused second lane sits open, a check re-run for a cause already diagnosed. A wait is only serialization when you can name the declaration that imposed it; if you cannot, it is friction.\n",
         "+4. **Rank by minutes recovered per unit of change, then take the top one.** Wall-clock minutes saved per hour of engineering — never a batch of small changes: one measured repair is what the next cycle can be read against.\n",
         "+5. **Sense-check before building.** A **load-bearing** change — dispatch, scheduling, concurrency, custody or permit semantics, anything whose wrong assumption would survive its own proof — takes an independent `plan_judgment` or `review` read on the actual candidate before implementation ([choose the check](sense-check.md#choose-the-check)). A small, reversible change proceeds on the lead critic's read alone. Splitting the load-bearing part out is usually the cheaper answer.\n",
         "+6. **Drive the repair through the gate, inside an authorized scope.** Commission it only after [the custody and handback gate](#the-custody-and-handback-gate) clears, and only under a scope that already names it — the owner's grant, or the Chairman's commissioning for shared machinery. Inside that scope run it through subagents and keep the main thread to verdict, assignment and readback: never hold the measurement, the implementation and the review in one head, and never widen the scope because the fix is small.\n",
@@ -7083,14 +7087,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "d0af87edbca1525940a1a3680c9b123a2b6a046fbd870ee0d23efc5e22ed2551",
+         "after_sha256": "356b4c13587faa93dee39be7ec53ca6e935a25d92388b6589a31aab8a6bc9f5c",
          "anchor": "inputs",
          "before_sha256": null,
          "heading": "Inputs",
          "status": "added"
         },
         {
-         "after_sha256": "4b051f842771e8594669bb319357ab16600e45977108ca41977bd49e54cd7dd8",
+         "after_sha256": "94b6c6d5cc03e5fa38d5cdbf52ba9bc11c4f7c37b0aa5d725b044bb935f8156a",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
@@ -7115,7 +7119,7 @@
        "key": "guidance/workstreams/backstop-throughput.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> bd1e6d78c613); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> d470f664a5c3); review the diff and resolve it explicitly"
       },
       {
        "after": "1ab413e6c98f0fa6c1dffcb73358906e052d2777e9d24fb164ef6556bec05d46",
@@ -8693,11 +8697,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/.astrid-marketing-generated": {
-       "after": "ba1497be77f3813fd12729787e780e617c3c2cdd88bf33e5f33ce60ff30f9ee2",
+       "after": "73c6bf06e77d1952113bd2fc783aaaa4714a32ad1dcd62dee59b0228e2dfac26",
        "before": null
       },
       ".generated/skills/otto-backstop-throughput/SKILL.md": {
-       "after": "7b0997c52cfb43ad45eebae7231d81b0159df807b7bfaeeae0bcf64dca5f3402",
+       "after": "7b98d0c8d16ebbf3b72c96c41668206b6dcf664821fc63cc4d8617faf0f57d7e",
        "before": null
       },
       ".generated/skills/otto-battle-test/.astrid-marketing-generated": {
@@ -8971,7 +8975,7 @@
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-report.md changed (None -> 29ede43ea1bc); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> 8c6baa471735); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> bd1e6d78c613); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> d470f664a5c3); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 1ab413e6c98f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/building-on-otto.md changed (af6d81c876a4 -> 642eab5853da); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/chairman-meta-checkin.md changed (59ec2814aeb2 -> 6f5a6d764a04); review the diff and resolve it explicitly",
