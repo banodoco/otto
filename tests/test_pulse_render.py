@@ -12,7 +12,7 @@ exactly as it did.
 from __future__ import annotations
 
 from dataclasses import fields, replace
-from datetime import timedelta
+from datetime import datetime, timedelta
 import json
 from pathlib import Path
 import re
@@ -929,6 +929,124 @@ class Folds(unittest.TestCase):
         # The header is above the lanes it holds, and the lanes it holds are still named.
         self.assertLess(text.index(header[0]),
                         text.index(next(line for line in text if 'lane:stuck-' in line)))
+
+
+AS_OF = datetime.fromisoformat(SAMPLE['workspace']['generated_at'])
+JAM = 'banodoco/otto#1222'
+
+
+def at(delta):
+    return (AS_OF - delta).isoformat()
+
+
+def supplier_row(**overrides):
+    """Open pull request #1222 as ``open_prs`` carries it: 1d21h old, its head's CI as read."""
+    row = {**copy('workspace')['open_prs'][0], 'id': JAM, 'pr_number': 1222, 'author': 'integrator',
+           'owner': 'github-identity-orchestrator', 'at': at(timedelta(days=1, hours=21)),
+           'review_state': 'conflicts', 'checks': 'FAILURE', 'failing_contexts': ['unittest (3.11)']}
+    return {**row, **overrides}
+
+
+def backlog_asks(count):
+    """``count`` routine asks of the owner's, every one older than the supplier's."""
+    return [pending(f'routine ask {index:02}', ref=f'banodoco/otto#{100 + index}',
+                    age_s=(8 * 86400) - index * 3600, deadline=at(timedelta(days=9)))
+            for index in range(count)]
+
+
+def supplier_ask():
+    """The ask the jam is carried by: ``LATE 1d20h``, the least late of a very late backlog."""
+    return pending('1175-replacement-integration', ref=JAM, age_s=int(timedelta(days=1, hours=21).total_seconds()),
+                   deadline=at(timedelta(days=1, hours=20)), claimant='UNKNOWN')
+
+
+def jammed_workspace(*, asks=38, checks='FAILURE', viewer='owner'):
+    """The 16:14Z workspace reading: 39 asks, 1d20h late #1222 jamming an unowned project."""
+    document = astrid(waits=24)
+    document['children'] = [row for row in document['children'] if row['state'] not in ('JAMMED', 'DARK')]
+    document['children'].append(lane('project:github-identity-consolidation', 'JAMMED', jammed_by=JAM))
+    document['children'][-1]['overdue_jams'] = [{'id': JAM, 'base_ref': 'main'}]
+    document['asks'] = [*backlog_asks(asks), supplier_ask()]
+    document['open_prs'] = [supplier_row(**({'checks': checks} if checks else {})), *document['open_prs']]
+    if not checks:
+        document['open_prs'][0].pop('checks')
+        document['open_prs'][0].pop('failing_contexts')
+    document['viewer'] = viewer
+    return document
+
+
+class WorstSupplier(unittest.TestCase):
+    """The worst overdue jam or late supplier is never one more row the line budget folds."""
+
+    def assertNamed(self, text, *, checks, scope='github-identity'):
+        line = next((line for line in lines(text) if line.startswith('OVERDUE')), '')
+        self.assertTrue(line, text)
+        for word in ('otto#1222', 'JAMMED', 'LATE 1d20h', 'holder owner', checks, scope):
+            self.assertIn(word, line)
+        self.assertLessEqual(len(line), WIDTH)
+
+    def test_the_owner_sees_1222_beside_39_asks_within_the_same_45_lines(self):
+        document = jammed_workspace()
+        self.assertEqual(len(document['asks']), 39)
+        text = render_pulse(document)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+        self.assertTrue(all(len(line) <= WIDTH for line in lines(text)))
+        self.assertNamed(text, checks='checks red')
+        # The ask list keeps its own overflow and the full read keeps every row.
+        self.assertIn('+36 more (--full)', text)
+        full = render_pulse(document, full=True)
+        self.assertIn('jammed by otto#1222', full)
+        self.assertIn('1175-replacement-integration', full)
+        self.assertNotIn('OVERDUE', full)
+
+    def test_the_supplier_survives_every_viewer_of_the_workspace(self):
+        for viewer in ('owner', 'otto-lead', 'chairman'):
+            with self.subTest(viewer=viewer):
+                text = render_pulse(jammed_workspace(), viewer=viewer)
+                self.assertLessEqual(len(lines(text)), HEIGHT)
+                self.assertNamed(text, checks='checks red')
+
+    def test_unread_checks_say_unknown_never_green(self):
+        text = render_pulse(jammed_workspace(checks=None))
+        self.assertNamed(text, checks='checks UNKNOWN')
+        self.assertNotIn('checks green', text)
+        # A jam whose pull request this read never listed names no holder or checks it did not read.
+        document = jammed_workspace()
+        document['open_prs'] = [row for row in document['open_prs'] if row['id'] != JAM]
+        document['asks'] = backlog_asks(5)
+        line = next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+        self.assertIn('holder UNKNOWN', line)
+        self.assertIn('checks UNKNOWN', line)
+
+    def test_a_lane_that_needs_you_still_shows_the_jam_it_is_in(self):
+        document = copy('lane')
+        document['open_prs'] = [supplier_row(), *document['open_prs']]
+        document['asks'] = [supplier_ask()]
+        document['summary'].update(state='NEEDS YOU', jammed_by=None,
+                                   overdue_jams=[{'id': JAM, 'base_ref': 'main'}])
+        text = render_pulse(document)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+        self.assertNamed(text, checks='checks red', scope='pack-integration')
+
+    def test_only_the_worst_one_is_named_and_the_rest_are_counted(self):
+        document = jammed_workspace()
+        older = lane('lane:older', 'JAMMED', jammed_by='banodoco/otto#900')
+        older['overdue_jams'] = [{'id': 'banodoco/otto#900', 'base_ref': 'main'}]
+        document['children'].append(older)
+        document['open_prs'].append(supplier_row(id='banodoco/otto#900', pr_number=900,
+                                                 at=at(timedelta(days=2)), checks='SUCCESS'))
+        text = render_pulse(document)
+        line = next(line for line in lines(text) if line.startswith('OVERDUE'))
+        self.assertIn('otto#1222', line)                     # the ask's lateness outranks a bare age
+        self.assertIn('+1 other overdue (--full)', line)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+
+    def test_nothing_overdue_adds_no_line(self):
+        document = copy('workspace')
+        for row in (document['summary'], *document['children']):
+            row.update(state='MOVING', jammed_by=None, overdue_jams=[])
+        document['asks'] = []
+        self.assertNotIn('OVERDUE', render_pulse(document))
 
 
 class Jams(unittest.TestCase):

@@ -608,6 +608,22 @@ intervention is late or not working. The compact workspace, release and lane
 layouts stay within 45 lines: late and unknown actions are kept longest, and a
 last line counts what was folded.
 
+**The worst overdue supplier is never folded.** However many asks a viewer has, a compact
+workspace, release, lane or project page keeps one line for the supplier held up longest —
+a pull request a scope is proven jammed by, or one an ask names whose deadline has passed —
+and gives up routine rows instead of a line of the 45:
+
+```text
+OVERDUE  otto#1222 · JAMMED LATE 1d20h · holder owner · checks red · github-identity-consolidation
+```
+
+It names the pull request, how late it is (the ask's own lateness, else the jam's age), the
+holder (the ask's lead, else the pull request's owner, else `UNKNOWN`) and its exact head's CI
+as the read recorded it (`checks red`, `pending`, `green`, or `checks UNKNOWN`: pulse reads no
+check it was not already given). `+N other overdue (--full)` counts the rest. A scope whose
+asks outrank `JAMMED` in its verdict (`NEEDS YOU`) still carries its proven jam, so it is shown
+too. Nothing is written and no request is added.
+
 **Every intervention at once.** Each view's summary block counts them by state on
 its `Interventions` line — `ACTING`, `MISSED`, `WORKED`, `UNKNOWN` — and the
 portfolio prints the same line without the empty states. A state is never merged
@@ -955,6 +971,8 @@ An entry the read holds back is not an ask, and says why: `not being worked`,
 `in hand a day or less`, `just unblocked`, `Serial: planned order`, or
 `already explained by a louder wait`. A project nobody is working never alarms,
 however long the chain behind its head.
+
+A wait explains only what it names or holds up: a project's own `Waiting on:` or ask quiets the heads someone holds, but never a head anyone may start now (prerequisites met, not held, not taken), so a mixed ready and held project keeps its ready head loud.
 
 ### Planned order: a plan's `**Serial:**` field
 

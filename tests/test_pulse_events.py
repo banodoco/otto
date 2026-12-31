@@ -102,6 +102,18 @@ class Verdicts(unittest.TestCase):
         other = document(changes, events=events, viewer='otto-lead')
         self.assertEqual(rows(other)['lane:alpha'].state, 'MOVING')
 
+    def test_a_lane_that_needs_you_still_carries_the_jam_its_verdict_does_not_name(self):
+        """A row's ask outranks ``JAMMED`` in its verdict (so the lane reads ``NEEDS YOU``), but the
+        proven overdue review is a fact about it and stays on the row for the compact view to show."""
+        events = PulseEventsBundle(asks=(ask('org/app#9', 'lane:alpha'),),
+                                   awaiting=frozenset({'org/app#9'}))
+        lane = rows(document([review(4, 30), review(9, 4, role='control')], events=events))['lane:alpha']
+        self.assertEqual((lane.state, lane.jammed_by), ('NEEDS YOU', None))
+        self.assertEqual(lane.overdue_jams, ({'id': 'org/app#4', 'base_ref': 'main'},))
+        moving = rows(document([review(4, 30), review(9, 4, role='control'), merged(1, 1)],
+                               events=events))['lane:alpha']
+        self.assertEqual(moving.overdue_jams, ())
+
     def test_drafts_and_stale_backlog_never_jam_and_records_reviews_stay_listed(self):
         ancient = review(1, 24 * 10)
         draft = review(2, 30, draft=True)

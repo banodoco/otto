@@ -198,21 +198,40 @@ class Workspace(unittest.TestCase):
         self.assertEqual(landings(records + later, [('main', 'u'), ('task/a/A-1', 'v')],
                                   at=END.isoformat()), live)
 
-    def test_a_moving_projects_written_wait_still_explains_its_bottleneck(self):
-        merged_lately = dict(number=41, title='m', head={'ref': 'task/a/A-9', 'sha': 'a' * 40},
-                             base={'ref': 'main'}, created_at=stamp(ago(2)),
-                             updated_at=stamp(ago(1)), closed_at=stamp(ago(1)),
-                             merged_at=stamp(ago(1)))
-        deps = {'H-0': [], **fan('H-0', 'F', 8)}
-        result = self.read(deps, header='**Waiting on:** the resolver design review\n',
-                           pulls=[merged_lately])
+    MERGED_LATELY = dict(number=41, title='m', head={'ref': 'task/a/A-9', 'sha': 'a' * 40},
+                         base={'ref': 'main'}, created_at=stamp(ago(2)), updated_at=stamp(ago(1)),
+                         closed_at=stamp(ago(1)), merged_at=stamp(ago(1)))
+
+    def test_a_moving_projects_written_wait_still_explains_the_head_it_holds_up(self):
+        # A head somebody holds (claimed two days ago) is what a project's wait speaks for.
+        self.events(('H-0', 'claim', ago(48)))
+        result = self.read({'H-0': [], **fan('H-0', 'F', 8)},
+                           header='**Waiting on:** the resolver design review\n',
+                           pulls=[self.MERGED_LATELY])
         head = self.heads(result)['H-0']
-        self.assertEqual((head.loud, head.quiet_reason), (False, 'explained'))
+        self.assertEqual((head.head_state, head.loud, head.quiet_reason), ('running', False, 'explained'))
         self.assertFalse([ask for ask in result.asks if ask.scope == 'project:a'])
-        # The same wait never hides that a landed head only needs its tick.
+
+    def test_a_written_wait_never_hides_that_a_landed_head_only_needs_its_tick(self):
         landed = self.heads(self.read(**self.LANDED,
                                       header='**Waiting on:** the resolver design review\n'))['H-0']
         self.assertEqual((landed.head_state, landed.loud), ('to_tick', True))
+
+    def test_a_blanket_project_wait_never_silences_a_disjoint_ready_head(self):
+        """otto-hub-chat, 31 Dec: HC-2 landed, so HC-3 is startable and nobody has it, while the plan's
+        ``Waiting on:`` names live capabilities that block only the HC-4c chain."""
+        deps = {'HC-2': [], 'HC-3': ['HC-2'], **fan('HC-3', 'HC-5', 8),
+                'HC-4c.2': [], **fan('HC-4c.2', 'HC-4d', 8)}
+        self.events(('HC-4c.2', 'claim', ago(48)))
+        header = '**Waiting on:** RS1 and RS2, three live capabilities and the owner ruling\n'
+        for pulls in ([], [self.MERGED_LATELY]):        # the project merging or not changes nothing
+            found = self.heads(self.read(deps, cells={'HC-2': '[x]'}, header=header, pulls=pulls))
+            ready, held = found['HC-3'], found['HC-4c.2']
+            self.assertEqual((ready.head_state, ready.held, ready.loud, ready.quiet_reason),
+                             ('ready', 8, True, ''))
+            # HC-4d and its siblings stay explained: the wait blocks exactly them.
+            self.assertEqual((held.head_state, held.held, held.loud, held.quiet_reason),
+                             ('running', 8, False, 'explained'))
 
     def test_cycles_unknown_dependencies_and_shared_prerequisites(self):
         deps = {
