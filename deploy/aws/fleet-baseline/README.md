@@ -23,6 +23,9 @@ aws ec2 describe-launch-template-versions --launch-template-id lt-01eb94a7c0265c
 | `templates/omp-astrid.yaml` | Live CloudFormation template for stack `omp-astrid` (`Storage`, `HostRole`, `HostProfile`, `NoIngress`, `HostTemplate`). |
 | `templates/omp-astrid-fleet.yaml` | Live CloudFormation template for stack `omp-astrid-fleet` (`Registry`, `JobDocument`, `JobDocumentV2`, `ControllerRole`, `Controller`, `InvokePolicy`). |
 
+What a **new** host must come up with — credit specification, lane launcher
+shape and board sender — is in [`../HOST-PROVISIONING.md`](../HOST-PROVISIONING.md).
+
 ## Confirmed production baseline
 
 * **Slot cap: 50.** The live controller refuses the 51st host: `count + len(hosts)
