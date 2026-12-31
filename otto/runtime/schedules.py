@@ -708,12 +708,12 @@ RELAY_PROJECTION_VERSION = 1
 
 #: Every field one exported route row may carry — exactly what ``derive_routes``
 #: emits, so the pinned consumer (``otto.wake.WakeRoute.from_route``) reads the
-#: export unchanged, plus the immutable ``repo_id`` a Quick-chat route keys its
-#: identity by.
+#: export unchanged (including the static ``host`` a same-host refusal reads),
+#: plus the immutable ``repo_id`` a Quick-chat route keys its identity by.
 RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                                 "session", "timezone", "recurrence", "due_minutes",
                                 "check_in", "scope", "resource_policy",
-                                "board", "trusted", "wake", "wake_owner",
+                                "board", "host", "trusted", "wake", "wake_owner",
                                 "reports_to", "repo_id"})
 
 #: The schedule facts every projected binding must declare. A binding missing one

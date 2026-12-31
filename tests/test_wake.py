@@ -41,6 +41,7 @@ import os
 import shutil
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
@@ -1343,6 +1344,23 @@ class WakeRouteTests(unittest.TestCase):
         self.assertTrue(parsed.wake)
         # A projection round-trips: the adapter reads nothing the row does not carry.
         self.assertEqual(wake.WakeRoute.from_route(parsed.to_dict()), parsed)
+        # The row came from a brief, so its eligibility lives in Git and must be
+        # re-read; the provenance survives a round-trip.
+        self.assertTrue(parsed.scheduled)
+        self.assertTrue(wake.WakeRoute.from_route(parsed.to_dict()).scheduled)
+        self.assertFalse(wake.WakeRoute.from_route(route_row()).scheduled)
+
+    def test_a_brief_declaring_a_host_still_yields_an_accepted_route(self):
+        # `host` is a declared schedule fact (the same-host refusal reads it), so
+        # a brief that declares one must not produce a row the adapter refuses.
+        brief = LANE_BRIEF.replace('resource_policy = "standard"',
+                                   'resource_policy = "standard"\nhost = "i-host-1"')
+        routes = schedules.derive_routes([("dev/releases/brief.md", brief)],
+                                         default_check_in="3h")
+        self.assertEqual(len(routes["routes"]), 1)
+        self.assertEqual(routes["routes"][0]["host"], "i-host-1")
+        parsed = wake.WakeRoute.from_route(routes["routes"][0])
+        self.assertEqual(parsed.identity, (BINDING, 1, MAILBOX))
 
     def test_a_route_may_list_instance_ids_as_session_aliases_and_nothing_else(self):
         alias = "i-0a04cbb936d0732fe"
@@ -1566,9 +1584,52 @@ class LaunchOnWakeTests(unittest.TestCase):
             absent = adapter(temporary)
             unlaunched = absent.reconcile(entry)
             self.assertEqual(unlaunched.status, "refused")
-            absent.deliver_one(comment())
-            self.assertEqual(absent.reconcile(entry),
+
+    def test_reconcile_only_settles_a_redeemed_appointment(self):
+        # Minting is persisted before render/submit, so "appointment on disk,
+        # job absent" is also what a crash or a non-landed submit leaves. Only a
+        # *redeemed* appointment is evidence a holder took custody; anything
+        # else refuses so the next poll retries rather than losing the message.
+        with tempfile.TemporaryDirectory() as temporary:
+            entry = SimpleNamespace(logical_id="req-1", digest="d" * 64)
+            adapter_ = adapter(temporary)
+            job_id = adapter_.job_id("req-1", "d" * 64)
+            self.assertEqual(adapter_.deliver_one(comment()).status, "woken")
+            store = launch_runtime.AppointmentStore(Path(temporary) / "launch")
+            pending = store.get(adapter_.appointment_id("req-1", "d" * 64))
+            self.assertEqual(pending.state, launch_runtime.STATE_PENDING)
+            minted = adapter_.reconcile(entry)
+            self.assertEqual(minted.status, "refused")
+            self.assertIn("never", minted.reason)
+            store.put(replace(pending, state=launch_runtime.STATE_REDEEMED,
+                              redeemed_at="2026-12-20T00:00:00Z"))
+            self.assertEqual(adapter_.reconcile(entry),
                              boards.DeliveryOutcome("woken", receipt=job_id))
+
+    def test_a_scheduled_route_needs_a_projection_to_confirm_eligibility(self):
+        # A route projected from a brief's otto-schedule block has its canonical
+        # `**State:**` in Git, which can flip after the adapter is built. With no
+        # projection injected that state is unknowable, so the launch fails
+        # closed; injecting the projection restores the launch.
+        with tempfile.TemporaryDirectory() as temporary:
+            routes = schedules.derive_routes([("dev/releases/brief.md", LANE_BRIEF)],
+                                             default_check_in="3h")
+            row = routes["routes"][0]
+            backend = FakeBackend()
+            unpinned = wake.LaunchOnWake(
+                route=wake.WakeRoute.from_route(row), workspace=temporary,
+                renderer=brief_renderer(), jobs=FakeJobs(), backend=backend,
+                state_dir=Path(temporary) / "launch")
+            refused = unpinned.deliver_one(comment())
+            self.assertEqual(refused.status, "refused")
+            self.assertIn("canonical-state projection", refused.reason)
+            self.assertEqual(backend.submitted, [])
+            pinned = wake.LaunchOnWake(
+                route=wake.WakeRoute.from_route(row), workspace=temporary,
+                renderer=brief_renderer(), jobs=FakeJobs(), backend=backend,
+                routes=lambda: routes, state_dir=Path(temporary) / "launch")
+            self.assertEqual(pinned.deliver_one(comment()).status, "woken")
+            self.assertEqual(len(backend.submitted), 1)
 
 
 class LaunchOnWakeWatchTests(unittest.TestCase):

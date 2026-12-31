@@ -28,6 +28,7 @@ import json
 import sys
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -479,6 +480,15 @@ class WakeRehearsalTests(unittest.TestCase):
             self.assertEqual(launched.status, "woken")
             self.assertEqual(len(backend.submitted), 1)
 
+            # Only a worker *claiming* the slot redeems the appointment; the
+            # launching side merely mints it.  So drive the redemption a real
+            # holder's claim would leave before reading the wake back.
+            store = launch_runtime.AppointmentStore(Path(temporary) / "launch")
+            appointment_id = thread.adapter.appointment_id(message.logical_id, message.digest)
+            store.put(replace(store.get(appointment_id),
+                              state=launch_runtime.STATE_REDEEMED,
+                              redeemed_at="2026-12-22T08:00:00Z"))
+
             # The wake is lost from the watcher's view: the job it launched can no
             # longer be observed.  Reconcile settles it by the deterministic job id
             # the appointment mints -- the same wake, never a re-baseline.
@@ -486,6 +496,30 @@ class WakeRehearsalTests(unittest.TestCase):
             self.assertEqual((settled.status, settled.receipt),
                              ("woken", launched.receipt))
             self.assertEqual(len(backend.submitted), 1)   # never a second daemon
+
+    def test_a_minted_but_unredeemed_appointment_refuses_rather_than_settling(self):
+        # Minting is persisted *before* the brief is rendered and the job
+        # submitted, so a crash, a render refusal or a non-landed submit leaves
+        # "appointment exists, job absent".  That is not evidence a holder ever
+        # took custody, so the entry refuses (retryable on the next poll) rather
+        # than settling as delivered for a job that never ran.
+        with tempfile.TemporaryDirectory() as temporary:
+            bound = binding(11)
+            backend = FakeBackend()
+            jobs = FakeJobs(default_state=wake.JOB_ABSENT)
+            thread = wake_for(temporary, bound, jobs=jobs, backend=backend)
+            message = comment()
+            launched = thread.deliver_one(message)
+            self.assertEqual(launched.status, "woken")
+            self.assertEqual(len(backend.submitted), 1)
+
+            appointment_id = thread.adapter.appointment_id(message.logical_id, message.digest)
+            self.assertEqual(launch_runtime.AppointmentStore(
+                Path(temporary) / "launch").get(appointment_id).state,
+                launch_runtime.STATE_PENDING)
+            unsettled = thread.reconcile(message)
+            self.assertEqual(unsettled.status, "refused")
+            self.assertEqual(len(backend.submitted), 1)   # no immediate re-launch
 
     def test_an_unobservable_holder_never_starts_a_second_daemon(self):
         with tempfile.TemporaryDirectory() as temporary:
