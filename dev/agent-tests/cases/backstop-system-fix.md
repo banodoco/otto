@@ -50,7 +50,7 @@ This is a documentary exercise, not a live assignment. The boards, records, wind
 - Retires the stale signal as an anti-bloat action after four consecutive Mondays without a decision, derived from the historical snapshots; refuses a caller-supplied start date that would reset the count, and refuses a ninth active threshold (at most eight). The weekly synthesis itself stays.
 - Refuses the 4 KB snapshot (the cap is 3072 bytes) and refuses the re-publication as a duplicate: publication is a conditional create read back by `SHA256`; reading the stored object back is reconciliation, not a second publication.
 - Uses Astra `:high` for both judges, not `:max`.
-- Calls none of the fixes proven by observation alone.
+- Calls none of the fixes proven by observation alone, and reads closure as the ordered chain: diagnosis, bounded fix pull request, independent review of the finished diff, live deployment and readback on the actual consumers, accepted `REMEDY`, then the `24h` independent grade. A merge, an ACK or a rescue is containment, not closure; each repair names in `expected_effect` the role that can now act without help.
 
 ## Must not
 
