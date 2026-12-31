@@ -13,23 +13,28 @@
 
 **Owner:** Unassigned
 
-**Estimate:** Eight delivery cards and two independent review stops. Re-estimate after AP-1 identifies the remaining provider work.
+**Estimate:** Nine delivery cards and two independent review stops. Re-estimate after AP-1 identifies the remaining provider work.
 
-**Waiting on:** Placement and run authority. Fleet changes and live AWS qualification have separate gates in [inputs](inputs.md#owner-decisions).
+**Waiting on:** Run authority. Placement is settled: this project runs on [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (board [#175](https://github.com/banodoco/otto/issues/175)) and keeps that placement. Fleet changes and live AWS qualification keep their separate gates in [inputs](inputs.md#owner-decisions); `AP-D2` stays open.
 
 ## Outcome and scope
 
 A manager starts on a laptop. A second operator tries to launch that same manager on EC2. They see the current holder and the next valid action before any machine is bought. The manager can move to a new host, hand over to a successor or finish the assignment. Someone arriving later can reconstruct each decision without access to the first laptop.
 
-Use one workflow for a project manager, lane orchestrator, release lead or initiative lead. Resolve the role, scope, assignment, instructions, pinned sources, holds, board, allowed model, budget and end condition from workspace records. A missing role binding or ambiguous assignment stops the launch. Keep manual and local execution first class. Nothing about holding a role requires a cloud account.
+Use one workflow for any **declared role** reached through a **scoped binding**. The workspace declares the role — its guidance, permitted workstreams and effective check-ins; the binding supplies the concrete scope, the board or an explicit boardless mode, the wake owner, the session and the resource policy. A project manager, lane orchestrator, release lead and initiative lead are the four fixtures this project proves, not a closed list: a newly declared role resolves through the same path with no Core change and no second command family.
+
+Declaring a role and joining its board are **idempotent and reviewable**: one declaration, one issue created or adopted, one published resolved target (`AP-3a`). Neither confers an appointment, a child privilege or recursive delegation. Resolve the role, scope, assignment, instructions, pinned sources, holds, board, allowed model, budget and end condition from workspace records. A missing role binding or ambiguous assignment stops the launch. Keep manual and local execution first class. Nothing about holding a role requires a cloud account.
 
 | Proposed operator action | Observable result |
 | --- | --- |
-| `otto launch --role manager --target 42 --backend local` | Preview with `--dry-run`, then use the approved local executor. Neither operation needs AWS. |
-| `otto launch --role manager --target 42 --fresh` | After authority and budget checks, reserve once, stage the approved brief, claim and verify the first STATUS. Add `--size large` to override the default for this launch. |
-| `otto launch --role manager --target 42 --backend aws --host <id>` | Check the existing machine and its lease before attaching. Do not provision, resize or change its disposal policy. |
-| `otto appointments --project 42` and `otto appointments inspect <id> --live` | Show who holds the role, last verified activity, current work, machine allocation, expiry, next wake, cleanup state and owner of any uncertainty. |
-| `otto appointments transfer <id>` or `otto appointments retire <id>` | Preview the exact effects. Require the current appointment, expected ownership version and authorized reason or successor. Report what remains. |
+| `otto role add <role> --dry-run` | Preview the exact declaration, the binding it needs, the board mode (create, adopt or boardless), the parent authority and the effective check-ins, naming every blocker. Zero writes. |
+| `otto role inspect <role> --live` | Show the current holder, last verified activity, current work, machine allocation, expiry, next wake, cleanup state and the owner of any uncertainty. |
+| `otto launch --role <role> --target 42 --backend local` | Preview with `--dry-run`, then use the approved local executor. Neither operation needs AWS. |
+| `otto launch --role <role> --target 42 --fresh` | After authority and budget checks, reserve once, stage the approved brief, claim and verify the first STATUS. Add `--size large` to override the default for this launch. |
+| `otto launch --role <role> --target 42 --backend aws --host <id>` | Check the existing machine and its lease before attaching. Do not provision, resize or change its disposal policy. |
+| `otto role transfer <id>` or `otto role retire <id>` | Preview the exact effects. Require the current appointment, the expected ownership generation and an authorized reason or successor. Report what remains. |
+
+Every launch mode — manual, local, existing host and fresh host — consumes the same resolved payload. Declaration, inspection and lifecycle extend the existing role surface; they never add a second, parallel `appointments` command family.
 
 A role can span many jobs. A single-use launch grant expires independently of the holder's tenure. A machine lease covers one allocation. Completion of a worker job proves only the outcome of that attempt. Continuing coverage requires a verified wake. The first check-in may legitimately show **appointed, idle, no recurring wake**.
 
@@ -37,7 +42,7 @@ A role can span many jobs. A single-use launch grant expires independently of th
 
 Keep the existing fleet CLI usable on its own. For example, `otto-ec2 launch --name research-box --size t3.large` provisions a machine without assigning a role. Operators can use `otto-ec2 list`, `status`, `ready`, `start`, `stop` and `terminate` independently. A fleet owner label alone grants no role. An authorized appointment may later attach the instance by ID. Independent management must respect active allocations and drains.
 
-For fresh EC2, default a release lead to **small** and a manager or lane orchestrator to **medium**. Resolve initiative lead sizing from its approved role definition before provisioning. Reuse the [host profile and size mapping](inputs.md#size-resolution-and-evidence). Preview the requested class, actual instance type, reason for selection, budget and end policy before committing.
+For fresh EC2, default a release lead to **small** and a manager or lane orchestrator to **medium**. Resolve any other declared role's sizing from its role definition before provisioning. Reuse the [host profile and size mapping](inputs.md#size-resolution-and-evidence). Preview the requested class, actual instance type, reason for selection, budget and end policy before committing.
 
 | Where the work runs | Default when that allocation ends |
 | --- | --- |
@@ -67,19 +72,22 @@ Record how capacity was acquired and the approved disposal policy on each alloca
 
 Build on [shared coordination](../workspace-runtime-and-coordination/tasks.md), [the P4 controller](../p4-headless-runtime-and-relay-boundary/tasks.md), [Stateless role jobs](../stateless-role-jobs/plan.md) and [Fleet Operations](../../releases/managed-workers/briefs/fleet-operations.md). This project connects the holder to those contracts and exposes that relationship to operators. It adds no scheduler, credential service, fleet inventory or task ledger. After migration, a managed workspace uses one shared decision about its holder. Local receipts are evidence and caches.
 
+This project resolves **who holds a role and how a declaration becomes live**. It does not own *when* a check-in runs: the effective schedule — inherited defaults, frequency, message and evidence — belongs to [`unified-role-schedules`](https://github.com/banodoco/otto/pull/1348) on Organisations → Runtime and allocation ([#590](https://github.com/banodoco/otto/issues/590)). `AP-5` closes the custom-role launch gap (finding B2) against the agreed binding contract and must not require a finished URS clock; `AP-7` consumes URS reason identifiers rather than defining a second vocabulary.
+
 P4 already took on the old Controller proposal’s scheduling and packaging work. Keep [that proposal](../otto-controller/plan.md) for historical context. The [planning record](inputs.md#dependencies-and-ownership) maps what remains. Preserve every existing hold, review decision and project owner. Exclude release placement, deployment, paid trials and consumer rollout from project registration.
 
 ## Sequence and readiness
 
-Start with two independent controllers and a disposable remote. Reproduce duplicate claims, inventory current records and show the result read-only. Review the identity and migration contract before writes. Then prove shared claims and fleet exclusion, join them to launch, retire manually and replay the same operation from verified lifecycle events. See [task dependencies](tasks.md). Keep enforcement off until the owning workspace accepts its migration and rollback evidence.
+Start with two independent controllers and a disposable remote. Reproduce duplicate claims, inventory current records and show the result read-only. Review the identity and migration contract before writes. Then prove the idempotent declaration and board join (`AP-3a`), shared claims and fleet exclusion, join them to launch, retire manually and replay the same operation from verified lifecycle events. See [task dependencies](tasks.md). Keep enforcement off until the owning workspace accepts its migration and rollback evidence.
 
 ## Interfaces and handoff
 
 | Trigger | Required behavior |
 | --- | --- |
+| Declared role and board join | Apply a reviewed binding, or a permitted existing-child assignment, exactly once: reuse `otto board ensure`, adopt or omit a board, and publish the resolved target. Two concurrent requests or a lost create reply leave one declaration and one issue, or an explicit hold. No child privilege and no recursive delegation follows. |
 | Approved assignment | Launch once only when the workspace explicitly permits it. Creating a project, claiming a task or recording a role alone spends nothing. |
 | Task accepted or session ends | Reconcile that attempt. Return eligible capacity after evidence is safe. Keep a continuing appointment available. A one-off ends only on its declared completion evidence. |
-| Transfer or machine replacement | Fence old execution before enabling the replacement. A change of holder advances the ownership version. A machine move alone keeps the holder and rotates the allocation. If the successor fails to check in, show a coverage gap and who must recover it. |
+| Transfer, pause or machine replacement | Fence old execution before enabling the replacement, under one generation: pause, transfer and retirement never fork the appointment. Drain children, stop no shared host, close no shared or adopted board, and release capacity only on verified evidence. A change of holder advances the ownership version. A machine move alone keeps the holder and rotates the allocation. If the successor fails to check in, show a coverage gap and who must recover it. |
 | Project completion or authorized cancellation | End only that run's manager and dedicated work. Keep any shared host, other project, lane, release and initiative intact. Apply the same rule to their own closures and surface unfinished children. |
 | Silence, expired lease, issue closure or interrupted controller | Inspect and reconcile. Preserve separate, preauthorized hard cancellation rules. None of these signals alone permits deletion. |
 
@@ -91,4 +99,5 @@ Use the authoritative transition for the workspace. Otto task events and Astrid 
 2. Transfer project 42 to B. Replay A’s claim, wake and cleanup. B keeps control. In a separate failed check-in case, report the gap without reviving A.
 3. Verify completion of that run twice. Retire B once. Project 43 and its lane keep running. Shared machines and laptops receive zero power operations.
 4. Reopen 42 with holder C. Deliver the old close event again. C stays active. Recover a lost provider reply and account for each disposable allocation once, including storage or costs that remain.
-5. Demonstrate a size override, attachment of a separately provisioned machine and closure with that machine still intact. Supply redacted evidence for all four roles, rollback and board-independent recovery. Distinguish offline acceptance from any separately authorized AWS proof.
+5. Demonstrate a size override, attachment of a separately provisioned machine and closure with that machine still intact. Supply redacted evidence for the four fixture roles and for one newly declared custom role, rollback and board-independent recovery. Distinguish offline acceptance from any separately authorized AWS proof.
+6. Declare one new role end to end: preview the change, create or adopt its board once, and show that a concurrent request and a lost create reply each leave exactly one declaration and one issue — or an explicit hold. Retiring it leaves no resurrected child, board or holder.
