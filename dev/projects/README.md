@@ -52,6 +52,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Unified pulse escalation and reliability](pulse-escalation-and-reliability/plan.md) (queued) | No lane declared |
 | [Fast Pulse and shared GitHub reads](pulse-read-performance/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
 | [Pulse recovery and verified outcomes](pulse-recovery/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
+| [Pulse resolutions](pulse-resolutions/plan.md) (queued) | No lane declared |
 | [Pluggable measurement for &#96;otto pulse&#96;](pulse-units/plan.md) (queued) | No lane declared |
 | [Reusable release and lane delivery](release-lane-delivery/plan.md) (done) | [Complete workspace delivery](../releases/workspace-delivery.md) (done) → [Workspace delivery](../releases/workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Role appointments across local and AWS hosts](role-appointments/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
