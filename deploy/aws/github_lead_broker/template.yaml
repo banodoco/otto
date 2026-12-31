@@ -139,8 +139,14 @@ Parameters:
       Keys are role names ("otto-lead-a") or full role ARNs; values are
       {"repositories": ["owner/name"], "base_branches": ["main"],
       "slug": "optional", "merge_method": "SQUASH|MERGE|REBASE"}, or
-      "allowed_repo_bases": {"owner/name": ["main", "release/1/*"]} in place of
-      "base_branches" for per-repository bases. An entry with no repository or
+      "allowed_repo_bases": {"owner/name": ["main", "release/1/*",
+      "release/*/main"]} in place of "base_branches" for per-repository bases
+      (a middle "*" stands for exactly one non-"main" segment), and an optional
+      "trusted_verdict_checks": {"owner/name": [{"base": "release/*/main",
+      "check_name": "landing / no-regressions", "app_id": 123,
+      "merge_method": "MERGE"}]} to opt one repository and base in to a trusted
+      landing verdict from that exact GitHub App id instead of the
+      all-checks-green read. An entry with no repository or
       no base is ignored, so a half-written entry refuses rather than allows.
   HostLeadRoleNames:
     Type: CommaDelimitedList

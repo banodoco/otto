@@ -377,6 +377,14 @@ const REFUSAL_HINTS = Object.freeze({
   head_sha_mismatch: { retryable: false, next_action: "re-review PR head before re-running" },
   draft_pull_request: { retryable: false, next_action: "run ready_pr at the same commit, then approve" },
   checks_not_green: { retryable: false, next_action: "fix the failing checks, then merge the new commit" },
+  waiting_for_evidence: { retryable: true, next_action: "wait for the trusted landing verdict to complete on this head, then retry once" },
+  stale_base: { retryable: false, next_action: "refresh the branch onto the current base through its authorized writer, rerun the landing verdict, then retry" },
+  new_failure: { retryable: false, next_action: "repair the new failure the landing verdict names, then merge the new commit" },
+  missing_coverage: { retryable: false, next_action: "supply the coverage the landing verdict names as missing, then merge the new commit" },
+  hard_gate: { retryable: false, next_action: "pass the hard gate the landing verdict names on its own, then merge the new commit" },
+  authority: { retryable: false, next_action: "stop; the landing verdict is not one the gate owner's trusted publisher issued" },
+  verdict_binding_mismatch: { retryable: false, next_action: "rerun the landing verdict on the current head, base and tree, then retry" },
+  merge_verification_failed: { retryable: false, next_action: "stop; inspect the merge commit on GitHub: it was created but does not match the verified candidate" },
   self_approval: { retryable: false, next_action: "stop; the Lead App may not approve its own pull request" },
   kill_switch_closed: { retryable: false, next_action: "stop and wait for operator to open kill switch" },
   rate_limited: { retryable: true, next_action: "wait for the hourly window to reset, then retry once" },
@@ -526,12 +534,35 @@ export function slugOf(roleName) {
 function isBaseRule(rule) {
   if (typeof rule !== "string" || rule.trim() === "") return false;
   const star = rule.indexOf("*");
-  return star === -1 || (star === rule.length - 1 && star >= 2 && rule[star - 1] === "/");
+  return star === -1 || (star === rule.length - 1 && star >= 2 && rule[star - 1] === "/") || isMiddleWildcardRule(rule);
+}
+
+/** One release segment a middle `*` may stand for; never a `/`, and never `main`. */
+const WILDCARD_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * A rule with exactly one whole-segment `*` strictly between literal segments
+ * (`release/*` + `/main`): it names a family of branches that differ in one
+ * segment, so a future release needs no redeploy. A `*` that is first, last,
+ * inside a segment or repeated is not this form.
+ *
+ * @param {unknown} rule
+ */
+function isMiddleWildcardRule(rule) {
+  if (typeof rule !== "string" || rule !== rule.trim()) return false;
+  const segments = rule.split("/");
+  if (segments.length < 3 || segments.some((segment) => segment === "")) return false;
+  const stars = segments.map((segment, index) => (segment === "*" ? index : -1)).filter((index) => index !== -1);
+  return stars.length === 1 && stars[0] > 0 && stars[0] < segments.length - 1 &&
+    segments.every((segment) => segment === "*" || !segment.includes("*"));
 }
 
 /**
  * Whether `branch` satisfies one of `rules`. `prefix/*` matches exactly one
- * further path segment, as GitHub's own `fnmatch` rulesets do.
+ * further path segment, as GitHub's own `fnmatch` rulesets do; a middle `*`
+ * (`release/*` + `/main`) matches exactly one segment of `[A-Za-z0-9._-]+` that
+ * is not `main`, so neither `main` nor `release/19/a/main` nor a path with an
+ * extra `/` can match.
  *
  * @param {string[]} rules
  * @param {string|null} branch
@@ -539,6 +570,14 @@ function isBaseRule(rule) {
 export function baseAllowed(rules, branch) {
   if (typeof branch !== "string" || branch === "") return false;
   return rules.some((rule) => {
+    if (isMiddleWildcardRule(rule)) {
+      const want = rule.split("/");
+      const have = branch.split("/");
+      return want.length === have.length &&
+        want.every((segment, index) => segment === "*"
+          ? WILDCARD_SEGMENT.test(have[index]) && have[index] !== "main"
+          : segment === have[index]);
+    }
     if (!rule.endsWith("/*")) return rule === branch;
     const prefix = rule.slice(0, -1);
     return branch.length > prefix.length && branch.startsWith(prefix) && !branch.includes("/", prefix.length);
@@ -572,6 +611,168 @@ function parseRepoBases(value, repositories) {
 }
 
 /**
+ * The explicit opt-in to a trusted landing verdict:
+ * `{"owner/name": [{"base": "release/<star>/main", "check_name": "landing / no-regressions", "app_id": 123, "merge_method": "MERGE"}]}`.
+ * Only a listed repository, a well-formed base rule, a non-empty check name and a
+ * positive numeric App id survive; a rule that cannot be read is dropped, which
+ * leaves that base under the strict all-checks-green default.
+ */
+function parseTrustedVerdicts(value, repositories) {
+  const out = Object.create(null);
+  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
+  for (const [repo, rules] of Object.entries(value)) {
+    if (!repositories.includes(repo) || !Array.isArray(rules)) continue;
+    const kept = [];
+    for (const rule of rules) {
+      if (!rule || typeof rule !== "object") continue;
+      if (!isBaseRule(rule.base)) continue;
+      if (typeof rule.check_name !== "string" || rule.check_name.trim() === "" || rule.check_name !== rule.check_name.trim()) continue;
+      if (!positiveId(rule.app_id)) continue;
+      if (rule.merge_method !== undefined && !MERGE_METHODS.includes(rule.merge_method)) continue;
+      kept.push({
+        base: rule.base,
+        check_name: rule.check_name,
+        app_id: rule.app_id,
+        merge_method: rule.merge_method ?? null,
+      });
+    }
+    if (kept.length > 0) out[repo] = kept;
+  }
+  return out;
+}
+
+/**
+ * The trusted-verdict rule that governs one repository and base, or `null`
+ * (the strict all-checks-green default). An exact base rule wins over a pattern.
+ */
+export function trustedVerdictFor(lead, repository, branch) {
+  const rules = lead?.trusted_verdicts && Object.hasOwn(lead.trusted_verdicts, repository)
+    ? lead.trusted_verdicts[repository]
+    : [];
+  const matching = rules.filter((rule) => baseAllowed([rule.base], branch));
+  return matching.find((rule) => !rule.base.includes("*")) ?? matching[0] ?? null;
+}
+
+/** The structured reasons a trusted landing verdict may fail with (shared wire contract with the publisher). */
+export const VERDICT_REASONS = Object.freeze([
+  "waiting_for_evidence", "stale_base", "new_failure", "missing_coverage", "hard_gate", "authority",
+]);
+const VERDICT_OWNERS = Object.freeze({
+  waiting_for_evidence: "landing verdict publisher",
+  stale_base: "branch writer",
+  new_failure: "pull request author",
+  missing_coverage: "pull request author",
+  hard_gate: "pull request author",
+  authority: "gate owner",
+  verdict_binding_mismatch: "landing verdict publisher",
+});
+
+/**
+ * The exact string the trusted publisher binds a verdict to:
+ * `landing-verdict/v1|repo=..|pr=..|base_ref=..|base=<B>|head=<H>|tree=<T>`.
+ */
+const BINDING_VERSION = ["landing-verdict", "v1"].join("/");
+
+export function landingVerdictBinding({ repo, pullNumber, baseRef, baseSha, headSha, treeSha }) {
+  return `${BINDING_VERSION}|repo=${repo}|pr=${pullNumber}|base_ref=${baseRef}|base=${baseSha}|head=${headSha}|tree=${treeSha}`;
+}
+
+/** The binding as `{field: value}`, or `null` if it is not a v1 binding. */
+function parseBinding(text) {
+  if (typeof text !== "string") return null;
+  const [version, ...parts] = text.split("|");
+  if (version !== BINDING_VERSION) return null;
+  const fields = {};
+  for (const part of parts) {
+    const at = part.indexOf("=");
+    if (at < 1) return null;
+    const key = part.slice(0, at);
+    if (Object.hasOwn(fields, key)) return null;
+    fields[key] = part.slice(at + 1);
+  }
+  return fields;
+}
+
+/** The `verdict_reason=<code>` the publisher wrote on the first line of a check's summary, or `null`. */
+function verdictReason(run) {
+  const first = String(run?.output?.summary ?? "").split("\n", 1)[0].trim();
+  const match = /^verdict_reason=([a-z_]+)$/.exec(first);
+  return match && VERDICT_REASONS.includes(match[1]) ? match[1] : null;
+}
+
+function evidenceUrl(run) {
+  for (const candidate of [run?.html_url, run?.details_url]) {
+    if (typeof candidate === "string" && /^https:\/\/[^\s]+$/.test(candidate) && !SECRET_PATTERN.test(candidate)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * Decide, from check runs alone, whether the trusted publisher has issued a
+ * passing landing verdict for exactly this candidate. Throws a structured
+ * `Refusal` otherwise; returns the run on a pass. Nothing is parsed from test
+ * output and nothing is waived: a same-named check from any other publisher is
+ * never evidence, only literal `completed`/`success` from the pinned App id on
+ * the exact `(repo, pr, base_ref, base, head, tree)` tuple passes.
+ *
+ * @param {{check_name: string, app_id: number}} rule
+ * @param {any[]} runs every same-named check run on the head commit
+ * @param {{repo: string, pullNumber: number, baseRef: string, baseSha: string, headSha: string, treeSha: string}} tuple
+ */
+export function requireTrustedVerdict(rule, runs, tuple) {
+  const trusted = runs.filter((run) => run?.app?.id === rule.app_id && positiveId(run.id));
+  const forged = runs.length - trusted.length;
+  const refuse = (status, code, message, run = null, extra = {}) => {
+    const url = run ? evidenceUrl(run) : null;
+    throw new Refusal(status, code, message, {
+      evidence_url: url,
+      owner: VERDICT_OWNERS[code] ?? null,
+      verdict: {
+        check_name: rule.check_name,
+        app_id: rule.app_id,
+        run_id: run?.id ?? null,
+        status: run?.status ?? null,
+        conclusion: run?.conclusion ?? null,
+        reason: code,
+        ignored_untrusted_runs: forged,
+      },
+      ...extra,
+    });
+  };
+  if (trusted.length === 0) {
+    if (forged > 0) {
+      refuse(403, "authority",
+        `'${rule.check_name}' exists on this commit only from a publisher other than App ${rule.app_id}; it is not evidence`);
+    }
+    refuse(409, "waiting_for_evidence", `no '${rule.check_name}' verdict from App ${rule.app_id} has been published on this commit`);
+  }
+  const run = trusted.reduce((newest, candidate) => (candidate.id > newest.id ? candidate : newest));
+  const reason = verdictReason(run);
+  if (run.status !== "completed") {
+    refuse(409, "waiting_for_evidence", `the '${rule.check_name}' verdict is ${run.status ?? "unreadable"}, not completed`, run);
+  }
+  if (run.conclusion !== "success") {
+    const softMiss = run.conclusion === "neutral" || run.conclusion === "skipped";
+    const code = reason ?? (softMiss ? "waiting_for_evidence" : "new_failure");
+    refuse(409, code, `the '${rule.check_name}' verdict concluded ${run.conclusion ?? "with no conclusion"}: ${code}`, run);
+  }
+  const expected = landingVerdictBinding(tuple);
+  if (run.external_id !== expected) {
+    const found = parseBinding(run.external_id);
+    const wanted = parseBinding(expected);
+    const differs = found ? Object.keys(wanted).filter((key) => found[key] !== wanted[key]) : null;
+    if (differs && differs.length > 0 && differs.every((key) => key === "base") && Object.keys(found).length === Object.keys(wanted).length) {
+      refuse(409, "stale_base", "the base moved after this verdict was issued; it was issued for a different base commit", run);
+    }
+    refuse(409, "verdict_binding_mismatch",
+      differs
+        ? `the verdict is bound to a different ${differs.join(", ")}`
+        : "the verdict carries no readable binding to this pull request", run);
+  }
+  return run;
+}
+
+/**
  * Parse and validate `LEAD_ROLE_MAP_JSON`.
  *
  * The map is keyed by role ARN (`arn:aws:iam::<account>:role/<Role>`) or, so a
@@ -585,7 +786,7 @@ function parseRepoBases(value, repositories) {
  * one base are dropped: a half-written entry refuses rather than allows.
  *
  * @param {string} text
- * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], boards: string[], slug: string, merge_method: string}>}
+ * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], trusted_verdicts: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, boards: string[], slug: string, merge_method: string}>}
  */
 export function parseLeadRoleMap(text) {
   let raw;
@@ -610,7 +811,8 @@ export function parseLeadRoleMap(text) {
         ? null
         : parseRepoBases(entry.allowed_close_repo_bases, repositories);
     const baseBranches = repoBases === null && Array.isArray(entry.base_branches)
-      ? entry.base_branches.filter((branch) => typeof branch === "string" && branch.trim() !== "" && !branch.includes("*"))
+      ? entry.base_branches.filter((branch) => typeof branch === "string" && branch.trim() !== "" &&
+        (!branch.includes("*") || isMiddleWildcardRule(branch)))
       : [];
     if (repositories.length === 0) continue;
     if (
@@ -644,6 +846,7 @@ export function parseLeadRoleMap(text) {
       repo_bases: repoBases,
       close_repo_bases: closeRepoBases,
       green_check_bases: green,
+      trusted_verdicts: parseTrustedVerdicts(entry.trusted_verdict_checks, repositories),
       boards,
       slug,
       merge_method: mergeMethod,
@@ -974,6 +1177,39 @@ class GitHub {
    */
   pull(repository, pullNumber) {
     return this.rest("GET", `/repos/${repository}/pulls/${pullNumber}`, { token: this.token });
+  }
+
+  /**
+   * One git commit object: its parents and its tree. The sha GitHub echoes must
+   * be the one asked for, so a substituted object is refused.
+   *
+   * @param {string} repository
+   * @param {string} sha
+   * @returns {Promise<{parents: string[], tree: string}>}
+   */
+  async gitCommit(repository, sha) {
+    const body = await this.rest("GET", `/repos/${repository}/git/commits/${sha}`, { token: this.token });
+    const parents = Array.isArray(body?.parents) ? body.parents.map((parent) => parent?.sha) : null;
+    if (body?.sha !== sha || !SHA_PATTERN.test(body?.tree?.sha ?? "") || !parents || !parents.every((parent) => SHA_PATTERN.test(parent ?? ""))) {
+      throw new Refusal(502, "github_error", "GitHub did not describe the git commit");
+    }
+    return { parents, tree: body.tree.sha };
+  }
+
+  /**
+   * Every check run named exactly `name` on one commit, all attempts, from any
+   * publisher. The caller decides which publisher it trusts.
+   *
+   * @param {string} repository
+   * @param {string} sha
+   * @param {string} name
+   */
+  async namedCheckRuns(repository, sha, name) {
+    const runs = await this.listAll(
+      `/repos/${repository}/commits/${sha}/check-runs?filter=all&check_name=${encodeURIComponent(name)}`,
+      "check_runs",
+    );
+    return runs.filter((run) => run?.name === name && run.head_sha === sha);
   }
 
   /**
@@ -1807,8 +2043,52 @@ export function createHandler(deps) {
 
       // On a base GitHub does not gate, the checks on the pinned commit are
       // the gate, and they are read before anything is written.
-      const guarded = request.operation === "approve_and_automerge" && baseAllowed(lead.green_check_bases, baseRef);
-      if (guarded) {
+      // A repository/base the role explicitly opts into a trusted landing
+      // verdict is gated by that one verdict instead of by every raw check; it
+      // always merges directly at the pinned head, never by deferred auto-merge.
+      const verdictRule =
+        request.operation === "approve_and_automerge" ? trustedVerdictFor(lead, request.repo, baseRef) : null;
+      const guarded =
+        request.operation === "approve_and_automerge" && !verdictRule && baseAllowed(lead.green_check_bases, baseRef);
+      const pinnedMerge = guarded || verdictRule !== null;
+      let verdictBinding = null;
+      /** Read the live candidate and the trusted verdict for it; refuses with a structured reason. */
+      const readVerdict = async (live, treeSha) => {
+        const headRepo = live?.head?.repo?.full_name;
+        if (typeof headRepo !== "string" || headRepo === "") {
+          throw new Refusal(502, "github_error", "GitHub did not return the pull request head repository");
+        }
+        const liveBaseSha = live?.base?.sha;
+        if (!SHA_PATTERN.test(liveBaseSha ?? "")) {
+          throw new Refusal(502, "github_error", "GitHub did not return the pull request base commit");
+        }
+        if (live?.draft !== false) {
+          throw new Refusal(409, "draft_pull_request", "a draft pull request cannot be landed; run ready_pr first", {
+            draft: live?.draft === true,
+          });
+        }
+        if (live?.mergeable_state === "dirty" || live?.mergeable_state === "behind") {
+          throw new Refusal(409, "stale_base", `the pull request is ${live.mergeable_state} against its base`, {
+            mergeable_state: live.mergeable_state,
+          });
+        }
+        const tuple = {
+          repo: request.repo,
+          pullNumber: request.pullNumber,
+          baseRef: live?.base?.ref,
+          baseSha: liveBaseSha,
+          headSha: live?.head?.sha,
+          treeSha,
+        };
+        const runs = await github.namedCheckRuns(request.repo, request.expectedHeadSha, verdictRule.check_name);
+        const run = requireTrustedVerdict(verdictRule, runs, tuple);
+        return { headRepo, tuple, run };
+      };
+      if (verdictRule) {
+        const headTree = await github.gitCommit(request.repo, request.expectedHeadSha);
+        verdictBinding = await readVerdict(pull, headTree.tree);
+        verdictBinding.treeSha = headTree.tree;
+      } else if (guarded) {
         const checks = await github.commitChecks(request.repo, request.expectedHeadSha);
         const red = checks.filter((check) => !check.green);
         if (checks.length === 0 || red.length > 0) {
@@ -1837,7 +2117,7 @@ export function createHandler(deps) {
       let applied = true;
 
       if (request.operation === "approve_and_automerge") {
-        const mergeMethod = lead.merge_method ?? config.mergeMethod;
+        const mergeMethod = verdictRule?.merge_method ?? lead.merge_method ?? config.mergeMethod;
         let review;
         try {
           review = await github.approve({
@@ -1903,7 +2183,7 @@ export function createHandler(deps) {
         let autoMerge = null;
         let autoMergeFailure = null;
         let mergeNow = false;
-        if (guarded) {
+        if (pinnedMerge) {
           // Nothing to queue on: the checks were read green above. The merge
           // pins only the head, so the base is read again here and the base
           // commit is compared, not just its name: a base that moved under the
@@ -1916,9 +2196,18 @@ export function createHandler(deps) {
               fresh?.base?.ref === baseRef &&
               typeof baseSha === "string" &&
               fresh?.base?.sha === baseSha;
+            if (mergeNow && verdictBinding) {
+              // The same candidate, re-read: repository of the head, draft flag,
+              // mergeability and the trusted verdict itself (a superseding red run
+              // or a moved base withdraws it), right before the pinned merge.
+              const again = await readVerdict(fresh, verdictBinding.treeSha);
+              mergeNow = again.headRepo === verdictBinding.headRepo &&
+                again.run.id >= verdictBinding.run.id;
+            }
             if (!mergeNow) autoMergeFailure = "the pull request changed after its checks were read";
           } catch (error) {
-            autoMergeFailure = redact(error?.message ?? error);
+            mergeNow = false;
+            autoMergeFailure = error instanceof Refusal ? `${error.code}: ${redact(error.message)}` : redact(error?.message ?? error);
           }
         } else {
           try {
@@ -1965,11 +2254,83 @@ export function createHandler(deps) {
             if (merged?.merged !== true || typeof merged?.sha !== "string" || merged.sha === "") {
               autoMergeFailure = "GitHub did not confirm the merge (no merged flag and resulting commit sha)";
             } else {
+              let landed = null;
+              if (verdictBinding) {
+                // GitHub's word that it merged is not the candidate's identity:
+                // read the merge commit back and require the tree that was tested
+                // and, for a merge commit, exactly the two parents [base, head].
+                try {
+                  landed = await github.gitCommit(request.repo, merged.sha);
+                } catch (error) {
+                  landed = { error: redact(error?.message ?? error) };
+                }
+                const wantParents = mergeMethod === "MERGE" ? [baseSha, request.expectedHeadSha] : mergeMethod === "SQUASH" ? [baseSha] : null;
+                const problems = [];
+                if (landed.error) problems.push(landed.error);
+                else {
+                  if (landed.tree !== verdictBinding.treeSha) problems.push(`tree ${landed.tree} is not the tested tree ${verdictBinding.treeSha}`);
+                  if (wantParents && JSON.stringify(landed.parents) !== JSON.stringify(wantParents)) {
+                    problems.push(`parents [${landed.parents.join(", ")}] are not [${wantParents.join(", ")}]`);
+                  }
+                }
+                if (problems.length > 0) {
+                  const recorded = await writeCompletion("merged_unverified", "merge_verification_failed", true, {
+                    review_id: reviewId,
+                    merge_sha: merged.sha,
+                  });
+                  log({
+                    event: "merged_unverified",
+                    repo: request.repo,
+                    pull_number: request.pullNumber,
+                    merge_sha: merged.sha,
+                    problems,
+                    elapsed_ms: now() - started,
+                  });
+                  return respond(502, {
+                    ok: false,
+                    error: "merge_verification_failed",
+                    message: `GitHub merged the pull request but the merge commit is not the verified candidate: ${problems.join("; ")}`,
+                    retryable: false,
+                    next_action: REFUSAL_HINTS.merge_verification_failed.next_action,
+                    operation: request.operation,
+                    repo: request.repo,
+                    pull_number: request.pullNumber,
+                    base_branch: baseRef,
+                    head_sha: request.expectedHeadSha,
+                    author,
+                    approved: true,
+                    merged: true,
+                    merge_sha: merged.sha,
+                    auto_merge: false,
+                    review_id: reviewId,
+                    lead: { role_arn: roleArn, slug: lead.slug },
+                    quota,
+                    audit: {
+                      intent_key: intentKey,
+                      result_key: recorded ? `${prefix}${stamp}-${requestId}.result.json` : null,
+                      result_written: recorded,
+                    },
+                  });
+                }
+              }
               outcome = {
                 review_id: reviewId,
                 review_state: review?.state ?? null,
                 auto_merge: false,
-                ...(guarded ? { green_checks_merge: true } : { clean_status_merge: true }),
+                ...(verdictBinding
+                  ? {
+                      landing_verdict_merge: true,
+                      landing_verdict: {
+                        check_name: verdictRule.check_name,
+                        app_id: verdictRule.app_id,
+                        run_id: verdictBinding.run.id,
+                        evidence_url: evidenceUrl(verdictBinding.run),
+                        tree_sha: verdictBinding.treeSha,
+                        base_sha: baseSha,
+                        merge_parents: landed.parents,
+                      },
+                    }
+                  : guarded ? { green_checks_merge: true } : { clean_status_merge: true }),
                 state: "merged",
                 merged: true,
                 merge_sha: merged.sha,
@@ -2045,7 +2406,9 @@ export function createHandler(deps) {
         };
       }
 
-      const recorded = await writeCompletion("ok", null, applied);
+      const recorded = await writeCompletion("ok", null, applied, outcome.landing_verdict
+        ? { landing_verdict: outcome.landing_verdict, merge_sha: outcome.merge_sha, merge_method: outcome.merge_method }
+        : {});
       log({
         event: "ok",
         operation: request.operation,
