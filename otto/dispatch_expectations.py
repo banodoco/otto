@@ -14,9 +14,10 @@ import sqlite3
 import sys
 
 from . import exits
+from .core import tool_readiness
 from .pulse_expected import (
-    DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot, reduce_expected_dispatches,
-    expected_dispatch_visibility,
+    DispatchEvidence, ExpectedDispatch, ExpectedDispatchSnapshot, HostObservation,
+    reduce_expected_dispatches, expected_dispatch_visibility,
 )
 from .pulse_expected_source import MAX_BYTES, encode, latest, safe_json, source, timestamp
 
@@ -64,6 +65,53 @@ def _expected(row, at):
         blocker=_blocker(row, at), refs=tuple(refs), hold_reason=row.get("hold_reason", ""),
         hold_until=timestamp(row["hold_until"]) if row.get("hold_until") else None,
     )
+
+
+def _host(raw, at):
+    """The host observation a report carries, or ``None`` when it observed no host.
+
+    The source observes its host itself: ``reachable`` and ``running`` are its own
+    facts, and ``tool_readiness`` is the controller's bounded record of whether the
+    worker tooling there was usable (``observe.py``'s published row), re-bounded
+    here. The readiness is carried as the controller proved it, never inferred from
+    reachability and never defaulted to ready.
+    """
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or not isinstance(raw.get("host"), str):
+        raise ValueError("invalid host observation")
+    seen = timestamp(raw["observed_at"])
+    if seen > at:
+        raise ValueError("cannot observe the host in the future")
+    reported = raw.get("tool_readiness")
+    return HostObservation(
+        raw["host"], seen, raw["reachable"], raw["running"],
+        tool_readiness=None if reported is None else tool_readiness.ToolReadiness.from_dict(reported))
+
+
+def _held(previous, observed, at):
+    """``observed``, with a tooling failure the same host already carried kept standing.
+
+    A later observation of one host that reports no readiness, or a ready record
+    that is undated, older than the failure, stale or for another host, leaves the
+    recorded failure in place; only :func:`otto.core.tool_readiness.recovers`
+    clears it. A different host owes nothing to the old one's record.
+
+    A pass that omits the host altogether (the supervisor could not read it) is not
+    an observation of a healthy one: the recorded failed host stands as it was last
+    observed, with its original ``observed_at``, so the fault is neither dropped nor
+    re-dated. What the pass did *not* see is not carried: that host's reachability
+    and running state become unobserved (``None``), never the old ``True``.
+    """
+    old = previous.host if previous else None
+    if old is None or not tool_readiness.is_failed(old.tool_readiness):
+        return observed
+    if observed is None:
+        return replace(old, reachable=None, running=None)
+    if old.host != observed.host:
+        return observed
+    kept = tool_readiness.merge(old.tool_readiness, observed.tool_readiness, end=at)
+    return replace(observed, tool_readiness=tool_readiness.ToolReadiness.from_dict(kept))
 
 
 def _execution(path, verifier, at):
@@ -123,8 +171,9 @@ def _merge(previous, report, at, verifier, proof):
         if _key(event) in items and event.binding == items[_key(event)].binding
         and (event in known or _key(event) in seen)
     ))
+    host = _held(previous, _host(report.get("host"), at), at)
     snapshot = ExpectedDispatchSnapshot(at, timestamp(report["valid_until"]), complete,
-                                        tuple(items.values()), evidence, frozenset({verifier}))
+                                        tuple(items.values()), evidence, frozenset({verifier}), host)
     findings = {_key(f): f for f in reduce_expected_dispatches(snapshot, end=at)}
     for key, row in items.items():
         finding = findings[key]
@@ -133,15 +182,43 @@ def _merge(previous, report, at, verifier, proof):
     return replace(snapshot, expectations=tuple(items.values()), complete=complete)
 
 
+def _fold(hosts, at):
+    """The one readiness record several rows of the same host agree on, or ``None``.
+
+    Oldest ``checked_at`` first (an undated one before any dated one, a failure after a
+    non-failure at the same instant), so a failure wins a tie, a newer failure beats an
+    older ``ready`` and only a strictly newer, fresh ready proof clears one.
+    """
+    records = [tool_readiness.sanitize(h["tool_readiness"]) for h in hosts
+               if h.get("tool_readiness") is not None]
+    records.sort(key=lambda r: (r["checked_at"] or "", tool_readiness.is_failed(r)))
+    held = None
+    for record in records:
+        held = tool_readiness.merge(held, record, end=at)
+    return held
+
+
 def join(reports):
     """Combine the enrolled lanes in one transaction at their shared coverage cutoff."""
     if not reports:
         raise ValueError("empty observation set")
     at = max(timestamp(r["observed_at"]) for r in reports)
     expiry = min(timestamp(r["valid_until"]) for r in reports)
-    return dict(observed_at=at.isoformat(), valid_until=max(at, expiry).isoformat(),
-                complete=expiry >= at and all(_flag(r, "complete") for r in reports),
-                expectations=[item for r in reports for item in r["expectations"]])
+    joined = dict(observed_at=at.isoformat(), valid_until=max(at, expiry).isoformat(),
+                  complete=expiry >= at and all(_flag(r, "complete") for r in reports),
+                  expectations=[item for r in reports for item in r["expectations"]])
+    # One snapshot holds one host: lanes that observed different hosts are
+    # ambiguous, and an ambiguous observation answers nothing rather than one lane's.
+    hosts = [r["host"] for r in reports if r.get("host") is not None]
+    if len({h.get("host") if isinstance(h, dict) else None for h in hosts}) > 1:
+        raise ValueError("conflicting host observations")
+    if hosts:
+        # Reachability is the freshest row's own reading; the tooling record is every
+        # row's, folded oldest-first through ``tool_readiness.merge`` so that the answer
+        # never depends on row order or on which lane happened to observe last.
+        freshest = max(hosts, key=lambda h: timestamp(h["observed_at"]))
+        joined["host"] = dict(freshest, tool_readiness=_fold(hosts, at))
+    return joined
 
 
 def record(root, report):

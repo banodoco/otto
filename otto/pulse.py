@@ -1477,7 +1477,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             and (in_progress or not unread_starts) else None,
             in_progress_card_ids=in_progress if busy else (),
             jammed_by=jammed_by if state == 'JAMMED' else None,
-            overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in overdue)
+            overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in proven)
             if state == 'JAMMED' else (),
             waiting_projects_count=len({project for ask in waits
                                         if (project := project_of(graph, ask.scope))
@@ -1986,7 +1986,7 @@ def _check_refs(workspace, seen, *, scope, end, owned) -> list:
         zoomed=members is not None and scope not in graph.release_lanes)
 
 
-#: The most pull requests one read asks GitHub the merge state of: the unresolved
+#: The most pull requests one read asks GitHub the merge state of, in all: the unresolved
 #: dependencies first, then the oldest reviews nothing has landed behind.
 MERGE_READ_CAP = 25
 
@@ -1999,12 +1999,19 @@ def _read_merge_states(workspace, read, refs) -> tuple[dict, list]:
     cannot say, or a read that fails, leaves a pull request out: its state stays
     ``unknown``, which no reader takes for clean.
     """
-    declared = {entry.ref.casefold() for entry in workspace.repositories.entries}
+    # A repository is asked, and its answers keyed, by the spelling the workspace declares:
+    # a reference may spell it in any case (a receipt URL, a board line), and GitHub names
+    # one repository however it is spelled.
+    declared = {entry.ref.casefold(): entry.ref for entry in workspace.repositories.entries}
     asked: dict[str, list[int]] = {}
-    for ref in list(dict.fromkeys(refs))[:MERGE_READ_CAP]:
+    spent = 0
+    # The bound counts only what is asked: an undeclared or repeated reference spends none.
+    for ref in refs:
         repo, _, number = ref.partition('#')
-        if repo.casefold() in declared and number.isdigit():
+        repo = declared.get(repo.casefold())
+        if repo and number.isdigit() and spent < MERGE_READ_CAP and int(number) not in asked.get(repo, ()):
             asked.setdefault(repo, []).append(int(number))
+            spent += 1
     words, gaps = {}, []
     for repo, numbers in asked.items():
         try:
@@ -2023,8 +2030,9 @@ def _read_merge_states(workspace, read, refs) -> tuple[dict, list]:
 def _with_conflicts(changes, words):
     """``changes`` whose open pull requests carry the conflict ``words`` read for them."""
     known = {CONFLICTING: True, MERGEABLE: False}
-    return [replace(c, conflicted=known[words[c.id]])
-            if c.step == 'in-review' and c.conflicted is None and words.get(c.id) in known else c
+    read = {ref.casefold(): word for ref, word in words.items()}
+    return [replace(c, conflicted=known[read[c.id.casefold()]])
+            if c.step == 'in-review' and c.conflicted is None and read.get(c.id.casefold()) in known else c
             for c in changes]
 
 
@@ -2037,13 +2045,12 @@ def _stale_candidates(changes, end) -> list[str]:
     return [c.id for c in sorted(stale, key=lambda c: (c.at, c.id))]
 
 
-def _live_dependencies(refs, changes, events) -> list[str]:
+def _live_dependencies(refs, changes, notes, states) -> list[str]:
     """``refs`` still worth asking the merge state of: not merged, drafted, superseded or
-    already known to conflict or not."""
+    already known to conflict or not, each once, in order."""
     held = defaultdict(list)
     for change in changes:
         held[change.id.casefold()].append(change)
-    notes, states = dict(events.notes), dict(events.reviews)
     ask = []
     for ref in dict.fromkeys(refs):
         if any(seen.casefold() == ref.casefold() for seen in ask):
@@ -2057,8 +2064,19 @@ def _live_dependencies(refs, changes, events) -> list[str]:
                     or change.conflicted is not None):
                 break
         else:
-            ask.append(ref)
+            ask.append(found[0].id if found else ref)
     return ask
+
+
+def _merge_candidates(claims, changes, notes, states, end) -> list[str]:
+    """Every pull request one read should ask the merge state of, once, most urgent first.
+
+    The union of what the held waits in ``claims`` await and the old open reviews a listing
+    was silent on, filtered and deduplicated *before* :data:`MERGE_READ_CAP` is spent, so the
+    one bound is never used up by a reference the read would drop or ask twice.
+    """
+    return _live_dependencies([*_awaited(claims), *_stale_candidates(changes, end)],
+                              changes, notes, states)
 
 
 def _expected_schedule(workspace, graph, records, check_in):
@@ -2358,10 +2376,6 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             gaps.append('records changed since this instant: scopes and task tables are read as they are now')
     changes = [change for _, path, change in seen.surface_rows if not (moved and path in moved)]
     changes += seen.repo_changes
-    if not historical:
-        # A listing may not say whether an old open review conflicts; ask for those.
-        words, more = _read_merge_states(workspace, read, _stale_candidates(changes, end))
-        changes, gaps = _with_conflicts(changes, words), [*gaps, *more]
     # A host whose ``gh`` refuses GraphQL lists pulls over REST, which names no conflict.
     if not historical and gh._run in gh._NO_GRAPHQL:
         gaps.append('REST fallback: PR merge-conflict state unread')
@@ -2369,6 +2383,19 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
         progress('reading boards, task records and open reviews')
     # Base CI runs beside the board reads and never past its deadline.
     checks = None
+    merged_words: dict[str, str] = {}
+
+    def merge_words(claims, notes, states):
+        # One bounded read for everything that needs a merge state, asked live and never from
+        # a listing: the pull requests a held wait awaits first, then the old open reviews a
+        # listing was silent on. Deduplicated and filtered first, so the one bound is spent
+        # only on what is worth asking.
+        words, more = _read_merge_states(workspace, read,
+                                         _merge_candidates(claims, changes, notes, states, end))
+        merged_words.update(words)
+        gaps.extend(more)
+        return words
+
     with ThreadPoolExecutor(max_workers=1) as checker:
         pending = None
         if branch_checks and not historical:
@@ -2381,7 +2408,7 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
         events = collect_pulse_events(workspace, graph=graph, changes=changes, since=floor, end=end,
                                       read=read, records=records, board_codec=board_codec,
                                       historical=historical, fetched=fetched, task_logs=logs,
-                                      closed_pulls=seen.closed_pulls)
+                                      closed_pulls=seen.closed_pulls, merge_words=merge_words)
         if pending:
             try:
                 checks = pending.result()
@@ -2419,14 +2446,10 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
     expected_dispatches = read_expected_dispatches(workspace, end, historical)
-    dependencies = {}
-    if not historical:
-        # What a held wait awaits is read live, never from a listing: unknown stays unknown.
-        dependencies, more = _read_merge_states(workspace, read, _live_dependencies(
-            _awaited(events.board_claims), changes, events))
-        gaps.extend(more)
+    # What was read for a held wait is what every open review reports: unknown stays unknown.
+    changes = _with_conflicts(changes, merged_words)
     document = build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
-                           merge_states=dependencies,
+                           merge_states=merged_words,
                            expected_dispatches=expected_dispatches,
                            records=declared, waits=seen.waits, task_holds=task_holds,
                            viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,

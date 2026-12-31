@@ -13,7 +13,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 2. **Self-unblock everything inside your authority before escalating.** A stale local receipt, a broken environment, a dirty worktree, a permit bump, a missing tool — fix it on the spot. Never post `BLOCKED`, and never ask a higher role, for something your own authority already covers.
 
-3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and beyond it the Initiative Lead); a `TOOL-FAULT` follows [the repo-based route below](#tool-fault-routing) and never a guess; and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
+3. **Escalate cleanly, once, to the right role.** Address the role token, never a dying session ID, with the exact binary decision you need. Route by the decision's kind, never the sender's altitude: a product or delivery ruling goes to the Release Lead (and, only where it crosses releases, the Initiative Lead); a `TOOL-FAULT` follows [the repo-based route below](#tool-fault-routing) and never a guess; and spend, scope and publication come to the Owner (`@peteromallet`) ([who decides what](../operating-contract.md#who-decides-what)).
 
 4. **Fail loud and falsifiably, never passively wait.** Every `WAIT` names one concrete trigger and one deadline. After one escalation, or two ticks with zero product progress, change your approach or re-escalate: never repeat an unchanged `READY=0` or `BLOCKED` loop.
 
@@ -21,7 +21,7 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 6. **Leave the board quieter and clearer than you found it.** Delta-only updates on your own board, written with `--body-file`, carrying exact receipts; no bare `CLAIM` spam on a parent board.
 
-7. **Dispatch the work; never do the card yourself.** An orchestrator **dispatches workers and integrates Stage-1 `plan-*`** — it never codes or pushes a product task-card fix in its own session. The drift class seen in `#4418` / `#4076` is exactly this: an orchestrator solving the card instead of routing it to a worker, which quietly removes the worker's proof and the Lead's review. Enforcement is the clear rule plus the [Behaviour Improver](../workstreams/improve/audit-fleet-behaviour.md) audit, never a pre-push hook — the audit scores each wake against this rule, and a direct product push is a finding.
+7. **Dispatch the work; never do the card yourself.** An orchestrator **dispatches workers and integrates Stage-1 `plan-*`** — it never codes or pushes a product task-card fix in its own session. That drift is exactly this: an orchestrator solving the card instead of routing it to a worker, which quietly removes the worker's proof and the Lead's review. Enforcement is the clear rule plus the [Behaviour Improver](../workstreams/improve/audit-fleet-behaviour.md) audit, never a pre-push hook — the audit scores each wake against this rule, and a direct product push is a finding.
 
 ## Responsibility
 
@@ -81,9 +81,9 @@ At your check-in, answer the shared [four labels](../workstreams/check-in.md#whe
 - **NOW** — the one **dispatch or repair** you performed this pass (a manager started, a card re-briefed, a dispatcher unjammed), with its receipt.
 - **LAST** — the **previous card's outcome** — landed, returned for rework, or carried — with the evidence, so the next reader sees whether your last dispatch worked, followed by one [closed-loop carry-over line](../workstreams/check-in.md#closed-loop-carry-over) per open loop.
 
-**Carry your open unblock loops hourly.** Every unblock an orchestrator launches — a re-briefed card, a restarted manager, a re-planned dispatch — is carried in `LAST` **hourly**, in the fixed [closed-loop format](../workstreams/check-in.md#closed-loop-carry-over), until its `expect` artifact exists. The orchestrator is the launcher, so the loop is the orchestrator's even when the acting holder is a worker or a manager; a loop that stops being reported counts as `DROPPED`.
+**Carry your open unblock loops.** Every unblock an orchestrator launches — a re-briefed card, a restarted manager, a re-planned dispatch — is carried in `LAST` in the fixed [closed-loop format](../workstreams/check-in.md#closed-loop-carry-over), reposted as the full ledger **when a loop changes or comes due, and at least every 12 hours**, until its `expect` artifact exists. The orchestrator is the launcher, so the loop is the orchestrator's even when the acting holder is a worker or a manager; an open loop left out of a ledger you repost counts as `DROPPED`; a `STATUS` that carries no `LOOP:` lines leaves your ledger as last posted.
 
-**No per-orchestrator Opus Deep Dives.** The `22 Dec` per-lane Opus dive pattern is **retired**: an orchestrator runs **no Deep Dive of its own**. The lane's fresh-eyes pass is the **Release Lead's `6h` dive**, and the orchestrator's obligation is the hourly loop carry plus the Fast Pulse — one dive per lane would spend a frontier session per lane per cycle for a level the Release Lead's dive already covers ([cadence](../settings.md#check-in-cadence)).
+**No per-orchestrator Opus Deep Dives.** The `22 Dec` per-lane Opus dive pattern is **retired**: an orchestrator runs **no Deep Dive of its own**. The lane's fresh-eyes pass is the **Release Lead's `6h` dive**, and the orchestrator's obligation is the loop ledger repost plus the Fast Pulse — one dive per lane would spend a frontier session per lane per cycle for a level the Release Lead's dive already covers ([cadence](../settings.md#check-in-cadence)).
 
 **Posture and tooling.** `N` is the cheap, fast model for clear work; `X`, `S` and reviews use the frontier model and delegate reading, mechanical edits and checks down to cheap `N` subagents ([route families](../settings.md#route-model-families), [managed worker brief](../workstreams/release-lane-delivery.md#managed-worker-brief)). Read a board by [cursor](../workstreams/boards.md#read-by-cursor), newest-first; never poll a single oldest comment per request, which hides every message after the first. Post a structured request or ruling ([format](../workstreams/boards.md#message-format)) only on a real state change; a routine pass needs only the STATUS the check-in rules require.
 
@@ -93,11 +93,11 @@ At your check-in, answer the shared [four labels](../workstreams/check-in.md#whe
 
 | The failing file lives in… | Route to | Wake |
 | --- | --- | --- |
-| `astrid-dev` (a workspace repo, e.g. `astrid-dev`) | **Initiative Lead** (`#5476`) | `<60s` board wake + the Lead's `2h` `0 */2 * * *` cron |
-| `otto`, `personal-relay`, or the AWS fleet | **Chairman** | `<60s` board wake + the `3h` pulse (`30 */3 * * *`) |
+| A workspace repository (any product repo a lane ships) | **Initiative Lead** | board wake + the Lead's `2h` `0 */2 * * *` cron |
+| `otto`, `personal-relay`, or the AWS fleet | **Chairman** | board wake + the `3h` pulse (`30 */3 * * *`) |
 | Unknown | **Initiative Lead** | reroutes **once**, to the correct home above |
 
-A workspace repo is any product repository a lane ships; a shared repo is `otto`, `personal-relay` or the fleet script tree. An ambiguous or unreadable repo is **unknown** and goes to the Initiative Lead, which reroutes it exactly once rather than bouncing it back to you. The `<60s` board wake is what makes this a route and not a queue: the woken role reads the board within the minute, so a fault never waits a full pulse to be seen.
+A workspace repo is any product repository a lane ships; a shared repo is `otto`, `personal-relay` or the fleet script tree. An ambiguous or unreadable repo is **unknown** and goes to the Initiative Lead, which reroutes it exactly once rather than bouncing it back to you. The board wake is what makes this a route and not a queue: the woken role reads the board when it fires, so a fault does not wait for the next scheduled pulse to be seen.
 
 **A queue is yours to keep moving.** For an ordered queue (phases of a plan, or several projects):
 

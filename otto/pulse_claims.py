@@ -90,6 +90,10 @@ _READY_ZERO = re.compile(r'(?<![\w-])READY[ \t]*[=:][ \t]*0(?![\d.])', re.I)
 #: A ``check-in:`` line the strict parser refuses (no ``slot=``, ``ack=`` or ``next=``) is
 #: still a report, read for its state and counts.
 _CHECK_IN = re.compile(r'^check-in:[ \t]*(?:(ok|idle|blocked|failed)\b)?(.*)$', re.M | re.I)
+#: A gate line may run several subjects together, ``a — why. b/c — why; and more``: each
+#: sentence-ending stop before the next ``subject —`` starts a new item, so a supplier named
+#: in one item is never read as the supplier of another topic.
+_ITEM_BREAK = re.compile(r'(?<=[.;!?])\s+(?=(?:[^\s—;]*[^\s—;.!?]\s+){0,5}[^\s—;]*[^\s—;.!?]\s+—\s)')
 _PULL_REF = re.compile(r'(?<![\w./-])([\w.-]+/[\w.-]+)?#([1-9]\d*)(?![\w:-])')
 _PULL_URL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)', re.I)
 
@@ -130,13 +134,13 @@ def _hold_lines(post, canonical_ref):
         if _gate_label(label):
             listing = not value.strip()
             if value.strip():
-                prose.append(value.strip())
+                prose.extend(_ITEM_BREAK.split(value.strip()))
             if _gate_label(label) == 'gate':
                 key = re.split(r'\s+(?:—|\|)\s+', value.strip(), 1)[0]
                 gates.add(canonical_ref(key, repo).casefold())
             continue
         if listing and _BULLET.match(raw):
-            prose.append(raw.strip())
+            prose.extend(_ITEM_BREAK.split(raw.strip()))
             continue
         listing = False
         if label == 'loop':
@@ -199,6 +203,36 @@ def _mentions_topic(body, ref, *, local_card=False):
     return bool(re.search(r'(?<![\w./-])(?:' + pattern + r')(?![\w-]|\.\w)', body, re.I))
 
 
+def _about(item, ref):
+    """Whether a gate ``item`` speaks of the card ``ref``, also when it heads a list of
+    subjects (``a/b — why``) that a slash would otherwise hide from the match."""
+    if _mentions_topic(item, ref, local_card=True):
+        return True
+    return any(_mentions_topic(name, ref, local_card=True)
+               for name in re.split(r'\s*[/,&]\s*|\s+and\s+', item.partition(' — ')[0]))
+
+
+_CLAUSE_BREAK = re.compile(r'(?<=[.;!?])\s+')
+
+
+def _clauses_about(prose, ref, refs):
+    """The gate clauses that speak of the card ``ref`` among the loops ``refs``.
+
+    A clause stands for the loops it names; one that names none (``until #1222 lands``)
+    continues the clause before it within its item, so a supplier is attached to the cards
+    its own clause or its continuation speaks of and to no other topic of the same line.
+    """
+    found = []
+    for item in prose:
+        owners = ()
+        for clause in _CLAUSE_BREAK.split(item):
+            named = tuple(other for other in refs if _about(clause, other))
+            owners = named or owners
+            if ref in owners:
+                found.append(clause)
+    return found
+
+
 def _hold_pull(fields):
     """Only direct PR links. A new status or issue comment is not a PR change."""
     match = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)/?',
@@ -237,6 +271,13 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
         # Older hand-written next= stamps include redundant zero seconds.
         # Keep the canonical relay grammar and checked publisher unchanged.
         tick = _report(_CLOCK.sub(r'\1Z', post.body), checkin)
+        if not tick and not post.edited and post.url:
+            # A same-role STATUS with no check-in line is an addendum, not a new report: it
+            # closes nothing. The ledger it follows stands, with its first due times, until
+            # a ``resolved:`` line or the age of the last report ends it.
+            active[key] = {ref: hold for ref, hold in previous.items()
+                           if post.at - hold.last.at <= timedelta(hours=24)}
+            continue
         if not tick or post.edited or not post.url or tick['state'] == 'failed':
             continue
         try:
@@ -262,6 +303,7 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
         stalled = bool(blocked and not idle and (zero_ready or activity == 'waiting'))
         report_holds = bool(blocked and (zero_ready or activity == 'waiting'))
         board = post.board.casefold()
+        stated = {}
         for ref, (state, fields) in loops.items():
             if (state not in _OPEN_LOOPS or ref in closed or not _TOPIC.fullmatch(ref)
                     or ref.partition(':')[0] != board):
@@ -269,7 +311,7 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
             old = previous.get(ref)
             if old and post.at - old.last.at > timedelta(hours=24):
                 old = None
-            about = [line for line in prose if _mentions_topic(line, ref, local_card=True)]
+            about = _clauses_about(prose, ref, loops)
             if not old and not (report_holds or state == 'RE_STALLED' or ref in gates or about
                                 or fields.get('depends_on') or fields.get('blocked_by')):
                 continue
@@ -280,15 +322,27 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
             if old and (current := _hold_pull(fields)) and (prior := _hold_pull(old.fields)):
                 changed = (prior, current) if prior != current else old.changed
             repo = post.board.partition('#')[0]
+            # The pull request a loop's receipt links is the one it waits on, as is any
+            # a gate item about this very card names; another card's item never counts.
             awaiting = dict.fromkeys(
                 _pulls(' '.join((fields.get('depends_on', ''), *about)), repo, post.board))
-            active.setdefault(key, {})[ref] = _Hold(
+            if (receipt := _hold_pull(fields)) and receipt not in map(str.casefold, awaiting):
+                awaiting[receipt] = None
+            stated[ref] = _Hold(
                 old.first if old else post, post,
                 (old.idle if old and old.idle else post) if idle else None,
                 (old.stalled if old and old.stalled else post) if stalled else None,
                 scope, fields, changed,
                 # The first stated due time stays: sliding an ETA is not a new deadline.
-                old.due if old and old.due else _due(fields), tuple(awaiting), blocked, zero_ready)
+                min(filter(None, (old.due if old else '', _due(fields))), default=''),
+                tuple(awaiting), blocked, zero_ready)
+        # A status that leaves a still-open wait out of its ledger, or a correction that
+        # restates only some of them, does not close it: only ``resolved:``, or the age of
+        # its last report, does. The earliest due time and first report stay with it.
+        carried = {ref: hold for ref, hold in previous.items()
+                   if ref not in stated and ref not in closed
+                   and post.at - hold.last.at <= timedelta(hours=24)}
+        active[key] = {**carried, **stated}
 
     for key, waiting in active.items():
         for ref, (first, last, idle, stalled, scope, fields, changed, due,

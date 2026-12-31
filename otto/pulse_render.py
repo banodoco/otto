@@ -124,7 +124,7 @@ OBLIGATION_LIMIT = 6
 #: The buckets of a row's :class:`otto.pulse_events.CardFlow`, in the order a reader
 #: acts on them: what is startable first, what merely waits last. ``idle`` is left out
 #: of the line because a card in an unworked project is not work anyone can take.
-FLOW_ORDER = (('ready', 'ready'), ('running', 'running'), ('review', 'review'),
+FLOW_ORDER = (('ready', 'ready'), ('running', 'in progress'), ('review', 'review'),
               ('waiting', 'waiting'), ('to_tick', 'to tick'), ('parked', 'parked'),
               ('check', 'check'))
 #: One plain word per ``quiet_reason``, so a bottleneck held back says why. ``serial``
@@ -1508,7 +1508,8 @@ def _summary_block(doc, *, merged=True):
     faults = _faults_text(doc)
     if faults:
         lines.append(_field('Tool faults', faults))
-    if (healthy := doc.get('host_healthy')) is not None:
+    healthy = doc.get('host_healthy')
+    if healthy is not None or str(doc.get('host_tooling') or '') in HOST_TOOLING_WORDS:
         lines.append(_field('Host', _host_text(doc, healthy)))
     return lines
 
@@ -1521,7 +1522,8 @@ def _host_text(doc, healthy) -> str:
     the reachability sentence exactly as it always read, and a host whose tooling
     *failed* is named as a fault rather than left looking like a working one.
     """
-    reach = ('reachable and running' if healthy else 'not observed reachable and running')
+    reach = ('reachability not observed' if healthy is None
+             else 'reachable and running' if healthy else 'not observed reachable and running')
     tooling = str(doc.get('host_tooling') or '')
     if tooling not in HOST_TOOLING_WORDS:
         return f'{reach} (a host observation, not recovered work)'
@@ -1530,9 +1532,11 @@ def _host_text(doc, healthy) -> str:
 
 
 def _flow_text(flow) -> str:
-    """``20 ready · ≥4 running · …``: where a row's open cards stand, one bucket each.
+    """``20 ready · ≥4 in progress · …``: where a row's open cards stand, one bucket each.
 
-    ``running_floor`` marks ``running`` a lower bound. A whole unread read is said in
+    The ``running`` bucket reads ``in progress``: it is a count of cards seen in progress
+    (a claim or a started branch), never of live host subagent processes. ``running_floor``
+    marks it a lower bound. A whole unread read is said in
     the label rather than bucket by bucket, because the marks it would print are wider
     than the buckets they qualify.
     """
@@ -1540,7 +1544,7 @@ def _flow_text(flow) -> str:
     for key, label in FLOW_ORDER:
         count = int(flow.get(key) or 0)
         # ``running_floor`` marks ``running`` a lower bound even at zero: card starts were
-        # not observed, so ``0 running`` is only a floor and never a proven empty bucket.
+        # not observed, so ``0 in progress`` is only a floor and never a proven empty bucket.
         mark = '\u2265' if key == 'running' and flow.get('running_floor') else ''
         parts.append(f'{mark}{count} {label}')
     return ' \u00b7 '.join(parts)
@@ -2046,14 +2050,15 @@ def _jam_word(doc, ref) -> str:
     if word := JAM_STATES.get(state, ''):
         return word
     return CONFLICT_WORD if any(
-        str(dep.get('id') or '') == str(ref or '') and dep.get('merge_state') == 'conflicting'
+        str(dep.get('id') or '').casefold() == str(ref or '').casefold()
+        and dep.get('merge_state') == 'conflicting'
         for row in doc.get('obligations') or () for dep in row.get('dependencies') or ()) else ''
 
 
 def _pull_row(doc, ref):
     """The document's own ``open_prs`` row for ``ref``, or ``None`` when it listed none."""
     return next((row for row in doc.get('open_prs') or ()
-                 if str(row.get('id') or '') == str(ref or '')), None)
+                 if str(row.get('id') or '').casefold() == str(ref or '').casefold()), None)
 
 
 def _jam_records(doc, row) -> list[dict]:
@@ -2387,10 +2392,11 @@ def _project_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
     table = _Table('PROJECT', _windows(doc))
     actions = _Actions(doc, full)
-    lines = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
-             _own_row(doc, table, summary, str(doc.get('scope') or ''))]
-    lines.extend(_summary_block(doc, merged=False))
-    lines.extend(entry[1] for entry in _bottleneck_entries(doc, _kind(doc), full, actions))
+    head = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
+            _own_row(doc, table, summary, str(doc.get('scope') or '')),
+            *_summary_block(doc, merged=False)]
+    entries = _entries(head, head=len(head))
+    entries.extend(_bottleneck_entries(doc, _kind(doc), full, actions))
     cards = list(doc.get('cards') or ())
     watched = {scope for item in actions.rows.values() for scope in item['on_scopes']}
     shown = cards if full else [card for card in cards
@@ -2400,34 +2406,40 @@ def _project_view(doc, *, full, viewer):
     elsewhere = {**summary, 'action_ids': [
         iid for iid in summary.get('action_ids') or ()
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
-    lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
-    lines.extend(entry[1] for entry in _attention_entries(doc, viewer, full))
-    lines.extend(entry[1] for entry in _obligation_entries(doc, full))
-    lines.extend(_checkpoint_table(doc, shown, actions))
-    lines.extend(entry[1] for entry in _stale_entries(doc, actions))
-    lines.extend(_landed_lines(doc, full))
-    lines.extend(entry[1] for entry in _open_entries(doc, full, actions))
-    lines.extend(entry[1] for entry in _blocked_entries(doc, full, actions))
-    lines.extend(_gap_lines(doc, full))
-    return _finish(lines)
+    entries.extend(actions.under(elsewhere, '  '))
+    entries.extend(_attention_entries(doc, viewer, full))
+    entries.extend(_obligation_entries(doc, full))
+    entries.extend(_checkpoint_entries(doc, shown, actions))
+    entries.extend(_stale_entries(doc, actions))
+    entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
+    entries.extend(_open_entries(doc, full, actions))
+    entries.extend(_blocked_entries(doc, full, actions))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
+    # A project is held to the same page as every other compact zoom: what a many-card
+    # project cannot fit folds by rank, so a loud wait it holds is never pushed off it.
+    return _finish(_fit(entries, full))
 
 
-def _checkpoint_table(doc, shown, actions):
+def _checkpoint_entries(doc, shown, actions):
+    """The card table as budget entries: each card with what is done about it is one group."""
     cards = list(doc.get('cards') or ())
-    lines = ['CARD / STATE / AGE / EVIDENCE']
+    entries = [(_KEEP, 'CARD / STATE / AGE / EVIDENCE', 'card')]
     if not cards:
-        return lines + [f'  nothing read   Ticked {UNKNOWN}']
+        return entries + [(_ROW, f'  nothing read   Ticked {UNKNOWN}', 'card')]
     latest = _evidence(doc)
-    for card in shown:
+    for index, card in enumerate(shown):
+        group = ('card', index)
         point = (latest.get(card.get('id')) or [{}])[-1]
-        lines.append(_card_row(doc.get('generated_at'), _card_name(card.get('id')),
-                               str(card.get('state') or '?'), point, '  '))
+        row = _card_row(doc.get('generated_at'), _card_name(card.get('id')),
+                        str(card.get('state') or '?'), point, '  ')
         under, _ = actions.about(lambda item, cid=card.get('id'): cid in item['on_scopes'], '    ')
-        lines.extend(line for _, line, _ in under)
+        entries.append((_ROW, row, 'card', group))
+        entries.extend(_group([entry[:3] for entry in under], group))
     if len(cards) > len(shown):
-        lines.append(f'  +{len(cards) - len(shown)} landed (--full)')
-    lines.append(f'Ticked {_ticked(doc)}')
-    return lines
+        entries.append((_QUIET, f'  +{len(cards) - len(shown)} landed (--full)', 'card'))
+    entries.append((_KEEP, f'Ticked {_ticked(doc)}', 'card'))
+    return entries
 
 
 def _ticked(doc):

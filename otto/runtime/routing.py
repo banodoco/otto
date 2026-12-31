@@ -41,6 +41,23 @@ that is absent fails closed; a workspace without its own file falls through to
 the agent directory. Resolution fails closed: an unknown route or a missing
 file raises, and no value is silently substituted.
 
+A workspace document may also carry a ``routing_source`` header: the provenance
+record :func:`materialize_routing` writes when it materializes the workspace's
+``model-routing.yaml`` from the pinned default its organisation template
+declares (``otto.templates.pinned_routing``). The header names the publishing
+pack, the template, the template's version label, the SHA-256 of the default
+document **and** the digest of the table the file declares, states the
+workspace's declared intent (``inherit``, ``customize`` or ``replace``) and
+carries each field the workspace set for itself as a dotted path
+(``routes.S.model``). Readers keep reading the file exactly as before — the
+header is validated and then set aside — so brief rendering, ``sync-omp``, the
+CLI and ``otto check`` all read the one effective table, and a document with no
+header (every legacy full file) is read exactly as it always was. Materializing
+refuses before it writes: an ambiguous or unresolvable field path, an invalid
+role default, a dangling alias or route reference, a missing rubric band, a
+header that names a different pack or template, and a direct edit nobody chose
+to keep are each refused by name.
+
 The same module mirrors an OMP agents directory into a ``config.yml``:
 ``python3 -m otto.runtime.routing sync-omp`` maps every ``@route`` an agent
 pins, plus ``task`` and OMP's built-in subagent role aliases (``smol``,
@@ -66,6 +83,7 @@ import os
 import re
 import sys
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 from otto import exits
@@ -78,6 +96,15 @@ __all__ = [
     "REQUIRED_RUBRIC_ROUTES",
     "missing_required_routes",
     "TRANSPORTS",
+    "SOURCE_KEY",
+    "SOURCE_KEYS",
+    "INTENTS",
+    "RoutingDefault",
+    "RoutingPlan",
+    "routing_source",
+    "render_routing_yaml",
+    "plan_routing",
+    "materialize_routing",
     "TOP_LEVEL_KEYS",
     "parse_routing_yaml",
     "normalize_routing",
@@ -120,9 +147,34 @@ REQUIRED_RUBRIC_ROUTES: tuple[str, ...] = ("N", "X", "S", "T")
 #: The transports a route may declare.
 TRANSPORTS = ("native", "cli")
 
-#: The keys a routing document may carry at the top level.
+#: The optional provenance header a materialized routing document carries: the
+#: pack, template, version label, default digest and table digest a workspace's
+#: document was materialized from, the intent it was materialized under, and
+#: every field the workspace set for itself.
+SOURCE_KEY = "routing_source"
+
+#: The keys a routing document may carry at the top level. ``routing_source`` is
+#: the optional provenance header :func:`materialize_routing` writes; it is
+#: validated on load and never a route.
 TOP_LEVEL_KEYS = ("name", "default_route", "defaults_by_role", "aliases", "omp_roles",
-                  "routes")
+                  "routes", SOURCE_KEY)
+
+#: The workspace intents a template routing default is applied under, as
+#: ``plan.md`` ("Template routing") declares them: follow the accepted default,
+#: keep the fields the workspace set itself, or stand a complete table alone.
+INTENTS = ("inherit", "customize", "replace")
+
+#: The fixed keys of the ``routing_source`` header; every other key is one
+#: workspace-set field path (``routes.S.model``).
+SOURCE_KEYS = ("pack", "template", "version", "digest", "materialized", "intent")
+
+#: The top-level sections an explicit field path may address, and how many
+#: trailing names each takes (``routes`` adds the route's own field name).
+_FIELD_SECTIONS = {"default_route": 0, "defaults_by_role": 1, "aliases": 1,
+                   "omp_roles": 1, "routes": 2}
+
+#: A SHA-256 digest as this module writes and reads it.
+_DIGEST = re.compile(r"^[0-9a-f]{64}$")
 
 #: OMP's built-in subagent role aliases. ``sync_omp_config`` mirrors each of
 #: these into the OMP ``config.yml`` ``modelRoles`` from ``defaults_by_role``,
@@ -545,10 +597,10 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
     """Validate a parsed routing document and normalize every entry.
 
     Returns ``{name, path, sha256, default_route, defaults_by_role, aliases,
-    routes}``. Every route entry carries ``{role, model, provider, model_id,
-    effort, transport, delegate_to, read_only, independent, use_for}``, with any
-    alias already expanded. An already-normalized document passes through
-    unchanged.
+    omp_roles, routes, routing_source}``. Every route entry carries
+    ``{role, model, provider, model_id, effort, transport, delegate_to,
+    read_only, independent, use_for}``, with any alias already expanded. An
+    already-normalized document passes through unchanged.
 
     Everything the document references is checked here rather than later:
     ``default_route`` is required and must name a route, as must every
@@ -562,6 +614,11 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         raise ValueError(
             f"unknown top-level key(s) {', '.join(unknown)}; "
             f"expected {', '.join(TOP_LEVEL_KEYS)}")
+    # The optional provenance header a workspace materialized this document
+    # from: validated here, so a malformed one is never read past, and carried
+    # read-only beside the table it describes.
+    source = dict(data[SOURCE_KEY]) if SOURCE_KEY in data else None
+    routing_source(data)
 
     name = data.get("name")
     if name is not None:
@@ -622,6 +679,7 @@ def normalize_routing(data, *, path=None, sha256: str | None = None) -> dict:
         "aliases": aliases,
         "omp_roles": omp_roles,
         "routes": routes,
+        SOURCE_KEY: source,
     }
 
 
@@ -735,6 +793,523 @@ def resolve_routing(*, routing=None, path=None, workspace=None, env=None) -> dic
             f"no {DEFAULT_FILENAME} found: pass routing=, path=, set {ENV_VAR}, "
             "or keep one in the workspace or the agent directory")
     return table
+
+
+# --------------------------------------------------------------------------- #
+# A workspace document materialized from a pinned template default
+# --------------------------------------------------------------------------- #
+def _digest_text(value, *, where: str) -> str:
+    """One ``sha256`` digest as this module writes it."""
+    text = str(value)
+    if not _DIGEST.fullmatch(text):
+        raise ValueError(f"{where} must be a sha256 digest, got {value!r}")
+    return text
+
+
+def _intent(value, *, where: str) -> str:
+    """One declared workspace intent."""
+    text = str(value)
+    if text not in INTENTS:
+        raise ValueError(f"{where} must be one of {', '.join(INTENTS)}, got {value!r}")
+    return text
+
+
+def _field_path(path: str) -> str:
+    """Validate one explicit field path (``routes.S.model``), returning it.
+
+    The grammar is the document's own: ``default_route``, one entry of
+    ``defaults_by_role``/``aliases``/``omp_roles``, or one field of one route
+    (``routes.<name>.<field>``). A route named for a section (``routes.routes``),
+    a path that names no field of a route, and an unknown section are refused
+    rather than guessed at.
+    """
+    section, _, rest = path.partition(".")
+    if section not in _FIELD_SECTIONS:
+        raise ValueError(
+            f"{SOURCE_KEY}: {path!r} is not a routing field path; name one of "
+            f"{', '.join(sorted(_FIELD_SECTIONS))}")
+    taken = _FIELD_SECTIONS[section]
+    if taken == 0:
+        if rest:
+            raise ValueError(
+                f"{SOURCE_KEY}: {path!r} names no entry; write {section!r} on its own")
+        return path
+    if taken == 2:
+        name, dot, attribute = rest.rpartition(".")
+        if not dot or not name or attribute not in ROUTE_FIELDS:
+            raise ValueError(
+                f"{SOURCE_KEY}: {path!r} must name one field of one route "
+                f"({', '.join(ROUTE_FIELDS)}); for example routes.S.model")
+        return path
+    if not rest:
+        raise ValueError(
+            f"{SOURCE_KEY}: {path!r} names no entry; write {section}.<name>")
+    return path
+
+
+def _explicit_fields(header: Mapping, *, where: str) -> dict:
+    """The field paths one header sets for the workspace, validated and sorted."""
+    explicit = {}
+    for key, value in header.items():
+        path = str(key)
+        if path in SOURCE_KEYS:
+            continue
+        explicit[_field_path(path)] = value
+    if header.get("intent") == "replace" and explicit:
+        raise ValueError(
+            f"{where}: intent 'replace' stands a complete table alone and inherits "
+            f"nothing; remove {', '.join(sorted(explicit))}")
+    return dict(sorted(explicit.items()))
+
+
+def routing_source(document) -> dict | None:
+    """The provenance header one routing document declares, validated.
+
+    ``document`` is a parsed routing mapping or routing YAML text. The result is
+    ``None`` for a document with no ``routing_source`` key — every legacy full
+    file — and otherwise the verified provenance of a materialized one:
+    ``pack``, ``template``, ``version``, ``digest`` (the pinned default
+    document's SHA-256), ``materialized`` (this file's own table digest),
+    ``intent`` (one of :data:`INTENTS`) and ``explicit`` (every field path the
+    workspace set for itself, with its value).
+
+    A header missing a provenance key, a digest that is not a ``sha256``, an
+    unknown intent, an ambiguous or unresolvable field path and an explicit
+    field on a replacement table are each refused by name.
+    """
+    if isinstance(document, str):
+        document = parse_routing_yaml(document)
+    if not isinstance(document, Mapping):
+        raise ValueError("routing configuration must be a mapping")
+    if SOURCE_KEY not in document:
+        return None
+    header = document[SOURCE_KEY]
+    if not isinstance(header, Mapping):
+        raise ValueError(f"{SOURCE_KEY} must be a mapping of provenance keys")
+    missing = [key for key in SOURCE_KEYS if key not in header]
+    if missing:
+        raise ValueError(
+            f"{SOURCE_KEY}: missing {', '.join(missing)}; a materialized document "
+            f"records {', '.join(SOURCE_KEYS)}")
+    return {
+        "pack": _text(header["pack"], where=f"{SOURCE_KEY}.pack"),
+        "template": _text(header["template"], where=f"{SOURCE_KEY}.template"),
+        "version": _text(header["version"], where=f"{SOURCE_KEY}.version"),
+        "digest": _digest_text(header["digest"], where=f"{SOURCE_KEY}.digest"),
+        "materialized": _digest_text(header["materialized"],
+                                     where=f"{SOURCE_KEY}.materialized"),
+        "intent": _intent(header["intent"], where=f"{SOURCE_KEY}.intent"),
+        "explicit": _explicit_fields(header, where=SOURCE_KEY),
+    }
+
+
+def _table_digest(table: Mapping) -> str:
+    """The canonical digest of one routing table, its provenance header excluded.
+
+    Formatting, comments and key order do not change it; a changed value does.
+    This is the identity a materialized document records about itself, so an
+    edit made after materialization is visible without reading a second file.
+    """
+    body = {key: value for key, value in table.items() if key != SOURCE_KEY}
+    text = json.dumps(body, sort_keys=True, separators=(",", ":"), default=str)
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def _scalar_text(value, *, where: str) -> str:
+    """One routing scalar as a single YAML line that reads back as itself."""
+    if isinstance(value, bool):
+        return "true" if value else "false"
+    if not isinstance(value, str) or value != value.strip():
+        raise ValueError(f"{where} must be a string with no surrounding whitespace")
+    if value.isdigit():
+        # A version label or any other all-digit value stays a string: this
+        # module reads one back either way, and another YAML reader would not.
+        return json.dumps(value)
+    return _config_scalar(value, where=where)
+
+
+def _render_table(table: Mapping) -> list[str]:
+    """The body lines of one routing table, in the canonical schema order."""
+    unknown = sorted(set(table) - set(TOP_LEVEL_KEYS))
+    if unknown:
+        raise ValueError(
+            f"cannot render unknown top-level key(s) {', '.join(unknown)}; "
+            f"expected {', '.join(TOP_LEVEL_KEYS)}")
+    lines: list[str] = []
+    if table.get("name") is not None:
+        lines.append(f"name: {_scalar_text(table['name'], where='name')}")
+    lines.append(f"default_route: {_scalar_text(table.get('default_route'), where='default_route')}")
+    for section in ("defaults_by_role", "aliases", "omp_roles"):
+        entries = table.get(section) or {}
+        if not isinstance(entries, Mapping):
+            raise ValueError(f"{section} must be a mapping of names to values")
+        if not entries:
+            continue
+        lines.append(f"{section}:")
+        for name, value in sorted(entries.items()):
+            lines.append(f"  {name}: {_scalar_text(value, where=f'{section}.{name}')}")
+    routes = table.get("routes") or {}
+    if not isinstance(routes, Mapping) or not routes:
+        raise ValueError("a routing document defines no routes")
+    lines.append("routes:")
+    for name, entry in sorted(routes.items()):
+        if not isinstance(entry, Mapping):
+            raise ValueError(f"routes.{name} must be a mapping of fields")
+        unknown_fields = sorted(set(entry) - set(ROUTE_FIELDS))
+        if unknown_fields:
+            raise ValueError(
+                f"routes.{name}: unknown field(s) {', '.join(unknown_fields)}; "
+                f"expected {', '.join(ROUTE_FIELDS)}")
+        lines.append(f"  {name}:")
+        for attribute in ROUTE_FIELDS:
+            value = entry.get(attribute)
+            if value is None:
+                continue
+            lines.append(f"    {attribute}: "
+                         f"{_scalar_text(value, where=f'routes.{name}.{attribute}')}")
+    return lines
+
+
+def render_routing_yaml(table, *, source=None) -> str:
+    """Render one routing table, and its optional provenance header, as YAML text.
+
+    ``table`` is a raw routing document (the form :func:`parse_routing_yaml`
+    returns); ``source`` is a provenance header (see :func:`routing_source`), or
+    ``None`` for a plain document. Every scalar is written so that it reads back
+    as itself, and a value or key this schema does not declare is refused rather
+    than dropped. ``parse_routing_yaml`` of the result is the same table.
+    """
+    if isinstance(table, str):
+        table = parse_routing_yaml(table)
+    if not isinstance(table, Mapping):
+        raise ValueError("routing configuration must be a mapping")
+    if _is_normalized(table):
+        raise ValueError("render the routing document text, not a normalized table")
+    lines: list[str] = []
+    if source is not None:
+        header = routing_source({SOURCE_KEY: source}) or {}
+        lines.append(f"{SOURCE_KEY}:")
+        for key in SOURCE_KEYS:
+            lines.append(f"  {key}: {_scalar_text(header[key], where=f'{SOURCE_KEY}.{key}')}")
+        for path, value in header["explicit"].items():
+            lines.append(f"  {path}: {_scalar_text(value, where=f'{SOURCE_KEY}.{path}')}")
+    lines.extend(_render_table({key: value for key, value in table.items()
+                                if key != SOURCE_KEY}))
+    return "\n".join(lines) + "\n"
+
+
+@dataclass(frozen=True)
+class RoutingDefault:
+    """One pinned routing default: its identity and its document text.
+
+    ``otto.templates.pinned_routing`` reads it out of the pack a workspace's
+    organisation template is published by; :func:`plan_routing` accepts it, its
+    mapping form, ``bytes`` or the document text itself.
+    """
+
+    text: str
+    pack: str = ""
+    template: str = ""
+    version: str = ""
+    digest: str = ""
+    source: str = ""
+
+    def to_dict(self) -> dict:
+        return {"pack": self.pack, "template": self.template, "version": self.version,
+                "digest": self.digest, "source": self.source, "text": self.text}
+
+
+def _pinned_default(value, *, where: str = "default") -> RoutingDefault:
+    """One pinned default, however the caller holds it."""
+    if isinstance(value, RoutingDefault):
+        return value
+    if isinstance(value, bytes):
+        try:
+            value = value.decode("utf-8")
+        except UnicodeDecodeError as exc:
+            raise ValueError(f"{where} is not UTF-8 text: {exc}") from None
+    if isinstance(value, str):
+        return RoutingDefault(text=value,
+                              digest=hashlib.sha256(value.encode("utf-8")).hexdigest())
+    if isinstance(value, Mapping):
+        if {"pack", "template", "version", "digest", "text"} <= set(value):
+            text = value["text"]
+            if not isinstance(text, str):
+                raise ValueError(f"{where}: text must be the document's YAML text")
+            digest = _digest_text(value["digest"], where=f"{where}.digest")
+            if hashlib.sha256(text.encode("utf-8")).hexdigest() != digest:
+                raise ValueError(
+                    f"{where}: digest {digest[:12]} is not the digest of the "
+                    "document that was read")
+            return RoutingDefault(text=text, pack=str(value["pack"]),
+                                  template=str(value["template"]),
+                                  version=str(value["version"]), digest=digest,
+                                  source=str(value.get("source", "")))
+        text = render_routing_yaml(value)
+        return RoutingDefault(text=text,
+                              digest=hashlib.sha256(text.encode("utf-8")).hexdigest())
+    raise ValueError(
+        f"{where} must be routing YAML text, a routing mapping, or the mapping "
+        "otto.templates.pinned_routing returns")
+
+
+@dataclass(frozen=True)
+class RoutingPlan:
+    """What one materialization would write — computed without writing anything.
+
+    ``table`` is the effective, normalized routing table readers use, and
+    ``document`` the exact text :func:`materialize_routing` writes: the plan's
+    provenance header plus the table. ``previous`` is the workspace's own table
+    as it stands, or ``None`` when the workspace has no document yet;
+    ``local_edits`` are the field paths where that table differs from the
+    incoming default, in path order.
+    """
+
+    path: Path
+    intent: str
+    default: RoutingDefault
+    explicit: tuple[tuple[str, object], ...]
+    before: str
+    previous: dict | None
+    local_edits: tuple[str, ...]
+    table: dict
+    document: str
+
+    @property
+    def changed(self) -> bool:
+        """Whether writing the plan would change the document's bytes."""
+        return self.before != hashlib.sha256(self.document.encode("utf-8")).hexdigest()
+
+    def to_dict(self) -> dict:
+        """A JSON-ready summary: identity, intent, explicit fields and change."""
+        return {"path": str(self.path), "intent": self.intent,
+                "source": {"pack": self.default.pack, "template": self.default.template,
+                           "version": self.default.version,
+                           "digest": self.default.digest},
+                "explicit": [[path, value] for path, value in self.explicit],
+                "local_edits": list(self.local_edits), "before": self.before,
+                "changed": self.changed}
+
+
+def _diff_paths(default_table: Mapping, local_table: Mapping) -> tuple[str, ...]:
+    """The field paths where ``local_table`` differs from ``default_table``."""
+    found: set[str] = set()
+
+    def walk(path: str, default_value, local_value) -> None:
+        if isinstance(default_value, Mapping) and isinstance(local_value, Mapping):
+            for key in set(default_value) | set(local_value):
+                walk(f"{path}.{key}" if path else str(key),
+                     default_value.get(key, _MISSING), local_value.get(key, _MISSING))
+            return
+        if default_value != local_value:
+            found.add(path)
+
+    walk("", default_table, local_table)
+    return tuple(sorted(found))
+
+
+def _copy_table(table: Mapping) -> dict:
+    """A routing table copied deep enough to edit: its sections and their entries.
+
+    The default a workspace materializes from is shared with its caller, so an
+    edit made while merging must never reach back into it.
+    """
+    return {section: ({name: dict(entry) if isinstance(entry, Mapping) else entry
+                       for name, entry in value.items()}
+                      if isinstance(value, Mapping) else value)
+            for section, value in table.items()}
+
+
+def _merge_table(default_table: Mapping, explicit: Mapping) -> dict:
+    """The default table with each explicit field set over it; the input is untouched."""
+    table = _copy_table(default_table)
+    for path, value in explicit.items():
+        section, _, rest = path.partition(".")
+        if _FIELD_SECTIONS.get(section) == 0:
+            table[section] = value
+            continue
+        name, _, attribute = rest.rpartition(".")
+        if _FIELD_SECTIONS.get(section) == 2:
+            entry = table.setdefault(section, {})
+            if not isinstance(entry, dict):
+                raise ValueError(f"{section} must be a mapping of routes")
+            route = entry.setdefault(name, {})
+            if not isinstance(route, dict):
+                raise ValueError(f"{section}.{name} must be a mapping of fields")
+            route[attribute] = value
+            continue
+        entries = table.setdefault(section, {})
+        if not isinstance(entries, dict):
+            raise ValueError(f"{section} must be a mapping of names to values")
+        entries[rest] = value
+    return table
+
+
+def _check_alias_references(table: Mapping, *, where: str) -> None:
+    """Refuse a route whose ``model`` names nothing this table resolves.
+
+    A route's ``model`` is either an alias declared beside it or a concrete
+    ``provider/model`` id. A bare word that is neither is a reference to an
+    alias this table does not declare — dangling — and is refused here rather
+    than written into a workspace, where every reader would treat it as a
+    literal model id.
+    """
+    aliases = table.get("aliases") or {}
+    for name, entry in (table.get("routes") or {}).items():
+        if not isinstance(entry, Mapping):
+            continue
+        model = entry.get("model")
+        if not isinstance(model, str) or model in aliases or "/" in model:
+            continue
+        raise ValueError(
+            f"{where}: routes.{name}.model names {model!r}, which resolves to no "
+            f"alias and to no provider/model id; declared aliases: "
+            f"{', '.join(sorted(aliases)) or '(none)'}")
+
+
+def plan_routing(workspace, default, *, path=None, intent=None, explicit=None) -> RoutingPlan:
+    """Compute the workspace-local document one pinned default would materialize.
+
+    ``workspace`` is the workspace directory and ``default`` the pinned default
+    of the organisation template it selected (``otto.templates.pinned_routing``,
+    or its document text). Nothing is written: the returned
+    :class:`RoutingPlan` carries the effective table readers use, the exact
+    document text, and the identity of the default it came from.
+
+    ``intent`` is one of :data:`INTENTS` and ``explicit`` a mapping of field
+    paths (``routes.S.model``) to the values the workspace keeps for itself.
+    ``None`` adopts what the workspace's own document declares — for a document
+    with no provenance, ``inherit`` with nothing explicit.
+
+    A workspace that already keeps a document of its own is never overwritten on
+    a guess: a document materialized here and edited since (its table digest no
+    longer matches the one recorded), and a document with no provenance at all,
+    are refused until the caller states ``intent`` or ``explicit``. The refusal
+    comes before any write, as do an ambiguous field path, a header naming a
+    different pack or template, a dangling alias or route reference, an invalid
+    role default and a table missing a rubric band.
+    """
+    if intent is not None:
+        intent = _intent(intent, where="intent")
+    if explicit is not None:
+        if not isinstance(explicit, Mapping):
+            raise ValueError("explicit must be a mapping of field paths to values")
+        explicit = {_field_path(str(name)): value for name, value in explicit.items()}
+    pinned = _pinned_default(default)
+    default_table = parse_routing_yaml(pinned.text)
+    target = Path(path) if path is not None else Path(workspace) / DEFAULT_FILENAME
+    try:
+        before_bytes = target.read_bytes()
+    except FileNotFoundError:
+        before_bytes = None
+    except OSError as exc:
+        raise ValueError(f"{target}: {exc}") from None
+    previous = (parse_routing_yaml(before_bytes.decode("utf-8"))
+                if before_bytes is not None else None)
+    if previous is not None:
+        # Refuse a malformed local document here, before any write touches it.
+        normalize_routing(previous, path=target,
+                          sha256=hashlib.sha256(before_bytes).hexdigest())
+    local_table = (None if previous is None
+                   else {key: value for key, value in previous.items() if key != SOURCE_KEY})
+    header = None if previous is None else routing_source(previous)
+    if header is not None:
+        if pinned.template and (header["pack"], header["template"]) != (pinned.pack,
+                                                                       pinned.template):
+            raise ValueError(
+                f"{target}: materialized from {header['pack']}/{header['template']}, "
+                f"not {pinned.pack}/{pinned.template}; detach the local table or "
+                "replace it deliberately")
+    edited = False
+    if previous is not None:
+        edited = header is None or _table_digest(local_table) != header["materialized"]
+    if edited and intent is None and explicit is None:
+        if header is None:
+            raise ValueError(
+                f"{target}: this workspace already keeps its own routing document, "
+                "which records no provenance; state intent= to adopt, keep or "
+                "customize it")
+        raise ValueError(
+            f"{target}: edited since it was materialized from "
+            f"{header['pack']}/{header['template']}@{header['version']} (recorded "
+            f"table digest {header['materialized'][:12]}, now "
+            f"{_table_digest(local_table)[:12]}); state intent= to keep the table "
+            "alone, or explicit= to keep named fields")
+    chosen_intent = intent or (header["intent"] if header is not None else "inherit")
+    if explicit is not None:
+        chosen = dict(explicit)
+    elif header is not None:
+        chosen = dict(header["explicit"])
+    else:
+        chosen = {}
+    if chosen_intent == "replace":
+        if local_table is None:
+            raise ValueError(
+                f"{target}: intent 'replace' keeps the workspace's own complete "
+                "table, and this workspace has none")
+        if chosen:
+            raise ValueError(
+                "intent 'replace' inherits nothing, so it takes no explicit fields; "
+                "edit the workspace's own table instead")
+        document_table = dict(local_table)
+    else:
+        document_table = _merge_table(default_table, chosen)
+    document = render_routing_yaml(document_table, source={
+        "pack": pinned.pack, "template": pinned.template, "version": pinned.version,
+        "digest": pinned.digest, "materialized": _table_digest(document_table),
+        "intent": chosen_intent, **chosen})
+    # The document must read back as itself before anything is written.
+    written = parse_routing_yaml(document)
+    table = normalize_routing(written)
+    missing = missing_required_routes(table)
+    if missing:
+        raise ValueError(
+            f"{target}: no route names rubric band(s) {', '.join(missing)}; name a "
+            f"route for each of {', '.join(REQUIRED_RUBRIC_ROUTES)}")
+    _check_alias_references({key: value for key, value in written.items()
+                             if key != SOURCE_KEY}, where=str(target))
+    return RoutingPlan(path=target, intent=chosen_intent, default=pinned,
+                       explicit=tuple(sorted(chosen.items())),
+                       before=("" if before_bytes is None
+                               else hashlib.sha256(before_bytes).hexdigest()),
+                       previous=local_table,
+                       local_edits=(() if local_table is None
+                                    else _diff_paths(default_table, local_table)),
+                       table=table, document=document)
+
+
+def materialize_routing(workspace, default, *, path=None, intent=None, explicit=None) -> RoutingPlan:
+    """Write the workspace-local ``model-routing.yaml`` a pinned default materializes.
+
+    :func:`plan_routing` computes and validates everything first, so a broken
+    reference, an ambiguous target or an undecided local edit is refused before
+    a single byte is written. The document is then written whole and moved into
+    place atomically, and the plan is returned; a write that would change
+    nothing leaves the file untouched.
+    """
+    plan = plan_routing(workspace, default, path=path, intent=intent, explicit=explicit)
+    if plan.changed:
+        _write_atomic(plan.path, plan.document)
+    return plan
+
+
+def _write_atomic(path: Path, text: str) -> None:
+    """Write ``text`` to ``path`` in one move, creating the directory if needed."""
+    import tempfile
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    handle, temporary = tempfile.mkstemp(dir=str(path.parent), prefix=f".{path.name}.",
+                                         suffix=".tmp")
+    try:
+        with os.fdopen(handle, "w", encoding="utf-8") as stream:
+            stream.write(text)
+        os.replace(temporary, path)
+    except BaseException:
+        try:
+            os.unlink(temporary)
+        except OSError:
+            pass
+        raise
 
 
 # --------------------------------------------------------------------------- #

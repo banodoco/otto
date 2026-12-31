@@ -352,6 +352,39 @@ def observe(dispatch, args, *, now):
     return snapshot
 
 
+#: A controller status older than this is a heartbeat that stopped, not an observation.
+STATUS_MAX_AGE = 900
+HOST_STATES = {'running': (True, True), 'unreachable': (False, True), 'stopped': (False, False),
+               'unknown': (None, None)}
+
+
+def host_observation(args, now):
+    """The dispatcher host as the controller's published ``status.json`` row reports it.
+
+    ``reachable`` and ``running`` are this supervisor's own reading (``--host-state``), and
+    a host it did not read is ``null`` (unobserved), never assumed ``running``;
+    ``tool_readiness`` is carried exactly as the controller published it for the
+    schedule, never inferred from reachability. A status that is unreadable, from the
+    future, older than :data:`STATUS_MAX_AGE` or without that schedule's host yields
+    no host at all: an unread host is omitted, never reported healthy.
+    """
+    if args.controller_status is None:
+        return None
+    try:
+        status = _object(args.controller_status)
+        age = (now - _moment(status['published_at'])).total_seconds()
+        rows = [row for row in status['schedules'] if isinstance(row, dict)
+                and row.get('name') == (args.controller_schedule or args.schedule_id)]
+        host = rows[0].get('host') if len(rows) == 1 else None
+        if not 0 <= age <= STATUS_MAX_AGE or not isinstance(host, str) or not host.strip():
+            return None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+    reachable, running = HOST_STATES[args.host_state or 'unknown']
+    return dict(host=host, observed_at=now.isoformat(), reachable=reachable, running=running,
+                tool_readiness=rows[0].get('tool_readiness'))
+
+
 def _positive(value):
     seconds = int(value)
     if seconds <= 0:
@@ -372,6 +405,12 @@ def main(argv=None):
                         help='also export guarded native receipts for a separately authorized reader')
     parser.add_argument('--latest-pass', type=Path, help='latest matching detached controller log')
     parser.add_argument('--pass-schedule-id', help='schedule that generated the supplied log')
+    parser.add_argument('--controller-status', type=Path,
+                        help="the controller's published status.json, to carry its host and tool readiness")
+    parser.add_argument('--controller-schedule',
+                        help='schedule name in that status (default: --schedule-id)')
+    parser.add_argument('--host-state', choices=sorted(HOST_STATES),
+                        help="this supervisor's reading of the host the status names; omit when unread")
     parser.add_argument('--lane', required=True)
     parser.add_argument('--dispatcher', required=True, help='managed assignment accountable for recovering dispatch')
     parser.add_argument('--run', required=True, help='stable run identifier across retries and permit renewal')
@@ -395,6 +434,11 @@ def main(argv=None):
         print(f'Astrid dispatch observation incomplete ({type(exc).__name__})', file=sys.stderr)
         now = datetime.now(timezone.utc).isoformat()
         snapshot = dict(observed_at=now, valid_until=now, complete=False, expectations=[])
+    # Read apart from the dispatch policy (a policy failure still reports the host), and
+    # at the snapshot's own instant, since a host cannot be observed after its snapshot.
+    host = host_observation(args, _moment(snapshot['observed_at']))
+    if host is not None:
+        snapshot['host'] = host
     print(json.dumps(snapshot))
     return 0
 

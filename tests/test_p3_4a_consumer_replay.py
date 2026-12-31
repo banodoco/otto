@@ -107,13 +107,14 @@ UNLISTED_ANCHORS = ("otto:roles/chairman", "otto:settings", "otto:workstreams/re
 PREVIEW_SHAPES = ("as-declared", "direct-pin", "legacy-pin-without-previous",
                   "legacy-pin-with-previous")
 #: The entry declaration fields the pinned reader's own template carries. The
-#: conversion declares ``seeds`` and ``appends`` beside them (RS3 finding 7), so
-#: a preview inventory is compared on this shared surface — the two readings
+#: conversion declares ``seeds`` and ``appends`` beside them (RS3 finding 7),
+#: and the delivery pack declares one routing default the same way (MA-8), so a
+#: preview inventory is compared on this shared surface — the two readings
 #: express the same decision — and the added declarations are checked as their
 #: own fact instead of being read as a difference of decision.
 SHARED_ENTRY_FIELDS = ("copies", "declarations", "documents", "project_templates",
                        "replaceable", "settings", "starter_paths", "version")
-ADDED_ENTRY_FIELDS = ("appends", "seeds")
+ADDED_ENTRY_FIELDS = ("appends", "routing", "seeds")
 
 RECORDED = json.loads(REPLAY.read_text(encoding="utf-8"))
 WITNESS = json.loads((EVIDENCE / "p3-4a-t1-parity.json").read_text(encoding="utf-8"))

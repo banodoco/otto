@@ -13,9 +13,9 @@
 - **One boundary rule.** A reviewed pull request is opened only for a decision a reviewer could reasonably refuse; execution events, evidence and projections each have their own home, computed on read and frozen once at `Final`.
 - **Served, not green.** Adherence is renamed `GREEN`/`RED` → `SERVED`/`MISSED` and effort is a denominator only, so a pulse never reports health it cannot observe.
 
-**Status:** active
+**Status:** queued
 
-**Owner:** Unassigned
+**Owner:** owner
 
 **Estimate:** TBD — six ordered cards (`UP-1`…`UP-6`) across `otto/surfaces.py`, one new reader (`otto/pulse.py`), one new event store (`otto/task_events.py`) and two consumer repositories (Otto dev and `astrid-dev`). Size `UP-1` before the rest; no card is startable without a lane brief and an owner ruling on `UP-D1`–`UP-D4` in [inputs.md](inputs.md#owner-decisions). These are planning estimates, not measured elapsed work.
 

@@ -15,13 +15,13 @@ Two depths govern every continuing role: a **Fast Pulse** on an actual wake even
 | Orchestrator | `board_wake` event + 30–60m fallback | none |
 | Release Lead | `board_wake` event + 1h fallback | 6h |
 | Initiative Lead | `board_wake` event + 6h fallback | 12h |
-| Chairman | native wake + `3h` scheduled pass (plus a conditional `1h` loop-carry pulse while loops are open) | 24h |
+| Chairman | native wake + `3h` scheduled pass (open loops follow the [12h loop-repost rule](workstreams/check-in.md#closed-loop-carry-over)) | 24h |
 
 **Mr. Backstop's clocks are not rows in this table.** Its five horizons read one **Backstop tick** (default `3h`) taken at `1×`, `2×`, `4×`, `8×` and `56×` ([the five horizons](roles/mr-backstop.md#the-five-horizons-on-one-tick-clock), [the cadences](#backstop-cadences)). None replaces another, and none is a second name for the Chairman's `3h` pass.
 
 **The Deep Dive cadences are not inverted, and they are not per-orchestrator.** The **Release Lead `6h`** and the **Initiative Lead `12h`** are the two top-level dives, and they run as their own scheduled sessions — never a soft clause inside a pulse. There are **no per-orchestrator Opus Deep Dives** — one dive per lane would waste roughly 128 Opus sessions a day for a level the Release Lead's `6h` dive already covers.
 
-**The Chairman's clock is one `3h` scheduled pass, plus a conditional `1h` loop-carry pulse.** The `3h` pass (`30 */3 * * *`) is the machine-bound portfolio clock that notices dead roles and machinery faults, and the `24h` Deep Dive is the systemic pass, so a slow pulse is never read as a wide window. The `1h` figure is **not a second, competing schedule**: it fires **only while the Chairman holds open unblock loops**, which it carries hourly in the fixed [closed-loop format](workstreams/check-in.md#closed-loop-carry-over). With zero open loops the Chairman wakes on the `3h` pass and nothing else — an earlier revision listed both intervals as if both were unconditional, and this is the one reading that resolves it.
+**The Chairman's clock is one `3h` scheduled pass, and its open loops follow the one loop-repost rule.** The `3h` pass (`30 */3 * * *`) is the machine-bound portfolio clock that notices dead roles and machinery faults, and the `24h` Deep Dive is the systemic pass, so a slow pulse is never read as a wide window. There is **no second, competing schedule**: while the Chairman holds open unblock loops it reposts the full ledger in the fixed [closed-loop format](workstreams/check-in.md#closed-loop-carry-over) **when a loop changes or comes due, and at least every 12 hours** — on the `3h` pass it is already on, never on a clock of its own.
 
 ## Backstop cadences
 

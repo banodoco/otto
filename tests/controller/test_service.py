@@ -664,6 +664,51 @@ def _contend(root, barrier, holder):
 PINS = {"declared_pin": "a" * 40, "observed_pin": "a" * 40}
 
 
+class LaunchRecordTest(ServiceCase):
+    """A launch is published with the run's own start, finish and exit code."""
+
+    def launch_of(self, reply, returncode):
+        def popen(argv, **kwargs):
+            return SimpleNamespace(pid=12, communicate=lambda timeout: (json.dumps(reply), ""),
+                                   returncode=returncode)
+        service = self.service([clock_row("s", "h")], popen=popen)
+        service.tick()
+        self.finish(service)
+        report = service.tick()
+        launch, = report["launches"]
+        return launch
+
+    def test_a_green_launch_carries_its_run_clock_and_a_zero_exit(self):
+        launch = self.launch_of({"status": "ok", "launched": True}, 0)
+        self.assertEqual(("ok", 0), (launch["status"], launch["returncode"]))
+        self.assertEqual(launch["at"], launch["finished_at"])
+        self.assertLessEqual(launch["started_at"], launch["finished_at"])
+
+    def test_a_red_launch_carries_its_exit_code(self):
+        launch = self.launch_of({"status": "failed", "launched": True}, 3)
+        self.assertEqual(("failed", 3), (launch["status"], launch["returncode"]))
+        self.assertLessEqual(launch["started_at"], launch["finished_at"])
+
+    def test_a_timed_out_or_refused_run_is_not_published_as_a_launch_at_all(self):
+        # Neither woke anything: no launch row, so nothing to attach an exit code to.
+        for reply, code in (({"status": "failed", "launched": False, "outcome": "refused"}, 4),
+                            ({}, 124)):
+            with self.subTest(returncode=code):
+                self.setUp()
+
+                def popen(argv, code=code, reply=reply, **kwargs):
+                    def communicate(timeout):
+                        if code == 124 and timeout:
+                            raise subprocess.TimeoutExpired(argv, timeout)
+                        return json.dumps(reply), ""
+                    return SimpleNamespace(pid=999999, communicate=communicate, returncode=code,
+                                           kill=lambda: None)
+                service = self.service([clock_row("s", "h")], popen=popen)
+                service.tick()
+                self.finish(service)
+                self.assertEqual([], service.tick()["launches"])
+
+
 class ToolReadinessTest(ServiceCase):
     """Wave 3 / N4: a launch never speaks for the tooling on the host it ran on."""
 
@@ -685,7 +730,8 @@ class ToolReadinessTest(ServiceCase):
 
     def test_a_green_launch_never_clears_a_failure_and_only_a_ready_proof_recovers_it(self):
         failed = {"status": "failed", "sender_ready": False, "fault": "omp_missing"} | PINS
-        recovery = {"status": "ready", "sender_ready": True} | PINS
+        recovery = {"status": "ready", "sender_ready": True, "host": "h",
+                    "checked_at": _iso(NOW + timedelta(seconds=61))} | PINS
         popen = self.popen_from([
             {"status": "ok", "launched": True, "tool_readiness": failed},
             {"status": "ok", "launched": True},                                  # exit 0, no proof
@@ -710,6 +756,40 @@ class ToolReadinessTest(ServiceCase):
                         failed_report["errors"])
         self.assertEqual("ready", reports[-1]["tooling"]["status"])
 
+    def sticky_failure(self, *replies):
+        """A recorded fault, then one launch per ``replies`` entry; the last ``tool_readiness`` held."""
+        failed = {"status": "failed", "sender_ready": False, "fault": "omp_missing", "host": "h",
+                  "checked_at": _iso(NOW + timedelta(seconds=30))} | PINS
+        popen = self.popen_from([{"status": "ok", "launched": True, "tool_readiness": failed},
+                                 *({"status": "ok", "launched": True, "tool_readiness": reply}
+                                   for reply in replies)])
+        service = self.service([clock_row("s", "h", kind="cron", schedule="* * * * *")], popen=popen)
+        for _ in range(len(replies) + 2):
+            service.tick()
+            self.finish(service)
+            self.clock.advance(60)
+        return self.readiness()
+
+    def test_an_older_undated_stale_or_other_host_ready_never_clears_a_recorded_failure(self):
+        ready = {"status": "ready", "sender_ready": True} | PINS
+        cases = {
+            "reordered older proof": ready | {"host": "h", "checked_at": _iso(NOW + timedelta(seconds=10))},
+            "same instant": ready | {"host": "h", "checked_at": _iso(NOW + timedelta(seconds=30))},
+            "undated proof": ready | {"host": "h"},
+            "another host": ready | {"host": "other", "checked_at": _iso(NOW + timedelta(seconds=45))},
+        }
+        for name, proof in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                held = self.sticky_failure(proof)
+                self.assertEqual(("failed", "omp_missing"), (held["status"], held["fault"]))
+
+    def test_a_strictly_newer_dated_proof_for_the_same_host_clears_the_failure(self):
+        proof = {"status": "ready", "sender_ready": True, "host": "h",
+                 "checked_at": _iso(NOW + timedelta(seconds=45))} | PINS
+        held = self.sticky_failure(proof)
+        self.assertEqual(("ready", "h"), (held["status"], held["host"]))
+
     def test_the_execution_receipt_carries_the_bounded_record(self):
         popen = self.popen_from([{"status": "ok", "launched": True, "tool_readiness": {
             "status": "failed", "sender_ready": False, "fault": "ghp_" + "z" * 30,
@@ -718,7 +798,8 @@ class ToolReadinessTest(ServiceCase):
         service.tick()
         self.finish(service)
         record = self.fences["s"].reservation("s", SLOT).receipt["tool_readiness"]
-        self.assertEqual(("failed", False, SLOT, service.runner.launcher.host),
+        # Bound to the schedule's target (the worker host), never the controller's own name.
+        self.assertEqual(("failed", False, SLOT, "h"),
                          (record["status"], record["sender_ready"], record["slot"], record["host"]))
         self.assertIsNone(record["fault"], "a credential-shaped fault is dropped, never published")
         self.assertEqual(200, len(record["executable"]))

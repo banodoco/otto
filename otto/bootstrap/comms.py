@@ -284,10 +284,12 @@ def _comms_dive_record(args, workspace, config, *, records=None) -> int:
     extra_types = workspace.config.board_type_extensions
     read_args = _RecordProbe(repo=plan.repo, issue=plan.issue, run=args.run,
                              root=args.root)
+    to_session = getattr(args, "to_session", None) or (
+        args.actor_session if args.to in ("self", args.actor) else "all")
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=args.to, message_type="DEEP", reply_to=None, body=plan.body,
-        from_session=args.actor_session, to_session=None)
+        from_session=args.actor_session, to_session=to_session)
     # The id is derived, so a retry reuses it; the *content* is compared, so a
     # changed DEEP record is refused rather than silently discarded under an
     # existing marker (an identical one replays idempotently).

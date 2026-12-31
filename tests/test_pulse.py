@@ -734,7 +734,7 @@ class MergeStateReads(unittest.TestCase):
         changes = [replace(review(1, 'lane:b', 30), step='live'), review(2, 'lane:b', 30, draft=True),
                    review(3, 'lane:b', 30, conflicted=True), review(4, 'lane:b', 30),
                    review(5, 'lane:b', 30)]
-        events = PulseEventsBundle(reviews=(('org/app#5', 'superseded'),))
+        states = {'org/app#5': 'superseded'}
         refs = [f'org/app#{n}' for n in (1, 2, 3, 4, 5, 6)] + ['ORG/app#4']
         # Merged, drafted, already told and superseded are left; an unread one is still asked.
-        self.assertEqual(_live_dependencies(refs, changes, events), ['org/app#4', 'org/app#6'])
+        self.assertEqual(_live_dependencies(refs, changes, {}, states), ['org/app#4', 'org/app#6'])

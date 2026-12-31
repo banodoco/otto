@@ -304,7 +304,7 @@ class Holistic(unittest.TestCase):
     def test_the_workspace_names_the_flow_the_direct_landings_and_the_unowned_work(self):
         workspace = holistic('workspace')
         text = render_pulse(workspace)
-        self.assertIn('Cards now         20 ready \u00b7 \u22654 running \u00b7 3 review \u00b7 25 waiting'
+        self.assertIn('Cards now         20 ready \u00b7 \u22654 in progress \u00b7 3 review \u00b7 25 waiting'
                       ' \u00b7 2 to tick \u00b7 1 parked \u00b7 1 check', text)
         self.assertNotIn('Cards now (\u2265 all)', text)
         # ``running_floor`` is a lower bound; the buckets beside it are exact counts.
@@ -321,7 +321,7 @@ class Holistic(unittest.TestCase):
         self.assertTrue(line.startswith('Cards now (\u2265 all)'), line)
         # The label carries the whole floor, so no bucket is pushed past the width.
         self.assertIn('20 ready', line)
-        self.assertIn('\u22654 running', line)
+        self.assertIn('\u22654 in progress', line)
         self.assertIn('25 waiting', line)
         self.assertIn('1 check', line)
 
@@ -1202,6 +1202,28 @@ class SupplierWaits(unittest.TestCase):
                     self.assertIn('due 29 Dec 18:00Z', row)
                     self.assertIn('2 scopes (lane:b)', row)
                     self.assertTrue(row.endswith('lead'), row)
+
+    def test_a_busy_project_still_names_every_wait_inside_both_budgets(self):
+        # A project of sixty cards, six waits, a sibling that landed and a read gap: the cards
+        # fold by rank, and the loud waits are never what pays for them.
+        document = copy('project')
+        template = document['cards'][1]
+        document['cards'] = [{**template, 'id': f'task:lead-work-supply/LS-{n}', 'state': 'in_progress',
+                              'ticked': False} for n in range(60)]
+        held = replay('lane:a').to_dict()['obligations']
+        document['obligations'] = held
+        document['gaps'] = [*document.get('gaps', ()), 'board org/app#10: unread']
+        rendered = render_pulse(document)
+        self.assertLessEqual(max(map(len, lines(rendered))), WIDTH)
+        self.assertLessEqual(len(lines(rendered)), HEIGHT)
+        section = obligations(rendered)
+        self.assertEqual(section[0].split()[:2], ['OBLIGATIONS', '6'])
+        self.assertEqual(len(rows_of(section)), 6)
+        for topic in TOPICS:
+            self.assertIn(topic, '\n'.join(section), topic)
+        self.assertIn('FOLDED', rendered)
+        # --full is never folded.
+        self.assertGreater(len(lines(render_pulse(document, full=True))), HEIGHT)
 
     def test_a_lane_that_moved_an_hour_ago_is_moving_and_still_names_what_holds_it(self):
         document = replay('lane:a')

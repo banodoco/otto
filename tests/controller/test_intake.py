@@ -7,6 +7,7 @@ from importlib import import_module
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -22,9 +23,10 @@ from otto.controller.fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAIL
 from otto.controller.runner import ControllerRunner, ShellLauncher, _iso
 from otto.controller.service import ControllerService
 from otto.core import board_codec, board_reader
+from otto.core import tool_readiness as readiness
 from otto.core.git_cas import GitCasRefused
 from otto.packs.boards import comms
-from otto.runtime import github_authority
+from otto.runtime import allocation, github_authority, routing
 
 # Like the other provider suites, load source-only adapters outside `deploy`
 # without evicting any Otto modules (including host exception types).
@@ -32,7 +34,7 @@ _aws = ModuleType('_intake_test_aws')
 _aws.__path__ = [str(Path(__file__).resolve().parents[2] / 'deploy' / 'aws')]
 sys.modules[_aws.__name__] = _aws
 intake = import_module('.controller.intake', _aws.__name__)
-from _intake_test_aws.controller.journal import BLOB, Journal, Work, digest
+from _intake_test_aws.controller.journal import BLOB, Journal, State, Work, digest
 
 REPO = 'example/private'
 ROOT = f'/repos/{REPO}'
@@ -202,7 +204,7 @@ class BoardTest(IntakeCase):
     def run_board(self, code=0, env=ENV, launch=None):
         def tick(args, batch, adopting, submitted):
             self.launches.append([work.comment_id for work in batch])
-            return code
+            return code, None
         return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
                             clock=lambda: self.now, launch=launch or tick)
 
@@ -221,7 +223,7 @@ class BoardTest(IntakeCase):
         self.gh.add(8, 16, envelope(16, session='lead-seat', from_session=mapped))
         intake.board(self.journal, self.reader(), route, 'controller', [], env=ENV,
                      clock=lambda: self.now, launch=lambda a, b, c, d: self.launches.append(
-                         [work.comment_id for work in b]) or 0)
+                         [work.comment_id for work in b]) or (0, None))
         self.assertEqual([[11, 13]], self.launches)
 
     def test_an_unmapped_route_still_ignores_an_instance_addressed_ask(self):
@@ -352,10 +354,61 @@ class BoardTest(IntakeCase):
         def recover(args, batch, adopting, submitted):
             self.assertTrue(adopting)
             self.assertEqual([(w.comment_id, w.job_id, w.command_id) for w in batch], [(5, JOB, COMMAND)])
-            return 0
+            return 0, None
 
         self.run_board(launch=recover, env={})
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [6])
+
+
+class AdoptedToolingTest(IntakeCase):
+    def setUp(self):
+        super().setUp()
+        self.journal.initialize({EVENT: 4})
+        self.now = NOW
+
+    def run_board(self, launch, env=ENV):
+        return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
+                            clock=lambda: self.now, launch=launch)
+
+    FAILED = readiness.record(status='failed', host='i-0123456789abcdef0', fault='PIN_DRIFT',
+                              declared_pin='a' * 40, observed_pin='b' * 40,
+                              checked_at='2026-12-31T00:00:00Z')
+
+    def adopt(self, job=JOB):
+        env = {**ENV, 'OTTO_CONTROLLER_ADOPT_ONLY': '1', 'OTTO_CONTROLLER_JOB_ID': job}
+        return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
+                            clock=lambda: self.now, launch=lambda *args: self.fail('relaunched'))
+
+    def test_an_adopted_wake_keeps_the_tool_readiness_its_original_run_proved(self):
+        self.gh.add(8, 5, envelope(5))
+        code, result = self.run_board(launch=lambda *args: (0, self.FAILED))
+        self.assertEqual(result['tool_readiness'], self.FAILED)
+        # The receipt was lost after the journal settled; the same job is adopted.
+        code, adopted = self.adopt()
+        self.assertEqual((code, adopted['adopted'], adopted['woke']), (0, True, False))
+        self.assertEqual(adopted['tool_readiness'], self.FAILED, 'failed stays failed')
+        self.assertEqual(self.journal.read().tooling[f'board:{ROUTE.role}']['job_id'], JOB)
+
+    def test_adoption_never_invents_readiness_for_a_job_that_proved_none_or_another_job(self):
+        self.gh.add(8, 5, envelope(5))
+        self.run_board(launch=lambda *args: (0, None))
+        self.assertNotIn('tool_readiness', self.adopt()[1])
+        self.restart()
+        self.now += 400
+        self.gh.add(8, 6, envelope(6))
+        self.run_board(launch=lambda *args: (3, self.FAILED), env={**ENV, 'OTTO_CONTROLLER_JOB_ID': 'c' * 32})
+        self.assertNotIn('tool_readiness', self.adopt()[1], 'the earlier job is not the recorded one')
+        self.assertEqual(self.adopt('c' * 32)[1]['tool_readiness'], self.FAILED)
+
+    def test_a_ledger_written_before_tooling_existed_reads_and_hashes_as_it_did(self):
+        state = self.journal.read()
+        self.assertNotIn(b'tooling', state.encode())
+        self.assertEqual(State.decode(state.encode()).tooling, {})
+        state.tooling[f'board:{ROUTE.role}'] = {'job_id': JOB, 'tool_readiness': self.FAILED}
+        self.assertEqual(State.decode(state.encode()).tooling, state.tooling)
+        state.tooling[f'board:{ROUTE.role}']['tool_readiness'] = {**self.FAILED, 'fault': 'x' * 400}
+        with self.assertRaises(Exception):
+            state.encode()
 
 
 class BoardAdapterTest(IntakeCase):
@@ -397,7 +450,8 @@ if action == "result":
     else:
         failed = mode == "red"
         reply.update(lookup="terminal", status="Failed" if failed else "Success",
-                     command_id="{COMMAND}", exit_code=int(failed))
+                     command_id="{COMMAND}", exit_code=int(failed),
+                     stdout=os.environ.get("TEST_FLEET_STDOUT", ""))
 else:
     reply = {{"status": {{"instance": {{"state": "running"}}}}, "ready": {{"ready": True}},
              "messages": {{"messages": []}}}}[action]
@@ -532,6 +586,44 @@ Path(sys.argv[-1]).write_text(json.dumps(reply))
         self.assertEqual([c for c in self.calls if c[0] in ('run', 'result')],
                          [['run', job, None], ['result', job, None], ['result', job, None]])
 
+    def marker(self, **fields):
+        """The gate's readiness marker as the wake's own ``eval`` prints it: job stdout."""
+        body = {"status": "ready", "declared_pin": "a" * 40, "observed_pin": "a" * 40,
+                "executable": "/home/u/otto.env/otto-active/bin/otto", "workspace_root": "/home/u/otto/dev",
+                "sender_ready": True, "fault": None, "checked_at": datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"), **fields}
+        return "tick-prelude: TOOL_READINESS_JSON " + json.dumps(body, separators=(",", ":")) + "\n"
+
+    def settle_exit_zero(self, stdout):
+        """A wake that runs to ``exit 0`` and returns only ``stdout``, as the real fleet does."""
+        self.run_pass('lost')
+        self.now += 60
+        with patch.dict(os.environ, {'TEST_FLEET_STDOUT': stdout}):
+            result = self.run_pass('green')
+        self.assertEqual((result['returncode'], result['status'], result['adopted']), (0, 'ok', True))
+        return result
+
+    def test_an_exit_zero_stale_tool_receipt_reaches_the_runner_as_a_tool_fault(self):
+        result = self.settle_exit_zero(self.marker(
+            status='failed', observed_pin='b' * 40, fault='PIN_DRIFT,PULSE_UNAVAILABLE'))
+        for record in (result['tool_readiness'], self.state['schedules']['wake']['tool_readiness'],
+                       self.fence.receipt['tool_readiness']):
+            self.assertEqual((record['status'], record['fault'], record['host']),
+                             ('failed', 'PIN_DRIFT,PULSE_UNAVAILABLE', self.host))
+        self.assertTrue(readiness.is_failed(self.state['schedules']['wake']['tool_readiness']))
+
+    def test_a_prelude_that_never_ran_verified_is_a_tool_fault_even_on_exit_zero(self):
+        result = self.settle_exit_zero(self.marker() + 'prelude-missing-or-drifted-report-a-TOOL-FAULT\n')
+        record = self.state['schedules']['wake']['tool_readiness']
+        self.assertEqual((result['tool_readiness']['status'], record['status'], record['fault']),
+                         ('failed', 'failed', 'PRELUDE_MISSING_OR_DRIFTED'))
+
+    def test_an_exit_zero_wake_that_returned_no_marker_is_unknown_never_healthy(self):
+        result = self.settle_exit_zero('check-in: ok\n')
+        self.assertEqual((result['tool_readiness']['status'], result['tool_readiness']['fault']),
+                         ('unknown', 'TOOL_READINESS_ABSENT'))
+        self.assertFalse(readiness.is_ready(self.state['schedules']['wake']['tool_readiness']))
+
     def test_failed_adoption_settles_original_batch(self):
         self.run_pass('lost')
         self.now += 60
@@ -593,6 +685,10 @@ Path(sys.argv[-1]).write_text(json.dumps(reply))
 
 
 class InboxTest(IntakeCase):
+    ROUTE = 'lead'
+    NEON = 'gcp/google/gemini-4-neon'
+    OPUS = 'aws/us.anthropic.claude-opus-5-6'
+
     def setUp(self):
         super().setUp()
         self.journal.initialize({STREAM: 2, 'inbox:123:3': 0, 'inbox:123:4': 0})
@@ -600,9 +696,34 @@ class InboxTest(IntakeCase):
         self.authority = github_authority.GitHubBackedAuthority(ref)
         self.invocations = []
         self.posts = []
+        self.references = []
+        # The reply model is admitted by the shared allocator, so every reply needs
+        # one routing document and one isolated state file — never the operator's.
+        self.routing_file = self.root / 'model-routing.yaml'
+        self.state_file = self.root / 'routing-state.json'
+        self.routing_file.write_text('default_route: test\nroutes:\n  test:\n    model: local/test\n')
+        env = patch.dict(os.environ, OTTO_MODEL_ROUTING=str(self.routing_file),
+                         OTTO_ROUTING_STATE=str(self.state_file))
+        env.start()
+        self.addCleanup(env.stop)
 
     def poll(self):
         return intake.poll_inbox(self.journal, self.reader(), self.cfg)
+
+    def dev_policy(self, route=ROUTE):
+        """Admit replies through the real dev routing and allocation documents.
+
+        Both files are copied beside this test's throw-away ``$OTTO_ROUTING_STATE``,
+        so the adapter and the assertions read exactly the policy under test.
+        """
+        for name in ('model-routing.yaml', 'model-allocation.yaml'):
+            shutil.copy(Path(__file__).resolve().parents[2] / 'dev' / name, self.root / name)
+        self.cfg['model_route'] = route
+
+    def override(self, target='opus', route=ROUTE):
+        allocation.set_override(route, target, duration='30m', reason='owner override',
+                                scope=allocation.scope_key(routing.load_routing(path=self.routing_file)),
+                                state_path=self.state_file)
 
     def test_human_forward_of_controller_alert_is_not_an_owner_instruction(self):
         self.gh.add(1, 3, MACHINE_ALERT)
@@ -610,21 +731,27 @@ class InboxTest(IntakeCase):
         self.assertFalse(self.journal.read().pending)
         self.assertEqual(self.journal.read().cursors[STREAM], 3)
 
-    def serve(self, *, lost=False):
+    def serve(self, *, lost=False, crash=None, reply=True):
         def invoke(options, model, comment, op):
-            self.assertEqual(self.authority.current('repo:123#issue:1').operation_id, op)
+            binding = f'repo:{comment.repo_id}#issue:{comment.issue}'
+            self.assertEqual(self.authority.current(binding).operation_id, op)
             self.assertEqual(self.journal.read().pending[op].phase, 'invoking')
-            self.invocations.append((options, comment.comment_id))
+            self.invocations.append((options, model, comment.comment_id))
+            self.references.append(self.journal.read().pending[op].decision)
             if options[0] == '--resume':
                 log = Path(options[1])
             else:
                 log = Path(options[1]) / (options[3] + '.jsonl')
                 log.write_text(json.dumps({'type': 'session', 'id': options[3], 'cwd': str(self.root)}) + '\n')
+            turns = [('user', f'Owner request {op} for this thread')]
+            if reply:
+                turns.append(('assistant', 'private answer'))
             with log.open('a') as session:
-                for role, text in [('user', f'Owner request {op} for this thread'),
-                                   ('assistant', 'private answer')]:
+                for role, text in turns:
                     session.write(json.dumps({'type': 'message', 'id': op + role,
                                               'message': {'role': role, 'content': text}}) + '\n')
+            if crash is not None:
+                raise crash('interrupted mid-invocation')  # the process dies here
 
         def post(target, body):
             self.posts.append(body)
@@ -632,9 +759,8 @@ class InboxTest(IntakeCase):
             if lost:
                 raise TimeoutError
 
-        with patch.object(intake.routing, 'resolve_model', return_value='test'):
-            return intake.serve_inbox(self.journal, self.reader(), self.cfg, self.authority,
-                                      self.root, 'controller', invoke=invoke, post=post)
+        return intake.serve_inbox(self.journal, self.reader(), self.cfg, self.authority,
+                                  self.root, 'controller', invoke=invoke, post=post)
 
     def test_private_rendered_binding_runs_one_verified_native_turn_and_confirms_reply(self):
         sid = 'a4d30a9f-d5a4-4216-9ff7-5845d16407a1'
@@ -789,8 +915,86 @@ Path(__file__).with_name("reply").write_text(sys.stdin.read())
         self.assertEqual(self.serve()['status'], 'held')
         handoff.update(session_compatible=True)
         self.serve()
-        self.assertEqual(self.invocations, [(['--resume', str(path.resolve())], 3)])
+        self.assertEqual(self.invocations, [(['--resume', str(path.resolve())], 'local/test', 3)])
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [4])
+
+    def test_a_new_reply_takes_the_decision_in_force(self):
+        self.dev_policy()
+        self.cfg['threads'] = [dict(INBOX, issue=4, issue_id=204)]
+        self.gh.add(1, 3, 'first question')
+        self.gh.add(4, 3, 'second question')
+        self.poll()
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.override()
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual([model for _, model, _ in self.invocations], [self.NEON, self.OPUS])
+        # Only the safe digest of each admission is written down, and the override moved it.
+        self.assertEqual(len(set(self.references)), 2)
+        self.assertTrue(all(re.fullmatch('[0-9a-f]{64}', ref) for ref in self.references))
+
+    def test_a_crash_between_invoke_and_reply_never_runs_or_replies_twice(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError)
+        self.restart()
+        (record,) = self.journal.read().pending.values()
+        self.assertEqual((record.phase, bool(record.decision)), ('invoking', True))
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual([model for _, model, _ in self.invocations], [self.NEON])
+        self.assertEqual(len(self.posts), 1)
+        self.assertTrue(self.posts[0].endswith('private answer'))
+        self.assertFalse(self.journal.read().pending)
+
+    def test_an_invocation_that_left_no_reply_is_never_run_again(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError, reply=False)
+        self.restart()
+        with self.assertRaises(ValueError):  # nothing to reconcile: refuse, never replay
+            self.serve()
+        self.assertEqual(len(self.invocations), 1)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'invoking')
+
+    def test_a_resumed_reply_holds_when_the_policy_moved(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError)
+        self.restart()
+        self.override()
+        self.assertEqual(self.serve(), {'held': 1, 'status': 'held'})
+        self.assertEqual(len(self.invocations), 1)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'invoking')
+
+    def test_a_crash_at_send_reconciles_without_a_second_reply(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(lost=True)
+        self.restart()
+        self.override()  # the posted reply is reconciled even though policy has moved
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual((len(self.invocations), len(self.posts)), (1, 1))
+        self.assertFalse(self.journal.read().pending)
+
+    def test_an_unusable_decision_refuses_rather_than_falling_back(self):
+        self.dev_policy()
+        allocation.pause_billing('gcp', duration='1h', state_path=self.state_file)
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(allocation.AllocationUnavailableError):
+            self.serve()
+        self.assertFalse(self.invocations)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'queued')
 
 
 class Outbox:

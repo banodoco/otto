@@ -68,6 +68,7 @@ import sys
 import tempfile
 import time
 import traceback
+import urllib.request
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
@@ -88,6 +89,7 @@ from deploy.aws.driver.ec2_fleet_transport import (
 )
 from otto import adherence as adherence_mod
 from otto.bootstrap.composition import compose
+from otto.core.tool_readiness import TOOL_READINESS_MAX_AGE
 from otto.packs.boards.checkin import CHECK_IN, parse_checkin
 from otto.runtime import allocation as allocation_mod
 from otto.runtime import brief as brief_mod
@@ -108,7 +110,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "57984d1eb8ddd47f8fae676176c2e105dbedebebf99588510f934229d20eac35"
+TICK_PRELUDE_SHA256 = "627a3374d672c0873a68bcce1ac77f3d45f32a00732b39b2865526d45d9e0e9a"
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
@@ -125,9 +127,10 @@ PRELUDE_FAULT_MARKER = "prelude-missing-or-drifted-report-a-TOOL-FAULT"
 DISK_HYGIENE_REQUIRED = "DISK_HYGIENE_REQUIRED"
 DISK_HYGIENE_CRITICAL = "DISK_HYGIENE_CRITICAL"
 
-#: The gate's one bounded ``tool_readiness`` line is only believed this long after
-#: ``checked_at``; an older one is stale and reads as ``unknown``, never ``ready``.
-TOOL_READINESS_MAX_AGE = timedelta(hours=24)
+#: The gate's one bounded ``tool_readiness`` line is only believed for
+#: :data:`otto.core.tool_readiness.TOOL_READINESS_MAX_AGE` after ``checked_at`` —
+#: the one window the controller, the service and Pulse all share, so no layer
+#: accepts a proof another would call stale. An older line reads as ``unknown``.
 TOOL_READINESS_BOUND = 200
 TOOL_STATUSES = ("ready", "failed", "unknown")
 
@@ -186,6 +189,12 @@ _SETUP_STATE = re.compile(
     r"tick-prelude: astrid-setup-state status=(\S+) stage=(\S*) exit=(\S*) rev=(\S*)")
 _READBACK = re.compile(r"tick-prelude: readback (.+)")
 _TOOL_READINESS = re.compile(r"tick-prelude: TOOL_READINESS_JSON (\{[^\n]*\})")
+#: The gate also writes its readiness JSON to the job's artifact directory. The fleet
+#: keeps only the last 6,000 bytes of stdout, so on a long job the stdout marker is
+#: clipped off; the artifact is read back from the fleet's ``outputs`` instead.
+TOOL_READINESS_ARTIFACT = "tool-readiness.json"
+ARTIFACT_LIMIT = 4096
+_ARTIFACT_URL = re.compile(r"\Ahttps://[A-Za-z0-9.-]+\.amazonaws\.com/")
 _HEX40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _SECRET = re.compile(
     r"(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_./+=-]{12,}"
@@ -487,6 +496,34 @@ def collect_evidence(fleet, job_id: str, terminal: Mapping[str, Any]) -> tuple[s
     return text[-EVIDENCE_LIMIT:], text
 
 
+def fetch_artifact(url: str) -> str:
+    """The first :data:`ARTIFACT_LIMIT` bytes behind a presigned artifact URL."""
+    with urllib.request.urlopen(url, timeout=10) as reply:  # noqa: S310 - https amazonaws.com only
+        return reply.read(ARTIFACT_LIMIT + 1).decode("utf-8", "replace")
+
+
+def readiness_artifact(fleet, job_id: str) -> str:
+    """The gate's readiness line as the job's artifact carries it, or ``""``.
+
+    Read only when the stdout tail no longer holds the marker. Everything about the
+    artifact is untrusted until :func:`parse_tool_readiness` bounds it, so a missing
+    verb, listing, file, fetch or a multi-line body is simply no evidence.
+    """
+    try:
+        listing = fleet.outputs(job_id)
+        for item in (listing.get("files") if isinstance(listing, Mapping) else None) or []:
+            url = item.get("url") if isinstance(item, Mapping) else None
+            if (isinstance(item, Mapping) and item.get("name") == TOOL_READINESS_ARTIFACT
+                    and isinstance(url, str) and _ARTIFACT_URL.match(url)
+                    and isinstance(item.get("size"), int) and 0 < item["size"] <= ARTIFACT_LIMIT):
+                body = fetch_artifact(url).strip()
+                if body.startswith("{") and "\n" not in body and len(body) <= ARTIFACT_LIMIT:
+                    return f"tick-prelude: TOOL_READINESS_JSON {body}"
+    except Exception:  # noqa: BLE001 - a missing artifact costs evidence, never the verdict
+        pass
+    return ""
+
+
 def find_checkin(text: str, slot: str | None) -> dict | None:
     """The last ``check-in:`` line in the worker's own text that answers ``slot``."""
     found = None
@@ -566,7 +603,11 @@ def parse_tool_readiness(text: str, *, host: str, slot: str | None, now: datetim
                      for key in ("declared_pin", "observed_pin")))
     if not valid:
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INVALID")
-    if now - checked > TOOL_READINESS_MAX_AGE or checked - now > timedelta(minutes=5):
+    # Age only ever demotes a proof of health. An explicit failure from a 90-120 minute
+    # job (or an adoption long after it) is as true as when it was written: it never
+    # reads as unknown, exactly as :func:`otto.core.tool_readiness.classify` has it.
+    explicit_failure = status == "failed" or sender is False
+    if checked > now or (now - checked > TOOL_READINESS_MAX_AGE and not explicit_failure):
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_STALE")
     result = {"status": status, "host": host, "slot": slot, **fields,
               "sender_ready": sender, "checked_at": raw["checked_at"]}
@@ -1131,8 +1172,15 @@ class Tick:
             owes_check_in=bool(record.get("slot_ob") or q.slot), evidence=evidence,
             job_id=record["job_id"], require_dispatch=q.require_dispatch)
         facts = host_evidence(evidence)
-        readiness = parse_tool_readiness(worker_text or evidence, host=q.host, slot=slot,
-                                         now=self.now())
+        gate_text = worker_text or evidence
+        if not _TOOL_READINESS.search(gate_text):
+            gate_text = f"{gate_text}\n{readiness_artifact(self.fleet, record['job_id'])}"
+        readiness = parse_tool_readiness(gate_text, host=q.host, slot=slot, now=self.now())
+        if facts.get("prelude_fault"):
+            # The gate never ran verified: whatever else the output says about the
+            # tooling cannot speak for a host nobody proved, so it is a fault.
+            readiness = {**unknown_tool_readiness(q.host, slot, self.now(), "PRELUDE_MISSING_OR_DRIFTED"),
+                         "status": "failed"}
         adherence["tool_readiness"] = readiness
         adherence["tool_ready"] = tool_ready(readiness)
         # A wake that ran is not thereby a healthy delivery: only a proven ready

@@ -145,10 +145,23 @@ def _schedule_row(row: Any, index: int) -> dict:
 
 
 def _launch_row(row: Any) -> dict:
+    """One launch: its slot, job and status, and the run's own clock and exit code.
+
+    ``at`` is the finish time and stays so for every existing reader. ``started_at``,
+    ``finished_at`` and ``returncode`` are published only as the controller recorded
+    them: a value that is absent, not a timestamp or not an integer is ``null``,
+    never inferred from ``at`` or from the status.
+    """
     if not isinstance(row, Mapping):
         raise ObserveRefused("launches must be objects")
-    return {field: (None if row.get(field) is None else notify.redact(row[field])[:128])
-            for field in ("schedule_id", "canonical_utc_slot", "job_id", "status", "at")}
+    out = {field: (None if row.get(field) is None else notify.redact(row[field])[:128])
+           for field in ("schedule_id", "canonical_utc_slot", "job_id", "status", "at")}
+    for field in ("started_at", "finished_at"):
+        moment = _parse_ts(row.get(field))
+        out[field] = None if moment is None else _iso(moment)
+    code = row.get("returncode")
+    out["returncode"] = code if type(code) is int else None
+    return out
 
 
 def _latest(rows: Sequence[Mapping[str, Any]], states: frozenset[str] | None = None) -> str | None:
@@ -211,14 +224,18 @@ def build_liveness(status: Mapping[str, Any], payload: Mapping[str, Any]) -> dic
     A launch the controller recorded is not, by itself, a role that woke: a role
     whose host reported unusable worker tooling reads ``unknown`` here rather
     than ``awake``, because the pin, executable or sender its launch needed was
-    the thing that failed. The frozen snapshot schema carries no readiness field,
-    so this is the one place liveness may reflect it.
+    the thing that failed. So does a role whose tooling was *asked about* and never
+    proven fresh: a stale, undated or unknown record is not a ready one. A role with
+    no record at all was never asked, and keeps reading from its launches. The
+    frozen snapshot schema carries no readiness field, so this is the one place
+    liveness may reflect it.
     """
     from otto.runtime.directory import parse_liveness_snapshot  # noqa: PLC0415 - adapter side only
 
     cutoff = _parse_ts(status.get("published_at")) or _now()
     unready = {row.get("role") for row in status["schedules"]
-               if row.get("role") and readiness.classify(row.get("tool_readiness"), end=cutoff) == "failed"}
+               if row.get("role") and row.get("tool_readiness") is not None
+               and readiness.classify(row["tool_readiness"], end=cutoff) != "ready"}
     asks = ((payload.get("backlog") or {}).get("open_asks_by_role") or {})
     seen: dict[str, datetime] = {}
     awake: set[str] = set()

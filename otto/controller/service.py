@@ -248,8 +248,10 @@ class ControllerService:
             "interrupted" if receipt.get("outcome") == "interrupted" else receipt["status"])
         # One durable record per schedule, and only proof replaces it. An
         # ``exit 0`` launch, an adoption poll or an older tick that reports no
-        # readiness at all leaves a recorded failure standing.
-        held = readiness.merge(row.get("tool_readiness"), receipt.get("tool_readiness"))
+        # readiness at all leaves a recorded failure standing, as does an older,
+        # undated, stale or other-host ``ready``.
+        held = readiness.merge(row.get("tool_readiness"), receipt.get("tool_readiness"),
+                               end=receipt.get("finished_at"))
         if held is not None:
             row["tool_readiness"] = held
 
@@ -294,7 +296,13 @@ class ControllerService:
             if target and (receipt.get("woke") or receipt.get("adopted")):
                 launch = {"schedule_id": sid, "canonical_utc_slot": job["slot"],
                           "job_id": receipt.get("job_id") or job["job_id"],
-                          "status": status, "at": row["last_run_at"]}
+                          "status": status, "at": row["last_run_at"],
+                          # What the run itself reported, never filled in: a receipt
+                          # without them leaves them ``None``, and ``at`` (the finish
+                          # time, kept for older readers) stays the only clock.
+                          "started_at": receipt.get("started_at"),
+                          "finished_at": receipt.get("finished_at"),
+                          "returncode": receipt.get("returncode")}
                 row["launch"] = launch
                 state["cooldown"][target] = _iso(now + timedelta(seconds=COOLDOWN_SECONDS))
                 if self.specs[sid].adapter == "tick" and status == "ok":

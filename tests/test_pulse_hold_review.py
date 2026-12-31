@@ -87,7 +87,9 @@ class HoldReviewTests(unittest.TestCase):
         self.assertEqual((row.id, row.scope, row.refs), (SUBJECT, 'project:widget', (first.url,)))
         self.assertIn('12h', row.reason)
         self.assertFalse(holds(later))
-        self.assertFalse(holds(first, post(3, 80, 'released'), later))
+        # A bare note closes nothing; only ``resolved:`` does.
+        self.assertTrue(holds(first, post(3, 80, 'released'), later))
+        self.assertFalse(holds(first, post(3, 80, 'resolved: ' + TOPIC), later))
 
     def test_early_idle_survives_housekeeping_with_stable_identity_and_revision(self):
         first = status(1, 130)
@@ -139,10 +141,10 @@ class HoldReviewTests(unittest.TestCase):
         for link in ('https://github.com/org/app/pull/9/', 'https://github.com/org/app/issues/8',
                      'https://github.com/org/app/pull/9#issuecomment-22', 'https://other.invalid/org/app/pull/7'):
             row, = holds(first, status(2, 60, idle=True, extra=' | receipt=' + link))
-            self.assertNotIn('org/app#9', row.reason)
+            self.assertNotIn('PR changed', row.reason)
         third = status(3, 10, idle=True, extra=' | receipt=https://github.com/org/app/pull/11')
         row, = holds(first, status(2, 60, gate=False), third)
-        self.assertNotIn('org/app#9', row.reason)
+        self.assertNotIn('PR changed', row.reason)
         self.assertFalse(holds(first, third, whole=set()))
 
     def test_only_a_bound_named_supervisor_gets_the_review(self):

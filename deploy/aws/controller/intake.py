@@ -28,11 +28,13 @@ from uuid import NAMESPACE_URL, uuid5
 from otto import coordination, shared_reads, wake
 from otto.controller.config import CONFIG_ENV, load_controller_config
 from otto.core import board_codec, board_reader
+from otto.core import tool_readiness as readiness
 from otto.core.board_vocabulary import ACTIONABLE, INTERRUPT_TYPES
 from otto.core.github_names import repository_name
 from otto.core.git_cas import canonical_utc_slot
 from otto.hosts.omp_controller import ControllerError
 from otto.packs.boards import comms
+from otto.runtime import allocation as allocation_mod
 from otto.runtime import github_authority, quick_chat, routing, sweep
 from otto.session_logs import read_session
 
@@ -109,6 +111,12 @@ class _TickUnknown(Exception):
 # Board: the controller owns host exclusion and gives clock work priority.
 # No comment text crosses the tick process boundary.
 def _launch_tick(args, batch, adopting, submitted):
+    """Run one tick; ``(exit code, the tick's own tool readiness or None)``.
+
+    A tick that settled a job (exit 0 or 3) reports the readiness it proved for
+    the host it ran on. It is re-bounded here and handed on beside the exit code,
+    because the exit code alone says only that something ran.
+    """
     work = batch[0]
     env = dict(os.environ, OTTO_CONTROLLER_INTENT_ID=work.intent_id,
                OTTO_CONTROLLER_JOB_ID=work.job_id)
@@ -135,14 +143,21 @@ def _launch_tick(args, batch, adopting, submitted):
         raise _TickUnknown(reason if reason in ('lookup_unsupported', 'lookup_failed',
                                                  'submission_unconfirmed') else 'unconfirmed_tick')
     if not adopting and code == 75 and result['status'] == 'deferred' and result['launched'] is False:
-        return 75
+        return 75, None
     if (code == TICK_REFUSED and result['status'] == 'failed' and result['launched'] is False
             and result.get('outcome') == ('absent' if adopting else 'refused')):
-        return TICK_REFUSED
+        return TICK_REFUSED, None
     require((code, result['status']) in ((0, 'ok'), (3, 'failed'))
             and result['launched'] is (not adopting) and result['adopted'] is adopting,
             'unconfirmed tick')
-    return code
+    reported = result.get('tool_readiness')
+    return code, None if reported is None else readiness.sanitize(reported)
+
+
+def _settled_tooling(state, stream, job):
+    """The tool readiness this stream's settled wake ``job`` recorded, or ``None``."""
+    held = state.tooling.get(stream)
+    return held['tool_readiness'] if held and held['job_id'] == job else None
 
 
 def board(journal, reader, route, self_login, args, *, env=os.environ, clock=time.time,
@@ -160,7 +175,7 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
             require(stream in state.cursors and job and intent, 'missing recovery identity')
             outcome = state.progress.get(terminal)
             if outcome is not None:
-                return outcome, []
+                return outcome, [], _settled_tooling(state, stream, job)
             batch = [w for w in state.pending.values() if w.kind == 'wake' and
                      (w.job_id == job or w.intent_id == intent or
                       (w.stream == stream and w.phase == 'invoking'))]
@@ -168,19 +183,24 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
                 require(all(w.stream == stream and w.phase == 'invoking' and
                             w.job_id == job and w.intent_id == intent for w in batch),
                         'conflicting job evidence')
-                return None, batch
+                return None, batch, None
             # Every tick must win the claim CAS first. Seal this job in the
             # same CAS that observes no claim, fencing out a late original.
             require(not env.get('OTTO_CONTROLLER_COMMAND_ID'), 'unmatched command')
             state.progress[terminal] = 75
-            return 75, []
+            return 75, [], None
 
-        outcome, batch = journal.update(recover)
+        outcome, batch, tooling = journal.update(recover)
         if batch:
             return _run_batch(journal, stream, args, batch, True, launch, clock)
-        return outcome, {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
-                         'intent_id': intent, 'outcome': {75: 'deferred_no_launch',
-                         TICK_REFUSED: 'absent'}.get(outcome, 'reconciled')}
+        result = {'woke': False, 'adopted': outcome in (0, 3), 'job_id': job,
+                  'intent_id': intent, 'outcome': {75: 'deferred_no_launch',
+                  TICK_REFUSED: 'absent'}.get(outcome, 'reconciled')}
+        if tooling is not None and outcome in (0, 3):
+            # The wake settled in an earlier pass that crashed before its receipt: the
+            # verdict that pass recorded is the one adopted, never a fresh unknown.
+            result['tool_readiness'] = tooling
+        return outcome, result
     trusted = {name for name in route.trusted if name.lower() != self_login.lower()}
     read = board_reader.read_board(
         reader, repository=route.repository, root_issue=route.issue, run=route.run,
@@ -256,7 +276,7 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
         batch[:] = journal.update(lambda state: [
             _replace(state, item, command_id=command_id) for item in batch])
 
-    code = launch(args, batch, adopting, submitted)
+    code, tooling = launch(args, batch, adopting, submitted)
     require(code in (0, 3, TICK_REFUSED, 75), 'unknown tick outcome')
 
     def settle(state):
@@ -270,6 +290,8 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
         if code not in (TICK_REFUSED, 75):
             state.progress[digest(stream, 'wake')] = int(clock())
         state.progress[digest(stream, 'terminal', batch[0].job_id)] = code
+        if tooling is not None and code in (0, 3):
+            state.tooling[stream] = {'job_id': batch[0].job_id, 'tool_readiness': tooling}
 
     journal.update(settle)
     result = {'woke': not adopting and code in (0, 3), 'adopted': adopting and code in (0, 3),
@@ -277,6 +299,10 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
               'event_comment_ids': [w.comment_id for w in batch]}
     if code == TICK_REFUSED:
         result['outcome'] = 'absent' if adopting else 'refused'
+    if tooling is not None and code in (0, 3):
+        # The runner reads this beside the exit code: a green exit with a stale or
+        # faulted toolchain is a tooling fault, and only this record can say so.
+        result['tool_readiness'] = tooling
     return code, result
 
 
@@ -451,8 +477,49 @@ def _readback(reader, cfg, target, work, marker):
     return source, next(iter(receipts), None)
 
 
-def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_invoke, post=_post):
-    """One admitted session at most. Unknown invocation or send is held, not replayed."""
+def _admitted(route, *, env):
+    """The shared allocator's decision for one owner reply, and its reference.
+
+    A new reply is admitted exactly as a scheduled launch is: ``model-routing.yaml``
+    from the same sources, the ``model-allocation.yaml`` rails beside it and the
+    ``$OTTO_ROUTING_STATE`` overrides, credit windows and cooldowns decide it. The
+    answer is produced by the native ``omp`` executor on the controller host, so the
+    target is the controller's own ``ec2``: a rail this path cannot deliver to is
+    reported unavailable rather than run as a bare model id. An unusable decision
+    raises :class:`AllocationError`; nothing here substitutes a fallback.
+    """
+    routing_table = routing.load_routing(env=env)
+    decision = allocation_mod.select_route(route, routing=routing_table, env=env, target="ec2")
+    return decision["binding"]["model"], allocation_mod.decision_digest(
+        decision["binding"], decision["selection"])
+
+
+def _still_admitted(work, route, *, env):
+    """Whether the policy now in force still yields the decision ``work`` froze.
+
+    A resumed session is never re-resolved: this compares the digest in force now
+    with the reference recorded when the reply was admitted. A missing reference, a
+    moved decision, or a policy that can no longer be evaluated is not the same
+    admission, so the caller holds the reply instead of executing anything.
+    """
+    if not work.decision:
+        return False
+    try:
+        return _admitted(route, env=env)[1] == work.decision
+    except (allocation_mod.AllocationError, OSError):
+        return False
+
+
+def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_invoke, post=_post,
+                env=os.environ):
+    """One admitted session at most. An unknown send is held, never re-posted.
+
+    A *new* owner reply is admitted through the shared allocator, so the workspace's
+    routing, rails, overrides and credit windows decide it exactly as they decide a
+    scheduled launch. A *resumed* session keeps the decision it was admitted with —
+    it is never re-resolved, re-executed or re-posted, and holds when the policy in
+    force no longer produces that decision.
+    """
     state = journal.read()
     threads = _threads(cfg)
     blocked = set()
@@ -469,12 +536,13 @@ def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_i
         used = digest(stream, 'used')
         lease = authority.current(key.key)
         if not receipt:
-            if work.phase not in ('queued', 'reply'):
-                continue  # unknown submit/send: reconcile only, never retry blind
+            if work.phase not in ('queued', 'invoking', 'reply'):
+                continue  # unknown send: reconcile the receipt only, never re-post blind
             require(source and hashlib.sha256(source.body.encode()).hexdigest() == work.digest,
                     'owner instruction changed or missing')
             if lease and lease.released_at is None:
-                if work.phase != 'reply' or lease.operation_id != op or lease.holder != holder:
+                if work.phase not in ('invoking', 'reply') or lease.operation_id != op \
+                        or lease.holder != holder:
                     continue
                 if not lease.live(time.time()):
                     lease = authority.release(key.key, holder, generation=lease.generation)
@@ -484,13 +552,17 @@ def serve_inbox(journal, reader, cfg, authority, state_dir, holder, *, invoke=_i
                 if not session:
                     continue
                 options, _ = session
-                model = routing.resolve_model(cfg['model_route'])
+                model, decision = _admitted(cfg['model_route'], env=env)
+            elif not _still_admitted(work, cfg['model_route'], env=env):
+                continue  # the policy moved: hold, never re-resolve or re-execute
             if not lease or lease.released_at is not None:
                 authority.bind_thread(key)
                 lease = authority.claim(key.key, holder, op, expected_generation=lease.generation if lease else 0,
                                         ttl_seconds=900)
             if work.phase == 'queued':
-                work = journal.update(lambda s: _replace(s, work, phase='invoking'))
+                # The reference is durable before the effect: a later pass reads it
+                # back rather than re-resolving this operation.
+                work = journal.update(lambda s: _replace(s, work, phase='invoking', decision=decision))
                 invoke(options, model, source, op)
             body = marker + '\n' + _native_reply(target, stream, state_dir, work)
             if work.phase == 'invoking':

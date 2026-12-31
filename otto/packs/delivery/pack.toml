@@ -69,6 +69,17 @@ replaceable = [
 # ``otto.toml``: the delivery declarations and the declared dispatch transitions.
 declarations = ["templates/delivery/declarations.toml",
                 "templates/delivery/transitions.toml"]
+# This selection's one versioned routing default, as a declared contribution of
+# this entry: the software organisation's default ``model-routing.yaml`` table.
+# It carries the four required bands (N/X/S/T) and the canonical ten-field
+# binding, and no billing preference, account or credential. A workspace that
+# selects ``software`` materializes its own ``model-routing.yaml`` from these
+# bytes and records this document's digest as its provenance
+# (``otto.runtime.routing``); the bytes stay inert until that selection, and
+# this key is starter data rather than pin identity, so declaring it moves no
+# workspace's recorded pin (the content digest, not the version label, is what
+# a preview and an invalidation compare).
+routing = "routing/software-model-routing.yaml"
 
 # The resources written verbatim to a workspace path, in declaration order: the
 # inherited delivery pipeline and the transitions this selection installs. Each

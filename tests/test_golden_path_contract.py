@@ -381,7 +381,7 @@ class Loop(unittest.TestCase):
         return carried
 
     def entry(self, carried, sender):
-        key = (sender, self.manifest["run"], self.manifest["loop_ref"])
+        key = (sender, self.manifest["run"], self.manifest["loop_ref"], self.manifest["board"])
         post, entries = carried[key]
         (state, fields), = entries
         return post.message_id, state, fields
@@ -420,7 +420,7 @@ class Loop(unittest.TestCase):
     def test_the_installed_read_clears_a_stale_resolved_exactly_as_the_record_says(self):
         authority = self.manifest["authority"]
         holder = authority["obligation"]["holder"]
-        self.assertEqual({sender for sender, _, _ in self.open_keys(self.ledger("gp-13"))},
+        self.assertEqual({sender for sender, *_ in self.open_keys(self.ledger("gp-13"))},
                          {"alpha-orchestrator", "alpha-lead"})
         # The production parser (not the record) refuses each stale line, alone and together.
         for stale in authority["stale_resolved"]:
@@ -429,7 +429,7 @@ class Loop(unittest.TestCase):
             self.assertEqual(authority["parser_clears_the_ref_today"], cleared, stale["message"])
             self.assertEqual(stale["settles"], cleared, stale["message"])
         both = self.open_keys(self.ledger("gp-15"))
-        self.assertIn(holder, {sender for sender, _, _ in both})
+        self.assertIn(holder, {sender for sender, *_ in both})
         # The current holder's check then carries the loop again, with its original due time.
         mid, state, fields = self.entry(self.ledger("gp-16"), holder)
         self.assertEqual((mid, state, fields["original_due"]),

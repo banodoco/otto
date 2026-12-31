@@ -36,7 +36,7 @@ The `check-in:` grammar (`otto/checkin.py`, the authority for the line) carries 
 
 ## Report by role
 
-Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing **when no unblock loop is open** — see [closed-loop carry-over](#closed-loop-carry-over). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
+Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing — with a loop open it reposts the ledger only when a loop changes or comes due, or the 12-hour repost is owed ([closed-loop carry-over](#closed-loop-carry-over)). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
 
 ## Host-disk hygiene
 
@@ -235,17 +235,17 @@ Your role page has your exact command. `--for` takes the name you post in `from:
 **Orchestrator** — the lane's cross-project flow:
 
 - Fast Pulse: reconcile lane flow, dispatch and lane friction on a real wake, act on a stalled card in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the project managers below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any recurring lane friction.
+- Deep Dive: none. An orchestrator runs **no Deep Dive of its own** and writes no `DEEP` record ([orchestrator](../roles/orchestrator.md)); the Release Lead's dive covers its lane, and the orchestrator's obligation is the Fast Pulse and the loop ledger repost.
 
 **Release Lead** — one release's lanes:
 
 - Fast Pulse: reconcile lane handoffs, base drift and failing CI on a real wake, act in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the lanes below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-lane bottleneck.
+- Deep Dive: dive the lanes below you from raw machine evidence (their boards, `otto pulse --full`, Git and GitHub) — lanes write no `DEEP` records to read — verify one random claim, and name the structural cause of any cross-lane bottleneck. Your own result is one `DEEP` record in the [five-field format](#deep-dive-record).
 
 **Initiative Lead** — the workspace, above one or more Release Leads:
 
 - Fast Pulse: reconcile release and workspace throughput on a real wake, act in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.
+- Deep Dive: dive the Release Leads below you — in Pass 2 only, read their `DEEP` records from the Deep Dive log, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict. Your own result is one `DEEP` record in the [five-field format](#deep-dive-record).
 
 **Chairman** — the portfolio, above every Lead (`--for chairman`):
 
@@ -254,7 +254,7 @@ Your role page has your exact command. `--for` takes the name you post in `from:
 
 ## Cascade and honesty
 
-Each level reads only the `DEEP` records of the level below it, never a verbal roll-up, and re-derives the level above from raw machine evidence: on every dive, pick **one random claim** and check it against the raw Git/GitHub record. A claim that does not survive is a finding, not progress, and the level that reported it corrects its `DEEP` record at its one authoritative home.
+Each level dives the level below it from raw machine evidence, never a verbal roll-up. Where that level writes a `DEEP` record (the Release Lead, the Initiative Lead and the Chairman), it reads the record in **Pass 2 only**, from the Deep Dive log; a level that writes none is read from its boards and the Git/GitHub record alone. On every dive, pick **one random claim** and check it against the raw Git/GitHub record. A claim that does not survive is a finding, not progress, and the level that reported it corrects its `DEEP` record at its one authoritative home.
 
 ## Deep Dive record
 
@@ -326,7 +326,9 @@ Start each on its own line, with no bullet or label before it, or the pulse cann
 1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`. Only a confirmed custody transfer moves it, and then the new holder carries it.
 2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
 3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
-4. **Omitting an open loop counts as `DROPPED`.** A loop you opened and did not carry is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
+4. **Omitting an open loop from a ledger you repost counts as `DROPPED`.** A loop you opened and left out of the next full ledger is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
+
+**Repost cadence.** Repost the **full** `LOOP:` ledger — every open loop in one post, with a `resolved:` line for each one closed — **when a loop changes or comes due, and at least every 12 hours while any loop is open**. A `STATUS` that carries `LOOP:` lines is your whole ledger for that run on that board; a `STATUS` that carries none (an hourly heartbeat, a check-in with nothing to add) leaves the ledger as last posted: it neither closes a loop nor reads as dropping one, each loop keeps its first due time, and an overdue loop stays loud as `LATE` on every read. Pulse reads ledgers up to 24 hours old, so reposting at least every 12 hours means one missed slot never lets a live loop fall out of the read.
 
 **Closing a loop: write the `resolved:` line.** A loop lives in its `LOOP:` line, so a loop whose work is done and which is then dropped from the next ledger you post is indistinguishable from one you walked away from. Close it explicitly, on its own line in the same post, with no bullet or label before it:
 
@@ -342,7 +344,7 @@ resolved: <repo#N>
 
 **What the parser does is not authoritative closure.** Pulse clears the ref for every ledger on a `resolved:` line that no confirmed custody transfer has outdated, checking no proof; once the board shows a handover the successor acknowledged, only the holder of record's line (role, session and generation together) clears it, and a former holder's or a stale session's is only a request to verify. A loop cleared this way stops being an ask and is no longer reported when a later ledger omits it. The line is only a request for verification. Closure is the current accountable holder's, under [the closure rule](#own-the-outcome-delegate-the-engineering): it checks the `expect` artifact itself, a `resolved:` from a former holder after custody has moved is only a request for it to check, and if the artifact is not there it carries the `LOOP:` line again. Without the line, a `STATUS` that carries a new `LOOP:` ledger and leaves an open loop out of it reads `loop DROPPED: <role> left N unresolved out of its ledger: …` in `GAPS`, unless the pull request the loop named has since merged and its `expect` asked for nothing past that merge. A `STATUS` carrying no `LOOP:` line at all is not read as a ledger: it closes nothing, and the loop stays open as an ask. As the current accountable holder, write `resolved:` whenever you drop a line whose artifact you have verified.
 
-**Spam control.** While **one or more** loops are open, post **one comment per hour** — the carry-over is the pulse, so an open loop exempts you from "unchanged posts nothing". With **zero** open loops **and** nothing changed, post nothing.
+**Spam control.** An open loop does not make an unchanged pulse speak: post the ledger only on the [repost cadence](#closed-loop-carry-over) — when a loop changes or comes due, and at least every 12 hours while any loop is open. With **zero** open loops **and** nothing changed, post nothing.
 
 ### Labeled-line rules
 

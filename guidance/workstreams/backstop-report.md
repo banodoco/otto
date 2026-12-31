@@ -29,11 +29,12 @@ The owner reads one scannable report: which lanes moved and which stalled, wheth
 
 > **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered.
 
-Read the table by four rules:
+Read the table by five rules:
 
 - **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.
 - **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.
 - **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.
+- **Never substitute activity for work.** **NEVER** put board comments, wakes, pulses or check-in posts into `Tasks started`, `Tasks completed` or `PRs merged`. Report actual card starts, actual card acceptances, and pull requests actually opened and merged, each read from the task events and the repository; when that source was not read, print `UNKNOWN` in the cell, never a count of messages.
 - **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.
 
 ## Inputs

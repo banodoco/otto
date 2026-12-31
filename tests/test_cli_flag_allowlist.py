@@ -135,7 +135,7 @@ ALLOWLIST = {
     'comms ack': frozenset({'--issue', '--json', '--repo', '--run', '--session', '--state-dir'}),
     'comms check-in': frozenset({'--ack', '--actor', '--actor-session', '--blocked', '--body-file', '--did', '--issue', '--json', '--next', '--repo', '--role', '--run', '--slot', '--state', '--to', '--to-session'}),
     'comms dive-brief': frozenset({'--board', '--json', '--pass', '--scope', '--window'}),
-    'comms dive-record': frozenset({'--actor', '--actor-session', '--body-file', '--json', '--role', '--run', '--slot', '--to'}),
+    'comms dive-record': frozenset({'--actor', '--actor-session', '--body-file', '--json', '--role', '--run', '--slot', '--to', '--to-session'}),
     'comms inbox': frozenset({'--issue', '--json', '--repo', '--role', '--run', '--session', '--state-dir'}),
     'comms lines': frozenset({'--json', '--role', '--session'}),
     'comms resolve': frozenset({'--issue', '--json', '--note', '--reply-to', '--repo', '--run', '--session', '--state-dir'}),
@@ -303,7 +303,8 @@ class FlagAllowlistTests(unittest.TestCase):
             ['schedules', 'workstreams'])
         self.assertEqual(
             sorted(v for v, f in inventory.items() if {'--to', '--to-session'} <= f),
-            ['board outstanding', 'board read', 'board watch', 'comms check-in'])
+            ['board outstanding', 'board read', 'board watch', 'comms check-in',
+             'comms dive-record'])
 
 
 if __name__ == "__main__":

@@ -694,6 +694,8 @@ def _parser() -> argparse.ArgumentParser:
     comms_dive_record.add_argument("--actor-session", required=True,
                                    help="authorized sender session")
     comms_dive_record.add_argument("--to", default="self", help="the declared recipient role")
+    comms_dive_record.add_argument("--to-session",
+                                   help="recipient session when routing a DEEP record")
     comms_dive_record.add_argument("--json", action="store_true")
 
     usage = commands.add_parser(
