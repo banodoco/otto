@@ -982,6 +982,75 @@ class OpenPrQueueTests(unittest.TestCase):
             self.assertIsNone(queue["delta"])
             self.assertEqual(queue["ready"], [])
 
+    def test_every_github_spelling_of_one_conflict_classifies_alike(self):
+        # The same two facts — in conflict, and not — as GraphQL, REST and a boolean
+        # spell them; each pair must land in the same bucket with the same word.
+        conflicting = [{"mergeable": False}, {"mergeable_state": "dirty"},
+                       {"mergeable": "CONFLICTING"}, {"mergeStateStatus": "DIRTY"}]
+        mergeable = [{"mergeable": True}, {"mergeable_state": "clean"},
+                     {"mergeable_state": "blocked"}, {"mergeable": "MERGEABLE"}]
+        for spelling in conflicting:
+            with self.subTest(spelling=spelling):
+                queue = classify_open_pr_queue([dict(_open_pr(1), **spelling)], now=NOW)
+                self.assertEqual(queue["needs_decision"][0]["reason"], "conflicting")
+                self.assertEqual(queue["needs_decision"][0]["merge_state"], "conflicting")
+        for spelling in mergeable:
+            with self.subTest(spelling=spelling):
+                queue = classify_open_pr_queue([dict(_open_pr(1), **spelling)], now=NOW)
+                self.assertEqual([row["number"] for row in queue["ready"]], [1])
+                self.assertEqual(queue["ready"][0]["merge_state"], "mergeable")
+
+    def test_a_null_or_missing_merge_state_is_unknown_and_never_ready(self):
+        # ``gh api /repos/o/r/pulls`` answers null for every open pull request, so a
+        # list-only sweep cannot prove any of them clean.
+        listed = dict(_open_pr(1), mergeable=None, mergeable_state=None)
+        silent = {key: value for key, value in _open_pr(2).items() if key != "mergeable"}
+        queue = classify_open_pr_queue([listed, silent], now=NOW)
+        self.assertEqual([row["merge_state"] for row in queue["active"]], ["unknown", "unknown"])
+        self.assertEqual(queue["ready"], [])
+        self.assertEqual(queue["needs_decision"], [])
+        self.assertEqual(queue["merge_unread_count"], 2)
+        self.assertNotIn("conflicting", [row.get("reason") for row in queue["needs_decision"]])
+
+    def test_a_draft_or_superseded_branch_is_not_a_conflict_jam(self):
+        draft = _open_pr(1, draft=True, mergeable=False, title="still being written")
+        replacement = _open_pr(2, mergeable=False, age_h=30.0,
+                               title="separate custody (replacement for #3)")
+        dead = _open_pr(3, mergeable=False, title="superseded custody work")
+        labelled = _open_pr(4, mergeable=False, labels=[{"name": "superseded-by:#2"}])
+        queue = classify_open_pr_queue([draft, replacement, dead, labelled], now=NOW)
+        # The draft keeps its own reasons; only the conflict is withheld from it.
+        self.assertEqual([row["number"] for row in queue["needs_decision"]], [2])
+        self.assertEqual(queue["needs_decision"][0]["reason"], "conflicting")
+        self.assertEqual([row["number"] for row in queue["active"]], [1])
+        self.assertEqual(queue["active"][0]["merge_state"], "conflicting")
+        self.assertEqual([row["number"] for row in queue["superseded"]], [3, 4])
+        self.assertEqual(queue["superseded_count"], 2)
+        self.assertEqual([row["superseded_by"] for row in queue["superseded"]],
+                         ["banodoco/otto#2", "superseded-by:#2"])
+        self.assertEqual(queue["total_open"], 4)
+
+    def test_a_draft_is_still_accountable_for_its_other_reasons(self):
+        stale = _open_pr(5, draft=True, mergeable=False, age_h=72.0)
+        queue = classify_open_pr_queue([stale], now=NOW)
+        self.assertEqual(queue["needs_decision"][0]["reason"], "stale_over_48h")
+        self.assertNotIn("conflicting", queue["needs_decision"][0]["reasons"])
+
+    def test_checks_read_without_review_requests_are_preserved(self):
+        # ``otto.gh`` reads the rollup for a pull request that asks nobody for review
+        # and names it ``check_state``; the queue must not lose it.
+        green = {key: value for key, value in _open_pr(1).items() if key != "checks"}
+        green["check_state"] = "SUCCESS"
+        red = dict(green, number=6, check_state="FAILURE")
+        pending = dict(green, number=7, check_state="PENDING")
+        queue = classify_open_pr_queue([green, red, pending], now=NOW)
+        self.assertEqual([row["number"] for row in queue["ready"]], [1])
+        self.assertEqual(queue["ready"][0]["checks"], "passing")
+        self.assertEqual({row["number"]: row["reason"] for row in queue["needs_decision"]},
+                         {6: "failing_ci"})
+        self.assertEqual([row["number"] for row in queue["active"]], [7])
+        self.assertNotIn("requested_reviewers", green)
+
 
 class DigestOpenQueueTests(unittest.TestCase):
     """``build_lead_digest`` carries the queue without moving the summary contract."""
@@ -998,6 +1067,19 @@ class DigestOpenQueueTests(unittest.TestCase):
         self.assertIsNone(report["open_pr_queue"])
         self.assertNotIn("Standing Open PR Queue",
                          format_lead_digest_markdown(report))
+
+    def test_markdown_names_unread_merge_states_and_superseded_branches(self):
+        pulls = [dict(_open_pr(80), mergeable=None, mergeable_state=None),
+                 _open_pr(81, mergeable=False, title="(replacement for #80)"),
+                 dict(_open_pr(82), mergeable_state="dirty")]
+        report = self._digest(open_pulls=pulls)
+        markdown = format_lead_digest_markdown(report, full_queue=True)
+        self.assertIn("merge state **unread** on **1**", markdown)
+        self.assertIn("superseded **1**", markdown)
+        self.assertIn("**SUPERSEDED**", markdown)
+        self.assertIn("superseded by banodoco/otto#81", markdown)
+        self.assertIn("**NEEDS-DECISION**", markdown)
+        self.assertIn("`banodoco/otto#82`", markdown)
 
     def test_open_queue_is_added_and_scoped(self):
         report = self._digest(open_pulls=[
@@ -1067,8 +1149,10 @@ class DigestBranchPolicyTests(unittest.TestCase):
         "gamma": {"kind": "release-train", "pattern": "release/19/plan-*"}}})
 
     def _graphql(self, number, base, head):
+        # A row as the open listing returns it: the merge GitHub computed is read
+        # beside the base it is computed against, and nothing here is assumed clean.
         return {"number": number, "baseRefName": base, "headRefName": head, "checks": "success",
-                "updatedAt": NOW.isoformat()}
+                "mergeable": "MERGEABLE", "updatedAt": NOW.isoformat()}
 
     def test_declared_bases_and_the_declared_trunk_are_valid(self):
         queue = classify_open_pr_queue([

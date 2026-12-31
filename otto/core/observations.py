@@ -5,10 +5,15 @@ The repository readers (``otto.gh``, ``otto.surfaces``) fill these and
 and the workspace stratum may import nothing higher; ``otto.pulse_events``
 re-exports every name. Instants a document carries are ISO-8601 strings with an
 offset; :attr:`ActivityRecord.at`, which no document carries, is a ``datetime``.
+
+:func:`merge_state` and its three words are the same kind of shared reading: the
+GitHub adapter (:mod:`otto.gh`) states one on every pull request row it fills and
+the runtime digest (:mod:`otto.runtime.lead_digest`) classifies a queue by it, so
+the vocabulary has one home in ``core`` and neither reads it from the other.
 """
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
@@ -18,6 +23,62 @@ CHECK_KINDS = ('check_run', 'status')
 #: A commit's or one context's CI reading. ``None`` is unread, unknown, or a
 #: result that is neither a pass nor a failure; it is never green.
 CHECK_STATES = ('SUCCESS', 'FAILURE', 'PENDING', None)
+
+#: GitHub reports one fact — whether a branch can merge — in four spellings: the
+#: GraphQL ``mergeable`` enum, GraphQL's ``mergeStateStatus``, REST's
+#: ``mergeable_state`` and a bare boolean ``mergeable``. They all reduce to these
+#: three words, and this is the only conflict vocabulary a reader compares against.
+CONFLICTING = "conflicting"
+MERGEABLE = "mergeable"
+UNKNOWN = "unknown"
+#: The canonical words, most severe first.
+MERGE_STATES = (CONFLICTING, MERGEABLE, UNKNOWN)
+#: Every spelling GitHub reports, as the canonical word. A merge that is
+#: ``blocked``, ``behind`` or ``unstable`` has no conflict, so it is
+#: ``mergeable``; a draft's merge state is not reported at all. Nothing here
+#: falls back to ``mergeable``: a value absent, ``null`` or unrecognised is
+#: ``unknown``, which is what every row of a REST *list* carries.
+_MERGE_WORDS = {
+    "conflicting": CONFLICTING, "conflict": CONFLICTING, "dirty": CONFLICTING,
+    "mergeable": MERGEABLE, "clean": MERGEABLE, "unstable": MERGEABLE,
+    "blocked": MERGEABLE, "behind": MERGEABLE, "has_hooks": MERGEABLE,
+    "unknown": UNKNOWN, "draft": UNKNOWN,
+}
+#: The fields GitHub reports a merge state in, canonical first, most specific first.
+_MERGE_KEYS = ("merge_state", "mergeable_state", "mergeStateStatus", "mergeState",
+               "mergeable")
+
+
+def _merge_word(value) -> str | None:
+    """One GitHub merge value as the canonical word; ``None`` when it says nothing."""
+    if value is True:
+        return MERGEABLE
+    if value is False:
+        return CONFLICTING
+    if not isinstance(value, str):
+        return None
+    return _MERGE_WORDS.get(value.strip().lower().replace("-", "_").replace(" ", "_"))
+
+
+def merge_state(row: Mapping | None = None) -> str:
+    """The one canonical conflict word for one pull request row, node or list entry.
+
+    ``row`` may be a GraphQL node (the ``mergeable`` enum beside
+    ``mergeStateStatus``), a REST pull request (a boolean ``mergeable`` beside
+    ``mergeable_state``) or a row already carrying the canonical ``merge_state``:
+    all of them answer ``conflicting``, ``mergeable`` or ``unknown``. A conflict
+    reported in any field wins, because a branch GitHub calls dirty is never also
+    mergeable; anything absent, ``null`` or unrecognised is ``unknown``. GitHub's
+    REST *list* endpoint answers ``mergeable: null`` for every open pull request,
+    so a listing alone never reads ``mergeable`` — ask
+    :meth:`otto.gh.RepositoryBatch.merge_states` rather than trusting it.
+    """
+    if not isinstance(row, Mapping):
+        return UNKNOWN
+    words = [_merge_word(row.get(key)) for key in _MERGE_KEYS]
+    if CONFLICTING in words:
+        return CONFLICTING
+    return MERGEABLE if MERGEABLE in words else UNKNOWN
 
 
 @dataclass(frozen=True)
