@@ -539,6 +539,7 @@ def drag_bottlenecks(receipts: Iterable[HandoffReceipt], *, end: datetime,
                 subject = f'{task}|{stage}|{opened_ref}'
                 found.append(Bottleneck(
                     id=f'drag:{subject}', kind='drag', scope=project, subject=subject,
+                    workspace=opening.workspace,
                     provisional=eligible is None, loud=not ended and eligible is not None,
                     quiet_reason='closed' if ended else '',
                     refs=tuple(ref for ref in (opening.ref, handoff.closing.ref if handoff.closing else '')
