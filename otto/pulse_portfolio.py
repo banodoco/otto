@@ -350,10 +350,10 @@ def _why(exc: BaseException) -> str:
 
 #: What a bottleneck's ``held`` count is worth, per kind: cards, live PRs, ready cards or lanes.
 _HELD = {'card': 'wait', 'serial': 'wait', 'ready': 'ready', 'review': 'live PRs',
-         'base': 'live PRs behind it', 'gate': 'lanes report it'}
+         'base': 'live PRs behind it', 'gate': 'lanes report it', 'drag': 'held'}
 #: The same, said short enough for the summary line.
 _HELD_SHORT = {'card': 'wait', 'serial': 'wait', 'ready': 'ready', 'review': 'live PRs',
-               'base': 'live PRs', 'gate': 'lanes'}
+               'base': 'live PRs', 'gate': 'lanes', 'drag': 'held'}
 #: The most workspaces a summary line counts one by one before it says how many more.
 _WORKSPACES_SHOWN = 3
 #: What the bottleneck rows are, said once, under the heading.
@@ -767,8 +767,34 @@ def portfolio_json(document: PortfolioDocument, *, full: bool = False) -> str:
     return replace(document, gaps=listed, omitted=omitted).to_json()
 
 
+def _drag_facts(row: dict, *, compact: bool = False) -> str:
+    """``alpha alpha/T-1 dispatch 8h9m eligible, budget 2h0m``: a handoff over its budget, its
+    eligible time said only where it was proven. ``compact`` leaves the budget to the row."""
+    drag = row['drag']
+    measured = (f'{age_text(drag["eligible_s"])} eligible'
+                + (f' of {age_text(drag["gross_s"])}' if drag['eligible_s'] != drag['gross_s'] else '')
+                if drag['eligible_s'] is not None
+                else f'{age_text(drag["gross_s"])} gross, attribution unknown')
+    facts = f'{row["workspace"]} {drag["task"].removeprefix("task:")} {drag["stage"]} {measured}'
+    return facts if compact else f'{facts}, budget {age_text(drag["budget_s"])}'
+
+
+def _drag_summary(rows: list[dict]) -> str:
+    """``2 open / 1 recent · worst open: …``, then how many more open ones are folded."""
+    ended = [row for row in rows if row['drag']['closed_at']]
+    opening = [row for row in rows if not row['drag']['closed_at']]
+    more = f' \u00b7 +{len(opening) - 1} more open' if len(opening) > 1 else ''
+    head = f'{len(opening)} open / {len(ended)} recent \u00b7 {"worst open" if opening else "latest"}: '
+    room = WIDTH - len(f'  {"DRAG":<8} ') - len(head) - len(more)
+    return head + short(_drag_facts((opening or ended)[0], compact=True), room) + more
+
+
 def _bottleneck_line(row: dict) -> str:
     """One listed bottleneck as the row it prints under: its kind, workspace and what waits."""
+    if row['kind'] == 'drag':
+        quiet = ' \u00b7 quiet: handoff ended' if not row['loud'] and row.get('quiet_reason') else \
+            ' \u00b7 provisional' if row.get('provisional') else ''
+        return f'  {"DRAG":<8} {_drag_facts(row)}{quiet}'
     facts = [f'{row["held"]} {_HELD.get(row["kind"], "held")}']
     if row['kind'] in ('card', 'serial') and row.get('frees_now'):
         facts.append(f'{len(row["frees_now"])} free at once')
@@ -807,7 +833,13 @@ def _bottleneck_summary(document: PortfolioDocument, unread) -> str:
     line = 'Bottlenecks  ' + ' \u00b7 '.join(parts)
     if not rows:
         return line
-    worst = rows[0]
+    ranked = [row for row in rows if row['kind'] != 'drag']
+    if drags := [row for row in rows if row['kind'] == 'drag']:
+        opened = sum(1 for row in drags if not row['drag']['closed_at'])
+        line += f' \u00b7 drag {opened} open / {len(drags) - opened} recent'
+    if not ranked:
+        return line
+    worst = ranked[0]
     tail = f', {worst["held"]} {_HELD_SHORT.get(worst["kind"], "held")}'
     room = WIDTH - len(line) - len(' \u00b7 worst: ') - len(worst['workspace']) - len(tail) - 1
     subject = short(worst['subject'], max(12, room))
@@ -927,8 +959,15 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     stalls = [f'  {s["state"]:<9} {s["workspace"]} \u00b7 {s["scope"]}'
               + (f' \u00b7 {s["action"]}' if s['action'] else '') for s in document.stalls]
     gaps = [f'  {gap}' for gap in document.gaps]
-    bottlenecks = [_bottleneck_line(row)
-                   for row in sorted(document.bottlenecks, key=bottleneck_order)]
+    ordered = sorted(document.bottlenecks, key=bottleneck_order)
+    bottlenecks = [_bottleneck_line(row) for row in ordered if row['kind'] != 'drag']
+    # The handoffs over budget read as one line of the section, first so a fold keeps it, and
+    # so no new section or verdict; ``--full`` lists every one beneath the rest.
+    if drags := [row for row in ordered if row['kind'] == 'drag']:
+        bottlenecks.insert(0, f'  {"DRAG":<8} {_drag_summary(drags)}')
+        if full:
+            bottlenecks.extend(_bottleneck_line(row) for row in drags)
+    heading = _STILL_MOVING if any(row['kind'] != 'drag' for row in ordered) else 'BOTTLENECKS'
     # The waits one workspace holds on another, loudest and widest first, each naming the
     # workspace it was read in: a cross-scope wait is what a reader of the whole Hub is
     # here for, and one workspace's own reading is never counted twice.
@@ -972,7 +1011,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     def compose():
         return [*header, *section(title, asks, 'asks'), *table,
                 *section(waits, obligations, 'obligations'),
-                *section(_STILL_MOVING, bottlenecks, 'bottlenecks'),
+                *section(heading, bottlenecks, 'bottlenecks'),
                 *section('STALLS', stalls, 'stalls'), *section('GAPS', gaps, 'gaps')]
 
     # Folding takes the longest section first, but never the loud waits one workspace holds

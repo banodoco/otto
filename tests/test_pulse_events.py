@@ -646,6 +646,77 @@ class Collected(unittest.TestCase):
         # ``--full`` is the same document, nothing trimmed.
         self.assertEqual(json.loads(result.to_json(full=True))['starts_unread'], ['project:b'])
 
+    def event(self, task, kind, hours, **fields):
+        meta = fields.pop('meta', None)
+        return TaskEvent(schema_version=1, event_id=f'{kind}-{task}-{hours}', ts=stamp(ago(hours)), plan='a',
+                         task_id=task, kind=kind, actor='worker', meta=meta, **fields)
+
+    def shape(self, events):
+        return [(r.task[-3:], r.stage, r.phase, r.pause, r.head, r.qualifies, r.verified)
+                for r in events.handoffs]
+
+    def test_typed_handoff_receipts_are_kept_whole_before_the_checkpoints_collapse(self):
+        submitted = {'status': '[ ] [PR](https://github.com/org/app/pull/9)'}
+        log = [self.event('A-2', 'claim', 5, meta={'run': 'r1'}),
+               self.event('A-2', 'hold', 4, reason='gpu'),
+               self.event('A-2', 'unhold', 3),
+               self.event('A-2', 'evidence', 2.5, commit='abc1234', meta=submitted),
+               self.event('A-2', 'evidence', 2, commit='abc1234', meta={**submitted, 'draft': True}),
+               self.event('A-2', 'evidence', 1, commit='abc1234', meta={'verdict': 'HOLD'})]
+        _, events = self.collect(Reader(), task_logs=logs(a=log, b=[]))
+        self.assertEqual(self.shape(events), [
+            ('A-2', 'dispatch', 'close', '', '', True, True),
+            ('A-2', 'dispatch', 'pause', 'gpu', '', True, True),
+            ('A-2', 'dispatch', 'resume', '', '', True, True),
+            ('A-2', 'decision', 'open', '', 'abc1234', True, True),
+            ('A-2', 'decision', 'open', '', 'abc1234', False, True),      # a bare draft opens nothing
+            ('A-2', 'decision', 'close', '', 'abc1234', True, True)])
+        self.assertEqual([r.run for r in events.handoffs][:1], ['r1'])
+        self.assertEqual(events.handoffs[0].at, ago(5).isoformat())      # the event's own time
+        # The collapsed checkpoints still read as before: no reviewed row in the transitions.
+        self.assertNotIn('reviewed', {state for _, state, _ in events.transitions})
+
+    def test_board_posts_are_receipts_only_through_their_own_typed_card(self):
+        boards = {10: [post(1, 6, message('alpha-orchestrator', 'GO', 'task: A-2')),
+                       post(2, 5, message('alpha-orchestrator', 'RESERVE', 'task: A-2')),
+                       post(3, 4, message('alpha-orchestrator', 'READY-PROOF',
+                                          'head: abc1234\ndraft: yes\n\nREADY-PROOF A-2')),
+                       post(4, 3, message('alpha-orchestrator', 'READY-PROOF',
+                                          'head: abc1234\n\nREADY-PROOF A-2')),
+                       post(5, 2, message('alpha-orchestrator', 'GO', 'task: not a card')),
+                       post(6, 1, message('alpha-orchestrator', 'STATUS', 'GO on A-2, probably'))]}
+        _, events = self.collect(Reader(boards), task_logs=logs(a=[], b=[]))
+        self.assertEqual([(r.stage, r.phase, r.qualifies) for r in events.handoffs],
+                         [('dispatch', 'open', True), ('dispatch', 'close', True),
+                          ('decision', 'open', False), ('decision', 'open', True)])
+        self.assertEqual({r.task for r in events.handoffs}, {'task:a/A-2'})
+
+    def test_an_open_handoff_is_a_drag_beside_an_unchanged_verdict_and_costs_no_request(self):
+        go = post(1, 5, message('alpha-orchestrator', 'GO', 'task: A-2'))
+        plain = post(1, 5, message('alpha-orchestrator', 'STATUS', 'task: A-2'))
+        counted = {}
+        for name, boards in (('with', {10: [go]}), ('without', {10: [plain]})):
+            reader = Reader(boards)
+            scope_graph, events = self.collect(reader, changes=[merged(1, 1)], task_logs=logs(a=[], b=[]))
+            counted[name] = (sorted(reader.paths), scope_graph, events)
+        # The same boards and pull requests are asked for, in the same number, either way.
+        self.assertEqual(counted['with'][0], counted['without'][0])
+        scope_graph, events = counted['with'][1:]
+        result = build_pulse(scope_graph, end=END, events=events, changes=[merged(1, 1)])
+        plain_result = build_pulse(scope_graph, end=END, events=counted['without'][2],
+                                   changes=[merged(1, 1)])
+        drag, = [row for row in result.bottlenecks if row.kind == 'drag']
+        self.assertEqual((drag.id, drag.scope, drag.loud, drag.provisional, drag.drag.stage),
+                         (f'drag:task:a/A-2|dispatch|{drag.refs[0]}', 'project:a', True, False, 'dispatch'))
+        self.assertEqual(drag.drag.gross_s, 5 * 3600)
+        self.assertEqual(plain_result.bottlenecks, ())
+        # Not a verdict: every row reads the state it read without the receipt, MOVING included.
+        self.assertEqual({r.scope: r.state for r in (result.summary, *result.children)},
+                         {r.scope: r.state for r in (plain_result.summary, *plain_result.children)})
+        self.assertEqual(rows(result)['lane:alpha'].state, 'MOVING')
+        self.assertIn(drag.id, rows(result)['lane:alpha'].bottleneck_ids)
+        self.assertEqual(json.loads(result.to_json())['bottlenecks'][0]['drag']['gross_s'], 5 * 3600)
+
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
         full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
         scope_graph, events = self.collect(Reader({10: full_page}))

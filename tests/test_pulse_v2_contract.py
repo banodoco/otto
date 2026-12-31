@@ -13,7 +13,7 @@ from pathlib import Path
 import unittest
 
 from otto.pulse import duration
-from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES,
+from otto.pulse_events import (BOTTLENECK_KINDS, CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES,
                                OPTIONAL_DOCUMENT_KEYS, PORTFOLIO_SCHEMA, REVIEW_STATES, SCOPE_KINDS,
                                STATES, VERDICTS, AskItem, BlockerItem, Bottleneck, BranchCheck,
                                CardCheckpoint, CardFlow, CardRow, CheckContext, ChildRow, Concern,
@@ -505,6 +505,29 @@ class PulseV2Contract(unittest.TestCase):
                          [(0, None), (1, True), (2, True)])
         # An older reader's document, with neither key, still reads and reads as unobserved.
         self.assertEqual({w.cards_claimed for w in parse(HOLISTIC['workspace']).summary.windows}, {None})
+
+    def test_a_drag_is_one_optional_object_on_one_more_bottleneck_kind(self):
+        from otto.pulse_events import Drag, HandoffReceipt
+        self.assertIn('drag', BOTTLENECK_KINDS)
+        drag = Drag('task:alpha/A-1', 'dispatch', '2026-12-31T02:35:46+00:00', None, 29350, 29350, 7200)
+        row = Bottleneck(id='drag:task:alpha/A-1|dispatch|ref', kind='drag', scope='project:alpha',
+                         subject='task:alpha/A-1|dispatch|ref', loud=True, refs=('ref',), drag=drag)
+        emitted = pulse(bottlenecks=(row, card_bottleneck(1, loud=True))).to_dict()['bottlenecks']
+        found = {item['kind']: item for item in emitted}
+        self.assertEqual(found['drag']['drag'], {
+            'task': 'task:alpha/A-1', 'stage': 'dispatch', 'opened_at': '2026-12-31T02:35:46+00:00',
+            'closed_at': None, 'gross_s': 29350, 'eligible_s': 29350, 'budget_s': 7200})
+        self.assertNotIn('drag', found['card'])                      # every other kind is unchanged
+        # An unproven eligibility is a null, never a zero; the schema and the wire stay otto.pulse/2.
+        unproven = replace(row, drag=replace(drag, eligible_s=None), loud=False, provisional=True)
+        self.assertIsNone(pulse(bottlenecks=(unproven,)).to_dict()['bottlenecks'][0]['drag']['eligible_s'])
+        self.assertEqual(pulse().to_dict()['schema'], 'otto.pulse/2')
+        # An ended one is quiet and, like any bottleneck, never both loud and quiet.
+        with self.assertRaises(ValueError):
+            replace(row, loud=True, quiet_reason='closed')
+        for bad in (dict(stage='merge'), dict(phase='ack'), dict(pause='heartbeat')):
+            with self.assertRaises(ValueError):
+                HandoffReceipt(**{'task': 'task:a/A-1', 'stage': 'dispatch', 'phase': 'open', 'at': 'x', **bad})
 
     def test_the_hosts_tooling_is_a_second_answer_about_a_host_that_may_be_running(self):
         self.assertIn('host_tooling', OPTIONAL_DOCUMENT_KEYS)

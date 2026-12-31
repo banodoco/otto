@@ -1062,7 +1062,8 @@ def _reviewer(change, state) -> tuple[str | None, frozenset[str] | None]:
 
 
 def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, bases, row_for,
-                 viewer, end, inactive, unread_repos, historical) -> tuple[list, dict]:
+                 viewer, end, inactive, unread_repos, historical,
+                 dispatches=()) -> tuple[list, dict]:
     """``(bottlenecks, possible reviewers)``: every bottleneck of the whole inventory,
     before any zoom filters rows, and per owner what :func:`_reviewer` says each of
     its live pull requests could be waiting on."""
@@ -1169,6 +1170,12 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
         scope = release if prefix == 'release' and release in graph.release_lanes else graph.workspace
         if item := pulse_flow.base_bottleneck(check, refs, scope=scope, end=end):
             found.append(item)
+    # Two handoffs, measured from the receipts the read already holds. Outside the chain and
+    # inventory gates: a lone draft or a card nobody queues behind can still wait on a handoff.
+    # A dispatch the expected-dispatch reader already owns keeps its own finding.
+    found += pulse_flow.drag_bottlenecks(
+        events.handoffs, end=end, owned={(item.scope, item.run) for item in dispatches},
+        unread=events.starts_unread, boards_whole=events.boards_unread in (0, None))
     found += pulse_flow.gate_bottlenecks(
         [(lane, key, instant(since), receipt) for lane, key, since, receipt in events.gates
          if lane not in inactive],
@@ -1530,8 +1537,10 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     stuck, possible = _bottlenecks(
         graph, inventory=inventory, buckets=buckets, events=events, merged=merged, opened=opened,
         active=active, bases=bases, row_for=row_for, viewer=viewer, end=end,
-        inactive=events.inactive_lanes, unread_repos=unread_repos, historical=historical)
-    found = {item.id for item in stuck}
+        inactive=events.inactive_lanes, unread_repos=unread_repos, historical=historical,
+        dispatches=reduce_expected_dispatches(expected_dispatches, end=end))
+    # An ended drag is a finding to inspect, never a stall an intervention can still be on.
+    found = {item.id for item in stuck if not (item.drag and item.drag.closed_at)}
     present = lru_cache(maxsize=None)(lambda ident: _bottleneck_present(
         graph, ident, found=found, possible=possible, inventory=inventory, checks=checks,
         opened=opened, active=active, whole=selected == graph.workspace and not unread_repos,

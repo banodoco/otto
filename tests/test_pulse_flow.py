@@ -1,6 +1,8 @@
 """What work queues behind while a scope still moves, and the card flow beside it."""
 from __future__ import annotations
 
+from dataclasses import replace
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -13,7 +15,7 @@ from otto.config import load_workspace
 from otto.core.observations import (ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext,
                                     JoinRecord)
 from otto.pulse import build_pulse
-from otto.pulse_events import CardRow, PulseEventsBundle
+from otto.pulse_events import CardRow, HandoffReceipt, PulseEventsBundle, bottleneck_order
 from otto.pulse_render import render_pulse
 from otto.surfaces import RestSource
 from otto.task_events import TaskEventStore, new_event
@@ -576,3 +578,183 @@ class Populations(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class Drag(unittest.TestCase):
+    """Two handoffs, measured: dispatch (authorization to reservation) and decision (submitted
+    READY-PROOF to the first ACCEPT or HOLD), never how long a programmer should take."""
+
+    TASK = 'task:steerable-motion/LM-1'
+    NOON = datetime(2026, 12, 31, 13, 0, tzinfo=timezone.utc)
+
+    def receipt(self, stage, phase, at, **fields):
+        return HandoffReceipt(self.TASK, stage, phase, at, **fields)
+
+    def lm1(self, **drop):
+        """The real 157/LM-1 pair, as normalized witnesses of the original receipts."""
+        receipts = {
+            'order': self.receipt('dispatch', 'open', '2026-12-31T02:30:21Z', ref='4869#8241874282',
+                                  after='2026-12-31T02:35:46Z', run='r'),
+            'reserved': self.receipt('dispatch', 'close', '2026-12-31T10:44:56Z', ref='6775#8251746983',
+                                     run='r'),
+            'proof': self.receipt('decision', 'open', '2026-12-31T10:55:52Z', ref='6775#8251991500',
+                                  head='a57e555f', run='r'),
+            'verdict': self.receipt('decision', 'close', '2026-12-31T12:39:39Z', ref='6775#8254222674',
+                                    head='a57e555f', run='r'),
+        }
+        return [receipt for name, receipt in receipts.items() if name not in drop]
+
+    def drags(self, receipts, **kwargs):
+        return {row.drag.stage: row for row in
+                pulse_flow.drag_bottlenecks(receipts, end=kwargs.pop('end', self.NOON), **kwargs)}
+
+    def test_the_real_pair_reads_exact_gross_seconds_and_stays_quiet_once_ended(self):
+        found = self.drags(self.lm1())
+        dispatch, decision = found['dispatch'], found['decision']
+        # 02:35:46 (the conditional release, not the 02:30:21 order) to the 10:44:56 reservation.
+        self.assertEqual((dispatch.drag.gross_s, dispatch.drag.eligible_s, dispatch.drag.budget_s),
+                         (29350, 29350, 7200))
+        self.assertEqual((decision.drag.gross_s, decision.drag.eligible_s, decision.drag.budget_s),
+                         (6227, 6227, 3600))
+        for row in found.values():
+            self.assertEqual((row.kind, row.scope, row.loud, row.provisional, row.quiet_reason),
+                             ('drag', 'project:steerable-motion', False, False, 'closed'))
+            self.assertTrue(row.drag.closed_at)
+        self.assertEqual(dispatch.id, f'drag:{self.TASK}|dispatch|4869#8241874282')
+        self.assertEqual(dispatch.refs, ('4869#8241874282', '6775#8251746983'))
+
+    def test_a_missing_half_of_a_pair_is_unknown_never_zero_or_an_invented_clock(self):
+        self.assertEqual(self.drags(self.lm1(order=True, proof=True)), {})        # exits alone
+        self.assertEqual(self.drags(self.lm1(reserved=True, verdict=True)).keys(), {'dispatch', 'decision'})
+        # Still open: the clock runs to the read, and is loud while verified.
+        found = self.drags(self.lm1(reserved=True, verdict=True))
+        self.assertEqual([row.loud for row in found.values()], [True, True])
+        self.assertEqual(found['decision'].drag.gross_s, 7448)
+
+    def test_only_verified_eligible_seconds_over_budget_on_an_open_handoff_are_loud(self):
+        quiet = self.drags(self.lm1(verdict=True), end=datetime(2026, 12, 31, 11, 55, 51, tzinfo=timezone.utc))
+        self.assertNotIn('decision', quiet)                      # 59m59s: inside the screening budget
+        edge = self.drags(self.lm1(verdict=True), end=datetime(2026, 12, 31, 11, 55, 52, tzinfo=timezone.utc))
+        self.assertNotIn('decision', edge)                       # exactly the budget is not over it
+        over = self.drags(self.lm1(verdict=True), end=datetime(2026, 12, 31, 11, 55, 53, tzinfo=timezone.utc))
+        self.assertEqual((over['decision'].loud, over['decision'].drag.eligible_s), (True, 3601))
+
+    def test_a_later_authorized_deadline_replaces_the_default_budget(self):
+        receipts = self.lm1(reserved=True)
+        receipts[0] = replace(receipts[0], deadline='2026-12-31T14:00:00Z')
+        found = self.drags(receipts, end=datetime(2026, 12, 31, 11, 0, tzinfo=timezone.utc))
+        self.assertNotIn('dispatch', found)
+        later = self.drags(receipts, end=datetime(2026, 12, 31, 15, 0, tzinfo=timezone.utc))['dispatch']
+        self.assertEqual((later.drag.budget_s, later.loud), (41054, True))      # 02:35:46 -> 14:00
+
+    def test_the_union_of_evidenced_pauses_comes_off_the_clock_once_and_is_clipped(self):
+        pause = lambda kind, a, b: [self.receipt('dispatch', 'pause', a, pause=kind),
+                                    self.receipt('dispatch', 'resume', b, pause=kind)]
+        receipts = self.lm1(reserved=True, proof=True, verdict=True)
+        receipts += pause('authorization', '2026-12-31T03:00:00Z', '2026-12-31T08:00:00Z')    # 5h
+        receipts += pause('gpu', '2026-12-31T06:00:00Z', '2026-12-31T09:00:00Z')              # overlaps
+        receipts += pause('dependency', '2026-12-31T01:00:00Z', '2026-12-31T02:45:46Z')       # clipped
+        found = self.drags(receipts, end=datetime(2026, 12, 31, 12, 35, 46, tzinfo=timezone.utc))
+        # 10h of gross, minus the union of 02:35:46-02:45:46 and 03:00-09:00 (6h10m).
+        self.assertEqual((found['dispatch'].drag.gross_s, found['dispatch'].drag.eligible_s),
+                         (36000, 36000 - 600 - 21600))
+        # The same holds over the budget: explained pauses leave nothing to inspect.
+        covered = receipts + pause('custody', '2026-12-31T09:00:00Z', '2026-12-31T12:00:00Z')
+        self.assertNotIn('dispatch', self.drags(covered, end=datetime(2026, 12, 31, 12, 35, 46, tzinfo=timezone.utc)))
+
+    def test_every_allowed_pause_kind_is_a_quiet_control_and_nothing_else_is(self):
+        for kind in ('dependency', 'authorization', 'custody', 'deferral', 'gpu', 'review'):
+            receipts = [self.receipt('dispatch', 'open', '2026-12-31T00:00:00Z', ref='go'),
+                        self.receipt('dispatch', 'pause', '2026-12-31T00:00:00Z', pause=kind)]
+            self.assertEqual(self.drags(receipts), {}, kind)          # an open-ended pause covers it all
+        # An ACK, a sibling merge or a heartbeat is no receipt of the vocabulary, and a pause kind
+        # nobody typed proves nothing: the clock keeps running and says it cannot attribute it.
+        with self.assertRaises(ValueError):
+            self.receipt('dispatch', 'pause', '2026-12-31T00:00:00Z', pause='ack')
+        loose = [self.receipt('dispatch', 'open', '2026-12-31T00:00:00Z', ref='go'),
+                 self.receipt('dispatch', 'pause', '2026-12-31T01:00:00Z', pause='')]
+        row = self.drags(loose)['dispatch']
+        self.assertEqual((row.loud, row.provisional, row.drag.eligible_s), (False, True, None))
+        self.assertEqual(row.drag.gross_s, 46800)
+
+    def test_unverified_or_unclassifiable_evidence_keeps_the_measure_and_drops_the_alarm(self):
+        base = self.lm1(reserved=True, verdict=True)
+        cases = {
+            'an edited pause': ('dispatch', base + [self.receipt('dispatch', 'pause', '2026-12-31T05:00:00Z',
+                                                                 pause='gpu', verified=False)]),
+            'an edited exit': ('decision', [replace(r, verified=False) if r.phase == 'close' else r
+                                            for r in self.lm1()]),
+            'an exit of another head': ('decision', [replace(r, head='deadbeef') if r.phase == 'close'
+                                                     and r.stage == 'decision' else r for r in self.lm1()]),
+        }
+        for name, (stage, receipts) in cases.items():
+            row = self.drags(receipts)[stage]
+            self.assertEqual((row.loud, row.provisional, row.drag.eligible_s), (False, True, None), name)
+            self.assertGreater(row.drag.gross_s, 0, name)
+        # History before what the read could see leaves eligibility unproven too.
+        early = self.drags(base, floor=datetime(2026, 12, 31, 5, 0, tzinfo=timezone.utc))
+        # Only what opened before the floor is unproven; the decision opened after it stands.
+        self.assertEqual([(r.loud, r.provisional) for r in early.values()], [(False, True), (True, False)])
+        # And so does a project whose logs, or a board that, was not read whole.
+        for kwargs in (dict(unread=frozenset({'project:steerable-motion'})), dict(boards_whole=False)):
+            row = self.drags(base, **kwargs)['dispatch']
+            self.assertEqual((row.loud, row.provisional), (False, True), kwargs)
+
+    def test_a_retry_is_its_own_handoff_and_nothing_is_stitched_across_it(self):
+        receipts = [
+            self.receipt('decision', 'open', '2026-12-31T08:00:00Z', ref='p1', head='aaa', run='r1'),
+            self.receipt('decision', 'open', '2026-12-31T10:00:00Z', ref='p2', head='bbb', run='r1'),
+            self.receipt('decision', 'close', '2026-12-31T10:30:00Z', ref='v', head='bbb', run='r1'),
+        ]
+        found = {row.id.rpartition('|')[2]: row for row in
+                 pulse_flow.drag_bottlenecks(receipts, end=self.NOON)}
+        # The first stopped at its replacement (two hours, over the budget); the second was
+        # decided in half an hour, which is nothing to inspect, and its time is not the first's.
+        self.assertEqual(set(found), {'p1'})
+        self.assertEqual((found['p1'].drag.gross_s, found['p1'].quiet_reason), (7200, 'closed'))
+        # A withdrawal stops a clock the same way, and a later receipt does not revive it.
+        withdrawn = [receipts[0], self.receipt('decision', 'end', '2026-12-31T09:30:00Z', ref='w',
+                                               head='aaa', run='r1'),
+                     self.receipt('decision', 'close', '2026-12-31T12:00:00Z', ref='late', head='aaa',
+                                  run='r1')]
+        row = pulse_flow.drag_bottlenecks(withdrawn, end=self.NOON)[0]
+        self.assertEqual((row.drag.gross_s, row.refs), (5400, ('p1', 'w')))   # 90m, over the 60m budget
+
+    def test_a_bare_draft_opens_nothing_but_a_draft_with_an_inspection_handoff_does(self):
+        draft = self.receipt('decision', 'open', '2026-12-31T08:00:00Z', ref='d', qualifies=False)
+        self.assertEqual(pulse_flow.drag_bottlenecks([draft], end=self.NOON), [])
+        self.assertEqual(len(pulse_flow.drag_bottlenecks([replace(draft, qualifies=True)], end=self.NOON)), 1)
+
+    def test_an_acknowledgement_never_resets_or_pauses_a_clock(self):
+        receipts = self.lm1(reserved=True, verdict=True)
+        # The 11:14 ACK, 11:33 accepted did-ref and 12:13 redirect of the LM-1 thread are not
+        # receipts of the vocabulary: handed over as ``close`` of another run, they join nothing.
+        noise = [self.receipt('dispatch', 'close', '2026-12-31T11:14:00Z', ref='ack', run='other')]
+        row = self.drags(receipts + noise)['dispatch']
+        self.assertEqual((row.drag.closed_at, row.loud, row.provisional), (None, False, True))
+        self.assertEqual(row.drag.gross_s, 37454)
+
+    def test_ended_breaches_stay_twelve_hours_and_open_ones_read_first_by_excess(self):
+        receipts = self.lm1()
+        at = lambda hour, minute, second: datetime(2026, 12, 31, hour, minute, second, tzinfo=timezone.utc)
+        # The dispatch ended 10:44:56 and the decision 12:39:39, each kept for twelve hours.
+        self.assertEqual(set(self.drags(receipts, end=at(22, 44, 56))), {'dispatch', 'decision'})
+        self.assertEqual(set(self.drags(receipts, end=at(22, 44, 57))), {'decision'})
+        self.assertEqual(self.drags(receipts, end=datetime(2027, 1, 1, 0, 39, 40, tzinfo=timezone.utc)), {})
+        other = HandoffReceipt('task:steerable-motion/LM-2', 'dispatch', 'open', '2026-12-31T01:00:00Z', ref='go2')
+        ordered = sorted(pulse_flow.drag_bottlenecks([*receipts, other], end=self.NOON),
+                         key=lambda item: bottleneck_order(vars(item)))
+        self.assertEqual([item.drag.task[-4:] for item in ordered][0], 'LM-2')   # open and loud first
+        self.assertTrue(all(item.quiet_reason == 'closed' for item in ordered[1:]))
+
+    def test_a_dispatch_the_expected_dispatch_reader_owns_is_never_counted_twice(self):
+        owned = {(self.TASK, 'r')}
+        found = self.drags(self.lm1(reserved=True), owned=owned)
+        self.assertNotIn('dispatch', found)
+        self.assertIn('decision', found)                          # only the dispatch stage is shared
+        self.assertIn('dispatch', self.drags(self.lm1(reserved=True), owned={(self.TASK, 'other')}))
+
+    def test_a_receipt_from_after_the_read_is_not_yet_a_receipt(self):
+        late = self.drags(self.lm1(), end=datetime(2026, 12, 31, 5, 0, tzinfo=timezone.utc))
+        self.assertEqual((late['dispatch'].drag.closed_at, late['dispatch'].drag.gross_s), (None, 8654))
+        self.assertNotIn('decision', late)
