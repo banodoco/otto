@@ -15,11 +15,17 @@ Proved on the behaviour the card names, not on a happy path:
 * **Zero writes.**  A read leaves the state directory byte- and mtime-identical,
   and reading a directory that does not exist does not create one.
 * **Zero provider calls offline.**  The read path is proved against a counting
-  transport, a patched adapter and a socket that refuses to open; an unavailable
-  or incomplete source renders ``unknown``.
-* **The live half is an injected seam.**  RT-2's paginated inventory is exercised
-  only over a fake transport: a complete walk reconciles both ways, and an
-  incomplete page -- or one that moved under the walk -- is ``unknown``.
+  RT-2 adapter, the composition-root port and a socket that refuses to open; an
+  unavailable or incomplete source renders ``unknown``.
+* **The live half is RT-2's contract.**  ``otto.hosts.role_inventory`` is
+  exercised over a counting listing: a complete listing reconciles both ways, an
+  incomplete one (a stopped walk, or a handle that could not be described), a
+  retained unresolved operation, a foreign resource and an ambiguous match are
+  read exactly as the retirement policy reads them (RS1.4).
+* **Allocation identity, carried and joined.**  A machine is attributed to a row
+  by the exact ``(workspace, canonical role, target)`` triple plus the
+  ``allocation``/``operation``/``attempt``/``generation`` identity it names; a
+  conflicting identity is never attributed, and never disappears (RS1.5).
 """
 
 from __future__ import annotations
@@ -29,14 +35,35 @@ import hashlib
 import io
 import json
 import os
+import sys
 import tempfile
 import unittest
 import unittest.mock
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
-from otto.cli import appointments as appointments_cli
-from otto.runtime import appointments
-from otto.runtime.launch import claim_role, launch_role
+REPO_ROOT = Path(__file__).resolve().parents[1]
+# ``otto.hosts.worker_inventory`` reads the AW-3 tree by path, exactly as its own
+# proof does; the adapter reuses that one identity convention.
+sys.path.insert(0, str(REPO_ROOT))
+sys.path.insert(0, str(REPO_ROOT / "deploy" / "aws"))
+
+from driver import OperationRecord, State  # noqa: E402
+from driver.model import (  # noqa: E402
+    TAG_ATTEMPT,
+    TAG_GENERATION,
+    TAG_OPERATION,
+    Status,
+    TaskView,
+)
+
+from otto.bootstrap import ports  # noqa: E402
+from otto.cli import appointments as appointments_cli  # noqa: E402
+from otto.cli import main as otto_main  # noqa: E402
+from otto.hosts.role_inventory import Rt2Inventory, Unavailable  # noqa: E402
+from otto.hosts.worker_inventory import Coverage, Disposition  # noqa: E402
+from otto.runtime import appointments  # noqa: E402
+from otto.runtime.launch import claim_role, launch_role  # noqa: E402
 
 #: A record with every line the projection reads, so the join is proved.
 RECORD = """# Demo role
@@ -80,16 +107,37 @@ class Fixed:
         return dict(self.facts)
 
 
-class CountingTransport:
-    """A provider transport that records every call it is asked to make."""
+class CountingListing:
+    """RT-2's listing contract, with every call it is asked to make recorded."""
 
-    def __init__(self, pages=None):
-        self.calls: list[str | None] = []
-        self.pages = pages or {}
+    def __init__(self, tasks=(), *, missing=(), pages=1, complete=True, failure=None):
+        self.calls = 0
+        self.tasks = list(tasks)
+        self.missing = list(missing)
+        self.pages = pages
+        self.complete = complete
+        self.failure = failure
 
-    def fetch_page(self, cursor):
-        self.calls.append(cursor)
-        return self.pages.get(cursor, {"machines": [], "next": None, "complete": True})
+    def __call__(self):
+        self.calls += 1
+        if self.failure is not None:
+            raise self.failure
+        return {"tasks": list(self.tasks), "missing": list(self.missing),
+                "pages": self.pages, "complete": self.complete}
+
+
+class CountingObserver:
+    """A live-capable observation source that records whether it was called."""
+
+    live_capable = True
+
+    def __init__(self, facts=None):
+        self.calls = 0
+        self.facts = facts or {"state": "known", "reason": None, "machines": []}
+
+    def observe(self, references):
+        self.calls += 1
+        return dict(self.facts)
 
 
 def snapshot(root: Path) -> dict[str, tuple[int, str]]:
@@ -169,6 +217,50 @@ class Fixture(unittest.TestCase):
                                       out=lambda text, end="": written.append(text),
                                       projection=appointments)
         return status, "".join(written)
+
+    def run_main(self, *argv):
+        """The shipped console path: parser, dispatch, handler and port.
+
+        ``argv`` names the appointments sub-command and its own flags; the
+        fixture's state directory, workspace and workspace name are inserted where
+        that sub-parser declares them, so the real parser resolves them.
+        """
+        command, rest = list(argv[:2]), list(argv[2:])
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            try:
+                status = otto_main([*command, "--state-dir", str(self.state),
+                                    "--workspace", str(self.workspace),
+                                    "--workspace-name", "demo-ws", *rest])
+            except SystemExit as exc:  # a parser refusal is a status, not a traceback
+                status = exc.code
+        return status, stdout.getvalue()
+
+    def task(self, resource_id, *, operation_id="", attempt="a1", generation=1,
+             status=Status.RUNNING, workspace="demo-ws", started_by=None, tags=None):
+        """One provider readback in RT-2's ``TaskView`` shape."""
+        recorded = {}
+        if operation_id:
+            recorded.update({TAG_OPERATION: operation_id, TAG_ATTEMPT: attempt,
+                             TAG_GENERATION: str(generation)})
+        recorded.update(tags or {})
+        return TaskView(resource_id=resource_id, cluster="otto-cluster",
+                        task_definition="td", last_status=status,
+                        started_by=(started_by if started_by is not None
+                                    else f"otto/{workspace}/{operation_id or 'none'}"),
+                        tags=recorded)
+
+    def record(self, operation_id, *, attempt="a1", generation=1, workspace="demo-ws",
+               task="manager", run="demo-role", task_definition="td", started_by=None,
+               state=State.RUNNING, resource_id=""):
+        """One durable ledger row in RT-2's ``OperationRecord`` shape."""
+        return OperationRecord(
+            operation_id=operation_id, attempt_id=attempt, generation=generation,
+            workspace=workspace, task=task, run=run, cluster="otto-cluster",
+            task_definition=task_definition, fingerprint="fp-" + operation_id,
+            client_token="ot-" + operation_id,
+            started_by=started_by or f"otto/{workspace}/{operation_id}",
+            state=state, resource_id=resource_id)
 
 
 # --------------------------------------------------------------------------- #
@@ -539,28 +631,47 @@ class OfflineTests(Fixture):
     def test_the_read_path_makes_zero_provider_calls(self):
         appointment_id = self.launch()
         self.claim(appointment_id)
-        transport = CountingTransport()
+        listing = CountingListing()
 
-        listing = appointments.list_appointments(state_dir=self.state, workspace=self.workspace,
-                                                 transport=transport)
-        inspected = appointments.inspect_appointment(appointment_id, state_dir=self.state,
-                                                     workspace=self.workspace,
-                                                     transport=transport)
+        payload = appointments.list_appointments(state_dir=self.state, workspace=self.workspace,
+                                                 transport=Rt2Inventory(listing))
+        inspected = appointments.inspect_appointment(
+            appointment_id, state_dir=self.state, workspace=self.workspace,
+            transport=Rt2Inventory(listing))
 
-        self.assertEqual(transport.calls, [])
-        self.assertEqual(listing["inventory"]["state"], appointments.UNKNOWN)
-        self.assertEqual(listing["appointments"][0]["host"]["state"], appointments.UNKNOWN)
+        self.assertEqual(listing.calls, 0)
+        self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+        self.assertEqual(payload["appointments"][0]["host"]["state"], appointments.UNKNOWN)
         self.assertEqual(inspected["row"]["host"]["state"], appointments.UNKNOWN)
-        self.assertIn("no host observation source", listing["appointments"][0]["host"]["reason"])
+        self.assertIn("no host observation source", payload["appointments"][0]["host"]["reason"])
 
-    def test_the_cli_never_constructs_the_provider_adapter_offline(self):
+    def test_a_live_capable_source_is_never_called_offline(self):
         self.claim(self.launch())
+        observer = CountingObserver({"state": "known", "reason": None, "machines": []})
 
-        with unittest.mock.patch.object(appointments, "ProviderInventory") as adapter:
-            status, _ = self.run_cli(json=True)
-            self.assertEqual(status, 0)
+        payload = self.list(observations=observer)
 
-        adapter.assert_not_called()
+        self.assertEqual(observer.calls, 0)
+        self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+        self.assertIsNone(payload["inventory"]["coverage"])
+
+    def test_the_cli_never_builds_the_adapter_offline(self):
+        self.claim(self.launch())
+        driver = FakeDriver([self.task("res-1", operation_id="op-1")])
+        env = {ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1",
+               ports.APPOINTMENTS_LEDGER_ENV: "/tmp/operations.json"}
+
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch("otto.wake.load_ec2_task_driver",
+                                    return_value=driver) as load:
+            status, output = self.run_main("appointments", "list", "--json")
+
+        self.assertEqual(status, 0)
+        # The port is asked for the adapter, which is built -- and never reached,
+        # because the caller asked for an offline read (RS1.4).
+        load.assert_called_once()
+        self.assertEqual(driver.listing.calls, 0)
+        self.assertEqual(json.loads(output)["inventory"]["state"], appointments.UNKNOWN)
 
     def test_no_socket_is_opened_by_an_offline_read(self):
         self.claim(self.launch())
@@ -572,15 +683,21 @@ class OfflineTests(Fixture):
 
         self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
 
-    def test_an_injected_transport_is_reached_only_when_live_is_asked_for(self):
+    def test_the_adapter_is_reached_only_when_live_is_asked_for(self):
         appointment_id = self.launch()
         self.claim(appointment_id)
-        transport = CountingTransport()
+        listing = CountingListing([self.task("res-1")])
 
-        payload = self.list(transport=transport, live=True)
+        offline = self.list(transport=Rt2Inventory(listing))
+        self.assertEqual(listing.calls, 0)
+        self.assertEqual(offline["inventory"]["coverage"], None)
 
-        self.assertTrue(transport.calls)
-        self.assertEqual(payload["inventory"]["state"], "known")
+        live = self.list(transport=Rt2Inventory(listing), live=True)
+
+        self.assertEqual(listing.calls, 1)
+        self.assertEqual(live["inventory"]["state"], "known")
+        self.assertEqual(live["inventory"]["coverage"], Coverage.COMPLETE)
+        self.assertTrue(live["inventory"]["live"])
 
     def test_provider_only_machines_are_shown_and_a_failed_page_is_unknown(self):
         self.claim(self.launch())
@@ -606,8 +723,88 @@ class OfflineTests(Fixture):
         self.assertIn("proves nothing", incomplete["inventory"]["reason"])
 
 
+class LivePortTests(Fixture):
+    """The composition root's port: the only thing ``--live`` reaches (RS1.4)."""
+
+    def test_an_unconfigured_inventory_is_none_not_a_silent_success(self):
+        self.assertIsNone(ports.runtime_appointments_transport(env={}))
+        # A partial configuration is no configuration: no half-wired provider path.
+        self.assertIsNone(ports.runtime_appointments_transport(
+            env={ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1"}))
+
+    def test_a_configured_inventory_is_the_rt2_adapter_over_the_approved_driver(self):
+        driver = FakeDriver([self.task("res-1", operation_id="op-1")])
+        env = {ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1",
+               ports.APPOINTMENTS_LEDGER_ENV: "/tmp/operations.json",
+               ports.APPOINTMENTS_DEPLOY_ROOT_ENV: "/tmp/deploy"}
+
+        with unittest.mock.patch("otto.wake.load_ec2_task_driver", return_value=driver) as load:
+            adapter = ports.runtime_appointments_transport(env=env)
+
+        self.assertIsInstance(adapter, Rt2Inventory)
+        load.assert_called_once_with(deploy_root="/tmp/deploy",
+                                     ledger="/tmp/operations.json",
+                                     cluster="cluster-1", env=env)
+        facts = adapter.observe([SLOT])
+        self.assertEqual(facts["state"], "known")
+        self.assertEqual(driver.listing.calls, 1)
+
+    def test_a_driver_that_cannot_be_built_is_explicit_and_names_no_binding(self):
+        env = {ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1",
+               ports.APPOINTMENTS_LEDGER_ENV: "/tmp/operations.json"}
+
+        with unittest.mock.patch("otto.wake.load_ec2_task_driver",
+                                 side_effect=RuntimeError("arn:aws:lambda:eu-west-1:1234:function:fleet")):
+            adapter = ports.runtime_appointments_transport(env=env)
+
+        # A configured read that cannot be built is an explicit source, not
+        # ``None``: ``--live`` may not read as offline success (RS1.4).
+        self.assertIsInstance(adapter, Unavailable)
+        facts = adapter.observe([SLOT])
+        self.assertEqual(facts["state"], appointments.UNKNOWN)
+        self.assertEqual(facts["machines"], [])
+        self.assertIn("unavailable", facts["reason"])
+        self.assertIn("RuntimeError", facts["reason"])
+        self.assertNotIn("arn:aws", facts["reason"])
+
+    def test_the_shipped_cli_reaches_the_configured_adapter_on_live(self):
+        self.claim(self.launch())
+        driver = FakeDriver([self.task("res-1", operation_id="op-1")],
+                            records=[self.record("op-1", resource_id="res-1")])
+        env = {ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1",
+               ports.APPOINTMENTS_LEDGER_ENV: "/tmp/operations.json"}
+
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch("otto.wake.load_ec2_task_driver", return_value=driver):
+            status, output = self.run_main("appointments", "list", "--live", "--json")
+
+        self.assertEqual(status, 0)
+        payload = json.loads(output)
+        self.assertEqual(driver.listing.calls, 1)
+        self.assertEqual(payload["inventory"]["state"], "known")
+        self.assertEqual(payload["inventory"]["coverage"], Coverage.COMPLETE)
+        self.assertEqual(len(payload["machines"]), 1)
+        self.assertEqual(payload["machines"][0]["disposition"], Disposition.RECONCILED)
+
+    def test_the_shipped_cli_makes_no_provider_call_without_live(self):
+        self.claim(self.launch())
+        driver = FakeDriver([self.task("res-1", operation_id="op-1")])
+        env = {ports.APPOINTMENTS_CLUSTER_ENV: "cluster-1",
+               ports.APPOINTMENTS_LEDGER_ENV: "/tmp/operations.json"}
+
+        with unittest.mock.patch.dict(os.environ, env), \
+                unittest.mock.patch("otto.wake.load_ec2_task_driver", return_value=driver):
+            status, output = self.run_main("appointments", "list", "--json")
+
+        payload = json.loads(output)
+        self.assertEqual(status, 0)
+        self.assertEqual(driver.listing.calls, 0)
+        self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+        self.assertFalse(payload["inventory"]["live"])
+
+
 # --------------------------------------------------------------------------- #
-# the RT-2 paginated inventory: the live half, exercised on a fake transport
+# RT-2's listing contract: the live half, exercised on counting fixtures
 # --------------------------------------------------------------------------- #
 MACHINE_A = {"machine": "i-0a", "state": "running", "workspace": "w", "role": "manager",
              "target": "a"}
@@ -615,91 +812,147 @@ MACHINE_B = {"machine": "i-0b", "state": "running", "workspace": "w", "role": "m
              "target": "b"}
 
 
-class ProviderInventoryTests(unittest.TestCase):
-    def test_a_complete_walk_covers_both_directions(self):
-        transport = CountingTransport({
-            None: {"machines": [MACHINE_A], "next": "page-2", "complete": True},
-            "page-2": {"machines": [MACHINE_B], "next": None, "complete": True},
-        })
+class FakeLedger:
+    """The durable operation ledger, read-only, over injected rows."""
 
-        inventory = appointments.ProviderInventory(transport).inventory()
+    def __init__(self, records=()):
+        self._records = tuple(records)
 
-        self.assertEqual(inventory["state"], "known")
-        self.assertEqual([machine["machine"] for machine in inventory["machines"]],
-                         ["i-0a", "i-0b"])
-        # Forward over both pages, then back over the page the walk ended on.
-        self.assertEqual(transport.calls, [None, "page-2", "page-2"])
-        self.assertIsNone(inventory["reason"])
+    def rows(self):
+        return self._records
 
-    def test_a_page_the_provider_calls_incomplete_is_unknown(self):
-        transport = CountingTransport({
-            None: {"machines": [MACHINE_A], "next": None, "complete": False}})
 
-        inventory = appointments.ProviderInventory(transport).inventory()
+class FakeDriver:
+    """The approved RT-2 readback seam: one listing callable and its ledger."""
 
-        self.assertEqual(inventory["state"], appointments.UNKNOWN)
-        self.assertIn("incomplete page", inventory["reason"])
+    def __init__(self, tasks=(), *, records=(), missing=(), pages=1, complete=True,
+                 failure=None):
+        self.listing = CountingListing(tasks, missing=missing, pages=pages,
+                                       complete=complete, failure=failure)
+        self.ledger = FakeLedger(records)
 
-    def test_a_listing_that_moves_under_the_walk_is_unknown(self):
-        seen = []
+    def list_tasks(self):
+        return self.listing()
 
-        class Mover(CountingTransport):
-            def fetch_page(self, cursor):
-                self.calls.append(cursor)
-                seen.append(cursor)
-                if len(seen) > 1:
-                    return {"machines": [], "next": None, "complete": True}
-                return {"machines": [MACHINE_B], "next": None,
-                        "complete": True}
 
-        inventory = appointments.ProviderInventory(Mover()).inventory()
+class Rt2InventoryTests(Fixture):
+    """The read-only adapter over RT-2's own listing and ledger (RS1.4)."""
 
-        self.assertEqual(inventory["state"], appointments.UNKNOWN)
-        self.assertIn("moved", inventory["reason"])
-        self.assertEqual(inventory["machines"], [MACHINE_B])
+    def test_a_complete_listing_reconciles_both_directions(self):
+        listing = CountingListing([self.task("res-1", operation_id="op-1")],
+                                  pages=5)
+        adapter = Rt2Inventory(listing, records=[self.record("op-1", resource_id="res-1")])
 
-    def test_a_walk_past_the_page_limit_is_unknown(self):
-        transport = CountingTransport({
-            None: {"machines": [MACHINE_A], "next": "c1", "complete": True},
-            "c1": {"machines": [MACHINE_B], "next": "c2", "complete": True},
-            "c2": {"machines": [], "next": "c3", "complete": True},
-        })
+        facts = adapter.observe([SLOT])
 
-        inventory = appointments.ProviderInventory(transport, page_limit=2).inventory()
-
-        self.assertEqual(inventory["state"], appointments.UNKNOWN)
-        self.assertIn("exceeded 2 pages", inventory["reason"])
-
-    def test_a_repeated_cursor_is_unknown(self):
-        transport = CountingTransport({
-            None: {"machines": [], "next": "loop", "complete": True},
-            "loop": {"machines": [], "next": "loop", "complete": True},
-        })
-
-        inventory = appointments.ProviderInventory(transport).inventory()
-
-        self.assertEqual(inventory["state"], appointments.UNKNOWN)
-        self.assertIn("repeated a page cursor", inventory["reason"])
-
-    def test_a_page_that_is_not_an_object_is_a_typed_refusal(self):
-        class Broken(CountingTransport):
-            def fetch_page(self, cursor):
-                self.calls.append(cursor)
-                return ["not", "a", "page"]
-
-        with self.assertRaises(appointments.AppointmentsRefused):
-            appointments.ProviderInventory(Broken()).inventory()
-
-    def test_the_adapter_satisfies_the_observation_seam(self):
-        transport = CountingTransport({None: {"machines": [MACHINE_A], "next": None,
-                                             "complete": True}})
-
-        facts = appointments.ProviderInventory(transport).observe([SLOT])
-
-        self.assertIsInstance(appointments.ProviderInventory(transport),
-                              appointments.HostObservations)
+        self.assertEqual(listing.calls, 1)
         self.assertEqual(facts["state"], "known")
+        self.assertIsNone(facts["reason"])
+        self.assertEqual(facts["coverage"], Coverage.COMPLETE)
+        self.assertEqual(facts["pages"], 5)
         self.assertEqual(facts["references"], [SLOT])
+        machine = facts["machines"][0]
+        self.assertEqual(machine["machine"], "res-1")
+        self.assertEqual(machine["state"], "running")
+        self.assertEqual(machine["disposition"], Disposition.RECONCILED)
+        # The workspace comes from the resource's own marker; role and target are
+        # never invented for a resource that does not name them (RS1.5).
+        self.assertEqual(machine["workspace"], "demo-ws")
+        self.assertNotIn("role", machine)
+
+    def test_a_listing_that_stopped_early_is_incomplete_not_short(self):
+        adapter = Rt2Inventory(CountingListing([self.task("res-1")], complete=False))
+
+        facts = adapter.observe([SLOT])
+
+        self.assertEqual(facts["state"], appointments.UNKNOWN)
+        self.assertEqual(facts["coverage"], Coverage.INCOMPLETE)
+        self.assertIn("no machine may be called absent", facts["reason"])
+        self.assertIn("stopped before the provider ran out of pages", facts["reason"])
+
+    def test_a_handle_that_could_not_be_described_is_incomplete(self):
+        adapter = Rt2Inventory(CountingListing([self.task("res-1")],
+                                               missing=["arn:aws:ecs:task/undescribed"]))
+
+        facts = adapter.observe([SLOT])
+
+        self.assertEqual(facts["state"], appointments.UNKNOWN)
+        self.assertIn("1 handle(s) could not be described", facts["reason"])
+        # The handle itself never reaches a payload: counts only.
+        self.assertNotIn("undescribed", facts["reason"])
+
+    def test_a_retained_unresolved_operation_is_surfaced_and_never_resent(self):
+        listing = CountingListing([], pages=2)
+        adapter = Rt2Inventory(listing, records=[self.record("op-lost", state=State.INTENT)])
+
+        facts = adapter.observe([SLOT])
+
+        self.assertEqual(facts["state"], "known")
+        self.assertEqual(facts["counts"]["unresolved"], 1)
+        self.assertEqual(listing.calls, 1)  # never re-sent, never re-read
+
+    def test_a_foreign_resource_is_quarantined_and_an_orphan_is_named(self):
+        foreign = self.task("res-foreign", started_by="someone-else/job")
+        orphan = self.task("res-orphan", operation_id="op-gone")
+
+        facts = Rt2Inventory(CountingListing([foreign, orphan])).observe([SLOT])
+
+        dispositions = {machine["machine"]: machine["disposition"]
+                        for machine in facts["machines"]}
+        self.assertEqual(dispositions["res-foreign"], Disposition.FOREIGN)
+        self.assertEqual(dispositions["res-orphan"], Disposition.CANDIDATE_ORPHAN)
+        self.assertEqual(facts["counts"]["foreign"], 1)
+        self.assertEqual(facts["counts"]["candidate_orphans"], 1)
+
+    def test_a_row_the_provider_reports_gone_is_reconciled_not_an_orphan(self):
+        task = self.task("res-1", operation_id="op-1", status=Status.STOPPED)
+        record = self.record("op-1", resource_id="res-1", state=State.STOPPED)
+
+        facts = Rt2Inventory(CountingListing([task]), records=[record]).observe([SLOT])
+
+        machine = facts["machines"][0]
+        self.assertEqual(facts["counts"]["candidate_orphans"], 0)
+        self.assertEqual(machine["disposition"], Disposition.RECONCILED)
+        self.assertEqual(machine["job"], "complete")
+
+    def test_two_resources_for_one_identity_are_ambiguous_not_a_pick(self):
+        first = self.task("res-1", operation_id="op-1")
+        second = self.task("res-2", operation_id="op-1")
+        record = self.record("op-1", resource_id="")
+
+        facts = Rt2Inventory(CountingListing([first, second]), records=[record]).observe([SLOT])
+
+        self.assertEqual(facts["state"], "known")
+        self.assertEqual(sorted(machine["machine"] for machine in facts["machines"]),
+                         ["res-1", "res-2"])
+        self.assertEqual(facts["counts"]["ambiguous"], 1)
+
+    def test_a_listing_that_cannot_be_read_is_unknown_never_empty(self):
+        adapter = Rt2Inventory(CountingListing(failure=RuntimeError("no credentials")))
+
+        facts = adapter.observe([SLOT])
+
+        self.assertEqual(facts["state"], appointments.UNKNOWN)
+        self.assertIn("RuntimeError", facts["reason"])
+        self.assertIn("could not be read", facts["reason"])
+
+    def test_a_listing_that_is_not_a_listing_is_unknown(self):
+        facts = Rt2Inventory(lambda: ["not", "a", "listing"]).observe([SLOT])
+
+        self.assertEqual(facts["state"], appointments.UNKNOWN)
+        self.assertIn("not a listing object", facts["reason"])
+
+    def test_the_adapter_satisfies_the_observation_seam_and_writes_nothing(self):
+        listing = CountingListing([self.task("res-1", operation_id="op-1")])
+        adapter = Rt2Inventory(listing, records=[self.record("op-1", resource_id="res-1")])
+
+        before = snapshot(self.state)
+        facts = adapter.observe([SLOT])
+
+        self.assertIsInstance(adapter, appointments.HostObservations)
+        self.assertEqual(facts["references"], [SLOT])
+        # No sweep state is persisted: the adapter is a reader, not a coordinator.
+        self.assertEqual(snapshot(self.state), before)
 
 
 # --------------------------------------------------------------------------- #
@@ -797,6 +1050,138 @@ class HardeningTests(Fixture):
         # Neither machine disappears: both stay visible for reconciliation.
         self.assertEqual(len(payload["machines"]), 2)
 
+    def write_identity(self, **fields):
+        """Rewrite the record with exactly the identity fields a test declares.
+
+        The base record declares an attempt (``**Attempt:** 1``) the projection
+        reads as the attempt identity; a test about one identity field starts from
+        a record that declares none, so the field under test is the only claim.
+        """
+        self.write_record(RECORD.replace("**Attempt:** 1\n", "") +
+                          "".join(f"**{name.title()}:** {value}\n"
+                                  for name, value in fields.items()))
+
+    def machine(self, **identity):
+        """One machine for this fixture's slot, carrying ``identity``."""
+        return {"machine": "i-0abc1234def56789a", "state": "running", "workspace": "demo-ws",
+                "role": "manager", "target": "demo-role", "job": "running", **identity}
+
+    def test_a_machine_is_joined_by_its_operation_identity(self):
+        self.claim(self.launch())
+        self.write_identity(operation="op-1")
+
+        payload = self.list(observations=Fixed(
+            state="known", machines=[self.machine(operation="op-1")]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["host"]["state"], "running")
+        self.assertEqual(payload["machines"], [])  # attributed, so not provider-only
+        # The identity travels opaquely, on the row and on its host (RS1.6), and a
+        # machine observation with no RT-2 disposition is an unknown disposition.
+        self.assertEqual(row["identity"]["operation"],
+                         appointments.opaque_reference("operation", "op-1"))
+        self.assertEqual(row["host"]["identity"], row["identity"])
+        self.assertNotIn("op-1", appointments.appointments_json(payload))
+        self.assertNotIn("op-1", appointments.render_list(payload))
+
+    def test_a_machine_whose_operation_differs_is_not_attributed_and_stays_visible(self):
+        self.claim(self.launch())
+        self.write_identity(operation="op-1")
+        other = self.machine(operation="op-2")
+
+        payload = self.list(observations=Fixed(state="known", machines=[other]))
+        row = payload["appointments"][0]
+
+        # Not this row's machine -- but it never disappears.
+        self.assertEqual(row["host"]["state"], appointments.ABSENT)
+        self.assertIsNone(row["host"]["identity"])
+        self.assertEqual(len(payload["machines"]), 1)
+        observed = payload["machines"][0]
+        self.assertEqual(observed["identity"]["operation"],
+                         appointments.opaque_reference("operation", "op-2"))
+        self.assertEqual(observed["disposition"], appointments.UNKNOWN)
+        self.assertNotIn("op-2", appointments.render_list(payload))
+
+    def test_a_predecessor_generation_is_not_the_successor_s_machine(self):
+        self.claim(self.launch())
+        self.write_identity(generation=2)
+        predecessor = self.machine(generation=1)
+
+        payload = self.list(observations=Fixed(state="known", machines=[predecessor]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["identity"]["generation"], 2)
+        self.assertEqual(row["host"]["state"], appointments.ABSENT)
+        # The predecessor's machine never disappears: it is provider-only evidence.
+        self.assertEqual(len(payload["machines"]), 1)
+        self.assertEqual(payload["machines"][0]["identity"]["generation"], 1)
+
+    def test_a_machine_of_the_declared_generation_is_attributed(self):
+        self.claim(self.launch())
+        self.write_identity(generation=2)
+
+        payload = self.list(observations=Fixed(
+            state="known", machines=[self.machine(generation=2)]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["host"]["state"], "running")
+        self.assertEqual(payload["machines"], [])
+        self.assertEqual(row["host"]["identity"]["generation"], 2)
+
+    def test_the_custody_generation_is_not_compared_with_a_launch_generation(self):
+        appointment_id = self.launch()
+        self.claim(appointment_id)  # custody generation 1
+
+        # The record declares no launch generation, so the machine's own
+        # generation is evidence, not a conflict: the two count different fences.
+        payload = self.list(observations=Fixed(
+            state="known", machines=[self.machine(generation=7)]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["custody"]["generation"], 1)
+        self.assertEqual(row["host"]["state"], "running")
+        self.assertIsNone(row["identity"]["generation"])
+
+    def test_an_identity_only_one_side_names_is_not_a_conflict(self):
+        self.claim(self.launch())
+        self.write_identity()  # the record declares no identity at all
+
+        # The machine names one: the triple still joins them, exactly as before
+        # this revision -- an unnamed field is not a wildcard, and not a refusal.
+        payload = self.list(observations=Fixed(
+            state="known", machines=[self.machine(operation="op-1", attempt="a9",
+                                                 generation=7, allocation={"route": "aws"})]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["host"]["state"], "running")
+        self.assertEqual(payload["machines"], [])
+        self.assertIsNone(row["identity"]["operation"])
+        self.assertEqual(row["host"]["identity"]["operation"],
+                         appointments.opaque_reference("operation", "op-1"))
+        self.assertEqual(row["host"]["identity"]["generation"], 7)
+        self.assertEqual(row["host"]["identity"]["allocation"],
+                         appointments.opaque_reference(
+                             "alloc", json.dumps({"route": "aws"}, sort_keys=True)))
+
+    def test_the_allocation_reference_is_the_identity_both_sides_compare(self):
+        self.claim(self.launch())
+        document = json.loads((self.state / "appointments.json").read_text(encoding="utf-8"))
+        allocation = {"route": "aws", "model": "m"}
+        for record in document["appointments"].values():
+            record["allocation"] = allocation
+        (self.state / "appointments.json").write_text(json.dumps(document), encoding="utf-8")
+
+        payload = self.list(observations=Fixed(
+            state="known", machines=[self.machine(allocation=allocation)]))
+        row = payload["appointments"][0]
+
+        self.assertEqual(row["host"]["state"], "running")
+        self.assertEqual(row["identity"]["allocation"],
+                         appointments.opaque_reference(
+                             "alloc", json.dumps(allocation, sort_keys=True)))
+        self.assertEqual(row["host"]["identity"]["allocation"],
+                         row["identity"]["allocation"])
+
     def test_an_empty_role_never_wildcard_matches_a_machine(self):
         self.claim(self.launch())
         machine = {"machine": "i-0c1d2e3f4a5b6c7d8", "state": "running", "workspace": "demo-ws",
@@ -810,12 +1195,13 @@ class HardeningTests(Fixture):
 
     def test_an_offline_read_never_calls_a_live_capable_source(self):
         self.claim(self.launch())
-        transport = CountingTransport()
+        listing = CountingListing([self.task("res-1")])
 
-        payload = self.list(observations=appointments.ProviderInventory(transport))
+        payload = self.list(observations=Rt2Inventory(listing))
 
-        self.assertEqual(transport.calls, [])
+        self.assertEqual(listing.calls, 0)
         self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+        self.assertEqual(payload["machines"], [])
 
     def test_live_without_a_configured_adapter_is_an_explicit_unknown(self):
         self.claim(self.launch())

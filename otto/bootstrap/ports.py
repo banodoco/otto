@@ -14,6 +14,7 @@ stays where P3-R1.3 put it (:mod:`otto.bootstrap.providers`).
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 # Re-exported for the ``cli`` stratum: the one status home and the P2 commit
@@ -162,18 +163,53 @@ def runtime_appointments():
     return module
 
 
-def runtime_appointments_transport():
-    """AP-2: the configured read-only inventory adapter for ``--live`` inspection.
+#: The environment a workspace configures its read-only fleet inventory with.
+#: Both are required: a partial configuration is no configuration, so a read
+#: never half-wires a provider path.
+APPOINTMENTS_CLUSTER_ENV = "OTTO_APPOINTMENTS_CLUSTER"
+APPOINTMENTS_LEDGER_ENV = "OTTO_APPOINTMENTS_LEDGER"
+APPOINTMENTS_DEPLOY_ROOT_ENV = "OTTO_APPOINTMENTS_DEPLOY_ROOT"
 
-    Returns the adapter when the workspace configures one, and ``None`` when it
-    does not.  ``None`` is not a silent fallback: the projection reports an
-    explicit ``unknown`` for every host fact, with the reason and the next action,
-    so ``--live`` can never read as offline success.
 
-    No provider client is constructed here; an adapter this root returns must be
-    read-only and must satisfy ``otto.runtime.appointments.InventoryTransport``.
+def runtime_appointments_transport(env=None):
+    """RS1.4: the configured read-only inventory adapter for ``--live`` inspection.
+
+    Live inspection must reach a configured adapter or say why it cannot, so this
+    root is the one place the adapter is built.  ``None`` means *no inventory is
+    configured*: the projection then reports an explicit ``unknown`` for every
+    host fact, with the reason and the next action, so ``--live`` can never read
+    as offline success.
+
+    The adapter is ``otto.hosts.role_inventory.Rt2Inventory`` over the approved
+    RT-2 readback seam: ``otto.wake.load_ec2_task_driver`` builds the existing AW-3
+    driver from the operator's checkout, its ``list_tasks`` is the paginated,
+    described listing RT-2 already reconciles, and its ledger supplies the rows.
+    Nothing here lists, describes, starts or stops anything itself, and a driver
+    that cannot be built yields an explicit ``Unavailable`` source -- never a
+    silent fall back to offline success and never a second provider protocol.
+
+    Configuration (all in the environment, never in ``argv`` or a payload):
+    ``OTTO_APPOINTMENTS_CLUSTER`` and ``OTTO_APPOINTMENTS_LEDGER`` select the
+    cluster and the durable operation ledger; ``OTTO_APPOINTMENTS_DEPLOY_ROOT``
+    overrides the checkout holding ``deploy/aws/driver``.
     """
-    return None
+    environ = os.environ if env is None else env
+    cluster = str(environ.get(APPOINTMENTS_CLUSTER_ENV) or "").strip()
+    ledger = str(environ.get(APPOINTMENTS_LEDGER_ENV) or "").strip()
+    if not cluster or not ledger:
+        return None
+    from ..hosts import role_inventory
+    from ..wake import load_ec2_task_driver
+    deploy_root = environ.get(APPOINTMENTS_DEPLOY_ROOT_ENV) or PACKAGE_ROOT
+    try:
+        driver = load_ec2_task_driver(deploy_root=deploy_root, ledger=ledger,
+                                      cluster=cluster, env=environ)
+        listing, records = driver.list_tasks, driver.ledger.rows()
+    except Exception as exc:
+        # Only the failure *type* is published: a fleet endpoint or binding is
+        # restricted evidence, and a read must not leak one into a payload.
+        return role_inventory.Unavailable(type(exc).__name__)
+    return role_inventory.Rt2Inventory(listing, records=records)
 
 
 def runtime_lead_digest():

@@ -21,8 +21,15 @@ What it joins
   touching a filesystem.
 * **Independent host observations** -- injected.  Nothing in this module
   reaches a provider: the offline default answers ``unknown`` for every host
-  fact, and the live half is the injected :class:`ProviderInventory` adapter
-  (RT-2's paginated inventory), which a caller must opt into by name.
+  fact, and the live half is the injected read-only inventory adapter
+  (``otto.hosts.role_inventory.Rt2Inventory``), which a caller must opt into by
+  name.  That adapter is not a protocol of this module's own: it consumes RT-2's
+  existing paginated-and-described listing contract
+  (``deploy/aws/driver/client.TaskDriver.list_tasks``) and reconciles it to the
+  durable operation ledger **in both directions** through
+  ``otto.hosts.worker_inventory.reconcile``, so coverage, incomplete pages,
+  retained unresolved operations, foreign resources and ambiguous matches are
+  read exactly as the retirement policy reads them (RS1.4).
 
 Zero writes, zero provider calls
 --------------------------------
@@ -30,9 +37,10 @@ Zero writes, zero provider calls
 The module only reads.  No state directory is created, no lock file is opened
 and no store is constructed, so reading a state directory that does not exist is
 an empty projection rather than a new one.  Offline (the default) makes **zero
-provider calls**: the transport a live observation adapter would page through is
-inert unless ``live=True`` is passed, and an unavailable or incomplete source
-renders ``unknown`` -- never a guess and never a retry that reaches the network.
+provider calls**: a source that would reach a provider if it were called is
+called only when ``live=True`` is passed, and an unavailable or incomplete
+source renders ``unknown`` -- never a guess and never a retry that reaches the
+network.
 
 Identity, separated
 -------------------
@@ -46,13 +54,20 @@ of its provider identity; the immutable allocation decision is carried as an
 opaque reference, never as its payload; and every string is passed through the
 credential shapes the launcher already refuses, so a shared read can never
 publish a secret.
+
+A machine is joined to a row by that exact identity, never by a plausible
+resemblance: the ``(workspace, canonical role, target)`` triple **plus** the
+``allocation``/``operation``/``attempt``/``generation`` identity the observation
+names.  A field only one side names is not a conflict -- an older or partial
+observation still joins by its triple -- but a field both sides name with
+different values excludes the machine from the row, and two machines for one slot
+stay ``ambiguous`` with neither disappearing (RS1.5).
 """
 from __future__ import annotations
 
 import hashlib
 import json
 import re
-from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol, Sequence, runtime_checkable
@@ -73,7 +88,7 @@ from .launch import (
 __all__ = [
     "ABSENT",
     "APPOINTMENT_FIELDS",
-    "DEFAULT_PAGE_LIMIT",
+    "IDENTITY_FIELDS",
     "INVENTORY_STATES",
     "MACHINE_FIELDS",
     "REDACTED",
@@ -83,9 +98,7 @@ __all__ = [
     "VERSION",
     "AppointmentsRefused",
     "HostObservations",
-    "InventoryTransport",
     "NoObservations",
-    "ProviderInventory",
     "appointments_json",
     "inspect_appointment",
     "list_appointments",
@@ -110,17 +123,13 @@ VERSION = 1
 UNKNOWN = "unknown"
 ABSENT = "absent"
 
-#: How many pages the live inventory adapter walks before it calls the listing
-#: incomplete.  A cap is a bound on cost, not an inference about the provider.
-DEFAULT_PAGE_LIMIT = 50
-
 #: The complete field set of one projection row.  A reader that finds a key
 #: outside this set is reading a newer projection.
 ROW_FIELDS = frozenset({
     "slot", "appointment_id", "operation_id", "appointment", "assignment",
-    "custody", "session", "host", "attempt", "permission", "first_status",
-    "board", "lease", "next_wake", "cleanup", "project", "state", "reason",
-    "blocker", "next_action",
+    "custody", "session", "host", "attempt", "identity", "permission",
+    "first_status", "board", "lease", "next_wake", "cleanup", "project", "state",
+    "reason", "blocker", "next_action",
 })
 
 #: The complete field set of one appointment view.
@@ -134,8 +143,14 @@ APPOINTMENT_FIELDS = frozenset({
 #: The complete field set of one observed machine.
 MACHINE_FIELDS = frozenset({
     "reference", "state", "workspace", "role", "scope", "job", "wake",
-    "cleanup", "reason", "next_action",
+    "identity", "disposition", "cleanup", "reason", "next_action",
 })
+
+#: The identity one machine observation may name.  A field is compared only when
+#: both the row and the machine name it, so an observation that names none still
+#: joins by its triple and one that names a different value is never attributed
+#: to the row (RS1.5).
+IDENTITY_FIELDS = ("allocation", "operation", "attempt", "generation")
 
 #: What an inventory walk can conclude.
 INVENTORY_STATES = ("known", "unknown")
@@ -184,8 +199,10 @@ class HostObservations(Protocol):
     """The one seam independent host facts arrive through.
 
     Nothing in this module constructs a provider client.  The offline default is
-    :class:`NoObservations`; the live implementation is :class:`ProviderInventory`,
-    and a caller that injects neither gets ``unknown`` for every host fact.
+    :class:`NoObservations`; the live implementation is the read-only RT-2
+    adapter (``otto.hosts.role_inventory.Rt2Inventory``, built by the
+    composition root), and a caller that injects neither gets ``unknown`` for
+    every host fact.
     """
 
     def observe(self, references: Sequence[str]) -> Mapping[str, Any]:
@@ -216,118 +233,12 @@ class NoObservations:
         return {"state": UNKNOWN, "reason": self.reason, "machines": []}
 
 
-@runtime_checkable
-class InventoryTransport(Protocol):
-    """One paginated provider call: the only network seam this module names.
-
-    A transport is supplied by the caller and is reached **only** when the
-    caller asks for live observation.  Its page is
-    ``{"machines": [...], "next": <cursor>|None, "complete": bool}``; ``next``
-    names the cursor of the following page and ``complete`` says whether the
-    page the provider returned is the whole of what it wanted to report.
-    """
-
-    def fetch_page(self, cursor: str | None) -> Mapping[str, Any]:
-        """One page of the provider's machine listing."""
-
-
-class ProviderInventory:
-    """RT-2's live half: the paginated provider inventory, walked both ways.
-
-    Forward, from the first page to the cursor the provider stops handing out;
-    then *back* over the page the walk ended on, re-read and compared against
-    the copy already collected.  A listing that moved during the walk (a machine
-    created or terminated between two pages) is therefore **incomplete**, never a
-    silently shorter inventory -- which is the same rule Fleet already reads:
-    absence from an incomplete provider list proves nothing.
-
-    A page the provider reports incomplete, a walk that exceeds
-    :attr:`page_limit`, a cursor that repeats and a boundary page that changed
-    all render ``unknown``.  Nothing here retries: a second read of the boundary
-    page is the whole of the traffic, and a failure is reported, not re-attempted.
-    """
-
-    #: Walking this adapter reaches a provider, so an offline read must never
-    #: call it -- not even when a caller injects one (RS1.4's zero-call rule).
-    live_capable = True
-
-    def __init__(self, transport: InventoryTransport, *, page_limit: int = DEFAULT_PAGE_LIMIT):
-        self.transport = transport
-        self.page_limit = int(page_limit)
-
-    # -- one walk ----------------------------------------------------------
-    def inventory(self) -> dict[str, Any]:
-        """The provider's machines, or ``unknown`` with the reason it is unknown."""
-        machines: list[dict[str, Any]] = []
-        boundary: tuple[Any, ...] = ()
-        pages = 0
-        cursor: str | None = None
-        last_cursor: str | None = None
-        seen: set[str | None] = set()
-        while True:
-            if pages >= self.page_limit:
-                return _unknown(f"the inventory exceeded {self.page_limit} pages")
-            last_cursor = cursor
-            page = self._page(cursor)
-            pages += 1
-            listed, failure = _page_machines(page)
-            if failure is not None:
-                return _unknown(failure, pages=pages, machines=machines)
-            machines.extend(listed)
-            boundary = tuple(entry.get("machine") for entry in listed)
-            if page.get("complete") is False:
-                return _unknown("the provider reported an incomplete page",
-                                pages=pages, machines=machines)
-            nxt = page.get("next")
-            if nxt is None:
-                break
-            if nxt in seen:
-                return _unknown("the provider repeated a page cursor", pages=pages, machines=machines)
-            seen.add(nxt)
-            cursor = nxt
-        # The second direction: re-read the page the walk ended on and require it
-        # to be the same page.  A listing that moved is unknown, never shorter.
-        again, failure = _page_machines(self._page(last_cursor))
-        pages += 1
-        if failure is not None:
-            return _unknown(f"the boundary page could not be re-read: {failure}",
-                            pages=pages, machines=machines)
-        if tuple(entry.get("machine") for entry in again) != boundary:
-            return _unknown("the provider's listing moved during the walk",
-                            pages=pages, machines=machines)
-        return {"state": "known", "machines": machines, "pages": pages, "reason": None}
-
-    def _page(self, cursor: str | None) -> Mapping[str, Any]:
-        page = self.transport.fetch_page(cursor)
-        if not isinstance(page, Mapping):
-            raise AppointmentsRefused("the provider returned a page that is not an object")
-        return page
-
-    # -- the observation seam ---------------------------------------------
-    def observe(self, references: Sequence[str]) -> Mapping[str, Any]:
-        """Implement :class:`HostObservations` over one inventory walk."""
-        inventory = self.inventory()
-        return {"state": inventory["state"], "reason": inventory["reason"],
-                "pages": inventory["pages"], "machines": inventory["machines"],
-                "references": list(references)}
-
-
-def _unknown(reason: str, *, pages: int = 0, machines: Iterable[Mapping[str, Any]] = ()) -> dict[str, Any]:
-    """One ``unknown`` inventory: the reason rides with whatever was collected."""
-    return {"state": UNKNOWN, "reason": reason, "pages": pages, "machines": list(machines)}
-
-
-def _page_machines(page: Mapping[str, Any]) -> tuple[list[dict[str, Any]], str | None]:
-    """The machines of one page, or ``([], reason)`` when the page is unreadable."""
-    listed = page.get("machines")
-    if not isinstance(listed, (list, tuple)):
-        return [], "the provider returned a page whose machines are not a list"
-    machines: list[dict[str, Any]] = []
-    for entry in listed:
-        if not isinstance(entry, Mapping):
-            return [], "the provider returned a machine that is not an object"
-        machines.append(dict(entry))
-    return machines, None
+#: The injected live implementation of :class:`HostObservations` is
+#: ``otto.hosts.role_inventory.Rt2Inventory``: it consumes RT-2's existing
+#: ``{"tasks", "missing", "pages", "complete"}`` listing contract and reconciles
+#: it to the durable operation ledger in both directions.  This module names no
+#: provider protocol of its own -- a second one drifted from RT-2 once already
+#: (RS1.4) -- it only describes the mapping it reads.
 
 
 # --------------------------------------------------------------------------- #
@@ -353,6 +264,9 @@ def _opaque(prefix: str, value: Any) -> str | None:
 _STATUS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$")
 #: Values that look like a resource identity rather than a status word.
 _IDENTIFIER_LIKE = re.compile(r"^(?:i|vol|snap|ami|eni|sg|subnet|vpc)-[0-9a-f]{8,}$")
+#: A value that is already an opaque reference, so normalizing it again leaves it
+#: alone: every side of the join compares one form (RS1.5).
+_REFERENCE = re.compile(r"^[a-z][a-z_-]*-[0-9a-f]{12}$")
 
 
 def _status(value: Any) -> str:
@@ -713,16 +627,86 @@ def _row_identity(row: Mapping[str, Any]) -> tuple[str, str, str]:
             str(assignment.get("scope") or ""))
 
 
+def _identity_value(name: str, value: Any) -> str | None:
+    """One identity field in the single form both sides compare, or ``None``.
+
+    There is one form, so the join, the row and the payload can never disagree:
+    an ``operation`` and an ``attempt`` compare as the opaque reference the
+    projection publishes for a restricted identifier, an ``allocation`` compares
+    as the digest reference it publishes for a frozen decision, and a
+    ``generation`` compares as its own count.  The normalization is idempotent,
+    so a value read back out of a published payload compares like the value it
+    was built from.
+    """
+    if value is None or value == "" or value == {} or value == () or value == []:
+        return None
+    if name == "allocation" and isinstance(value, (Mapping, list, tuple)):
+        return opaque_reference("alloc", json.dumps(value, sort_keys=True, default=str))
+    if isinstance(value, (Mapping, list, tuple)):
+        return json.dumps(value, sort_keys=True, default=str)
+    text = value if isinstance(value, str) else str(value)
+    if name in ("operation", "attempt") and not _REFERENCE.match(text):
+        return opaque_reference(name, text)
+    return text
+
+
+def _claim(values: Mapping[str, Any]) -> dict[str, str | None]:
+    """One side's identity claim: every field it names, in comparable form."""
+    return {name: _identity_value(name, values.get(name)) for name in IDENTITY_FIELDS}
+
+
+def _claim_conflicts(claim: Mapping[str, Any], machine: Mapping[str, Any]) -> bool:
+    """True when both sides name one identity field with different values.
+
+    A field only one side names is not a conflict: an observation contract that
+    carries no identity still joins by its triple, and so does a row whose record
+    declares none.  Two sides that *do* name one field differently are different
+    machines -- the resource is not this row's, and it stays visible as
+    provider-only evidence instead of being attributed to a plausible-looking
+    slot (RS1.5).
+    """
+    for name in IDENTITY_FIELDS:
+        mine = claim.get(name)
+        theirs = _identity_value(name, machine.get(name))
+        if mine is not None and theirs is not None and str(mine) != theirs:
+            return True
+    return False
+
+
+def _identity_view(claim: Mapping[str, Any]) -> dict[str, Any]:
+    """The published identity: the claim itself, with a count rendered as a count.
+
+    Every restricted value is already an opaque reference (RS1.6), so the
+    published identity is exactly what the join compares -- a reader can check
+    the attribution by eye instead of trusting it.
+    """
+    view: dict[str, Any] = {}
+    for name in IDENTITY_FIELDS:
+        value = claim.get(name)
+        if value is None:
+            view[name] = None
+        elif name == "generation" and str(value).isdigit():
+            view[name] = int(value)
+        else:
+            view[name] = value
+    return view
+
+
 def _machine_of(machines: Sequence[Mapping[str, Any]], *, workspace: str | None,
-                role: str | None, target: str | None
+                role: str | None, target: str | None,
+                claim: Mapping[str, Any] | None = None
                 ) -> tuple[Mapping[str, Any] | None, str | None]:
     """``(machine, ambiguity)`` for one slot: exactly one match, or nothing.
 
-    Two machines matching one slot is ambiguous ownership, not a winner: the row
-    attributes neither, and both stay visible (RS1.5).
+    A machine matches when its triple is the slot's **and** no identity field both
+    it and the row name disagrees.  Two machines matching one slot is ambiguous
+    ownership, not a winner: the row attributes neither, and both stay visible
+    (RS1.5).
     """
     wanted = (str(workspace or ""), canonical_role(str(role or "")), str(target or ""))
-    matches = [machine for machine in machines if _machine_identity(machine) == wanted]
+    claim = claim or {}
+    matches = [machine for machine in machines
+               if _machine_identity(machine) == wanted and not _claim_conflicts(claim, machine)]
     if not matches:
         return None, None
     if len(matches) > 1:
@@ -737,24 +721,41 @@ def _provider_only(observations: Mapping[str, Any],
     An incomplete listing is a set that cannot be trusted, so it publishes no
     machine rows at all -- the rows of a partial scan would read as a census.  The
     reason travels in ``inventory`` instead.
+
+    Attribution is on the exact claimed identity, and only when exactly one row
+    *and* exactly one machine claim it: a machine that matches two rows, a slot
+    two machines match, or a machine whose own identity its row contradicts is
+    ambiguous evidence -- none of them is silently given to the first match, and
+    every one of them stays visible (RS1.5).
     """
     if observations.get("state") != "known":
         return []
     machines = [dict(machine) for machine in observations.get("machines") or []]
-    # Attribute on the exact identity every row carries, and only when exactly one
-    # row *and* exactly one machine claim it: a machine that matches two rows, or
-    # a slot two machines match, is ambiguous -- neither is silently given to the
-    # first, and both stay visible (RS1.5).
-    seen_machines = Counter(_machine_identity(machine) for machine in machines)
-    seen_rows = Counter(_row_identity(row) for row in rows)
-    return [_machine_view(machine) for machine in machines
-            if not (seen_machines[_machine_identity(machine)] == 1
-                    and seen_rows[_machine_identity(machine)] == 1)]
+    claims = [(row, _row_identity(row), _row_claim(row)) for row in rows]
+
+    def matched(row_claim: tuple[Any, tuple[str, str, str], Mapping[str, Any]],
+                machine: Mapping[str, Any]) -> bool:
+        return (_machine_identity(machine) == row_claim[1]
+                and not _claim_conflicts(row_claim[2], machine))
+
+    views: list[dict[str, Any]] = []
+    for machine in machines:
+        owners = [row_claim for row_claim in claims if matched(row_claim, machine)]
+        if len(owners) == 1 and sum(1 for other in machines if matched(owners[0], other)) == 1:
+            # Exactly one row claims this machine, and this is its only machine.
+            continue
+        views.append(_machine_view(machine))
+    return views
 
 
-def _machine_key(machine: Mapping[str, Any]) -> Any:
-    """The provider identity of one machine, as the join keys it."""
-    return machine.get("machine")
+def _row_claim(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The identity one *published* row names, in the join's own form.
+
+    The published identity is the comparable claim itself, so this read-back is
+    exactly what the reverse join compares -- there is no second spelling to drift
+    out of step with it (RS1.5).
+    """
+    return row.get("identity") or {}
 
 
 def _machine_view(machine: Mapping[str, Any]) -> dict[str, Any]:
@@ -770,6 +771,10 @@ def _machine_view(machine: Mapping[str, Any]) -> dict[str, Any]:
         "scope": machine.get("target") or UNKNOWN,
         "job": _status(job) if job is not None else UNKNOWN,
         "wake": _normalise_stamp(machine.get("wake")),
+        # The identity the observation named travels with the machine, opaquely,
+        # and so does RT-2's own word for how the resource was resolved (RS1.5).
+        "identity": _identity_view(_claim(machine)),
+        "disposition": _status(machine.get("disposition")) if machine.get("disposition") else UNKNOWN,
         "cleanup": cleanup,
         "reason": cleanup.get("reason"),
         "next_action": cleanup["next_action"] or "no action required",
@@ -889,8 +894,20 @@ def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any
     permission = _permission(appointment, holder, generation, now=now)
     machines = list(observations.get("machines") or [])
     inventory_unknown = observations.get("state") != "known"
+    # The identity this row can prove for its own machine: the frozen allocation
+    # decision the appointment carries, plus the operation, attempt and generation
+    # its record declares.  A field the record does not name is not a claim and
+    # never a wildcard (RS1.5) -- and the row's *custody* generation is not one of
+    # these: it counts holders, while a resource's generation counts launches, so
+    # comparing the two fences would refuse a legitimate machine.
+    claim = _claim({
+        "allocation": ((appointment or {}).get("allocation") or {}).get("reference"),
+        "operation": record.get("operation"),
+        "attempt": record.get("attempt"),
+        "generation": record.get("generation"),
+    })
     machine, ambiguity = (None, None) if inventory_unknown else _machine_of(
-        machines, workspace=workspace, role=role, target=target)
+        machines, workspace=workspace, role=role, target=target, claim=claim)
     host = _host_block(machine, inventory_unknown=inventory_unknown,
                        reason=observations.get("reason"), ambiguity=ambiguity)
     wake = _wake_block(record)
@@ -919,6 +936,7 @@ def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any
         "session": _fact(record, "session"),
         "host": host,
         "attempt": _fact(record, "attempt"),
+        "identity": _identity_view(claim),
         "permission": permission,
         "first_status": {**_fact(record, "first_status"),
                          "at": _normalise_stamp(record.get("first_status_at"))},
@@ -977,26 +995,26 @@ def _host_block(machine: Mapping[str, Any] | None, *, inventory_unknown: bool,
     (RS1.5).
     """
     if inventory_unknown:
-        return {"state": UNKNOWN, "reference": None,
+        return {"state": UNKNOWN, "reference": None, "identity": None,
                 "reason": reason or "the host source could not be read",
                 "cleanup": {"state": UNKNOWN, "reason": reason, "next_action": ""},
                 "next_action": "read the host inventory before acting"}
     if ambiguity == "ambiguous":
-        return {"state": "ambiguous", "reference": None,
+        return {"state": "ambiguous", "reference": None, "identity": None,
                 "reason": "more than one machine matches this slot",
                 "cleanup": {"state": "pending",
                             "reason": "more than one machine matches this slot",
                             "next_action": "reconcile which machine holds this allocation"},
                 "next_action": "reconcile the allocation identity before acting"}
     if machine is None:
-        return {"state": ABSENT, "reference": None,
+        return {"state": ABSENT, "reference": None, "identity": None,
                 "reason": "no machine is attributable to this slot",
                 "cleanup": {"state": "none", "reason": None, "next_action": ""},
                 "next_action": "no host is running for this slot"}
     view = _machine_view(machine)
     return {"state": view["state"], "reference": view["reference"],
-            "reason": view["cleanup"]["reason"], "cleanup": view["cleanup"],
-            "next_action": view["next_action"]}
+            "identity": view["identity"], "reason": view["cleanup"]["reason"],
+            "cleanup": view["cleanup"], "next_action": view["next_action"]}
 
 
 def _slot_of(record: Mapping[str, Any]) -> str:
@@ -1018,12 +1036,13 @@ def _slot_of(record: Mapping[str, Any]) -> str:
 def _facts(state_dir: Path | None, workspace: Path | None, *, extra_references: Sequence[str] = (),
            records: Mapping[str, Any] | None = None,
            observations: HostObservations | None = None,
-           transport: InventoryTransport | None = None, live: bool = False) -> dict[str, Any]:
+           transport: HostObservations | None = None, live: bool = False) -> dict[str, Any]:
     """Read every source exactly once and return the join inputs (nothing is written).
 
-    ``transport`` is reached on exactly one branch: a caller that both injects a
-    transport and asks for ``live`` observation.  Every other path -- the offline
-    default included -- makes zero provider calls.
+    ``transport`` is the composition root's read-only inventory adapter (or an
+    injected observation source of the same shape), and it is reached on exactly
+    one branch: a caller that both injects one and asks for ``live`` observation.
+    Every other path -- the offline default included -- makes zero provider calls.
     """
     appointments = parse_appointments_document(
         _read_document(state_dir / APPOINTMENTS_FILE, where=APPOINTMENTS_FILE)
@@ -1041,7 +1060,7 @@ def _facts(state_dir: Path | None, workspace: Path | None, *, extra_references: 
 
 
 def _observation_source(observations: HostObservations | None,
-                         transport: InventoryTransport | None,
+                         transport: HostObservations | None,
                          live: bool) -> HostObservations:
     """The one place a host-fact source is chosen (RS1.4).
 
@@ -1053,7 +1072,9 @@ def _observation_source(observations: HostObservations | None,
     """
     if live:
         if transport is not None:
-            return ProviderInventory(transport)
+            # The configured adapter already speaks the observation seam: it is
+            # RT-2's listing, reconciled, not a protocol this module invents.
+            return transport
         if observations is not None:
             return observations
         return NoObservations(
@@ -1140,20 +1161,36 @@ def _workspace_name(workspace: Path | None, explicit: str | None) -> str:
     return workspace.name if workspace is not None else "local"
 
 
+def _inventory_block(observations: Mapping[str, Any], *, live: bool) -> dict[str, Any]:
+    """What the read concluded about the provider inventory, in one place.
+
+    ``state`` is ``known`` or ``unknown``, ``coverage`` is RT-2's own verdict on
+    the listing (``complete``/``incomplete``) and ``reason`` carries the gap when
+    there is one -- so a reader of either payload sees the same answer to "can I
+    treat an absent machine as absent?" (RS1.4).
+    """
+    return {"state": observations.get("state", UNKNOWN),
+            "coverage": observations.get("coverage"),
+            "pages": observations.get("pages", 0),
+            "reason": observations.get("reason"),
+            "live": bool(live)}
+
+
 def list_appointments(*, state_dir: Any = None, workspace: Any = None,
                       workspace_name: str | None = None,
                       declared: Sequence[str] = (),
                       observations: HostObservations | None = None,
                       records: Mapping[str, Any] | None = None,
-                      transport: InventoryTransport | None = None,
+                      transport: HostObservations | None = None,
                       live: bool = False, now: Any = None) -> dict[str, Any]:
     """Every appointment this state directory knows, plus the declared slots.
 
     Reads only.  ``declared`` names the ``role@kind:name`` references a caller
     wants shown even when no appointment exists, so a declared but unbound role
-    renders its blocker rather than an empty holder.  ``live`` is the only way
-    the injected ``transport`` is ever reached; offline (the default) makes zero
-    provider calls and reports every host fact as ``unknown``.
+    renders its blocker rather than an empty holder.  ``transport`` is the
+    configured read-only inventory adapter and ``live`` is the only way it is
+    ever reached; offline (the default) makes zero provider calls and reports
+    every host fact as ``unknown``.
     """
     moment = _now(now)
     state = Path(state_dir).expanduser() if state_dir is not None else default_state_dir()
@@ -1216,10 +1253,7 @@ def list_appointments(*, state_dir: Any = None, workspace: Any = None,
     payload = _payload(
         "list", now=moment, count=len(rows), held=held, appointments=rows,
         machines=provider_only,
-        inventory={"state": observations_facts.get("state", UNKNOWN),
-                   "pages": observations_facts.get("pages", 0),
-                   "reason": observations_facts.get("reason"),
-                   "live": bool(live)},
+        inventory=_inventory_block(observations_facts, live=live),
         sources={"appointments": "present" if facts["appointments"] else ABSENT,
                  "custody": "present" if facts["custody"] else ABSENT,
                  "records": "present" if root is not None else UNKNOWN,
@@ -1233,7 +1267,7 @@ def inspect_appointment(reference: str, *, state_dir: Any = None, workspace: Any
                         declared: Sequence[str] = (),
                         observations: HostObservations | None = None,
                         records: Mapping[str, Any] | None = None,
-                        transport: InventoryTransport | None = None,
+                        transport: HostObservations | None = None,
                         live: bool = False, now: Any = None) -> dict[str, Any]:
     """One row, with its custody history and its siblings on the same slot.
 
@@ -1320,10 +1354,7 @@ def inspect_appointment(reference: str, *, state_dir: Any = None, workspace: Any
     return _payload("inspect", now=moment, reference=str(reference), row=row,
                     history=history, siblings=[key for key in siblings if key != appointment_id],
                     machines=_provider_only(observations_facts, [row]),
-                    inventory={"state": observations_facts.get("state", UNKNOWN),
-                               "pages": observations_facts.get("pages", 0),
-                               "reason": observations_facts.get("reason"),
-                               "live": bool(live)},
+                    inventory=_inventory_block(observations_facts, live=live),
                     reason=row["reason"], next_action=row["next_action"])
 
 
@@ -1399,7 +1430,8 @@ def render_list(payload: Mapping[str, Any]) -> str:
         lines.extend(_row_lines(row))
     for machine in payload.get("machines") or []:
         lines.append(f"  {machine['reference']}  state={machine['state']} "
-                     f"job={machine['job']}  {machine['reason'] or ''}".rstrip())
+                     f"job={machine['job']}  disposition={machine['disposition']}  "
+                     f"{machine['reason'] or ''}".rstrip())
         lines.append(_line("next action", machine["next_action"]))
     if payload.get("reason"):
         lines.append(_line("reason", payload["reason"]))
@@ -1421,7 +1453,8 @@ def render_inspect(payload: Mapping[str, Any]) -> str:
         lines.append(f"  sibling appointment: {key}")
     for machine in payload.get("machines") or []:
         lines.append(f"  {machine['reference']}  state={machine['state']} "
-                     f"job={machine['job']}  {machine['reason'] or ''}".rstrip())
+                     f"job={machine['job']}  disposition={machine['disposition']}  "
+                     f"{machine['reason'] or ''}".rstrip())
     lines.append(_line("next action", payload.get("next_action")))
     return "\n".join(lines) + "\n"
 
