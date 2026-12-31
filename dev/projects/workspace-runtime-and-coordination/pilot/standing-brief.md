@@ -6,12 +6,19 @@ record-kind glob (`releases/[a-z0-9]*.md`, `releases/*/briefs/*.md` in
 `dev/otto.toml`), so no reader — `otto schedules`, the drift check or the
 controller — picks this file up while it sits here.
 
-Arming the pilot (the WR-8 GO) installs this file verbatim at
-`dev/releases/organisations/briefs/wr-pilot.md` and flips `**State:**` to
-`running`. Disarming (rollback) flips it back to `paused` or deletes the
-installed copy: eligibility is the canonical `**State:**` alone, so a paused
-brief derives no route and the adapter refuses every launch.
+Arming the pilot (the WR-8 GO) installs this file at
+`dev/releases/organisations/briefs/wr-pilot.md` (with the relative links
+re-based for the new location) and flips `**State:**` to `running`. Disarming
+(rollback) flips it back to `paused` or deletes the installed copy: eligibility
+is the canonical `**State:**` alone, so a paused brief derives no route and the
+adapter refuses every launch.
 -->
+
+**Lane:** wr-pilot
+
+**Release:** organisations
+
+**Status:** draft
 
 **State:** paused
 
@@ -35,3 +42,9 @@ The test board is [`banodoco/otto#1328`](https://github.com/banodoco/otto/issues
 (see [`wr-8-pilot-scope.md`](wr-8-pilot-scope.md)). The mailbox is the label
 `wr-pilot`, never a machine; `trusted` names the one sender whose comment may
 wake the route.
+
+## Relationships
+
+| Relation | Target | Role |
+| --- | --- | --- |
+| includes-project | project:workspace-runtime-and-coordination | included |

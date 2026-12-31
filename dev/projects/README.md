@@ -68,7 +68,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
 | [Workspace operating practices and the software template](workspace-operating-practices/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Workspace practices](../releases/organisations/briefs/workspace-practices.md) (queued) |
-| [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
+| [Workspace runtime and coordination](workspace-runtime-and-coordination/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) · [Organisations from Otto](../releases/organisations.md) (active) → [Pilot standing brief — WR-8 board-to-machine wake](../releases/organisations/briefs/wr-pilot.md) (draft) |
 <!-- block:delivery-projects:end -->
 
 ## Handoff notes

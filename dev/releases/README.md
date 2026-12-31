@@ -28,7 +28,7 @@ The owner set this order on 8 December 2026, superseding 6 December. The stages 
 | [Extend an organisation with packs](extensions.md) (active) | [Cost accounting](extensions/briefs/accounting.md) (draft) · [Pack integration](extensions/briefs/pack-integration.md) (active) |
 | [Managed workers](managed-workers.md) (active) | [Fleet operations](managed-workers/briefs/fleet-operations.md) (active) |
 | [Keep work moving across hosts](operational-control.md) (draft) | No lanes declared |
-| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (paused) · [Workspace practices](organisations/briefs/workspace-practices.md) (queued) |
+| [Organisations from Otto](organisations.md) (active) | [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) (closed) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) (running) · [Templates](organisations/briefs/templates.md) (paused) · [Workspace practices](organisations/briefs/workspace-practices.md) (queued) · [Pilot standing brief — WR-8 board-to-machine wake](organisations/briefs/wr-pilot.md) (draft) |
 | [Reliability](reliability.md) (active) | [Reliability](reliability/briefs/reliability.md) (active) |
 | [Complete workspace delivery](workspace-delivery.md) (done) | [Workspace delivery](workspace-delivery/briefs/workspace-delivery.md) (done) |
 | [Run a workspace independently](workspace-independence.md) (draft) | [Workspace portability](workspace-independence/briefs/workspace-portability.md) (draft) |

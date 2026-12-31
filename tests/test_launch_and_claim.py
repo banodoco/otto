@@ -1162,13 +1162,14 @@ class LeadLaunchRubricTests(LaunchCase):
         self.assertEqual(rubric["machine_type"], "t3.small")
         self.assertEqual({lane["lane"] for lane in rubric["lanes"]},
                          {"templates", "workspace-practices", "multi-repo-delivery",
-                          "runtime-and-allocation"})
+                          "runtime-and-allocation", "wr-pilot"})
         self.assertEqual(
             {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
             {"templates": "programmatic-dispatcher",
              "workspace-practices": "programmatic-dispatcher",
              "multi-repo-delivery": "frozen/read-only",
-             "runtime-and-allocation": "programmatic-dispatcher"})
+             "runtime-and-allocation": "programmatic-dispatcher",
+             "wr-pilot": "programmatic-dispatcher"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
         # Dispatch mode describes future routing. Check the start decision and pending state on this lane.
         practices, = (line for line in text.splitlines()

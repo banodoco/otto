@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-release-organisations; sources: release, lane and project records. Do not edit. -->
-[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md) · [Workspace practices](organisations/briefs/workspace-practices.md)
+[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md) · [Workspace practices](organisations/briefs/workspace-practices.md) · [Pilot standing brief — WR-8 board-to-machine wake](organisations/briefs/wr-pilot.md)
 <!-- block:delivery-links:end -->
 
 **Release:** organisations
@@ -57,6 +57,7 @@ Deferred, in no release (owner, 8 December 2026): [workspace management](../proj
 | workspace-practices | workspace operating practices (queued, start authorised) | [briefs/workspace-practices.md](organisations/briefs/workspace-practices.md) | [#1237](https://github.com/banodoco/otto/issues/1237) | `workspace-practices-orchestrator` with `workspace-practices-dispatcher`, no sessions started |
 | multi-repo-delivery | multi-repo delivery | [briefs/multi-repo-delivery.md](organisations/briefs/multi-repo-delivery.md) | closed — MR-1..MR-6 landed on main | `multi-repo-orchestrator` with `multi-repo-dispatcher` |
 | runtime-and-allocation | model allocation and cross-workspace transfer and workspace runtime and coordination | [briefs/runtime-and-allocation.md](organisations/briefs/runtime-and-allocation.md) | [#590](https://github.com/banodoco/otto/issues/590) | `runtime-and-allocation-orchestrator` |
+| wr-pilot | workspace runtime and coordination (the WR-8 board-to-machine pilot; a standing brief, not a delivery lane) | [briefs/wr-pilot.md](organisations/briefs/wr-pilot.md) | [#1328](https://github.com/banodoco/otto/issues/1328) | `runtime-and-allocation-orchestrator` |
 | Lead | — | this page | [#174](https://github.com/banodoco/otto/issues/174) | `otto-lead` |
 
 **Templates lane:** its first two projects build on each other: the software template is a template. Its third, structured sense-checks, is queued behind the `R1` corrections and `T1` and is not launched. [Lead work supply](../projects/lead-work-supply/plan.md) has landed its **`LS-1`…`LS-R` chain on `main`** under the [27 December 2026 owner ruling](https://github.com/banodoco/otto/issues/174#issuecomment-8129222749): its trusted manifest registration ([#999](https://github.com/banodoco/otto/pull/999)) and records pull request ([#1000](https://github.com/banodoco/otto/pull/1000)) landed on 27 December 2026 ahead of `LS-1`. The mechanism they build on is the [dispatch mechanism](dispatch-mechanism.md) release.
@@ -145,3 +146,4 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 | has-lane | lane:workspace-practices | delivery |
 | has-lane | lane:multi-repo-delivery | delivery |
 | has-lane | lane:runtime-and-allocation | delivery |
+| has-lane | lane:wr-pilot | delivery |
