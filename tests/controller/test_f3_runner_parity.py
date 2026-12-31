@@ -32,6 +32,7 @@ import threading
 import time
 import unittest
 from collections import Counter
+from unittest import mock
 from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -41,6 +42,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from otto.controller.fence import (  # noqa: E402
+    AMBIGUOUS,
     COMPLETED,
     DEFERRED_NO_LAUNCH,
     FAILED,
@@ -244,6 +246,59 @@ class WedgedChildTest(_Base):
         self.assertLess(elapsed, 10, "the timeout, not the child, bounds the attempt")
         with self.assertRaises(ProcessLookupError):
             os.kill(receipt["pid"], 0)
+
+
+class DeferralProofTest(_Base):
+    """RS4 F3 (controller half): a bare exit 75 is never proof of non-launch.
+
+    The production adapters (``deploy/aws/controller/{tick,intake}.py``) report
+    ``launched``/``woke`` explicitly — ``deploy/aws/controller/{convert,intake}``
+    already refuse a bare ``deferred``. The runner must hold the same line: an
+    adapter deferral is retry authority only with an affirmative
+    ``woke``/``launched`` of ``False``; missing or contradictory launch
+    information is an ``unknown`` outcome, never evidence it may manufacture
+    from the local intent, return code and clock.
+    """
+
+    #: A deferred adapter, stood in for by a one-liner that prints ``payload``
+    #: and exits 75. ``adapter_argv`` is patched so the real AWS module is not
+    #: spawned; the command's shape still marks the schedule as a tick adapter.
+    _TICK = "python3 -m deploy.aws.controller.tick --host host-a"
+
+    def _deferring(self, payload: dict):
+        script = f"import json,sys;print(json.dumps({payload!r}));sys.exit(75)"
+        patch = mock.patch.object(ScheduleSpec, "adapter_argv",
+                                  lambda self: [sys.executable, "-c", script])
+        return patch
+
+    def test_a_bare_deferral_without_a_launch_indicator_is_unknown(self):
+        with self._deferring({"status": "deferred"}):
+            receipt = self.launcher()(self.spec(target_instance="host-a",
+                                                command=self._TICK),
+                                      ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f3")
+        self.assertEqual("unknown", receipt["status"])
+        self.assertEqual(1, receipt["returncode"])
+
+    def test_an_affirmative_non_launch_deferral_is_kept(self):
+        with self._deferring({"status": "deferred", "launched": False}):
+            receipt = self.launcher()(self.spec(target_instance="host-a",
+                                                command=self._TICK),
+                                      ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f3")
+        self.assertEqual("deferred", receipt["status"])
+        self.assertEqual(75, receipt["returncode"])
+
+    def test_a_bare_deferral_grants_no_retry_authority(self):
+        store = self.store(SCHEDULE)
+        runner = self.runner(
+            [{"id": SCHEDULE, "kind": "once", "schedule": SLOT, "owner": "o",
+              "target_instance": "host-a", "command": self._TICK}],
+            store, self.launcher(), holder="host-a")
+        with self._deferring({"status": "deferred"}):
+            decisions = runner.run_once(_at(SLOT), since=_at("2026-01-01T02:59:00Z"))
+        self.assertEqual(["ambiguous"], [decision.action for decision in decisions])
+        row = store.fence_for(SCHEDULE).reservation(ScheduleSlotKey.of(SCHEDULE, SLOT))
+        self.assertEqual(AMBIGUOUS, row.state)
+        self.assertNotEqual(DEFERRED_NO_LAUNCH, row.state)
 
 
 class NonZeroExitTest(_Base):
