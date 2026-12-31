@@ -20,7 +20,7 @@ from otto.controller.fence import (AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, Git
 from otto.controller.__main__ import build_parser, main as controller_main
 from otto.controller.runner import (DEFAULT_MAX_IN_FLIGHT, MAX_IN_FLIGHT, ControllerRunner, ScheduleSpec,
                                     ShellLauncher, _iso, job_id_for, pulse_command)
-from otto.controller.service import ControllerService, _resolution
+from otto.controller.service import ControllerService, _resolution, _seed
 
 NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
 SLOT = _iso(NOW)
@@ -877,3 +877,48 @@ class ProcessRaceTest(unittest.TestCase):
                 self.assertEqual(COMPLETED, fence.reservation("s", SLOT).state)
             finally:
                 fence.close()
+
+
+def _deferred_evidence(**changes):
+    """The relay's own non-launch record for one deferred attempt."""
+    return {"outcome": "deferred_no_launch", "intent_id": "intent-1", "woke": False,
+            "adopted": False, "source": "relay-board-deferral",
+            "observed_at": "2026-12-30T14:00:12Z", **changes}
+
+
+class ImportedDebtProofTest(unittest.TestCase):
+    """RS4 F3 (service half): imported debt is retry authority only with its proof.
+
+    ``_seed`` used to accept an ``owed`` entry on its slot alone. An occurrence
+    the relay deferred — possibly lacking a durable non-launch witness — could
+    then become new launch authority after the cutover. The service now holds
+    the fence's own line: ``deferred_no_launch`` needs ``no_launch_evidence``.
+    """
+
+    def setUp(self):
+        self.specs = {"s": ScheduleSpec.from_mapping(clock_row("s", "host"))}
+
+    def _seed(self, **owed):
+        entry = {"schedule_id": "s", "canonical_utc_slot": FROZEN, **owed}
+        return _seed(handoff(owed=[entry]), self.specs)
+
+    def test_a_proven_deferral_is_admitted_as_debt(self):
+        state = self._seed(intent_id="intent-1", no_launch_evidence=_deferred_evidence())
+        self.assertEqual(FROZEN, state["schedules"]["s"]["owed"])
+
+    def test_debt_without_a_named_attempt_or_proof_is_refused(self):
+        # Red before the fix: each of these seeded a launchable occurrence.
+        for owed in ({},
+                     {"intent_id": "intent-1"},
+                     {"no_launch_evidence": _deferred_evidence()},
+                     {"intent_id": "", "no_launch_evidence": _deferred_evidence()}):
+            with self.assertRaises(ControllerRefused):
+                self._seed(**owed)
+
+    def test_a_contradictory_or_mismatched_proof_is_refused(self):
+        for evidence in (_deferred_evidence(woke=True),
+                         _deferred_evidence(adopted=True),
+                         _deferred_evidence(intent_id="other-attempt"),
+                         _deferred_evidence(outcome="launched")):
+            with self.assertRaises(ControllerRefused):
+                self._seed(intent_id="intent-1", no_launch_evidence=evidence)
