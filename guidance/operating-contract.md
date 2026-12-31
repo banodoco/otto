@@ -55,7 +55,7 @@ Keep raw runtime information and exact model IDs in the proper private binding r
 
 ### One authoritative home
 
-Write each decision once, link to it or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).
+Record a decision once and use its source or verified evidence directly; a copy, status PR, repeat approval or supervisory pass must neither grant authority nor gate the same decision. Recheck authority, custody and exact inputs at the effect, stopping for changed or missing evidence, an independent review still owed or a genuinely different decision. A local rule may guard a further boundary it names; it may not re-gate a settled decision. If one does, raise it with its owner; do not bypass it. Link to a decision or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).
 
 ### Review and promotion
 <!-- applies_to: leader, orchestrator, manager -->

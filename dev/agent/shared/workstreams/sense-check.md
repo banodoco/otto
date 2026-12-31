@@ -20,7 +20,7 @@ The exact draft, baseline, accepted constraints, alternatives, consumers and ope
 ## Procedure
 
 1. Give a fresh reviewer the desired outcome and original evidence. Distinguish a planning challenge from a delivery [review](otto:workstreams/review).
-2. Test the strongest assumption with a success and failure case. Compare reuse, a smaller change and leaving the baseline alone. Identify what could pass checks while failing a consumer.
+2. Compare reuse, a smaller change and leaving the baseline alone. Apply [Technical Philosophy §4A](../../../technical-philosophy.md#4a-operational-accountability-the-golden-path-custody-verification--escalation) to the changed path: show the first consumer proceeding without the duplicate step and refusing when a real prerequisite changes. Hold a new gate or recurring pass that neither retires a named step nor prevents a demonstrated failure. Identify what could pass checks while failing a consumer.
 3. Request ACCEPT or HOLD with numbered findings, evidence, blocking status and corrections. Check each against the draft and record dispositions under Planning evidence in inputs.md.
 
 ## Completion

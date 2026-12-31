@@ -361,22 +361,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "f6dbbeb5267a88ae14f06bc2ed92a49ad7825e750930a608ddc75cd78b597e06",
+      "sha256": "1478f1cf3ca76e5bafadbbd2fb6117fb137a3489376660fd6460815801949ff8",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+      "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+      "sha256": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "2136257b0a327c498c2ec77bed36c2a4c87290f8f4849d3f255b95f1b9be5242",
+      "sha256": "0d7e08dee2b0ffe977bbdc4a61d20dd9f804afcfc1358293a0645043cc120e2b",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "ba0700bf84aad5d25608760412a4c7bc07e9be79a91db73c78ae2dd7b23ea140",
+      "otto.toml": "487eb15e1672208e3d985dc8f941b2314b1d71062884cd30ba02f2169ff2c2af",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -518,7 +518,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c8b2d9ed6dc183817e718c974c6939f95c3138f547a71cecd4f1a2052e187087",
+      "otto.toml": "4a2e6ac14d82f54da20e890ba5c4c7cf620b00df639cc45f9f2df05da8a58fe7",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -539,7 +539,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "cb2b89643360e54b4cc4149f09460972d39aa4e9d456e3dcd317e3cc18a04990",
+      "otto.toml": "fa493756a0b64fb8593ff69810bd9d2c82ba1f153edac4184d59b686e76d8da5",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "9a83631e6ae085fcd9cb8b4a072ed42a94658ba6c81cbc4a2ad0ebcfd66fdf0d",
+      "otto.toml": "3ab5eb3c68b4c4f1eb9d004c0f23e782e495d47ce4ac4b2c6513d112f34a08fb",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -750,7 +750,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+       "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
        "version": "1"
       },
       "otto": {
@@ -758,7 +758,7 @@
        "tag": "v0.3.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "guidance/settings.md": "eb2d549e291f7146de2544068a85da7de30570cf63b6dd568f8c6031db1b3c24",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
@@ -879,7 +879,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+       "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
        "version": "1"
       },
       "otto": {
@@ -887,7 +887,7 @@
        "tag": "v0.3.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "guidance/settings.md": "eb2d549e291f7146de2544068a85da7de30570cf63b6dd568f8c6031db1b3c24",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
@@ -974,7 +974,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "eeb786a2646faa805e277d84018e91a71a902db4ccd7d1c7cbb456c7ef8a2134"
+       "sha256": "f98d9aa45cdfad2566a99cf0e4ddda22e30b967140aab835d6e60f0fc185fc60"
       },
       "projects/astrid-extension-showcase/README.md": {
        "executable": false,
@@ -1096,7 +1096,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+       "sha256": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
        "version": "1"
       },
       "otto": {
@@ -1105,8 +1105,8 @@
       },
       "resources": {
        "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
+       "guidance/principles.md": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
        "guidance/references/environments/github-requests.md": "557df3a0d92be01b685846087b177472abd8e44b6b7397812c3527b512fa93a8",
        "guidance/references/environments/session-liveness.md": "1c1abf5caabd369a379b466a71836dac34a0cf5f51c91140022b6722c35b539e",
@@ -1187,11 +1187,11 @@
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
-       "guidance/workstreams/release-lane-delivery.md": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
+       "guidance/workstreams/release-lane-delivery.md": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
        "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
-       "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
+       "guidance/workstreams/sense-check.md": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
        "guidance/workstreams/start-session/run-bindings.md": "9679c3292883429bf05bdac38c772b2a27ce0213bbb3451aedc8063b5da461bc",
        "guidance/workstreams/supply-the-lead.md": "b2d262445c8b8af2f8d1659981060ef5e49fd62f311cc05a1e0de3665983b350",
@@ -1492,7 +1492,7 @@
      },
      "changes": [
       {
-       "after": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+       "after": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -1571,13 +1571,20 @@
        "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly"
       },
       {
-       "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "after_sha256": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "after": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
+       "after_sha256": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "before": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
        "before_sha256": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
        "diff": [
         "--- before/guidance/operating-contract.md\n",
         "+++ after/guidance/operating-contract.md\n",
+        "@@ -56,5 +56,5 @@\n",
+        " ### One authoritative home\n",
+        " \n",
+        "-Write each decision once, link to it or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).\n",
+        "+Record a decision once and use its source or verified evidence directly; a copy, status PR, repeat approval or supervisory pass must neither grant authority nor gate the same decision. Recheck authority, custody and exact inputs at the effect, stopping for changed or missing evidence, an independent review still owed or a genuinely different decision. A local rule may guard a further boundary it names; it may not re-gate a settled decision. If one does, raise it with its owner; do not bypass it. Link to a decision or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).\n",
+        " \n",
+        " ### Review and promotion\n",
         "@@ -75,5 +75,5 @@\n",
         " | --- | --- | --- |\n",
         " | Bounded author or assigning manager | In-card choices that preserve every existing assertion and accepted scope; bounded fix verification and chat retry within the authorized limits | Candidate handoff or STATUS |\n",
@@ -1587,6 +1594,13 @@
         " | Lead at workspace scope, where two or more releases run | Cross-release ordering, ownership and shared-writer rulings; the coherence of a shared contract, schema or module boundary; a carry that decouples a late item from a freeze; the next release's early-start openings and dependency pins | Governing programme decision record |\n"
        ],
        "headings": [
+        {
+         "after_sha256": "75e731fa877c902a3cb1f3d28823f92c5a37db12444afe20d71d769c1294d19a",
+         "anchor": "laws",
+         "before_sha256": "aff2d37dbb3c22800f6e7979abae6eb15d6c223a1c87f4fab5375d23f59afa1a",
+         "heading": "Laws",
+         "status": "changed"
+        },
         {
          "after_sha256": "a8b1234d8e69833f37434b4dd44426f80e67d9ceaf4807f074e41e8b944456ae",
          "anchor": "who-decides-what",
@@ -1599,7 +1613,38 @@
        "key": "guidance/operating-contract.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8a684be093ec); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
+       "after_sha256": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
+       "before": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "before_sha256": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "diff": [
+        "--- before/guidance/principles.md\n",
+        "+++ after/guidance/principles.md\n",
+        "@@ -17,5 +17,5 @@\n",
+        " 5. **One owner, one accountable agent.** A project names its owner once, on its plan's `**Owner:**` line. A run names one accountable agent once, in its `Run start`. Others propose changes by pull request; the owner or the agent running the project merges. Ownership is accountability, not permission.\n",
+        " 6. **Evidence for the exact claim.** A result names its candidate, command, environment and observed outcome. It tests the path users take. An interrupted run is no result.\n",
+        "-7. **Checks see structure; people decide.** A check validates what it can see and fails when unsure. Whether evidence proves a claim is a reviewer's call. Claiming, scoping, authorizing, merging, completing and publishing are separate decisions. Each needs the owner's own message or a recorded standing go.\n",
+        "+7. **Checks see structure; people decide.** A check validates what it can see and fails when unsure. Whether evidence proves a claim is a reviewer's call. Claiming, scoping, authorizing, merging, completing and publishing are separate decisions. Each needs the owner's own message or a recorded standing go; one standing approval may cover several steps it names, and recording an outcome is not a decision.\n",
+        " 8. **Subtract before adding.** Change the system only for a recorded failure: fix it at its home, and prefer removing or reusing. Add a state, document, record kind, grouping, role or check only when it removes ambiguity. Each one must earn its place: by making a check fail, by answering a question you would otherwise answer by hand, or by giving new work its starting shape.\n",
+        " 9. **One word per thing.** Each term has one sense, defined once in the [glossary](glossary.md). Two needed senses become two terms. A workspace may rename a term, but it keeps one sense for each word.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "ceaec3fe82108d071f7d534236ae141de0a19c6f0a5a7a81f46f7c809f82faeb",
+         "anchor": "the-principles",
+         "before_sha256": "da0ea4048732cf891623a57f06e3f3d9485373e578f47140ebdb63ada605cd8d",
+         "heading": "The principles",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/principles.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/principles.md changed (024e0127d44f -> 51923bf2fb2e); review the diff and resolve it explicitly"
       },
       {
        "after": "1e8fa29007193fa45dbedfbbe2bfc56da3857b9603cca5eff6a92f4d276dcd31",
@@ -3880,8 +3925,8 @@
        "summary": "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly"
       },
       {
-       "after": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
-       "after_sha256": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
+       "after": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
+       "after_sha256": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
        "before": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
        "before_sha256": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
        "diff": [
@@ -3912,7 +3957,7 @@
         " #### Place a project on a running lane\n",
         " \n",
         "-Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free.\n",
-        "+Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free. Placing a plan — and carrying one in — triggers the [delta rehearsal](#rehearse-the-four-questions-before-the-lane-locks) over the intersections that plan touches and their immediate consumers, not over the lane.\n",
+        "+Before placing or scheduling new work on a lane, list the unchecked `[ ]` rows — closing-review fixes included — of the active projects on that lane whose files or intersections the new work touches, and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free. Placing a plan — and carrying one in — triggers the [delta rehearsal](#rehearse-the-four-questions-before-the-lane-locks) over the intersections that plan touches and their immediate consumers, not over the lane.\n",
         " \n",
         " ### 2. Establish readiness before starting or resuming\n",
         "@@ -93,5 +104,5 @@\n",
@@ -3926,7 +3971,7 @@
         " 1. Fetches the actual current task/project refs. Verifies the returned SHA, reservation/holder, diff against scope, unchanged assertions, named proof and any declared review evidence. Verify evidence independently; a receipt, wrapper exit, proof trailer or push is not a run. Missing/zero/skipped/wrong-input required results are not green. Retain the original failing evidence and repair in the assigned scope using [preserve checks](../operating-contract.md#preserve-checks) and [Prove and repair checks](green.md).\n",
         " 2. Reproduces the required candidate proof where the binding assigns that responsibility and forms a scratch integration on the current accepted project head. Proves the merged tree with the card's required focused checks, including the join; retain exact base, candidate, merge/tree, commands and results. A stale or failing integration returns to the author; do not advance progress or dispatch dependents from it.\n",
         "-3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Update the canonical Progress cell with its evidence link; reconcile current recorded state before starting dependents. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
-        "+3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Append the tick, with its evidence link, to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never to a `tasks.md` Progress column; reconcile current recorded state before starting dependents. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
+        "+3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Append the tick, with its evidence link, to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never to a `tasks.md` Progress column; check the [authoritative receipt](../operating-contract.md#one-authoritative-home), current base and holds directly before admitting dependents, without waiting for a progress-only PR. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
         " 4. Use the existing authorized checkpoint/receipt seam when present; where the workspace declares a manual procedure, follow it with the same evidence and custody checks. Do not invent a transition, claim its side effects occurred, or bypass a refusal. Preview is no-effect; verify actual apply/post receipt and reconcile ambiguous effects before any retry.\n",
         " \n",
         "@@ -150,5 +161,5 @@\n",
@@ -3947,10 +3992,12 @@
         " #### Release qualification triggers and ownership\n",
         " \n",
         "-Two triggers start qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence).\n",
-        "+Two triggers prepare qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence). A trigger starts work the Release Lead already holds authority for; **it never authorises the Freeze, which is the Owner's decision.**\n",
-        " \n",
-        " - **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
+        "-\n",
+        "-- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
         "-- **Automatic Freeze and full qualification** — once **all three** hold, within **one Fast Pulse**:\n",
+        "+Two triggers prepare qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence). A trigger starts work the Release Lead already holds authority for; **it never authorises the Freeze, which is the Owner's decision.**\n",
+        "+\n",
+        "+- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the qualification evidence each landing **affects**: rebuild the candidate, run the checks whose evidence or intersection the landing changed, and record the result against the exact head (the full qualification runs at the freeze and wherever a landing changes shared evidence). This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
         "+- **Freeze readiness** — once **all three** hold, within **one Fast Pulse**:\n",
         "   1. every plan and fix row is `merged` on `release/<N>/main` or explicitly `carried` (no row still open);\n",
         "   2. **zero** new failures against the served release on the exact head;\n",
@@ -3971,7 +4018,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "dda2ebcb5180ee1139f3ec0b12d1c5effcfa1dfe1b76aafe67eb83b37adb70c8",
+         "after_sha256": "88e7f71f59188da0262831205cb060f033b40d4ef4d014df7f4d631ed86977dd",
          "anchor": "procedure",
          "before_sha256": "8a8cb80cb511b3c9d8a6311efb3093a93c860052cae1ccd52efea0b6a01c7855",
          "heading": "Procedure",
@@ -3982,7 +4029,7 @@
        "key": "guidance/workstreams/release-lane-delivery.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> ee4d0faea686); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 9e442382bef9); review the diff and resolve it explicitly"
       },
       {
        "after": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
@@ -4160,8 +4207,8 @@
        "summary": "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly"
       },
       {
-       "after": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
-       "after_sha256": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
+       "after": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
+       "after_sha256": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
        "before": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "before_sha256": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "diff": [
@@ -4174,9 +4221,20 @@
         "+Escalate a tier when the work turns out more coupled than it looked, and say why in one line. A multi-plan lane runs the joined Lens 2 + Lens 5 [lane rehearsal](#multi-plan-lane-rehearsal) inside the same round.\n",
         " \n",
         " ## The seven lenses\n",
-        "@@ -71,4 +71,16 @@\n",
-        " 6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.\n",
+        "@@ -63,11 +63,23 @@\n",
+        " Run each lens as its own reader under Rule 0, so it stays sharp, and have it return numbered findings with a `file:line` citation. The route names are the workspace's, from `model-routing.yaml` ([judgment bindings](../settings.md#judgment-bindings) and the [route families](../settings.md#route-model-families)); nothing here fixes a model id.\n",
         " \n",
+        "-0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.\n",
+        "+0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents (and the workspace's technical philosophy where present) beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.\n",
+        " 1. **Codebase reality and technical fidelity** — `plan_judgment`, adversarial. Read the real target files to surface the singleton traps, disconnected pipelines and hidden couplings the draft assumes away.\n",
+        " 2. **Cross-plan seams and execution sequencing** — `plan_judgment`, adversarial. Produce a concrete wave schedule (Wave 0 / Wave 1 / Wave 2 / next release), name the hard joins, and reserve each hot-path file to a single writer. Run a **card chokepoint check**: challenge every high-fanout gate, circular acceptance condition, redundant `RS1` edge and shared-file bottleneck, asking for the earliest consumed result — the protocol, fixture or interface a consumer can start against — on each flagged edge only.\n",
+        "-3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; keep only the minimal invariants that prevent irreversible data loss.\n",
+        "+3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; remove each extra decision or wait under [one authoritative home](../operating-contract.md#one-authoritative-home) and name the concrete failure that returns.\n",
+        " 4. **End-user-in-the-chair UX** — the `T` taste route, with two complementary passes for a Tier 3 UI release. Assume all of the scope ships and walk one chaotic real session over the live UI components to catch chrome clutter, focus traps, surprise jumps and flow killers.\n",
+        "-5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code that dies so the system does not accumulate duplicate engines or registries. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**\n",
+        "+5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code or handoff that dies so the system does not accumulate duplicate engines, registries or waits, applying the workspace's technical philosophy where present. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**\n",
+        " 6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.\n",
+        "+\n",
         "+## Multi-plan lane rehearsal\n",
         "+\n",
         "+For a multi-plan lane, run Lens 2 and Lens 5 as **one joined rehearsal** over the lane's consequential intersections and gates, inside the one round those lenses already run. Joining them adds no eighth lens, no new phase and no extra review round; they stay two readers with two jobs.\n",
@@ -4188,9 +4246,8 @@
         "+Record the rehearsal once, in the lane brief's **Plans and order** and **How it runs** sections, as the four rehearsal questions — what survives when everything lands, what can start if the slowest plan disappears, what are we integrating against, and what happens when the last review returns HOLD or the expensive proof is unavailable — whose exact content [Release and lane delivery](release-lane-delivery.md#rehearse-the-four-questions-before-the-lane-locks) fixes.\n",
         "+\n",
         "+**Delta rehearsal.** Re-run only the affected intersections and consumers — not the lane — when the lane is first proposed, when a plan is added to or carried into a running lane, when the integration base changes, or when shared ownership materially changes. That reuses the consumer rehearsal in [Amend an existing plan](amend-plan.md#procedure) over the changed rows; existing holders, permissions and consumed review counts are preserved, and the delta is never a fresh review round.\n",
-        "+\n",
-        " ## Anti-bloat taste filter\n",
-        " \n"
+        " \n",
+        " ## Anti-bloat taste filter\n"
        ],
        "headings": [
         {
@@ -4198,6 +4255,13 @@
          "anchor": "three-complexity-tiers",
          "before_sha256": "9f693ee22d51b946ad067695f3df576d4eb2be68d07780ee6f6540a127d8062e",
          "heading": "Three complexity tiers",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "bc9d46d76e87dcacd032353c6c4131accb429039e7a09c205dd72ce78bde1ef3",
+         "anchor": "the-seven-lenses",
+         "before_sha256": "f1899d97463d3f0153f390599ea24f6535f4b6ce040e5db5b12c947bfd6e9131",
+         "heading": "The seven lenses",
          "status": "changed"
         },
         {
@@ -4212,7 +4276,7 @@
        "key": "guidance/workstreams/sense-check.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 16f7e85c76ff); review the diff and resolve it explicitly"
       },
       {
        "after": "4299a7b1eba9be95d1eea6de0c16db8d5e381b46956c4943f33817f18315f3f3",
@@ -4495,7 +4559,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "98e60d7835453f129f66d4d01d75f7538a4aacfb9ab398d73d5e27696eb4b97f"
+        "sha256": "deb3bc09af14142e087e0d12036270e8f4c5394ae6d5220f005aecd7da47812d"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -4787,11 +4851,11 @@
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "ae5017ac7238acd98ce6e7c3548b36c973b8c33b215dddc82de8742a300d2db9",
+       "after": "bfd0d8a146d5b77f378c88000e385bd113ff325799fec3072e0df57dc5dee662",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "52c7511f3252ddda35aa4ef883070fc3a6db869917f140d547c323aa7049b434",
+       "after": "4f5fa0506e42e0f1df9b579c0f6ea64f1f76af4d5e75ce063692598c6cd580df",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
@@ -4830,7 +4894,8 @@
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
       "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly",
-      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8a684be093ec); review the diff and resolve it explicitly",
+      "inherited procedure guidance/principles.md changed (024e0127d44f -> 51923bf2fb2e); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> 1e8fa2900719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 7d9187739af3); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
@@ -4855,10 +4920,10 @@
       "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> ee4d0faea686); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 9e442382bef9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 16f7e85c76ff); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/switching-models.md changed (8e8b97ca5652 -> 4299a7b1eba9); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",
@@ -5267,22 +5332,22 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "f6dbbeb5267a88ae14f06bc2ed92a49ad7825e750930a608ddc75cd78b597e06",
+      "sha256": "1478f1cf3ca76e5bafadbbd2fb6117fb137a3489376660fd6460815801949ff8",
       "version": "1"
      },
      "marketing": {
       "name": "marketing",
-      "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+      "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
       "version": "1"
      },
      "projects": {
       "name": "projects",
-      "sha256": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+      "sha256": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
       "version": "1"
      },
      "software": {
       "name": "software",
-      "sha256": "2136257b0a327c498c2ec77bed36c2a4c87290f8f4849d3f255b95f1b9be5242",
+      "sha256": "0d7e08dee2b0ffe977bbdc4a61d20dd9f804afcfc1358293a0645043cc120e2b",
       "version": "1"
      }
     },
@@ -5397,7 +5462,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "ba0700bf84aad5d25608760412a4c7bc07e9be79a91db73c78ae2dd7b23ea140",
+      "otto.toml": "487eb15e1672208e3d985dc8f941b2314b1d71062884cd30ba02f2169ff2c2af",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -5424,7 +5489,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "c8b2d9ed6dc183817e718c974c6939f95c3138f547a71cecd4f1a2052e187087",
+      "otto.toml": "4a2e6ac14d82f54da20e890ba5c4c7cf620b00df639cc45f9f2df05da8a58fe7",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -5445,7 +5510,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "cb2b89643360e54b4cc4149f09460972d39aa4e9d456e3dcd317e3cc18a04990",
+      "otto.toml": "fa493756a0b64fb8593ff69810bd9d2c82ba1f153edac4184d59b686e76d8da5",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "vision.md": "f462f943be84edbfdc238a683faa40feebdfe926ef2ce1feab4bb21f55d4a84b",
       "vision/pillars/README.md": "0b2360333ed5e4b9e8078eb3109e8a75daff1b2d6497df825e8fd7c3cda3bfb0",
@@ -5466,7 +5531,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "9a83631e6ae085fcd9cb8b4a072ed42a94658ba6c81cbc4a2ad0ebcfd66fdf0d",
+      "otto.toml": "3ab5eb3c68b4c4f1eb9d004c0f23e782e495d47ce4ac4b2c6513d112f34a08fb",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -5656,7 +5721,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+       "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
        "version": "1"
       },
       "otto": {
@@ -5664,7 +5729,7 @@
        "tag": "v0.5.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "guidance/settings.md": "eb2d549e291f7146de2544068a85da7de30570cf63b6dd568f8c6031db1b3c24",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
@@ -5785,7 +5850,7 @@
       },
       "organisation": {
        "name": "marketing",
-       "sha256": "1a3666fe8daa8370b01f431cc169779b5af0ba6158b2c0aab81747dcd3bba28e",
+       "sha256": "da666e37cad5d563139032c4aa1eda426d2438c76aa548c2d786b5f95a9acd72",
        "version": "1"
       },
       "otto": {
@@ -5793,7 +5858,7 @@
        "tag": "v0.5.0"
       },
       "resources": {
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "guidance/settings.md": "eb2d549e291f7146de2544068a85da7de30570cf63b6dd568f8c6031db1b3c24",
        "guidance/stand-up.md": "6954a6f92fc628d7f23c4438092a3121920a9e5225071d672ebe73fd133ee60d",
        "guidance/workstreams/live-loop.md": "6993cec66950ed8d1a42066cf789bac644724468e66b7375bd73d4cd535a7801",
@@ -5880,7 +5945,7 @@
       "otto.toml": {
        "executable": false,
        "kind": "file",
-       "sha256": "cc7bf79da44c4909732d6827a78ef5b36807be7382efc05e6d5617e53619c060"
+       "sha256": "75560f0c4b54b5db0d38fa6efaddf8e63346d46b732298d82bca32c94d937b7c"
       },
       "projects/astrid-app-introduction/README.md": {
        "executable": false,
@@ -6002,7 +6067,7 @@
       },
       "organisation": {
        "name": "projects",
-       "sha256": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+       "sha256": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
        "version": "1"
       },
       "otto": {
@@ -6011,8 +6076,8 @@
       },
       "resources": {
        "guidance/glossary.md": "4a265224613bfab9ad488748b9e40162b7a440c59f46a4f5fdb390c3c70f6157",
-       "guidance/operating-contract.md": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "guidance/principles.md": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "guidance/operating-contract.md": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
+       "guidance/principles.md": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
        "guidance/references/dated-work.md": "545f77011081c1c5a94c6401294a52b7d3a97760b3fab065ad2855e856741fe9",
        "guidance/references/environments/github-requests.md": "557df3a0d92be01b685846087b177472abd8e44b6b7397812c3527b512fa93a8",
        "guidance/references/environments/session-liveness.md": "1c1abf5caabd369a379b466a71836dac34a0cf5f51c91140022b6722c35b539e",
@@ -6093,11 +6158,11 @@
        "guidance/workstreams/queue-sweep.md": "dca276c2d212fc91b4b5ae941c6e23c54db7763a8c862b0b4497d58aafa35b87",
        "guidance/workstreams/rebase-pack.md": "77d3c2bc130a4cbbfddcbeaeca7e4a57eb412e6eccfaf041ce946e19b605f785",
        "guidance/workstreams/reconcile-workspace.md": "4c186a6d94e14b359e3c0c34274ba04d462232e6ee942fa053a621fcbbf0bdcb",
-       "guidance/workstreams/release-lane-delivery.md": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
+       "guidance/workstreams/release-lane-delivery.md": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
        "guidance/workstreams/release-qualification.md": "81a30b5dbfc52dc0f13340f6b64973a6641e00dcdf1e31dbb617abce57c8f8c8",
        "guidance/workstreams/reliability-audit.md": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
        "guidance/workstreams/review.md": "acccd81a8fde2554c3bf62095e7525789d05ba9db28cb002701a8ea437a692e0",
-       "guidance/workstreams/sense-check.md": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
+       "guidance/workstreams/sense-check.md": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
        "guidance/workstreams/start-session.md": "3baa343b804c56d9c46172f61be83937fd1a5bbd49c306a33eb47b8ef77f4e36",
        "guidance/workstreams/start-session/run-bindings.md": "9679c3292883429bf05bdac38c772b2a27ce0213bbb3451aedc8063b5da461bc",
        "guidance/workstreams/supply-the-lead.md": "b2d262445c8b8af2f8d1659981060ef5e49fd62f311cc05a1e0de3665983b350",
@@ -6398,7 +6463,7 @@
      },
      "changes": [
       {
-       "after": "a0034948a21c752160ef92f3dfac8adeeca116a1cd0f91ccd7ccda6106c24a79",
+       "after": "3754d58dd87a98a8b8781d7dd562a19ea57c35008a95d27a85ca3497653c71a7",
        "before": "f4ee41685e6435ef143414f92ec6e232e4e78689527025f55f3d14ac69ac5db3",
        "key": "sha256",
        "section": "organisation"
@@ -6477,13 +6542,20 @@
        "summary": "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly"
       },
       {
-       "after": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
-       "after_sha256": "8585acc7760c367f8db0976a1f2a2a63fab4816ae489b35210f4827bfccdfafd",
+       "after": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
+       "after_sha256": "8a684be093ec17314ea84df42ad99372c31c34782b638520d46d7ad397805799",
        "before": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
        "before_sha256": "5fa675f865dd72e907e3d52796d968701b37350f80d2d38930dbaa03e99c5990",
        "diff": [
         "--- before/guidance/operating-contract.md\n",
         "+++ after/guidance/operating-contract.md\n",
+        "@@ -56,5 +56,5 @@\n",
+        " ### One authoritative home\n",
+        " \n",
+        "-Write each decision once, link to it or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).\n",
+        "+Record a decision once and use its source or verified evidence directly; a copy, status PR, repeat approval or supervisory pass must neither grant authority nor gate the same decision. Recheck authority, custody and exact inputs at the effect, stopping for changed or missing evidence, an independent review still owed or a genuinely different decision. A local rule may guard a further boundary it names; it may not re-gate a settled decision. If one does, raise it with its owner; do not bypass it. Link to a decision or use a checked generated copy that is never read back as policy. The [route families](settings.md#route-model-families) and [judgment bindings](settings.md#judgment-bindings) are the sole live family definitions; historical records are exempt. See [principle 2](principles.md#the-principles).\n",
+        " \n",
+        " ### Review and promotion\n",
         "@@ -75,5 +75,5 @@\n",
         " | --- | --- | --- |\n",
         " | Bounded author or assigning manager | In-card choices that preserve every existing assertion and accepted scope; bounded fix verification and chat retry within the authorized limits | Candidate handoff or STATUS |\n",
@@ -6493,6 +6565,13 @@
         " | Lead at workspace scope, where two or more releases run | Cross-release ordering, ownership and shared-writer rulings; the coherence of a shared contract, schema or module boundary; a carry that decouples a late item from a freeze; the next release's early-start openings and dependency pins | Governing programme decision record |\n"
        ],
        "headings": [
+        {
+         "after_sha256": "75e731fa877c902a3cb1f3d28823f92c5a37db12444afe20d71d769c1294d19a",
+         "anchor": "laws",
+         "before_sha256": "aff2d37dbb3c22800f6e7979abae6eb15d6c223a1c87f4fab5375d23f59afa1a",
+         "heading": "Laws",
+         "status": "changed"
+        },
         {
          "after_sha256": "a8b1234d8e69833f37434b4dd44426f80e67d9ceaf4807f074e41e8b944456ae",
          "anchor": "who-decides-what",
@@ -6505,7 +6584,38 @@
        "key": "guidance/operating-contract.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8a684be093ec); review the diff and resolve it explicitly"
+      },
+      {
+       "after": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
+       "after_sha256": "51923bf2fb2eb64c7efd00ff108f4d3378ac1efcb9d32382c91f19e3663bd88d",
+       "before": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "before_sha256": "024e0127d44f873d211465209ba01131754069d1c123f32fe5a2f4382aa99e80",
+       "diff": [
+        "--- before/guidance/principles.md\n",
+        "+++ after/guidance/principles.md\n",
+        "@@ -17,5 +17,5 @@\n",
+        " 5. **One owner, one accountable agent.** A project names its owner once, on its plan's `**Owner:**` line. A run names one accountable agent once, in its `Run start`. Others propose changes by pull request; the owner or the agent running the project merges. Ownership is accountability, not permission.\n",
+        " 6. **Evidence for the exact claim.** A result names its candidate, command, environment and observed outcome. It tests the path users take. An interrupted run is no result.\n",
+        "-7. **Checks see structure; people decide.** A check validates what it can see and fails when unsure. Whether evidence proves a claim is a reviewer's call. Claiming, scoping, authorizing, merging, completing and publishing are separate decisions. Each needs the owner's own message or a recorded standing go.\n",
+        "+7. **Checks see structure; people decide.** A check validates what it can see and fails when unsure. Whether evidence proves a claim is a reviewer's call. Claiming, scoping, authorizing, merging, completing and publishing are separate decisions. Each needs the owner's own message or a recorded standing go; one standing approval may cover several steps it names, and recording an outcome is not a decision.\n",
+        " 8. **Subtract before adding.** Change the system only for a recorded failure: fix it at its home, and prefer removing or reusing. Add a state, document, record kind, grouping, role or check only when it removes ambiguity. Each one must earn its place: by making a check fail, by answering a question you would otherwise answer by hand, or by giving new work its starting shape.\n",
+        " 9. **One word per thing.** Each term has one sense, defined once in the [glossary](glossary.md). Two needed senses become two terms. A workspace may rename a term, but it keeps one sense for each word.\n"
+       ],
+       "headings": [
+        {
+         "after_sha256": "ceaec3fe82108d071f7d534236ae141de0a19c6f0a5a7a81f46f7c809f82faeb",
+         "anchor": "the-principles",
+         "before_sha256": "da0ea4048732cf891623a57f06e3f3d9485373e578f47140ebdb63ada605cd8d",
+         "heading": "The principles",
+         "status": "changed"
+        }
+       ],
+       "inherited": true,
+       "key": "guidance/principles.md",
+       "requires_resolution": true,
+       "section": "resources",
+       "summary": "inherited procedure guidance/principles.md changed (024e0127d44f -> 51923bf2fb2e); review the diff and resolve it explicitly"
       },
       {
        "after": "1e8fa29007193fa45dbedfbbe2bfc56da3857b9603cca5eff6a92f4d276dcd31",
@@ -8786,8 +8896,8 @@
        "summary": "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly"
       },
       {
-       "after": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
-       "after_sha256": "ee4d0faea68629764505f7264ca3f496941de0f79138ca1687f2669c92fe06e0",
+       "after": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
+       "after_sha256": "9e442382bef9d60db9f1fc78dbbc5460ae618dd0f22a0a0d6d340dc25f359576",
        "before": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
        "before_sha256": "8356e98b37b7d9155ead3f7ac6beee379ef06337dc6b76039182e3b61bec7cec",
        "diff": [
@@ -8818,7 +8928,7 @@
         " #### Place a project on a running lane\n",
         " \n",
         "-Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free.\n",
-        "+Before placing or scheduling new work on a lane, list every unchecked `[ ]` row in every active project's `tasks.md` on that lane — closing-review fixes included — and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free. Placing a plan — and carrying one in — triggers the [delta rehearsal](#rehearse-the-four-questions-before-the-lane-locks) over the intersections that plan touches and their immediate consumers, not over the lane.\n",
+        "+Before placing or scheduling new work on a lane, list the unchecked `[ ]` rows — closing-review fixes included — of the active projects on that lane whose files or intersections the new work touches, and mark each one *finish first*, *run alongside* or *defer*. An open pull request alone never proves a lane is free. Placing a plan — and carrying one in — triggers the [delta rehearsal](#rehearse-the-four-questions-before-the-lane-locks) over the intersections that plan touches and their immediate consumers, not over the lane.\n",
         " \n",
         " ### 2. Establish readiness before starting or resuming\n",
         "@@ -93,5 +104,5 @@\n",
@@ -8832,7 +8942,7 @@
         " 1. Fetches the actual current task/project refs. Verifies the returned SHA, reservation/holder, diff against scope, unchanged assertions, named proof and any declared review evidence. Verify evidence independently; a receipt, wrapper exit, proof trailer or push is not a run. Missing/zero/skipped/wrong-input required results are not green. Retain the original failing evidence and repair in the assigned scope using [preserve checks](../operating-contract.md#preserve-checks) and [Prove and repair checks](green.md).\n",
         " 2. Reproduces the required candidate proof where the binding assigns that responsibility and forms a scratch integration on the current accepted project head. Proves the merged tree with the card's required focused checks, including the join; retain exact base, candidate, merge/tree, commands and results. A stale or failing integration returns to the author; do not advance progress or dispatch dependents from it.\n",
         "-3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Update the canonical Progress cell with its evidence link; reconcile current recorded state before starting dependents. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
-        "+3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Append the tick, with its evidence link, to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never to a `tasks.md` Progress column; reconcile current recorded state before starting dependents. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
+        "+3. Uses the authorized landing and progress route. Only after the verified integration is durably pushed, the required review/guard is satisfied and evidence preserved, record MERGED with the linked READY-PROOF, actual merge identity, results and remaining claims. Append the tick, with its evidence link, to the plan's task event ref `refs/otto/tasks/<plan>` (`otto task-events emit`), never to a `tasks.md` Progress column; check the [authoritative receipt](../operating-contract.md#one-authoritative-home), current base and holds directly before admitting dependents, without waiting for a progress-only PR. Attest cleanup only for task-owned resources actually released; never delete another writer's work or sole evidence.\n",
         " 4. Use the existing authorized checkpoint/receipt seam when present; where the workspace declares a manual procedure, follow it with the same evidence and custody checks. Do not invent a transition, claim its side effects occurred, or bypass a refusal. Preview is no-effect; verify actual apply/post receipt and reconcile ambiguous effects before any retry.\n",
         " \n",
         "@@ -150,5 +161,5 @@\n",
@@ -8853,10 +8963,12 @@
         " #### Release qualification triggers and ownership\n",
         " \n",
         "-Two triggers start qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence).\n",
-        "+Two triggers prepare qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence). A trigger starts work the Release Lead already holds authority for; **it never authorises the Freeze, which is the Owner's decision.**\n",
-        " \n",
-        " - **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
+        "-\n",
+        "-- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the full qualification after **every** landing: rebuild the candidate, run the qualification checks, and record the result against the exact head. This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
         "-- **Automatic Freeze and full qualification** — once **all three** hold, within **one Fast Pulse**:\n",
+        "+Two triggers prepare qualification, and **the Release Lead owns both**; the Initiative Lead never freezes and never runs checks. Each trigger is a fact over the release's canonical records, not a judgement call, and each is checked on the [Release Lead Fast Pulse](../settings.md#check-in-cadence). A trigger starts work the Release Lead already holds authority for; **it never authorises the Freeze, which is the Owner's decision.**\n",
+        "+\n",
+        "+- **Pre-qualification — starts on the first landing to `release/<N>/main`.** From the first commit on the integration branch, the Release Lead dry-runs the qualification evidence each landing **affects**: rebuild the candidate, run the checks whose evidence or intersection the landing changed, and record the result against the exact head (the full qualification runs at the freeze and wherever a landing changes shared evidence). This keeps the release continuously proveable and turns a broken integration into a same-pass finding rather than a surprise at the freeze.\n",
         "+- **Freeze readiness** — once **all three** hold, within **one Fast Pulse**:\n",
         "   1. every plan and fix row is `merged` on `release/<N>/main` or explicitly `carried` (no row still open);\n",
         "   2. **zero** new failures against the served release on the exact head;\n",
@@ -8877,7 +8989,7 @@
        ],
        "headings": [
         {
-         "after_sha256": "dda2ebcb5180ee1139f3ec0b12d1c5effcfa1dfe1b76aafe67eb83b37adb70c8",
+         "after_sha256": "88e7f71f59188da0262831205cb060f033b40d4ef4d014df7f4d631ed86977dd",
          "anchor": "procedure",
          "before_sha256": "8a8cb80cb511b3c9d8a6311efb3093a93c860052cae1ccd52efea0b6a01c7855",
          "heading": "Procedure",
@@ -8888,7 +9000,7 @@
        "key": "guidance/workstreams/release-lane-delivery.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> ee4d0faea686); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 9e442382bef9); review the diff and resolve it explicitly"
       },
       {
        "after": "8848c1b68a9c064925cefedf52e00ed128bc686e4fa92cbb4818767ae6ea4d55",
@@ -9066,8 +9178,8 @@
        "summary": "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly"
       },
       {
-       "after": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
-       "after_sha256": "085b9a47249efb8b03d17267c3a0fedc54d2327584744f83166fa1171c778f4c",
+       "after": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
+       "after_sha256": "16f7e85c76ff0836987f951b9a78338203db777142a6f56353bc49f7de4e0578",
        "before": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "before_sha256": "3bf7fe305f4f1d8d916b4dc94184d48fa7d9c06fbe5e8a2bf19fa714bfbfa288",
        "diff": [
@@ -9080,9 +9192,20 @@
         "+Escalate a tier when the work turns out more coupled than it looked, and say why in one line. A multi-plan lane runs the joined Lens 2 + Lens 5 [lane rehearsal](#multi-plan-lane-rehearsal) inside the same round.\n",
         " \n",
         " ## The seven lenses\n",
-        "@@ -71,4 +71,16 @@\n",
-        " 6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.\n",
+        "@@ -63,11 +63,23 @@\n",
+        " Run each lens as its own reader under Rule 0, so it stays sharp, and have it return numbered findings with a `file:line` citation. The route names are the workspace's, from `model-routing.yaml` ([judgment bindings](../settings.md#judgment-bindings) and the [route families](../settings.md#route-model-families)); nothing here fixes a model id.\n",
         " \n",
+        "-0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.\n",
+        "+0. **Vision and strategy alignment** — the workspace's strategy and judgment route (`plan_judgment`, a fresh read-only reader). Read the vision, principles, gaps and strategy documents (and the workspace's technical philosophy where present) beside the release or plan draft and judge whether the work advances the highest-leverage gaps, contradicts a stated principle, omits an obvious high-leverage addition, or leaves an older vision document unrevised where a new architectural ruling supersedes it.\n",
+        " 1. **Codebase reality and technical fidelity** — `plan_judgment`, adversarial. Read the real target files to surface the singleton traps, disconnected pipelines and hidden couplings the draft assumes away.\n",
+        " 2. **Cross-plan seams and execution sequencing** — `plan_judgment`, adversarial. Produce a concrete wave schedule (Wave 0 / Wave 1 / Wave 2 / next release), name the hard joins, and reserve each hot-path file to a single writer. Run a **card chokepoint check**: challenge every high-fanout gate, circular acceptance condition, redundant `RS1` edge and shared-file bottleneck, asking for the earliest consumed result — the protocol, fixture or interface a consumer can start against — on each flagged edge only.\n",
+        "-3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; keep only the minimal invariants that prevent irreversible data loss.\n",
+        "+3. **Anti-caution and anti-ceremony** — the workspace's systems-taste route (`architecture_taste`). Hunt unnecessary stop gates, hidden locks and process friction; remove each extra decision or wait under [one authoritative home](../operating-contract.md#one-authoritative-home) and name the concrete failure that returns.\n",
+        " 4. **End-user-in-the-chair UX** — the `T` taste route, with two complementary passes for a Tier 3 UI release. Assume all of the scope ships and walk one chaotic real session over the live UI components to catch chrome clutter, focus traps, surprise jumps and flow killers.\n",
+        "-5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code that dies so the system does not accumulate duplicate engines or registries. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**\n",
+        "+5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code or handoff that dies so the system does not accumulate duplicate engines, registries or waits, applying the workspace's technical philosophy where present. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**\n",
+        " 6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.\n",
+        "+\n",
         "+## Multi-plan lane rehearsal\n",
         "+\n",
         "+For a multi-plan lane, run Lens 2 and Lens 5 as **one joined rehearsal** over the lane's consequential intersections and gates, inside the one round those lenses already run. Joining them adds no eighth lens, no new phase and no extra review round; they stay two readers with two jobs.\n",
@@ -9094,9 +9217,8 @@
         "+Record the rehearsal once, in the lane brief's **Plans and order** and **How it runs** sections, as the four rehearsal questions — what survives when everything lands, what can start if the slowest plan disappears, what are we integrating against, and what happens when the last review returns HOLD or the expensive proof is unavailable — whose exact content [Release and lane delivery](release-lane-delivery.md#rehearse-the-four-questions-before-the-lane-locks) fixes.\n",
         "+\n",
         "+**Delta rehearsal.** Re-run only the affected intersections and consumers — not the lane — when the lane is first proposed, when a plan is added to or carried into a running lane, when the integration base changes, or when shared ownership materially changes. That reuses the consumer rehearsal in [Amend an existing plan](amend-plan.md#procedure) over the changed rows; existing holders, permissions and consumed review counts are preserved, and the delta is never a fresh review round.\n",
-        "+\n",
-        " ## Anti-bloat taste filter\n",
-        " \n"
+        " \n",
+        " ## Anti-bloat taste filter\n"
        ],
        "headings": [
         {
@@ -9104,6 +9226,13 @@
          "anchor": "three-complexity-tiers",
          "before_sha256": "9f693ee22d51b946ad067695f3df576d4eb2be68d07780ee6f6540a127d8062e",
          "heading": "Three complexity tiers",
+         "status": "changed"
+        },
+        {
+         "after_sha256": "bc9d46d76e87dcacd032353c6c4131accb429039e7a09c205dd72ce78bde1ef3",
+         "anchor": "the-seven-lenses",
+         "before_sha256": "f1899d97463d3f0153f390599ea24f6535f4b6ce040e5db5b12c947bfd6e9131",
+         "heading": "The seven lenses",
          "status": "changed"
         },
         {
@@ -9118,7 +9247,7 @@
        "key": "guidance/workstreams/sense-check.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 16f7e85c76ff); review the diff and resolve it explicitly"
       },
       {
        "after": "4299a7b1eba9be95d1eea6de0c16db8d5e381b46956c4943f33817f18315f3f3",
@@ -9401,7 +9530,7 @@
        "after": {
         "executable": false,
         "kind": "file",
-        "sha256": "a6158539ad1674cfe5a5a10237e58681c8022a8ebe8a35adc4a55adc1f753fa7"
+        "sha256": "771b922d159cacd97ba4919ba7447900b9a8bda1855be3b485d889813f3fd5c0"
        },
        "authority": "inputs.md#D1",
        "before": {
@@ -9693,11 +9822,11 @@
        "before": null
       },
       ".generated/skills/otto-sense-check/.astrid-marketing-generated": {
-       "after": "ae5017ac7238acd98ce6e7c3548b36c973b8c33b215dddc82de8742a300d2db9",
+       "after": "bfd0d8a146d5b77f378c88000e385bd113ff325799fec3072e0df57dc5dee662",
        "before": null
       },
       ".generated/skills/otto-sense-check/SKILL.md": {
-       "after": "52c7511f3252ddda35aa4ef883070fc3a6db869917f140d547c323aa7049b434",
+       "after": "4f5fa0506e42e0f1df9b579c0f6ea64f1f76af4d5e75ce063692598c6cd580df",
        "before": null
       },
       ".generated/skills/otto-stand-up/.astrid-marketing-generated": {
@@ -9736,7 +9865,8 @@
      "inherited_changes": [
       "declaration manifests.loop changed; resolve it explicitly",
       "inherited procedure guidance/glossary.md changed (36cbf53c5581 -> 4a265224613b); review the diff and resolve it explicitly",
-      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8585acc7760c); review the diff and resolve it explicitly",
+      "inherited procedure guidance/operating-contract.md changed (5fa675f865dd -> 8a684be093ec); review the diff and resolve it explicitly",
+      "inherited procedure guidance/principles.md changed (024e0127d44f -> 51923bf2fb2e); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/chairman.md changed (d6886a351a52 -> 1e8fa2900719); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/leader.md changed (84481cbb7de9 -> 7d9187739af3); review the diff and resolve it explicitly",
       "inherited procedure guidance/roles/manager.md changed (0d04ce84da61 -> 798913ffe774); review the diff and resolve it explicitly",
@@ -9761,10 +9891,10 @@
       "inherited procedure guidance/workstreams/plan.md changed (707b01c07bf0 -> 3decdb28e976); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/rebase-pack.md changed (91c30cd94af9 -> 77d3c2bc130a); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reconcile-workspace.md changed (None -> 4c186a6d94e1); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> ee4d0faea686); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/release-lane-delivery.md changed (8356e98b37b7 -> 9e442382bef9); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/reliability-audit.md changed (None -> 8848c1b68a9c); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/review.md changed (e6e3a8adcb5d -> acccd81a8fde); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 085b9a47249e); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/sense-check.md changed (3bf7fe305f4f -> 16f7e85c76ff); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/switching-models.md changed (8e8b97ca5652 -> 4299a7b1eba9); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/rounds.md changed (ff5938c0dd2e -> 8f7c8bcdc117); review the diff and resolve it explicitly",
       "inherited procedure templates/loop/template.toml changed (747334672646 -> 5b26850ff671); review the diff and resolve it explicitly",

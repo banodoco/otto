@@ -11,7 +11,7 @@ Use the installed `otto.delivery.delivery_setup` consumer of the same `otto.cli.
 
 ## Task review
 
-Use the task's Scope as a forecast. At acceptance compare the actual change with the outcome, the author's explanation and the proof. Surface additional paths from `recheck_pr_scope` in the existing review via `advisories`. Only `reasons` indicate a failed check. A path mismatch alone never withholds a candidate or creates another review round. Repository authority, custody, protected paths and independent proof retain their own checks.
+Apply [one authoritative home](../../guidance/operating-contract.md#one-authoritative-home) at handoff; the task's Scope is a forecast. At acceptance compare the actual change with the outcome, the author's explanation and the proof. Surface additional paths from `recheck_pr_scope` in the existing review via `advisories`. Only `reasons` indicate a failed check. A path mismatch alone never withholds a candidate or creates another review round. Repository authority, custody, protected paths and independent proof retain their own checks.
 
 Example of the installed API (identity strings and authority references here are examples, not real authority):
 

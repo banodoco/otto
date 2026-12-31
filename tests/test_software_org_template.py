@@ -30,6 +30,15 @@ from otto.skills import SkillConfig
 from otto.skills.documents import discover_documents
 
 PLAN = "guidance/workstreams/plan.md"
+CONTRACT = "guidance/operating-contract.md"
+RELEASE_LANE = "guidance/workstreams/release-lane-delivery.md"
+SENSE_CHECK = "guidance/workstreams/sense-check.md"
+DELIVERY_README = "templates/delivery/README.md"
+SETTLED = {
+    "otto:operating-contract": "may not re-gate a settled decision",
+    "otto:workstreams/release-lane-delivery": "without waiting for a progress-only PR",
+    "otto:workstreams/sense-check": "remove each extra decision or wait",
+}
 ITERATE = "guidance/workstreams/iterate.md"
 LIVE_LOOP = "guidance/workstreams/live-loop.md"
 DELIVERY_PIPELINE = "templates/delivery/delivery.toml"
@@ -144,6 +153,96 @@ class SoftwareOrganisationTests(unittest.TestCase):
             with self.assertRaises(ValueError) as caught:
                 templates.organisation_bundle("software")
         self.assertIn("declares no document", str(caught.exception))
+
+    def test_settled_decision_rule_reaches_a_fresh_workspace_and_cannot_be_replaced(self):
+        root = self.workspace()
+        bundle = templates.organisation_bundle("software")
+        # The authenticated resources, not a workspace copy, supply the rule and its callers.
+        for relative in (CONTRACT, RELEASE_LANE, SENSE_CHECK, DELIVERY_README):
+            self.assertIn(relative, bundle.resources)
+            self.assertEqual(bundle.contents[relative],
+                             (templates.PACKAGE_ROOT / relative).read_text(encoding="utf-8"))
+            self.assertFalse((root / relative).exists(), relative)
+        self.assertIn("one-authoritative-home", bundle.contents[DELIVERY_README])
+        for canonical, phrase in SETTLED.items():
+            with self.subTest(canonical=canonical):
+                self.assertIn(phrase, self.command("--root", root, "guidance", "show", canonical))
+                self.assertFalse(bundle.may_replace(canonical))
+
+        # A legitimate override of an admitted procedure leaves all three canonical.
+        (root / "agent/shared/workstreams").mkdir(parents=True)
+        (root / "agent/shared/workstreams/brief.md").write_text(BRIEF, encoding="utf-8")
+        declaration = root / "otto.toml"
+        text = declaration.read_text(encoding="utf-8")
+        target = "workspace:workspace:shared/workstreams/brief"
+        declaration.write_text(
+            text + f'\n[guidance.replacements]\n"otto:workstreams/plan" = "{target}"\n')
+        self.command("--root", root, "skills", "build")
+        self.command("--root", root, "check")
+        for canonical, phrase in SETTLED.items():
+            self.assertIn(phrase, self.command("--root", root, "guidance", "show", canonical))
+        for canonical in SETTLED:
+            with self.subTest(refused=canonical):
+                declaration.write_text(
+                    text + f'\n[guidance.replacements]\n"{canonical}" = "{target}"\n')
+                self.assertIn("does not allow replacing",
+                              self.command("--root", root, "check", status=1))
+
+    def test_upgrade_adopts_a_changed_settled_decision_procedure_only_on_approval(self):
+        with patch.object(templates, "PACKAGE_ROOT", self.assets), \
+                patch.object(cli, "PACKAGE_ROOT", self.assets), \
+                patch("otto.transitions.PACKAGE_ROOT", self.assets):
+            root = self.workspace("settled")
+            project = templates.create_project(load_workspace(root), "held")
+            held = project.relative_to(root).as_posix()
+            (project / "inputs.md").write_text((project / "inputs.md").read_text()
+                                               + "\nDecision D1 permits the pin update only.\n")
+            (root / "agent/shared/workstreams").mkdir(parents=True)
+            (root / "agent/shared/workstreams/brief.md").write_text(BRIEF, encoding="utf-8")
+            declaration = root / "otto.toml"
+            text = declaration.read_text()
+            if "[otto]" not in text:
+                text += '\n[otto]\ncommit = "' + "1" * 40 + '"\n'
+            target = "workspace:workspace:shared/workstreams/brief"
+            declaration.write_text(
+                text + f'\n[guidance.replacements]\n"otto:workstreams/plan" = "{target}"\n')
+            self.command("--root", root, "skills", "build")
+            self.command("--root", root, "views", "generate")
+            self.command("--root", root, "check")
+            original = self.snapshot(root)
+
+            # A same-version change to inherited procedure Markdown only.
+            lane = self.assets / RELEASE_LANE
+            lane.write_text(lane.read_text().replace(
+                "without waiting for a progress-only PR", "after a progress-only PR merges"))
+            args = ("--root", root, "upgrade", "--owner", f"{held}/plan.md",
+                    "--intake", f"{held}/inputs.md", "--authority", "inputs.md#D1",
+                    "--previous-package", self.previous)
+            preview = json.loads(self.command(*args, "--preview"))
+            self.assertEqual(self.snapshot(root), original)  # a preview writes nothing
+            changed = {change["key"]: change for change in preview["context"]["changes"]
+                       if change["section"] == "resources"}
+            self.assertEqual(set(changed), {RELEASE_LANE})
+            procedure = changed[RELEASE_LANE]
+            self.assertTrue(procedure["inherited"] and procedure["requires_resolution"])
+            self.assertEqual(procedure["before_sha256"], digest(self.authored / RELEASE_LANE))
+            self.assertEqual(procedure["after_sha256"], digest(lane))
+            self.assertNotEqual(procedure["before_sha256"], procedure["after_sha256"])
+            self.assertIn("after a progress-only PR merges", "".join(procedure["diff"]))
+
+            # Approval moves the declaration; the procedure then resolves to the new bytes
+            # while workspace-owned records and the local replacement are untouched.
+            self.command(*args, "--apply", preview["preview_id"])
+            self.command("--root", root, "skills", "build")
+            self.assertIn("after a progress-only PR merges", self.command(
+                "--root", root, "guidance", "show", "otto:workstreams/release-lane-delivery"))
+            applied = self.snapshot(root)
+            moved = {relative for relative in original.keys() | applied.keys()
+                     if original.get(relative) != applied.get(relative)}
+            self.assertEqual(moved, {"otto.toml"})  # only the declaration's pin moves
+            self.assertIn(f'"otto:workstreams/plan" = "{target}"'.encode(), applied["otto.toml"])
+            self.assertEqual((project / "inputs.md").read_bytes(), original[f"{held}/inputs.md"])
+            self.assertNotIn(RELEASE_LANE, applied)
 
     def test_upgrade_preview_reports_changed_inherited_procedure_digests(self):
         with patch.object(templates, "PACKAGE_ROOT", self.assets), \
