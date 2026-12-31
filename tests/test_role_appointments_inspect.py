@@ -192,10 +192,13 @@ class ProjectionShapeTests(Fixture):
         # assignment, custody generation, native session, host and attempt: five
         # identities, five fields.
         self.assertEqual(row["assignment"], {"workspace": "demo-ws", "role": "manager",
-                                            "scope": "demo-role", "revision": "3",
+                                            "scope": "demo-role", "scope_kind": None,
+                                            "revision": "3",
                                             "binding": None})
         self.assertEqual(row["custody"]["generation"], 1)
-        self.assertEqual(row["custody"]["claimant"], "manager-agent")
+        # A restricted identifier: the holder is referenced, never copied (RS1.6).
+        self.assertEqual(row["custody"]["claimant"],
+                         appointments.opaque_reference("claimant", "manager-agent"))
         self.assertTrue(row["custody"]["receipt"])
         self.assertEqual(row["session"], {"state": "active", "reference": None, "reason": None})
         self.assertEqual(row["attempt"], {"state": "1", "reference": None, "reason": None})
@@ -284,7 +287,8 @@ class ProjectionShapeTests(Fixture):
         successor = self.inspect(second)["row"]
         self.assertTrue(successor["permission"]["allowed"])
         self.assertEqual(successor["custody"]["generation"], 2)
-        self.assertEqual(successor["custody"]["claimant"], "successor")
+        self.assertEqual(successor["custody"]["claimant"],
+                         appointments.opaque_reference("claimant", "successor"))
 
     def test_inspecting_a_slot_returns_the_holder_and_names_its_siblings(self):
         holder = self.launch()
@@ -296,7 +300,8 @@ class ProjectionShapeTests(Fixture):
         self.assertEqual(payload["row"]["appointment_id"], holder)
         self.assertEqual(payload["siblings"], [pending])
         self.assertEqual([item["generation"] for item in payload["history"]], [1])
-        self.assertEqual(payload["history"][0]["claimant"], "manager-agent")
+        self.assertEqual(payload["history"][0]["claimant"],
+                         appointments.opaque_reference("claimant", "manager-agent"))
 
     def test_list_counts_the_rows_and_the_permitted_holders(self):
         self.claim(self.launch())
@@ -338,7 +343,7 @@ class ProjectionShapeTests(Fixture):
         self.assertIn("host: unknown", text)
         single = appointments.render_inspect(inspected)
         self.assertIn(f"appointment: {appointment_id}", single)
-        self.assertIn("history: generation 1 manager-agent", single)
+        self.assertIn("history: generation 1 claimant-", single)
 
 
 # --------------------------------------------------------------------------- #
@@ -371,17 +376,20 @@ class RedactionTests(Fixture):
         self.assertIn(PLANTED, (self.state / "appointments.json").read_text(encoding="utf-8"))
         self.assertIn(PLANTED, (self.state / "custody" / "hosts.json").read_text(encoding="utf-8"))
         self.assertNotIn(PLANTED, rendered)
-        self.assertIn(appointments.REDACTED, rendered)
+        # The restricted fields publish an opaque reference, never the value.
+        self.assertIn(appointments.opaque_reference("claimant", PLANTED), rendered)
 
     def test_a_credential_in_a_workspace_record_never_appears_in_the_output(self):
         self.write_record(RECORD.replace("**Lease:** held", f"**Lease:** {PLANTED}"))
         appointment_id = self.launch()
         self.claim(appointment_id)
 
-        rendered = appointments.appointments_json(self.inspect(appointment_id))
+        payload = self.inspect(appointment_id)
 
-        self.assertNotIn(PLANTED, rendered)
-        self.assertIn(appointments.REDACTED, rendered)
+        self.assertNotIn(PLANTED, appointments.appointments_json(payload))
+        # Arbitrary record prose is validated, not copied: a value that is not a
+        # status word is reported as unknown rather than echoed (RS1.6).
+        self.assertEqual(payload["row"]["lease"]["state"], appointments.UNKNOWN)
 
     def test_a_machine_is_named_by_a_digest_not_by_its_identity(self):
         appointment_id = self.launch()
@@ -692,6 +700,147 @@ class ProviderInventoryTests(unittest.TestCase):
                               appointments.HostObservations)
         self.assertEqual(facts["state"], "known")
         self.assertEqual(facts["references"], [SLOT])
+
+
+# --------------------------------------------------------------------------- #
+# RS1.1, RS1.2, RS1.4 and RS1.5 -- the reader hardening this revision adds
+# --------------------------------------------------------------------------- #
+class HardeningTests(Fixture):
+    def write_custody(self, entry):
+        (self.state / "custody").mkdir(parents=True, exist_ok=True)
+        (self.state / "custody" / "hosts.json").write_text(
+            json.dumps({"launch_custody": {SLOT: entry}}), encoding="utf-8")
+
+    def test_a_stored_slot_that_disagrees_with_its_own_record_is_refused(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "appointments.json").write_text(json.dumps({
+            "schema": "appointment/1",
+            "appointments": {"apt-1": {
+                "appointment_id": "apt-1", "workspace": "demo-ws", "role": "manager",
+                "target": "demo-role", "slot": "other::manager::elsewhere",
+                "expected_epoch": 0, "state": "pending",
+                "created_at": "2026-12-31T08:00:00Z",
+                "expires_at": "2026-12-31T20:00:00Z"}}}), encoding="utf-8")
+
+        with self.assertRaises(appointments.AppointmentsRefused) as caught:
+            self.list()
+
+        self.assertIn("disagrees with its own", str(caught.exception))
+
+    def test_declared_list_and_inspect_agree_on_one_identity_and_blocker(self):
+        listing = self.list(declared=["manager@project:demo-role"])["appointments"][0]
+        inspected = self.inspect("manager@project:demo-role")["row"]
+
+        self.assertEqual(listing["slot"], inspected["slot"])
+        self.assertEqual(listing["assignment"], inspected["assignment"])
+        self.assertEqual(listing["reason"], inspected["reason"])
+        self.assertEqual(listing["next_action"], inspected["next_action"])
+        self.assertEqual(listing["assignment"]["scope_kind"], "project")
+
+    def test_two_scope_kinds_of_one_name_are_not_conflated(self):
+        project = self.list(declared=["manager@project:demo-role"])["appointments"][0]
+        lane = self.list(declared=["manager@lane:demo-role"])["appointments"][0]
+
+        self.assertEqual(project["assignment"]["scope_kind"], "project")
+        self.assertEqual(lane["assignment"]["scope_kind"], "lane")
+
+    def test_a_custody_entry_with_no_holder_does_not_crash_the_reader(self):
+        self.write_custody({"epoch": 4})
+
+        row = self.list()["appointments"][0]
+
+        self.assertEqual(row["custody"]["generation"], 4)
+        self.assertIsNone(row["custody"]["claimant"])
+        self.assertFalse(row["permission"]["allowed"])
+        self.assertEqual(row["reason"], "custody-only")
+        self.assertIn("reconcile", row["next_action"])
+
+    def test_missing_receipt_ids_never_compare_equal(self):
+        appointment_id = self.launch()
+        self.claim(appointment_id)
+        path = self.state / "appointments.json"
+        document = json.loads(path.read_text(encoding="utf-8"))
+        document["appointments"][appointment_id].pop("claim_receipt_id", None)
+        path.write_text(json.dumps(document), encoding="utf-8")
+        custody_path = self.state / "custody" / "hosts.json"
+        custody = json.loads(custody_path.read_text(encoding="utf-8"))
+        custody["launch_custody"][SLOT]["holder"].pop("receipt_id", None)
+        custody_path.write_text(json.dumps(custody), encoding="utf-8")
+
+        row = self.inspect(appointment_id)["row"]
+
+        self.assertFalse(row["permission"]["allowed"])
+        self.assertEqual(row["permission"]["reason"], "receipt_missing")
+
+    def test_a_stopped_host_retains_its_storage(self):
+        self.claim(self.launch())
+        machine = {"machine": "i-0abc1234def56789a", "state": "stopped", "workspace": "demo-ws",
+                   "role": "manager", "target": "demo-role", "job": "complete"}
+
+        row = self.list(observations=Fixed(state="known", pages=1, reason=None,
+                                           machines=[machine]))["appointments"][0]
+
+        self.assertEqual(row["cleanup"]["state"], "pending")
+        self.assertIn("storage is retained", row["cleanup"]["reason"])
+
+    def test_two_machines_for_one_slot_are_ambiguous_not_a_winner(self):
+        self.claim(self.launch())
+        machines = [{"machine": f"i-0{n:016x}", "state": "running", "workspace": "demo-ws",
+                     "role": "manager", "target": "demo-role", "job": "running"} for n in (1, 2)]
+
+        payload = self.list(observations=Fixed(state="known", pages=1, reason=None,
+                                               machines=machines))
+
+        row = payload["appointments"][0]
+        self.assertEqual(row["host"]["state"], "ambiguous")
+        self.assertIsNone(row["host"]["reference"])
+        # Neither machine disappears: both stay visible for reconciliation.
+        self.assertEqual(len(payload["machines"]), 2)
+
+    def test_an_empty_role_never_wildcard_matches_a_machine(self):
+        self.claim(self.launch())
+        machine = {"machine": "i-0c1d2e3f4a5b6c7d8", "state": "running", "workspace": "demo-ws",
+                   "role": "", "target": "demo-role", "job": "running"}
+
+        payload = self.list(observations=Fixed(state="known", pages=1, reason=None,
+                                               machines=[machine]))
+
+        self.assertEqual(payload["appointments"][0]["host"]["state"], appointments.ABSENT)
+        self.assertEqual(len(payload["machines"]), 1)
+
+    def test_an_offline_read_never_calls_a_live_capable_source(self):
+        self.claim(self.launch())
+        transport = CountingTransport()
+
+        payload = self.list(observations=appointments.ProviderInventory(transport))
+
+        self.assertEqual(transport.calls, [])
+        self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+
+    def test_live_without_a_configured_adapter_is_an_explicit_unknown(self):
+        self.claim(self.launch())
+
+        payload = self.list(live=True)
+
+        self.assertTrue(payload["inventory"]["live"])
+        self.assertEqual(payload["inventory"]["state"], appointments.UNKNOWN)
+        self.assertIn("no read-only inventory adapter", payload["inventory"]["reason"])
+        self.assertIn("before acting", payload["appointments"][0]["host"]["next_action"])
+
+    def test_a_refusal_never_echoes_the_offending_value(self):
+        self.state.mkdir(parents=True, exist_ok=True)
+        (self.state / "appointments.json").write_text(json.dumps({
+            "schema": "appointment/1",
+            "appointments": {"apt-1": {
+                "appointment_id": "apt-1", "workspace": "demo-ws", "role": "manager",
+                "target": "demo-role", "expected_epoch": 0, "state": "pending",
+                "created_at": PLANTED, "expires_at": "2026-12-31T20:00:00Z"}}}),
+            encoding="utf-8")
+
+        status, refused = self.run_cli()
+
+        self.assertEqual(status, 1)
+        self.assertNotIn(PLANTED, refused)
 
 
 # --------------------------------------------------------------------------- #

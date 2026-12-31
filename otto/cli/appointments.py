@@ -26,15 +26,20 @@ OK = 0
 REFUSED = 1
 
 
-def run(args: Any, *, out: Callable[..., None], projection: Any) -> int:
+def run(args: Any, *, out: Callable[..., None], projection: Any, transport: Any = None) -> int:
     """Run ``otto appointments`` and return its exit status.
 
     ``args`` carries ``appointments_command`` (``list`` or ``inspect``),
     ``appointment`` (the reference to inspect), ``state_dir``, ``workspace``,
     ``workspace_name``, ``project`` (repeatable ``role@kind:name`` declarations),
     ``json`` and ``live``.  ``projection`` is the injected
-    ``otto.runtime.appointments`` port; ``out`` is the CLI's ``print``-compatible
-    emitter.
+    ``otto.runtime.appointments`` port and ``transport`` the injected read-only
+    inventory adapter (``None`` when the workspace has none); ``out`` is the
+    CLI's ``print``-compatible emitter.
+
+    ``--live`` is the only thing that makes ``transport`` reachable, and a
+    ``--live`` read with no configured adapter reports an explicit ``unknown``
+    rather than speaking as offline success.
     """
     command = getattr(args, "appointments_command", None) or "list"
     as_json = bool(getattr(args, "json", False))
@@ -44,6 +49,7 @@ def run(args: Any, *, out: Callable[..., None], projection: Any) -> int:
         "workspace_name": getattr(args, "workspace_name", None),
         "declared": tuple(getattr(args, "project", None) or ()),
         "live": bool(getattr(args, "live", False)),
+        "transport": transport,
     }
     try:
         if command == "list":

@@ -162,6 +162,20 @@ def runtime_appointments():
     return module
 
 
+def runtime_appointments_transport():
+    """AP-2: the configured read-only inventory adapter for ``--live`` inspection.
+
+    Returns the adapter when the workspace configures one, and ``None`` when it
+    does not.  ``None`` is not a silent fallback: the projection reports an
+    explicit ``unknown`` for every host fact, with the reason and the next action,
+    so ``--live`` can never read as offline success.
+
+    No provider client is constructed here; an adapter this root returns must be
+    read-only and must satisfy ``otto.runtime.appointments.InventoryTransport``.
+    """
+    return None
+
+
 def runtime_lead_digest():
     """The runtime pack's lead digest entries."""
     from ..runtime import lead_digest as module

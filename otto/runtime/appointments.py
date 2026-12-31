@@ -52,6 +52,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Iterable, Mapping, Protocol, Sequence, runtime_checkable
@@ -203,6 +204,14 @@ class NoObservations:
     #: the gap travels with the gap.
     reason = "no host observation source is configured (read offline)"
 
+    #: A source that would reach a provider if it were called.  This one never
+    #: does, so an offline read may call it freely (RS1.4).
+    live_capable = False
+
+    def __init__(self, reason: str | None = None):
+        if reason:
+            self.reason = reason
+
     def observe(self, references: Sequence[str]) -> Mapping[str, Any]:
         return {"state": UNKNOWN, "reason": self.reason, "machines": []}
 
@@ -237,6 +246,10 @@ class ProviderInventory:
     all render ``unknown``.  Nothing here retries: a second read of the boundary
     page is the whole of the traffic, and a failure is reported, not re-attempted.
     """
+
+    #: Walking this adapter reaches a provider, so an offline read must never
+    #: call it -- not even when a caller injects one (RS1.4's zero-call rule).
+    live_capable = True
 
     def __init__(self, transport: InventoryTransport, *, page_limit: int = DEFAULT_PAGE_LIMIT):
         self.transport = transport
@@ -326,6 +339,37 @@ def opaque_reference(prefix: str, value: Any) -> str:
     return f"{prefix}-{digest}"
 
 
+#: A restricted identifier becomes an opaque reference; an empty one stays empty.
+def _opaque(prefix: str, value: Any) -> str | None:
+    """One restricted identifier as an opaque reference (RS1.6)."""
+    if value in (None, ""):
+        return None
+    return opaque_reference(prefix, value)
+
+
+#: What a status word may look like.  Deliberately short and prose-shaped: a
+#: provider identity, a machine name or a token is not a status, and copying one
+#: through would publish a restricted value under a public name (RS1.6).
+_STATUS = re.compile(r"^[A-Za-z0-9][A-Za-z0-9 ._-]{0,23}$")
+#: Values that look like a resource identity rather than a status word.
+_IDENTIFIER_LIKE = re.compile(r"^(?:i|vol|snap|ami|eni|sg|subnet|vpc)-[0-9a-f]{8,}$")
+
+
+def _status(value: Any) -> str:
+    """One validated status word, or ``unknown`` (RS1.6).
+
+    A status is a word from a fixed vocabulary, not arbitrary prose: a value that
+    is not one -- or that is shaped like a credential or a resource identity -- is
+    reported as ``unknown`` rather than echoed.
+    """
+    if value in (None, ""):
+        return UNKNOWN
+    text = str(value)
+    if not _STATUS.match(text) or _IDENTIFIER_LIKE.match(text) or find_credentials(text):
+        return UNKNOWN
+    return text
+
+
 def redact(value: Any) -> Any:
     """The projection's one redaction pass: credential-shaped text never leaves.
 
@@ -369,7 +413,9 @@ def _required_stamp(value: Any, *, where: str) -> str:
     """One timestamp from an authority document, or a typed refusal."""
     normalised = _normalise_stamp(value)
     if normalised is None:
-        raise AppointmentsRefused(f"{where} carries no readable timestamp: {value!r}")
+        # Never echo the offending value: a malformed timestamp is exactly where
+        # a credential or a machine identity hides (RS1.6).
+        raise AppointmentsRefused(f"{where} carries no readable timestamp")
     return normalised
 
 
@@ -414,7 +460,8 @@ def parse_appointments_document(data: Any, *, where: str) -> dict[str, dict[str,
     schema = data.get("schema")
     if schema != APPOINTMENT_SCHEMA_VERSION:
         raise AppointmentsRefused(
-            f"{where} is not a schema {APPOINTMENT_SCHEMA_VERSION} document: {schema!r}")
+            f"{where} is not a schema {APPOINTMENT_SCHEMA_VERSION} document: "
+            f"{redact(str(schema))}")
     section = data.get("appointments", {})
     if not isinstance(section, Mapping):
         raise AppointmentsRefused(f"{where}: 'appointments' must be an object")
@@ -433,11 +480,12 @@ def parse_appointments_document(data: Any, *, where: str) -> dict[str, dict[str,
         epoch = raw["expected_epoch"]
         if not isinstance(epoch, int) or isinstance(epoch, bool) or epoch < 0:
             raise AppointmentsRefused(
-                f"{where}: appointment {key!r} has a non-integer expected_epoch {epoch!r}")
+                f"{where}: appointment {redact(str(key))} has a non-integer expected_epoch")
         state = raw.get("state", STATE_PENDING)
         if state not in (STATE_PENDING, STATE_REDEEMED):
             raise AppointmentsRefused(
-                f"{where}: appointment {key!r} is in an unknown state {state!r}")
+                f"{where}: appointment {redact(str(key))} is in an unknown state "
+                f"{_status(state)}")
         for name in ("expires_at", "created_at"):
             _required_stamp(raw[name], where=f"{where}: appointment {key!r} {name}")
         if raw.get("redeemed_at") is not None:
@@ -568,9 +616,11 @@ def _appointment_view(record: Mapping[str, Any], *, where: str) -> dict[str, Any
         "created_at": _required_stamp(record["created_at"], where=f"{where} created_at"),
         "expires_at": _required_stamp(record["expires_at"], where=f"{where} expires_at"),
         "redeemed_at": _normalise_stamp(record.get("redeemed_at")),
-        "authorized_claimant": record.get("authorized_claimant"),
-        "claim_receipt_id": record.get("claim_receipt_id"),
-        "backend": record.get("backend"),
+        # Restricted identifiers (RS1.6): an immutable claimant and receipt are
+        # referenced by digest, never copied into a payload other surfaces read.
+        "authorized_claimant": _opaque("claimant", record.get("authorized_claimant")),
+        "claim_receipt_id": _opaque("receipt", record.get("claim_receipt_id")),
+        "backend": _status(record.get("backend")),
         "brief_sha256": record.get("brief_sha256"),
         "release": record.get("release"),
         "lane": record.get("lane"),
@@ -592,6 +642,12 @@ def _permission(appointment: Mapping[str, Any] | None, holder: Mapping[str, Any]
     holder and never licenses a second one.
     """
     if appointment is None:
+        # Local custody evidence is not permission, and a surviving holder is not
+        # a vacancy: never recommend a fresh launch over it (RS1.2).
+        if holder is not None:
+            return {"allowed": False, "reason": "custody_only",
+                    "next_action": "custody survives with no appointment; reconcile the "
+                                   "current holder before acting or launching"}
         return {"allowed": False, "reason": "no_appointment",
                 "next_action": "bind the declared role and launch it, or read "
                                "the record's blocker"}
@@ -601,6 +657,12 @@ def _permission(appointment: Mapping[str, Any] | None, holder: Mapping[str, Any]
     generation = current
     if appointment["state"] == STATE_PENDING:
         if parse_stamp(appointment["expires_at"]) <= now:
+            # An expired grant is not a licence to relaunch while a holder
+            # survives (RS1.2).
+            if holder is not None:
+                return {"allowed": False, "reason": "expired_with_holder",
+                        "next_action": "the grant expired while a holder survives; "
+                                       "reconcile the current holder, do not relaunch"}
             return {"allowed": False, "reason": "appointment_expired",
                     "next_action": "launch a new appointment for this slot"}
         if current != expected:
@@ -614,7 +676,16 @@ def _permission(appointment: Mapping[str, Any] | None, holder: Mapping[str, Any]
     if holder.get("appointment_id") != appointment["appointment_id"]:
         return {"allowed": False, "reason": "superseded",
                 "next_action": "a newer holder exists; read the current holder and reconcile"}
-    if holder.get("receipt_id") != appointment.get("claim_receipt_id"):
+    # A missing receipt on either side must never compare equal to a missing one
+    # on the other (RS1.2): no receipt is not a matching receipt.  The comparison
+    # is on the published identity, so it holds whether the caller handed us the
+    # raw record or its already-opaque view (RS1.6).
+    mine, theirs = appointment.get("claim_receipt_id"), _opaque("receipt", holder.get("receipt_id"))
+    if not mine or not theirs:
+        return {"allowed": False, "reason": "receipt_missing",
+                "next_action": "the appointment or the holder carries no receipt id; "
+                               "reconcile by operation id"}
+    if str(theirs) != str(mine):
         return {"allowed": False, "reason": "receipt_mismatch",
                 "next_action": "the holder's receipt is not this appointment's; reconcile by operation id"}
     if current != expected + 1:
@@ -623,18 +694,40 @@ def _permission(appointment: Mapping[str, Any] | None, holder: Mapping[str, Any]
     return {"allowed": True, "reason": "ok", "next_action": "continue the assignment"}
 
 
+def _machine_identity(machine: Mapping[str, Any]) -> tuple[str, str, str]:
+    """One machine's verified identity: workspace, canonical role and target.
+
+    An empty role matches nothing -- the old ``in ("", role)`` wildcard could
+    attribute a different role's machine to this slot (RS1.5).
+    """
+    return (str(machine.get("workspace") or ""),
+            canonical_role(str(machine.get("role") or "")),
+            str(machine.get("target") or ""))
+
+
+def _row_identity(row: Mapping[str, Any]) -> tuple[str, str, str]:
+    """The same triple, read off one projection row's assignment."""
+    assignment = row.get("assignment") or {}
+    return (str(assignment.get("workspace") or ""),
+            canonical_role(str(assignment.get("role") or "")),
+            str(assignment.get("scope") or ""))
+
+
 def _machine_of(machines: Sequence[Mapping[str, Any]], *, workspace: str | None,
-                role: str | None, target: str | None) -> Mapping[str, Any] | None:
-    """The machine attributable to one slot, or ``None`` when none is reported."""
-    for machine in machines:
-        if str(machine.get("workspace") or "") != str(workspace or ""):
-            continue
-        if str(machine.get("role") or "") not in ("", str(role or "")):
-            continue
-        if str(machine.get("target") or "") != str(target or ""):
-            continue
-        return machine
-    return None
+                role: str | None, target: str | None
+                ) -> tuple[Mapping[str, Any] | None, str | None]:
+    """``(machine, ambiguity)`` for one slot: exactly one match, or nothing.
+
+    Two machines matching one slot is ambiguous ownership, not a winner: the row
+    attributes neither, and both stay visible (RS1.5).
+    """
+    wanted = (str(workspace or ""), canonical_role(str(role or "")), str(target or ""))
+    matches = [machine for machine in machines if _machine_identity(machine) == wanted]
+    if not matches:
+        return None, None
+    if len(matches) > 1:
+        return None, "ambiguous"
+    return matches[0], None
 
 
 def _provider_only(observations: Mapping[str, Any],
@@ -648,17 +741,26 @@ def _provider_only(observations: Mapping[str, Any],
     if observations.get("state") != "known":
         return []
     machines = [dict(machine) for machine in observations.get("machines") or []]
-    attributed = {machine.get("machine") for machine in machines
-                  if any(machine.get("workspace") == row["assignment"]["workspace"]
-                         and machine.get("target") == row["assignment"]["scope"] for row in rows)}
+    # Attribute on the exact identity every row carries, and only when exactly one
+    # row *and* exactly one machine claim it: a machine that matches two rows, or
+    # a slot two machines match, is ambiguous -- neither is silently given to the
+    # first, and both stay visible (RS1.5).
+    seen_machines = Counter(_machine_identity(machine) for machine in machines)
+    seen_rows = Counter(_row_identity(row) for row in rows)
     return [_machine_view(machine) for machine in machines
-            if machine.get("machine") not in attributed]
+            if not (seen_machines[_machine_identity(machine)] == 1
+                    and seen_rows[_machine_identity(machine)] == 1)]
+
+
+def _machine_key(machine: Mapping[str, Any]) -> Any:
+    """The provider identity of one machine, as the join keys it."""
+    return machine.get("machine")
 
 
 def _machine_view(machine: Mapping[str, Any]) -> dict[str, Any]:
     """One observed machine with an opaque reference in place of its identity."""
     job = machine.get("job")
-    state = str(machine.get("state") or UNKNOWN)
+    state = _status(machine.get("state"))
     cleanup = _cleanup_for(job=job, state=state)
     return {
         "reference": opaque_reference("host", machine.get("machine") or ""),
@@ -666,7 +768,7 @@ def _machine_view(machine: Mapping[str, Any]) -> dict[str, Any]:
         "workspace": machine.get("workspace") or UNKNOWN,
         "role": machine.get("role") or UNKNOWN,
         "scope": machine.get("target") or UNKNOWN,
-        "job": job if job is not None else UNKNOWN,
+        "job": _status(job) if job is not None else UNKNOWN,
         "wake": _normalise_stamp(machine.get("wake")),
         "cleanup": cleanup,
         "reason": cleanup.get("reason"),
@@ -699,10 +801,17 @@ def _cleanup_for(*, job: Any, state: str) -> dict[str, str]:
     never be silent: the work is done, the machine is not, and the operator owes
     a readback (AP-6).  A host no longer running needs nothing from a reader.
     """
-    if state in ("terminated", "gone", "stopped"):
+    if state in ("terminated", "gone"):
         return {"state": "released", "reason": f"the host is {state}",
                 "next_action": ""}
-    if job == "complete":
+    if state == "stopped":
+        # Stopping retains storage and is not an allocation-release receipt
+        # (RS1.5): the reader must not call it released.
+        return {"state": "pending",
+                "reason": "the host is stopped and its storage is retained",
+                "next_action": "confirm the allocation's disposal policy before "
+                               "releasing or terminating the host (AP-6)"}
+    if _status(job) == "complete":
         return {"state": "pending",
                 "reason": "the job is complete and the host is still running",
                 "next_action": "read the host back and dispose of it (AP-6) after "
@@ -722,8 +831,9 @@ def _fact(record: Mapping[str, Any], name: str, *, reference: str | None = None,
     """
     value = record.get(name)
     if value:
-        return {"state": str(value),
-                "reference": record.get(reference or f"{name}_reference") or None,
+        field = reference or f"{name}_reference"
+        return {"state": _status(value),
+                "reference": _evidence_reference(field, record.get(field)),
                 "reason": None}
     wording = name.replace("_", " ")
     if record:
@@ -733,36 +843,56 @@ def _fact(record: Mapping[str, Any], name: str, *, reference: str | None = None,
         f"no record was read for this scope, so its {wording} is unknown")}
 
 
+def _evidence_reference(name: str, value: Any) -> str | None:
+    """One record-declared evidence reference, safe to publish (RS1.6).
+
+    A board or pull-request reference is a public fact and stays readable; any
+    other evidence value (a session handle, a machine identity, a free-form
+    token) is published only as an opaque reference.
+    """
+    if value in (None, ""):
+        return None
+    text = str(value)
+    if _BOARD.match(text):
+        return text
+    return opaque_reference(f"ref-{name}", text)
+
+
 def _wake_block(record: Mapping[str, Any]) -> dict[str, Any]:
     """The next wake: a time when the record names one, else absent or unknown."""
     value = record.get("wake")
     at = _normalise_stamp(value)
     block = _fact(record, "wake")
     if at is not None:
-        return {"state": "scheduled", "at": at, "reference": str(value), "reason": None}
+        return {"state": "scheduled", "at": at, "reference": at, "reason": None}
     block["at"] = None
     if value and at is None:
-        block["reason"] = f"the record's wake is not a readable timestamp: {value!r}"
+        # Never echo the unreadable value: it can be a credential or an identity.
+        block["reason"] = "the record's wake is not a readable timestamp"
     return block
 
 
 def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any] | None,
          custody: Mapping[str, Any] | None, record: Mapping[str, Any],
-         observations: Mapping[str, Any], now: datetime) -> dict[str, Any]:
+         observations: Mapping[str, Any], now: datetime,
+         declared: bool = False) -> dict[str, Any]:
     """One row: the assignment, custody, session, host, attempt and the rest."""
     generation = int(custody["epoch"]) if custody else None
+    # A custody entry with an epoch and no holder is readable state, not a crash:
+    # the holder version moved and nobody has been installed at it (RS1.2).
     holder = custody.get("holder") if custody else None
     role = (appointment or {}).get("role") or record.get("role")
     target = (appointment or {}).get("target") or record.get("scope_name")
     workspace = record.get("workspace") or (slot.split("::", 1)[0] if slot else None)
+    scope_kind = record.get("scope_kind")
     state = appointment["state"] if appointment else "vacant"
     permission = _permission(appointment, holder, generation, now=now)
     machines = list(observations.get("machines") or [])
     inventory_unknown = observations.get("state") != "known"
-    machine = None if inventory_unknown else _machine_of(
+    machine, ambiguity = (None, None) if inventory_unknown else _machine_of(
         machines, workspace=workspace, role=role, target=target)
     host = _host_block(machine, inventory_unknown=inventory_unknown,
-                       reason=observations.get("reason"))
+                       reason=observations.get("reason"), ambiguity=ambiguity)
     wake = _wake_block(record)
     cleanup = _cleanup_block(host, record)
     row = {
@@ -774,11 +904,17 @@ def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any
             "workspace": workspace or UNKNOWN,
             "role": canonical_role(role) if role else UNKNOWN,
             "scope": target or UNKNOWN,
+            # The declared scope kind travels with the row, so a project and a
+            # lane of one name are never conflated (RS1.1).
+            "scope_kind": scope_kind or None,
             "revision": record.get("revision") or None,
-            "binding": record.get("binding") or None,
+            # A restricted identifier: referenced, never copied (RS1.6).
+            "binding": _opaque("binding", record.get("binding")),
         },
-        "custody": ({"generation": generation, "claimant": holder.get("claimant"),
-                     "receipt": holder.get("receipt_id"), "claimed_at": holder.get("claimed_at")}
+        "custody": ({"generation": generation,
+                     "claimant": _opaque("claimant", holder.get("claimant")) if holder else None,
+                     "receipt": _opaque("receipt", holder.get("receipt_id")) if holder else None,
+                     "claimed_at": _normalise_stamp(holder.get("claimed_at")) if holder else None}
                     if custody else None),
         "session": _fact(record, "session"),
         "host": host,
@@ -799,13 +935,28 @@ def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any
         "next_action": permission["next_action"],
     }
     if appointment is None:
-        row["reason"] = "declared-unbound"
-        row["blocker"] = ("the role is declared for this scope and no binding holds it: "
-                          "no appointment exists for " + slot)
-        row["next_action"] = ("bind the declared role to this scope, or launch it "
-                              "(otto launch --role <role> --target <scope>)")
-    elif state == STATE_PENDING:
-        row["reason"] = permission["reason"]
+        # Four distinguishable absences, so a reader never mistakes a surviving
+        # holder or a bound scope for an unbound declaration (RS1.1).
+        if declared and record.get("binding"):
+            row["reason"] = "bound-unappointed"
+            row["blocker"] = ("a binding holds this declared scope and no appointment "
+                              "exists for " + slot)
+        elif declared:
+            row["reason"] = "declared-unbound"
+            row["blocker"] = ("the role is declared for this scope and no binding holds it: "
+                              "no appointment exists for " + slot)
+        elif custody is not None:
+            row["reason"] = "custody-only"
+            row["blocker"] = ("custody evidence survives with no appointment or declaration: "
+                              "reconcile before acting")
+            row["next_action"] = ("reconcile the surviving custody for " + slot +
+                                  " before launching anything")
+        else:
+            row["reason"] = "vacant"
+            row["blocker"] = "nothing is declared or appointed for " + slot
+        if declared:
+            row["next_action"] = ("bind the declared role to this scope, or launch it "
+                                  "(otto launch --role <role> --target <scope>)")
     elif permission["allowed"]:
         row["reason"] = "holding"
     else:
@@ -817,17 +968,26 @@ def _row(*, slot: str, appointment_id: str | None, appointment: Mapping[str, Any
 
 
 def _host_block(machine: Mapping[str, Any] | None, *, inventory_unknown: bool,
-                reason: str | None) -> dict[str, Any]:
+                reason: str | None, ambiguity: str | None = None) -> dict[str, Any]:
     """The host of one slot: an observed machine, or the reason there is none.
 
     Absence from an incomplete listing proves nothing, so it is ``unknown`` with
-    the inventory's own reason -- never ``absent``.
+    the inventory's own reason -- never ``absent``.  Two machines for one slot is
+    ``ambiguous``: no host is attributed and the next action is reconciliation
+    (RS1.5).
     """
     if inventory_unknown:
         return {"state": UNKNOWN, "reference": None,
                 "reason": reason or "the host source could not be read",
                 "cleanup": {"state": UNKNOWN, "reason": reason, "next_action": ""},
                 "next_action": "read the host inventory before acting"}
+    if ambiguity == "ambiguous":
+        return {"state": "ambiguous", "reference": None,
+                "reason": "more than one machine matches this slot",
+                "cleanup": {"state": "pending",
+                            "reason": "more than one machine matches this slot",
+                            "next_action": "reconcile which machine holds this allocation"},
+                "next_action": "reconcile the allocation identity before acting"}
     if machine is None:
         return {"state": ABSENT, "reference": None,
                 "reason": "no machine is attributable to this slot",
@@ -840,8 +1000,19 @@ def _host_block(machine: Mapping[str, Any] | None, *, inventory_unknown: bool,
 
 
 def _slot_of(record: Mapping[str, Any]) -> str:
-    """The opaque slot one appointment record belongs to."""
-    return str(record.get("slot") or slot_key(record["workspace"], record["role"], record["target"]))
+    """The opaque slot one appointment record belongs to, or a typed refusal.
+
+    A stored slot that disagrees with the record's own workspace, role and target
+    is inconsistent state: it is rejected rather than trusted, because trusting it
+    would let one document claim two identities (RS1.1).
+    """
+    computed = slot_key(record["workspace"], record["role"], record["target"])
+    stored = record.get("slot")
+    if stored not in (None, "") and str(stored) != computed:
+        raise AppointmentsRefused(
+            "an appointment record carries a slot that disagrees with its own "
+            "workspace, role and target")
+    return computed
 
 
 def _facts(state_dir: Path | None, workspace: Path | None, *, extra_references: Sequence[str] = (),
@@ -860,17 +1031,37 @@ def _facts(state_dir: Path | None, workspace: Path | None, *, extra_references: 
     custody = parse_custody_document(
         _read_document(state_dir / "custody" / "hosts.json", where="custody/hosts.json")
         if state_dir is not None else None, where="custody/hosts.json")
-    source: HostObservations | None = observations
-    if source is None and live and transport is not None:
-        source = ProviderInventory(transport)
-    if source is None:
-        source = NoObservations()
+    source = _observation_source(observations, transport, live)
     references = [_slot_of(record) for record in appointments.values()] + \
         [str(item) for item in extra_references]
     observed = dict(source.observe(references))
     return {"appointments": appointments, "custody": custody, "references": references,
             "records": records or {}, "observations": observed,
             "state_dir": state_dir, "workspace": workspace}
+
+
+def _observation_source(observations: HostObservations | None,
+                         transport: InventoryTransport | None,
+                         live: bool) -> HostObservations:
+    """The one place a host-fact source is chosen (RS1.4).
+
+    The rule is one sentence: a source that would reach a provider if it were
+    called is called **only** when the caller asked for live observation.  So an
+    offline read makes zero provider calls even when a live-capable adapter is
+    handed to it, and ``--live`` with no configured adapter reports an explicit
+    ``unknown`` instead of speaking as offline success.
+    """
+    if live:
+        if transport is not None:
+            return ProviderInventory(transport)
+        if observations is not None:
+            return observations
+        return NoObservations(
+            "live observation was requested and no read-only inventory adapter "
+            "is configured for this workspace")
+    if observations is not None and not getattr(observations, "live_capable", False):
+        return observations
+    return NoObservations()
 
 
 def _declared_parts(reference: str, *, where: str = "") -> tuple[str, str, str]:
@@ -993,7 +1184,22 @@ def list_appointments(*, state_dir: Any = None, workspace: Any = None,
         rows.append(_row(slot=slot, appointment_id=None, appointment=None,
                          custody=facts["custody"].get(slot),
                          record={**record, "workspace": name, "role": role,
-                                 "scope_name": f"{kind}:{scope_name}"},
+                                 "scope_name": scope_name, "scope_kind": kind},
+                         observations=observations_facts, now=moment, declared=True))
+        known_slots.add(slot)
+
+    # The union of custody and appointment evidence (RS1.2): a slot custody
+    # still holds must never disappear from the ordinary listing just because its
+    # appointment document is gone.
+    for slot in facts["custody"]:
+        if slot in known_slots:
+            continue
+        slot_workspace, slot_role, slot_scope = _slot_parts(slot)
+        record = _record_for(slot_scope, root, facts, role=slot_role, kind="", slot=slot)
+        rows.append(_row(slot=slot, appointment_id=None, appointment=None,
+                         custody=facts["custody"].get(slot),
+                         record={**record, "workspace": slot_workspace, "role": slot_role,
+                                 "scope_name": slot_scope},
                          observations=observations_facts, now=moment))
         known_slots.add(slot)
 
@@ -1012,7 +1218,8 @@ def list_appointments(*, state_dir: Any = None, workspace: Any = None,
         machines=provider_only,
         inventory={"state": observations_facts.get("state", UNKNOWN),
                    "pages": observations_facts.get("pages", 0),
-                   "reason": observations_facts.get("reason")},
+                   "reason": observations_facts.get("reason"),
+                   "live": bool(live)},
         sources={"appointments": "present" if facts["appointments"] else ABSENT,
                  "custody": "present" if facts["custody"] else ABSENT,
                  "records": "present" if root is not None else UNKNOWN,
@@ -1078,9 +1285,10 @@ def inspect_appointment(reference: str, *, state_dir: Any = None, workspace: Any
                              slot=slot) or _record_for(raw["target"], root, facts,
                                                        role=raw["role"], kind="lane", slot=slot)
         custody = facts["custody"].get(slot)
-        history = [{"generation": item.get("epoch"), "claimant": item.get("claimant"),
+        history = [{"generation": item.get("epoch"),
+                    "claimant": _opaque("claimant", item.get("claimant")),
                     "appointment_id": item.get("appointment_id"),
-                    "receipt": item.get("receipt_id"),
+                    "receipt": _opaque("receipt", item.get("receipt_id")),
                     "claimed_at": _normalise_stamp(item.get("claimed_at"))}
                    for item in (custody or {}).get("history", [])]
         row = _row(slot=slot, appointment_id=appointment_id,
@@ -1105,15 +1313,17 @@ def inspect_appointment(reference: str, *, state_dir: Any = None, workspace: Any
                 f"no appointment, slot or declared role matches {reference!r}")
         history = []
         row = _row(slot=slot, appointment_id=None, appointment=None, custody=custody,
-                   record={**found, "workspace": name, "role": role, "scope_name": scope_name},
-                   observations=observations_facts, now=moment)
+                   record={**found, "workspace": name, "role": role, "scope_name": scope_name,
+                           "scope_kind": kind or None},
+                   observations=observations_facts, now=moment, declared=parts is not None)
 
     return _payload("inspect", now=moment, reference=str(reference), row=row,
                     history=history, siblings=[key for key in siblings if key != appointment_id],
                     machines=_provider_only(observations_facts, [row]),
                     inventory={"state": observations_facts.get("state", UNKNOWN),
                                "pages": observations_facts.get("pages", 0),
-                               "reason": observations_facts.get("reason")},
+                               "reason": observations_facts.get("reason"),
+                               "live": bool(live)},
                     reason=row["reason"], next_action=row["next_action"])
 
 

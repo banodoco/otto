@@ -425,8 +425,9 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "claim":
             return routing_dispatch.claim(args)
         if args.command == "appointments":
-            return appointments_handler.run(args, out=emitter.out,
-                                            projection=ports.runtime_appointments())
+            return appointments_handler.run(
+                args, out=emitter.out, projection=ports.runtime_appointments(),
+                transport=ports.runtime_appointments_transport())
         if args.command == "routing":
             return routing_dispatch.run(args)
         if args.command == "usage":
