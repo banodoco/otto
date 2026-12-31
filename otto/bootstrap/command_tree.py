@@ -1102,6 +1102,41 @@ def _parser() -> argparse.ArgumentParser:
                                 help="report the plan without compacting or pinning")
     _routing_args(routing_switch)
 
+    routing_preview = routing_commands.add_parser(
+        "preview",
+        help="preview the routing change the selected template's next default makes",
+        description="Show the effective routing table a workspace's next declared "
+                    "default would produce: old versus new binding per route for each "
+                    "host target with the source that won, the routes a change removes "
+                    "or adds, a changed declared digest at an unchanged version, direct "
+                    "edits since the last materialization and a masked billing "
+                    "preference. Writes nothing; prints the token --expect applies.")
+    _routing_change_args(routing_preview)
+
+    routing_apply = routing_commands.add_parser(
+        "apply",
+        help="apply a reviewed routing change atomically (refuses a stale preview)",
+        description="Apply the change a preview described, in one atomic write, and "
+                    "record the bytes it replaces so `otto routing undo` restores them. "
+                    "A plan made against other bytes, or against another declared "
+                    "default, is refused before anything is written.")
+    _routing_change_args(routing_apply)
+    routing_apply.add_argument("--expect", metavar="TOKEN",
+                               help="the reviewed preview token; the apply is refused "
+                                    "if the plan has moved on since that preview")
+
+    routing_undo = routing_commands.add_parser(
+        "undo",
+        help="restore the effective table recorded before the last applied change",
+        description="Put back exactly the bytes the last applied routing change "
+                    "replaced; re-running it once the document is already restored is a "
+                    "clean no-op, and a document that has moved on since is refused.")
+    routing_undo.add_argument("--workspace", type=Path, default=None,
+                              help="workspace root holding model-routing.yaml")
+    routing_undo.add_argument("--routing", type=Path, default=None,
+                              help="explicit model-routing.yaml")
+    routing_undo.add_argument("--json", action="store_true")
+
     session = commands.add_parser(
         "session", help="read-only task and session history lookup (SR-1)")
     session_commands = session.add_subparsers(dest="session_command", required=True)
@@ -1365,6 +1400,31 @@ def _routing_args(parser, *, routing: bool = True, target: bool = False,
                             "default: ~/.local/state/otto-routing)")
     state.add_argument("--state", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--json", action="store_true")
+
+
+def _routing_change_args(parser) -> None:
+    """The flags ``otto routing preview``/``apply`` share: the candidate default and intent."""
+    from ..runtime.routing import INTENTS
+
+    _routing_args(parser, target=False, project=True)
+    parser.add_argument("--allocation", type=Path, default=None,
+                        help="explicit model-allocation.yaml sidecar")
+    parser.add_argument("--template", metavar="NAME",
+                        help="the organisation template whose declared default is the "
+                             "candidate (default: the workspace's own [organisation] pin)")
+    parser.add_argument("--candidate", type=Path, metavar="PACK_DIR",
+                        help="a candidate pack tree: the default it declares stands in for "
+                             "the installed bytes, so a pin move can be previewed first")
+    parser.add_argument("--intent", choices=INTENTS, default=None,
+                        help="the workspace's intent: inherit the new default, keep named "
+                             "fields, or keep a complete standalone table (default: what "
+                             "the document already records)")
+    parser.add_argument("--explicit", action="append", default=[], metavar="PATH=VALUE",
+                        help="one field the workspace keeps for itself, e.g. "
+                             "routes.S.model=astra; repeatable")
+    parser.add_argument("--target", action="append", choices=("local", "ec2"), default=None,
+                        metavar="TARGET",
+                        help="report this host target (repeatable; default: local and ec2)")
 
 
 def _task_views_parser(parser):

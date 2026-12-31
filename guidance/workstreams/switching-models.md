@@ -39,6 +39,61 @@ Bindings are data, never code: the same file feeds every consumer, and a binding
 
 4. **Roll back by one line.** Revert the single `routes.<name>.model` line, or clear the window or override with `otto routing clear` or `otto routing resume`, and re-run step 3. When the move is a soft preference in `model-allocation.yaml`, the canonical binding is the automatic spillover: an exhausted or paused rail is skipped with its reason and the next one is tried, so the route keeps working with no edit at all ([allocation](../settings.md#route-model-families)).
 
+## Moving the pin itself: preview, reconcile, undo
+
+A workspace's `model-routing.yaml` is the effective table, materialized from the
+organisation template's one declared default. Moving that default — a pack pin
+bump, or a pack whose bytes carry a newer table — is a routing *change*, and it
+is reviewed and applied through the same preview → apply contract the pack pin
+move already uses:
+
+    otto routing preview --workspace . [--candidate PACK_DIR] [--json]
+
+The preview writes nothing. It names the candidate default (`pack/template@version`
+and the declared content digest) and then, for **local** and **ec2**, the old and
+the new effective binding of every route with the source that won, and flags:
+
+- **a route the change removes or adds**;
+- **a changed declared digest at an unchanged version label** — the content
+  digest, not the version label, is what moves;
+- **direct edits since the last materialization** — the document no longer
+  matches the digest its `routing_source` header records, so the workspace's
+  intent has to be stated rather than inferred from equal bytes;
+- **a masked billing preference** — the new default moves a route, but a local
+  `model-allocation.yaml` rail, window or override still resolves it to the
+  model it already ran, so nothing a reader sees would change until the
+  preference moves too. That is a choice, not a silent result: name the route
+  (`--explicit routes.S.model=astra`) before applying.
+
+The preview prints the token that describes exactly this plan:
+
+    otto routing apply --workspace . --expect TOKEN
+
+Reconcile it with one of the three intents, which are the workspace's own
+contract:
+
+| Intent | Result |
+| --- | --- |
+| Inherit | Follow the newly accepted default. |
+| Customize named fields | Keep those fields, even a value equal to the old default; a field the workspace stops naming follows the current default again. |
+| Replace | Keep the workspace's complete standalone table until inheritance is explicitly restored. |
+
+The apply is atomic — the document is written whole and renamed into place — and
+it refuses *before* writing a byte: a stale preview (the document or the
+declared default moved since the review), a plan a blocker still stands against,
+a dangling alias, an invalid role default and a default declared by a pack the
+document did not come from. The bytes it replaces are recorded under
+`.otto/state/routing-change.json`, so
+
+    otto routing undo --workspace .
+
+puts them back byte for byte. Undo is re-runnable: a document already at the
+recorded state is a clean no-op, and one that has changed since the apply is
+refused rather than reverted over. `otto upgrade --preview` names the same
+change in its `routing` context and never rewrites the table itself: the pin
+move and the effective table are one review, and only `otto routing apply`
+writes it.
+
 ## Switching a live session
 
 Steps 2–4 move a *binding*; a session already running under the old one has to be moved with it. `otto routing switch` does both in one command: it compacts the session on its **previous** model, then pins the route through the same override writer as `otto routing override` (one durable state format, never a second):
@@ -54,3 +109,9 @@ Steps 2–4 move a *binding*; a session already running under the old one has to
 ## Completion
 
 One routing file names the new binding; `sync-omp --check`, `otto check` and one live canary agree; and the switch reverts by one line, or happens automatically for a soft rail. The record names the route, the target, the reason and the file revision, and touches no other route.
+
+Moving the declared default itself is reviewed the same way before it lands:
+`otto routing preview` shows the old and new effective binding of every route for
+local and EC2 (with any masked preference named), `otto routing apply --expect`
+writes the one table atomically or refuses a stale plan, and `otto routing undo`
+restores the prior bytes exactly.
