@@ -7,6 +7,7 @@ from importlib import import_module
 import io
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import subprocess
@@ -24,7 +25,7 @@ from otto.controller.service import ControllerService
 from otto.core import board_codec, board_reader
 from otto.core.git_cas import GitCasRefused
 from otto.packs.boards import comms
-from otto.runtime import github_authority
+from otto.runtime import allocation, github_authority, routing
 
 # Like the other provider suites, load source-only adapters outside `deploy`
 # without evicting any Otto modules (including host exception types).
@@ -593,6 +594,10 @@ Path(sys.argv[-1]).write_text(json.dumps(reply))
 
 
 class InboxTest(IntakeCase):
+    ROUTE = 'lead'
+    NEON = 'gcp/google/gemini-4-neon'
+    OPUS = 'aws/us.anthropic.claude-opus-5-6'
+
     def setUp(self):
         super().setUp()
         self.journal.initialize({STREAM: 2, 'inbox:123:3': 0, 'inbox:123:4': 0})
@@ -600,9 +605,34 @@ class InboxTest(IntakeCase):
         self.authority = github_authority.GitHubBackedAuthority(ref)
         self.invocations = []
         self.posts = []
+        self.references = []
+        # The reply model is admitted by the shared allocator, so every reply needs
+        # one routing document and one isolated state file — never the operator's.
+        self.routing_file = self.root / 'model-routing.yaml'
+        self.state_file = self.root / 'routing-state.json'
+        self.routing_file.write_text('default_route: test\nroutes:\n  test:\n    model: local/test\n')
+        env = patch.dict(os.environ, OTTO_MODEL_ROUTING=str(self.routing_file),
+                         OTTO_ROUTING_STATE=str(self.state_file))
+        env.start()
+        self.addCleanup(env.stop)
 
     def poll(self):
         return intake.poll_inbox(self.journal, self.reader(), self.cfg)
+
+    def dev_policy(self, route=ROUTE):
+        """Admit replies through the real dev routing and allocation documents.
+
+        Both files are copied beside this test's throw-away ``$OTTO_ROUTING_STATE``,
+        so the adapter and the assertions read exactly the policy under test.
+        """
+        for name in ('model-routing.yaml', 'model-allocation.yaml'):
+            shutil.copy(Path(__file__).resolve().parents[2] / 'dev' / name, self.root / name)
+        self.cfg['model_route'] = route
+
+    def override(self, target='opus', route=ROUTE):
+        allocation.set_override(route, target, duration='30m', reason='owner override',
+                                scope=allocation.scope_key(routing.load_routing(path=self.routing_file)),
+                                state_path=self.state_file)
 
     def test_human_forward_of_controller_alert_is_not_an_owner_instruction(self):
         self.gh.add(1, 3, MACHINE_ALERT)
@@ -610,21 +640,27 @@ class InboxTest(IntakeCase):
         self.assertFalse(self.journal.read().pending)
         self.assertEqual(self.journal.read().cursors[STREAM], 3)
 
-    def serve(self, *, lost=False):
+    def serve(self, *, lost=False, crash=None, reply=True):
         def invoke(options, model, comment, op):
-            self.assertEqual(self.authority.current('repo:123#issue:1').operation_id, op)
+            binding = f'repo:{comment.repo_id}#issue:{comment.issue}'
+            self.assertEqual(self.authority.current(binding).operation_id, op)
             self.assertEqual(self.journal.read().pending[op].phase, 'invoking')
-            self.invocations.append((options, comment.comment_id))
+            self.invocations.append((options, model, comment.comment_id))
+            self.references.append(self.journal.read().pending[op].decision)
             if options[0] == '--resume':
                 log = Path(options[1])
             else:
                 log = Path(options[1]) / (options[3] + '.jsonl')
                 log.write_text(json.dumps({'type': 'session', 'id': options[3], 'cwd': str(self.root)}) + '\n')
+            turns = [('user', f'Owner request {op} for this thread')]
+            if reply:
+                turns.append(('assistant', 'private answer'))
             with log.open('a') as session:
-                for role, text in [('user', f'Owner request {op} for this thread'),
-                                   ('assistant', 'private answer')]:
+                for role, text in turns:
                     session.write(json.dumps({'type': 'message', 'id': op + role,
                                               'message': {'role': role, 'content': text}}) + '\n')
+            if crash is not None:
+                raise crash('interrupted mid-invocation')  # the process dies here
 
         def post(target, body):
             self.posts.append(body)
@@ -632,9 +668,8 @@ class InboxTest(IntakeCase):
             if lost:
                 raise TimeoutError
 
-        with patch.object(intake.routing, 'resolve_model', return_value='test'):
-            return intake.serve_inbox(self.journal, self.reader(), self.cfg, self.authority,
-                                      self.root, 'controller', invoke=invoke, post=post)
+        return intake.serve_inbox(self.journal, self.reader(), self.cfg, self.authority,
+                                  self.root, 'controller', invoke=invoke, post=post)
 
     def test_private_rendered_binding_runs_one_verified_native_turn_and_confirms_reply(self):
         sid = 'a4d30a9f-d5a4-4216-9ff7-5845d16407a1'
@@ -789,8 +824,86 @@ Path(__file__).with_name("reply").write_text(sys.stdin.read())
         self.assertEqual(self.serve()['status'], 'held')
         handoff.update(session_compatible=True)
         self.serve()
-        self.assertEqual(self.invocations, [(['--resume', str(path.resolve())], 3)])
+        self.assertEqual(self.invocations, [(['--resume', str(path.resolve())], 'local/test', 3)])
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [4])
+
+    def test_a_new_reply_takes_the_decision_in_force(self):
+        self.dev_policy()
+        self.cfg['threads'] = [dict(INBOX, issue=4, issue_id=204)]
+        self.gh.add(1, 3, 'first question')
+        self.gh.add(4, 3, 'second question')
+        self.poll()
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.override()
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual([model for _, model, _ in self.invocations], [self.NEON, self.OPUS])
+        # Only the safe digest of each admission is written down, and the override moved it.
+        self.assertEqual(len(set(self.references)), 2)
+        self.assertTrue(all(re.fullmatch('[0-9a-f]{64}', ref) for ref in self.references))
+
+    def test_a_crash_between_invoke_and_reply_never_runs_or_replies_twice(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError)
+        self.restart()
+        (record,) = self.journal.read().pending.values()
+        self.assertEqual((record.phase, bool(record.decision)), ('invoking', True))
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual([model for _, model, _ in self.invocations], [self.NEON])
+        self.assertEqual(len(self.posts), 1)
+        self.assertTrue(self.posts[0].endswith('private answer'))
+        self.assertFalse(self.journal.read().pending)
+
+    def test_an_invocation_that_left_no_reply_is_never_run_again(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError, reply=False)
+        self.restart()
+        with self.assertRaises(ValueError):  # nothing to reconcile: refuse, never replay
+            self.serve()
+        self.assertEqual(len(self.invocations), 1)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'invoking')
+
+    def test_a_resumed_reply_holds_when_the_policy_moved(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(crash=TimeoutError)
+        self.restart()
+        self.override()
+        self.assertEqual(self.serve(), {'held': 1, 'status': 'held'})
+        self.assertEqual(len(self.invocations), 1)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'invoking')
+
+    def test_a_crash_at_send_reconciles_without_a_second_reply(self):
+        self.dev_policy()
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(TimeoutError):
+            self.serve(lost=True)
+        self.restart()
+        self.override()  # the posted reply is reconciled even though policy has moved
+        self.assertEqual(self.serve()['receipt_id'], 100)
+        self.assertEqual((len(self.invocations), len(self.posts)), (1, 1))
+        self.assertFalse(self.journal.read().pending)
+
+    def test_an_unusable_decision_refuses_rather_than_falling_back(self):
+        self.dev_policy()
+        allocation.pause_billing('gcp', duration='1h', state_path=self.state_file)
+        self.gh.add(1, 3, 'question')
+        self.poll()
+        with self.assertRaises(allocation.AllocationUnavailableError):
+            self.serve()
+        self.assertFalse(self.invocations)
+        self.assertFalse(self.posts)
+        self.assertEqual(next(iter(self.journal.read().pending.values())).phase, 'queued')
 
 
 class Outbox:
