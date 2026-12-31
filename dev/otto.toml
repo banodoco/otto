@@ -238,6 +238,9 @@ module = "dispatch_rules.py"
 directory = "transitions"
 rules = "register_rules"
 
+[boards]
+deep_dive_log = "banodoco/otto#839"
+
 [boards.types]
 # Optional final @body-fields line declares a canonical field: value block.
 # Types without this line retain the unchecked body contract.
