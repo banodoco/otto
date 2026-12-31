@@ -64,6 +64,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Unified pulse and task events](unified-pulse-and-task-events/plan.md) (queued) | No lane declared |
+| [Declarable roles, check-ins and reminders](unified-role-schedules/plan.md) (queued) | No lane declared |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
 | [Workspace operating practices and the software template](workspace-operating-practices/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Workspace practices](../releases/organisations/briefs/workspace-practices.md) (queued) |

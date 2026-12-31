@@ -238,7 +238,7 @@ provenance = "in-repo; the live records under dev/ at the declared revision"
 order_section = true
 order_writer_contains = ["the owner"]
 order_projects = ["organisation-templates", "software-development-template",
-                  "structured-sense-checks"]
+                  "structured-sense-checks", "unified-role-schedules"]
 decision_rows = 5
 decision_rows_typed = 0
 carries_ledger = true
