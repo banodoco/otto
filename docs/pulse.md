@@ -782,6 +782,44 @@ BOTTLENECKS  3 · still moving, but work queues behind one thing
   READY   lane:agent-green · 14 ready, 0 seen taken in 24h → add takers or find the gate
 ```
 
+### Card counts — movement, custody and acceptance
+
+`Cards started`, `claimed` and `ticked` answer three different questions, are read from
+different evidence, and are never added together:
+
+| Count | What it is | Read from |
+| --- | --- | --- |
+| `cards_started` | **Observed movement**: distinct cards whose *earliest* start evidence falls in the window — a task-event `claim`, a `did-ref: … started`, a board `GO`, a pushed branch or an opened pull request. | task events, board posts, repositories |
+| `cards_claimed` | **Custody**: distinct cards with an explicit `claim` task event in the window, counted *before* each card is reduced to its earliest start, so a claim made today still counts when an older `GO` made the card's start yesterday. A claim is a declaration of custody, never proof that work ran. | task event logs only |
+| `cards_ticked` | **Acceptance**: distinct cards ticked in the window, from the record or its task events. | task tables, task events |
+
+`cards_landed` is a merge. A merge implies neither a start nor an acceptance: a card that
+landed and was never ticked is `to_tick`, not accepted, and the report's `Completed/accepted`
+cell reads `cards_ticked` and nothing else. A pull request opened and merged inside one window
+shows one start and one landing and **no** acceptance.
+
+**Coverage is per metric, per window and per scope.** `starts_unread` and `ticks_unread`
+name the projects *inside the scope read* (qualified `project:<slug>`, sorted, each once) whose
+card starts or ticks are not wholly covered; both are absent when the scope is covered. The
+two gaps that name projects (`card starts are unread for …`, `card ticks unread for …`) are
+written from those sets, so a lane or project zoom never lists a project it does not hold.
+They are diagnostics: they add no `output` gap and never turn a `MOVING` or `JAMMED` row
+`UNKNOWN`.
+
+Each window is judged on its own evidence:
+
+- every project of the scope covered → an exact count, and `0` means none;
+- some covered, some not → a floor (`≥N`, the count's `…_floor` flag), also at zero;
+- none covered → `–` (`null`), unless that window itself holds a hit from another source,
+  which is then a floor. A hit in a wider window proves nothing about a narrower one, so
+  `1h` can read `–` while `3h` reads `≥1`.
+
+`cards_claimed` is exact where every project's event log was read, a floor (`cards_claimed_floor`)
+where only some were, and `null` (omitted from the JSON, and from the page) where none was.
+The page prints it as `claimed 0/1/1`, one figure per window beside `landed` and `ticked`,
+never inside `Cards started`. An owner cell nobody read stays `UNKNOWN`: it is never filled
+from a claim, a merge or a comment.
+
 ### Card flow — where every open card stands
 
 `Cards now` counts a row's open cards, each in exactly one bucket, first match

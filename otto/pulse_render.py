@@ -1488,7 +1488,8 @@ def _summary_block(doc, *, merged=True):
                   f' · landed {_value(widest.get("cards_landed"), partial)}')
     lines.append(_field('Cards started', _cells(_card_series(summary, 'cards_started', not known))
                         + f'   {landed}'
-                          f' · ticked {_card_value(widest, "cards_ticked")}'))
+                          f' · ticked {_card_value(widest, "cards_ticked")}'
+                        + _claimed_text(summary)))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
@@ -1512,6 +1513,18 @@ def _summary_block(doc, *, merged=True):
     if healthy is not None or str(doc.get('host_tooling') or '') in HOST_TOOLING_WORDS:
         lines.append(_field('Host', _host_text(doc, healthy)))
     return lines
+
+
+def _claimed_text(summary) -> str:
+    """`` · claimed 1/2/2``: cards with an explicit claim event, per window.
+
+    Custody only, never started work and never acceptance, and never added to the cards
+    started beside it. A document that carries no claim count at all says nothing here.
+    """
+    windows = summary.get('windows') or ()
+    if all(counts.get('cards_claimed') is None for counts in windows):
+        return ''
+    return f' \u00b7 claimed {_compact(_card_series(summary, "cards_claimed"))}'
 
 
 def _host_text(doc, healthy) -> str:

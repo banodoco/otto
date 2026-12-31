@@ -314,6 +314,22 @@ class Holistic(unittest.TestCase):
         self.assertIn('1 project unowned or parked', slots(text, 'UNOWNED'))
         self.assertIn('5 in 24h', slots(text, 'Tool faults'))
 
+    def test_claimed_custody_prints_beside_but_never_inside_started_or_ticked(self):
+        workspace = holistic('workspace')
+        before = slots(render_pulse(workspace), 'Cards started')
+        self.assertNotIn('claimed', before)            # a document with no claim count says nothing
+        for counts, claimed in zip(workspace['summary']['windows'], (0, 2, 3)):
+            counts['cards_claimed'] = claimed
+        workspace['summary']['windows'][-1]['cards_claimed_floor'] = True
+        line = slots(render_pulse(workspace), 'Cards started')
+        self.assertTrue(line.startswith(before), line)
+        self.assertTrue(line.endswith('\u00b7 claimed 0/2/\u22653'), line)
+        self.assertIn('landed 29 \u00b7 ticked \u2013', line)       # acceptance is the tick, never the claim
+        self.assertLessEqual(len(line), WIDTH)
+        for counts in workspace['summary']['windows']:
+            counts['cards_claimed'] = None
+        self.assertNotIn('claimed', slots(render_pulse(workspace), 'Cards started'))
+
     def test_a_row_whose_task_table_could_not_be_read_marks_every_count_a_floor(self):
         workspace = holistic('workspace')
         workspace['summary']['flow']['unread_projects'] = ['lead-work-supply']
