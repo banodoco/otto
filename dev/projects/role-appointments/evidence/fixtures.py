@@ -1,14 +1,47 @@
 """AP-1 offline contract examples. No Otto, filesystem, Git or provider calls."""
 from dataclasses import dataclass, replace
 
+# The declared vocabulary: a role and the scope kinds its binding must supply.
+# The four AP-1 fixtures are instances of this table, not the table itself — a
+# pack declares its own roles and the resolver stays unchanged (finding B2).
+DECLARED_ROLES = {
+    "leader": ("release",),
+    "manager": ("project",),
+    "orchestrator": ("release", "lane"),
+    "initiative-lead": ("initiative",),
+    "curator": ("lane",),  # a declared role outside the four fixtures
+}
+ALIASES = {"lead": "leader", "release-lead": "leader"}
+
 def slot(workspace, role, *scope):
     # Inputs are verified registry IDs after assignment and pack resolution.
-    role = {"lead": "leader", "release-lead": "leader"}.get(role, role)
-    arity = {"leader": 1, "manager": 1, "orchestrator": 2, "initiative-lead": 1}
-    if len(scope) != arity.get(role) or any(
+    role = ALIASES.get(role, role)
+    arity = DECLARED_ROLES.get(role)
+    if arity is None or len(scope) != len(arity) or any(
             type(x) is not str or not x.strip() for x in (workspace, *scope)):
         raise ValueError("unresolved binding")
     return (workspace, role, *scope)
+
+def declare(book, identity, operation, *, board="example/team#42", boardless=False):
+    """Idempotent declaration + board join (AP-3a): one declaration, one issue.
+
+    ``book`` is the workspace declaration map. Returns ``(receipt, created)``.
+    A replayed operation returns its original receipt and creates nothing; two
+    concurrent operations for one identity adopt the same issue.
+    """
+    entry = book.setdefault(identity, {"issue": None, "receipts": {}})
+    if operation in entry["receipts"]:
+        return entry["receipts"][operation], False
+    if entry["issue"] is None and not boardless:
+        entry["issue"] = board
+    receipt = {"identity": identity, "issue": entry["issue"], "boardless": boardless}
+    entry["receipts"][operation] = receipt
+    return receipt, True
+
+def delegate(parent_receipt, child_identity):
+    """A declaration confers no child privilege and no recursive delegation."""
+    return {"identity": child_identity, "inherits": None, "recursive": False,
+            "parent": parent_receipt["identity"]}
 
 @dataclass(frozen=True)
 class Fence:
@@ -65,14 +98,32 @@ def main():
           slot("W","orchestrator","S","L"))
     check("role separation", len({k, slot("W","leader","42"),
           slot("W","initiative-lead","42"), slot("W","orchestrator","R","42")}) == 4)
+    check("a declared role outside the fixtures resolves",
+          slot("W","curator","L") == ("W","curator","L"))
     for args in [("W","orchestrator","L"), ("","manager","42"),
-                 ("W","initiative-lead",""), ("W","unbound","42")]:
+                 ("W","initiative-lead",""), ("W","unbound","42"),
+                 ("W","curator","L","R")]:
         try:
             slot(*args)
         except ValueError:
             continue
         raise AssertionError(args)
     check("invalid inputs rejected", True)
+    book = {}
+    first, created = declare(book, slot("W","curator","L"), "op-1")
+    check("declaration creates one issue", created and first["issue"] == "example/team#42")
+    replay, again = declare(book, slot("W","curator","L"), "op-1")
+    check("lost create reply replays one issue", replay == first and not again)
+    second, created2 = declare(book, slot("W","curator","L"), "op-2")
+    check("a concurrent request adopts the same issue",
+          second["issue"] == first["issue"] and created2)
+    boardless, created3 = declare(book, slot("W","curator","M"), "op-3", boardless=True)
+    check("boardless joins nothing and still declares",
+          created3 and boardless["issue"] is None)
+    check("one declaration per identity", len(book) == 2)
+    child = delegate(first, slot("W","manager","43"))
+    check("no automatic child privilege",
+          child["inherits"] is None and not child["recursive"])
     a = Fence(k,"r1","d1","p1","A",1,"m1",1,1)
     b = replace(a, appointment="p2",holder="B",version=2,allocation="m2")
     moved = replace(b,generation=2)
@@ -83,6 +134,8 @@ def main():
     check("move invalidates delayed effect", b != moved and b.version == moved.version)
     check("assignment change", replace(b,revision="d3") != b)
     check("old close after reopen", replace(c,run="r1") != c and moved != c)
+    check("pause, transfer and retire share one generation",
+          replace(c,run="r9") != c and c.version == moved.version + 2)
     rows = [("home1",a),("mirror",a)]
     check("agreeing import", migration(rows,True,True,True) == "compare-import")
     for conflict in [None, replace(a,holder="B"), b]:
