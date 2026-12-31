@@ -609,6 +609,57 @@ class DigestTests(NotifyCase):
 
 
 # --------------------------------------------------------------------------- #
+# the run's own clock and exit code, per launch
+# --------------------------------------------------------------------------- #
+class LaunchRecordPublicationTests(NotifyCase):
+    """``launches[]`` says when a run started and finished and how it exited, never a guess."""
+
+    START, END = iso(NOW - timedelta(minutes=9)), iso(NOW - timedelta(minutes=4))
+
+    def launches(self, *rows):
+        base = evaluation()["launches"][0]
+        status = observe.build_status(evaluation(launches=[{**base, **row} for row in rows]),
+                                      published_at=NOW)
+        return status, status["launches"]
+
+    def test_exit_codes_and_the_run_clock_are_published_exactly(self):
+        # 0 success; 3 a failed job; 4 a refused wake; 124 a timed-out child.
+        for code in (0, 3, 4, 124):
+            with self.subTest(returncode=code):
+                _, (launch,) = self.launches({"at": self.END, "started_at": self.START,
+                                              "finished_at": self.END, "returncode": code})
+                self.assertEqual((launch["started_at"], launch["finished_at"], launch["returncode"]),
+                                 (self.START, self.END, code))
+                self.assertLessEqual(launch["started_at"], launch["finished_at"])
+                self.assertEqual(launch["at"], launch["finished_at"], "`at` stays the finish time")
+
+    def test_a_launch_that_never_reported_them_publishes_null_never_a_guess(self):
+        status, (launch,) = self.launches({})   # an older receipt: only the original fields
+        self.assertEqual((launch["started_at"], launch["finished_at"], launch["returncode"]),
+                         (None, None, None))
+        self.assertEqual(launch["at"], iso(NOW - timedelta(minutes=29)))
+        # `null` is not a successful exit and not a zero-length run.
+        garbage = {"started_at": "yesterday", "finished_at": 7, "returncode": "0"}
+        _, (bad,) = self.launches(garbage)
+        self.assertEqual((bad["started_at"], bad["finished_at"], bad["returncode"]), (None, None, None))
+        _, (flag,) = self.launches({"returncode": True})
+        self.assertIsNone(flag["returncode"])
+
+    def test_existing_readers_see_the_same_fields_with_the_same_meaning(self):
+        status, (launch,) = self.launches({"started_at": self.START, "finished_at": self.END,
+                                           "returncode": 0})
+        self.assertTrue({"schedule_id", "canonical_utc_slot", "job_id", "status", "at"} <= set(launch))
+        self.assertEqual("dispatched", launch["status"])
+        # The heartbeat's own clocks still read `at`, whatever else a launch carries.
+        self.assertEqual(status["last_dispatch_at"], iso(NOW - timedelta(minutes=29)))
+        self.assertEqual(status["last_receipt_at"], iso(NOW - timedelta(minutes=29)))
+        put = FakePut()
+        observe.publish(evaluation(launches=[{**evaluation()["launches"][0], "started_at": self.START,
+                                              "returncode": 3}]), directory=self.dir, put=put, env={}, now=NOW)
+        self.assertEqual("awake", parse_liveness_snapshot(put.writes[0][1])["otto-lead"].state)
+
+
+# --------------------------------------------------------------------------- #
 # worker tooling readiness, carried into both published documents
 # --------------------------------------------------------------------------- #
 READINESS = {"status": "ready", "host": "i-0abc", "slot": iso(NOW), "declared_pin": "a" * 40,
