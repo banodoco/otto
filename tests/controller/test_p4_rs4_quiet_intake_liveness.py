@@ -27,7 +27,7 @@ if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
 from otto.controller.fence import ScheduleSlotKey  # noqa: E402
-from otto.controller.runner import ScheduleSpec, ShellLauncher  # noqa: E402
+from otto.controller.runner import ScheduleSpec, ShellLauncher, job_id_for  # noqa: E402
 
 SCHEDULE = "orchestrator-board-wake-canary"
 SLOT = "2026-01-01T03:00:00Z"
@@ -88,6 +88,29 @@ class QuietIntakeLivenessTest(unittest.TestCase):
         receipt = self._run(_INTAKE, {"status": "deferred", "woke": False, "adopted": False,
                                       "tool_readiness": _READY})
         self.assertEqual("ready", receipt["tool_readiness"]["status"])
+
+    def test_a_contradictory_intake_keeps_an_explicit_readiness_record(self):
+        # ``woke=False`` with a present ``launched=True`` is not a no-launch proof
+        # (RS4 F3 collapses it to ``unknown``). It was never shown to be a quiet
+        # canary, so suppressing the record would hide a real unready toolchain.
+        receipt = self._run(_INTAKE, {"status": "deferred", "woke": False, "launched": True})
+        self.assertEqual("unknown", receipt["status"])
+        # Red before the guard: the contradictory pair satisfied ``woke is False``
+        # alone and published ``tool_readiness = None``.
+        self.assertIsNotNone(receipt["tool_readiness"])
+        self.assertEqual("unknown", receipt["tool_readiness"]["status"])
+
+    def test_a_failed_refused_intake_keeps_an_explicit_readiness_record(self):
+        # A refused run (``returncode == 4``/``status == "failed"``, ``woke=False``)
+        # is a failed wake, not a quiet one: it must publish its explicit record.
+        receipt = self._run(_INTAKE,
+                            {"status": "failed", "woke": False, "adopted": False,
+                             "outcome": "refused", "job_id": job_id_for("intent")},
+                            code=4)
+        self.assertEqual("failed", receipt["status"])
+        # Red before the guard: ``woke is False`` alone suppressed the record.
+        self.assertIsNotNone(receipt["tool_readiness"])
+        self.assertEqual("unknown", receipt["tool_readiness"]["status"])
 
 
 if __name__ == "__main__":  # pragma: no cover

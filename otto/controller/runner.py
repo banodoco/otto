@@ -882,14 +882,20 @@ class ShellLauncher:
                     or (status == "deferred" and not no_launch_proven)):
                 status, returncode = "unknown", 1
             # A quiet board-wake canary — an ``intake`` pass that neither launched
-            # nor adopted a wake and reported no readiness of its own — was never
-            # asked about the worker tooling, so it publishes *no* record rather
-            # than a manufactured ``unknown``. ``observe.build_liveness`` reads an
-            # absent record as "never asked" (a role keeps reading from its
-            # launches), where an ``unknown`` row poisons every role the canary
-            # covers. A launched or adopted ``intake`` wake, and every ``tick``
-            # schedule, still report in full.
-            quiet_intake = (spec.adapter == "intake" and woke is False
+            # nor adopted a wake, proved quiet and reported no readiness of its
+            # own — was never asked about the worker tooling, so it publishes *no*
+            # record rather than a manufactured ``unknown``.
+            # ``observe.build_liveness`` reads an absent record as "never asked" (a
+            # role keeps reading from its launches), where an ``unknown`` row
+            # poisons every role the canary covers. Only a settled ``ok``/``deferred``
+            # pass counts: an ``unknown``, contradictory or failed-refused ``intake``
+            # run (e.g. ``{"status": "deferred", "woke": false, "launched": true}``
+            # collapsed above, or ``returncode == 4``/``status == "failed"`` with
+            # ``woke=False``) keeps its explicit record, and so do launched or
+            # adopted ``intake`` wakes and every ``tick`` schedule.
+            quiet_intake = (spec.adapter == "intake"
+                            and status in ("ok", "deferred")
+                            and no_launch_proven
                             and adapter.get("adopted") is not True
                             and _reported_tool_readiness(adapter) is None)
         receipt: dict[str, Any] = {
