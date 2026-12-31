@@ -236,6 +236,59 @@ def _observe_in_process(address, key, sessions, results):
         results.put(list(pool.map(observe, sessions)))
 
 
+class BrokeredMergeStateTests(unittest.TestCase):
+    """A fleet host's wrapper serves REST only: a conflict must survive, and stay bounded."""
+
+    REPO = "example/otto"
+
+    def setUp(self):
+        # A broker refuses a request body, and an ETag cache would hide the reads.
+        for name, replacement in (("_load", lambda *args: None),
+                                  ("_store", lambda *args: None)):
+            patcher = patch.object(gh, name, replacement)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+        # The refusal verdict is remembered per seam for the process.
+        for table in (gh._NO_GRAPHQL, gh._GRAPHQL_SERVED):
+            table.clear()
+            self.addCleanup(table.clear)
+
+    def wrapper(self, *, mergeable, state):
+        """A ``gh-overlay.sh``-shaped wrapper: exit 4 for a body, REST for a read."""
+        calls = []
+
+        def run(command, text=""):
+            calls.append(command[-1])
+            if command[-1] == "graphql":
+                return subprocess.CompletedProcess(command, 4, "", "request bodies are not served")
+            number = int(command[-1].rsplit("/", 1)[-1])
+            return reply({"number": number, "mergeable": mergeable(number),
+                          "mergeable_state": state(number)})
+        return run, calls
+
+    def test_a_brokered_host_still_reads_a_conflict_and_never_a_guess(self):
+        run, calls = self.wrapper(mergeable=lambda number: number % 2 == 0,
+                                  state=lambda number: "clean" if number % 2 == 0 else "dirty")
+        found = gh.RepositoryBatch(self.REPO, run=run, scope="test").merge_states([1, 2, 3])
+        self.assertEqual({number: row["merge_state"] for number, row in found.items()},
+                         {1: "conflicting", 2: "mergeable", 3: "conflicting"})
+        # One refusal, then one read of each pull request: no per-page guessing.
+        self.assertEqual(calls.count("graphql"), 1)
+        self.assertEqual(sorted(call for call in calls if call != "graphql"),
+                         [f"/repos/{self.REPO}/pulls/{number}" for number in (1, 2, 3)])
+
+    def test_the_brokered_fallback_is_bounded_and_unread_stays_unknown(self):
+        run, calls = self.wrapper(mergeable=lambda number: True, state=lambda number: "clean")
+        numbers = list(range(1, 80))
+        found = gh.RepositoryBatch(self.REPO, run=run, scope="test").merge_states(numbers)
+        reads = [call for call in calls if call != "graphql"]
+        self.assertEqual(len(reads), gh._REST_MERGE_GETS)
+        self.assertEqual({found[number]["merge_state"] for number in numbers[:len(reads)]},
+                         {"mergeable"})
+        self.assertEqual({found[number]["merge_state"] for number in numbers[len(reads):]},
+                         {"unknown"})
+
+
 class BrokerProcessTests(unittest.TestCase):
     def test_fifty_readers_in_five_processes_use_three_upstream_pages(self):
         context = multiprocessing.get_context("spawn")

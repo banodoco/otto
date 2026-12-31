@@ -50,6 +50,7 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
@@ -57,7 +58,9 @@ from pathlib import Path
 from . import git_mirror, github_budget as budget
 from .shared_reads import AuthorizedPages, BoardReadError, REPRESENTATION, UpstreamPage
 from .core.github_names import repository_name
-from .core.observations import ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext
+from .core.observations import (  # noqa: F401 - re-exported for existing importers
+    CONFLICTING, MERGEABLE, MERGE_STATES, UNKNOWN, ActivityRecord, ActivitySnapshot,
+    BranchCheck, CheckContext, merge_state)
 
 STATS = {"304": 0, "200": 0}
 _TIMINGS = {}
@@ -1212,15 +1215,48 @@ _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: 
 #: What a reader needs to judge an open pull request. Only the open listing asks:
 #: on pages of mostly merged pull requests these fields triple the query time.
 _REVIEW_FIELDS = """
-        mergeable reviewDecision
+        mergeable mergeStateStatus reviewDecision
         reviewRequests(first: 20) { pageInfo { hasNextPage } nodes { requestedReviewer {
           ... on User { login } ... on Bot { login } ... on Mannequin { login }
           ... on Team { slug } } } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
+#: The GraphQL ``mergeable`` enum as the boolean REST spells it, for the rows
+#: :func:`_review_fields` hands readers that expect REST's shape.
 _MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
+
 #: Aliases per batched query: few requests, each well inside GitHub's time limit
 #: even for large file lists.
 _BATCH = 25
+#: One aliased pull request's merge state and head checks, read together: the
+#: conflict, the state GitHub computed it against, and the rollup a queue needs.
+_MERGE_FIELDS = """number mergeable mergeStateStatus
+        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"""
+#: The explicit bound on one :meth:`RepositoryBatch.merge_states` pass: aliases per
+#: query, queries per pass, and the most REST fallback reads it spends.
+_MERGE_BATCH = 25
+_MERGE_QUERIES = 8
+_REST_MERGE_GETS = 25
+
+
+def _check_state(commit: Mapping | None) -> str | None:
+    """A commit's ``statusCheckRollup`` as ``SUCCESS``/``FAILURE``/``PENDING``/``None``."""
+    rollup = commit.get("statusCheckRollup") if isinstance(commit, Mapping) else None
+    word = _REPORTED.get(str((rollup or {}).get("state")).upper())
+    return word.upper() if word else None
+
+
+def _merge_row(node: Mapping) -> dict:
+    """One pull request node as its canonical merge state and its head's checks."""
+    commits = node.get("commits")
+    nodes = commits.get("nodes") if isinstance(commits, Mapping) else None
+    first = nodes[0] if isinstance(nodes, list) and nodes else None
+    commit = first.get("commit") if isinstance(first, Mapping) else None
+    return {"merge_state": merge_state(node), "check_state": _check_state(commit)}
+
+
+def _unread_merge_state() -> dict:
+    """The honest answer for a pull request whose merge state was not read."""
+    return {"merge_state": UNKNOWN, "check_state": None}
 
 
 def _review_fields(node: dict) -> dict:
@@ -1230,12 +1266,11 @@ def _review_fields(node: dict) -> dict:
 
     ``reviewers_complete`` is ``True`` only when GitHub says the request list ends here
     and every request named its user or team; otherwise someone asked may be missing.
-    ``mergeable`` is ``None`` while GitHub computes it.
+    ``mergeable`` is ``None`` while GitHub computes it; ``merge_state`` states the same
+    fact in the one canonical word, and is ``unknown`` until GitHub computes it.
     """
     commits = node["commits"]["nodes"]
     commit = commits[0]["commit"] if commits else {}
-    rollup = commit.get("statusCheckRollup")
-    state = rollup and _REPORTED.get(rollup["state"])
     requests = node["reviewRequests"]
     asked = [request["requestedReviewer"] or {} for request in requests["nodes"]]
     return {
@@ -1245,8 +1280,9 @@ def _review_fields(node: dict) -> dict:
         "reviewers_complete": ((requests.get("pageInfo") or {}).get("hasNextPage") is False
                                and all(who.get("login") or who.get("slug") for who in asked)),
         "mergeable": _MERGEABLE.get(node["mergeable"]),
+        "merge_state": merge_state(node),
         "review_decision": node["reviewDecision"],
-        "check_state": state.upper() if state else None,
+        "check_state": _check_state(commit),
     }
 
 
@@ -1444,9 +1480,11 @@ class RepositoryBatch:
         return rows, "capped"
 
     def _rest_pull_pages(self, states, page_cap, done):
-        """:meth:`_pull_pages` over REST. Its rows name every requested reviewer and team
-        but no conflict, so only an open pull request that asks a person for review has
-        its checks read."""
+        """:meth:`_pull_pages` over REST. Its rows name every requested reviewer and team,
+        and carry the canonical ``merge_state`` of the flags GitHub gave them — which a
+        *list* answers as ``null`` for every open pull request, so they read ``unknown``
+        until :meth:`merge_states` asks each pull request itself. Only an open pull
+        request that asks a person for review has its checks read."""
         state = "open" if states == ["OPEN"] else "all"
         rows, status = [], "capped"
         for page in range(1, page_cap + 1):
@@ -1454,7 +1492,7 @@ class RepositoryBatch:
                               f"&sort=updated&direction=desc&per_page=100&page={page}")
             if not isinstance(found, list):
                 raise ValueError(f"{self.repository}: invalid pulls response")
-            rows.extend(found)
+            rows.extend({**row, "merge_state": merge_state(row)} for row in found)
             self._rows.update((row.get("number"), row) for row in found)
             if len(found) < 100 or done(found):
                 status = "exhausted" if len(found) < 100 else "windowed"
@@ -1556,6 +1594,67 @@ class RepositoryBatch:
         for number, row in rows.items():
             if date := dates.get((row.get("head") or {}).get("sha")):
                 rows[number] = {**row, "head_committed_at": date}
+
+    def merge_states(self, numbers=None) -> dict:
+        """``{number: {'merge_state': word, 'check_state': word | None}}`` for ``numbers``.
+
+        A REST *list* answers ``mergeable: null`` and ``mergeable_state: null`` for
+        every open pull request, so a queue read from a listing alone cannot see a
+        conflict at all. This asks GitHub about each number directly: one batched,
+        aliased query per ``_MERGE_BATCH`` numbers reads ``mergeable``,
+        ``mergeStateStatus`` and the head's checks rollup together,
+        so a pull request that asks nobody for review still has its checks read.
+        ``numbers`` defaults to the open listing's first page, and a number may be
+        any pull request a queue depends on, open or not; a number this pass does
+        not answer is ``unknown``, so an unenriched row never reads clean.
+
+        The pass is bounded: at most ``_MERGE_QUERIES`` queries, then at most
+        ``_REST_MERGE_GETS`` REST reads of the numbers those queries did not
+        answer — the fallback a host that refuses GraphQL needs, since the pull
+        request itself carries the flags. An alias GitHub omits, refuses or
+        answers ``UNKNOWN`` for stays ``unknown``, never ``mergeable``.
+        """
+        if numbers is None:
+            numbers = [row.get("number") for row in self.open_pulls(1)[0]]
+        numbers = list(dict.fromkeys(_number(number) for number in numbers))
+
+        def load(keys):
+            found = self._read_merge_states([number for _, number in keys])
+            return [found[number] for _, number in keys]
+        return dict(zip(numbers, self._each([("merge-state", number) for number in numbers],
+                                            load)))
+
+    def _read_merge_states(self, numbers: list) -> dict:
+        """One answer per number: the batched aliases first, then REST for the rest."""
+        answers: dict = {}
+        asked = numbers[: _MERGE_BATCH * _MERGE_QUERIES]
+        for start in range(0, len(asked), _MERGE_BATCH):
+            chunk = asked[start:start + _MERGE_BATCH]
+            try:
+                found = self._aliases(
+                    [f"p{number}: pullRequest(number: {number}) {{ {_MERGE_FIELDS} }}"
+                     for number in chunk], "pull request merge states")
+            except GraphQLRefused:
+                break
+            except (OSError, RuntimeError, ValueError):
+                continue  # this chunk is read over REST below, inside the same cap
+            for number in chunk:
+                node = found.get(f"p{number}")
+                if isinstance(node, Mapping):
+                    answers[number] = _merge_row(node)
+        unread = [number for number in numbers if number not in answers][:_REST_MERGE_GETS]
+        if unread:
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+                answers.update(zip(unread, pool.map(self._rest_merge_state, unread)))
+        return {number: answers.get(number) or _unread_merge_state() for number in numbers}
+
+    def _rest_merge_state(self, number: int) -> dict:
+        """One pull request over REST: the one read that carries ``mergeable``."""
+        try:
+            row = self._get(f"/repos/{self.repository}/pulls/{number}")
+        except (OSError, RuntimeError, ValueError):
+            return _unread_merge_state()
+        return _merge_row(row) if isinstance(row, Mapping) else _unread_merge_state()
 
     def branches(self, since: datetime, page_cap: int):
         """``(rows, complete)`` of the branches pushed since ``since``, at their latest head.
