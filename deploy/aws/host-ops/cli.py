@@ -20,6 +20,12 @@ Configuration comes from the environment:
 
 Exit codes: ``0`` on ``"ok": true``, ``2`` on a broker refusal, ``3`` on a
 configuration or transport error.
+
+``tick-prelude.sh`` prepends the Otto virtualenv's ``bin`` ahead of ``/usr/bin``
+on ``PATH``, so the ``python3`` this script runs under may lack ``boto3`` while
+``/usr/bin/python3`` carries the distro install. When that is the only reason the
+import fails, the CLI re-execs ``/usr/bin/python3`` once (``_OTTO_HOST_REEXEC``
+guards the loop) rather than growing a transport or credentials of its own.
 """
 
 from __future__ import annotations
@@ -31,6 +37,14 @@ import sys
 
 READ_ACTIONS = ("status", "receipts", "inventory")
 HOST_ACTIONS = ("expand", "stop-orphan", "host-repin")
+
+#: The distro interpreter, which carries the system ``boto3`` install
+#: (``/usr/lib/python3/dist-packages/boto3``) a workspace virtualenv lacks.
+SYSTEM_PYTHON = "/usr/bin/python3"
+#: Set on the re-exec'd process's environment so it can never re-exec again.
+REEXEC_MARKER = "_OTTO_HOST_REEXEC"
+#: The syscall the fallback uses; a seam so its tests need not replace the process.
+_execve = os.execve
 
 
 def build_parser():
@@ -51,6 +65,35 @@ def build_client():
     region = os.environ.get("OTTO_HOST_OPS_REGION") or os.environ.get("AWS_REGION") or "us-east-1"
     session = boto3.session.Session(profile_name=profile, region_name=region)
     return session.client("lambda")
+
+
+def _missing_boto3(err):
+    """True when ``err`` is the ``import boto3`` failure of a boto3-less venv."""
+    return isinstance(err, ModuleNotFoundError) and (
+        getattr(err, "name", None) == "boto3" or "boto3" in str(err))
+
+
+def _maybe_reexec_system_python(argv, err):
+    """Re-exec the distro interpreter once when a virtualenv hides ``boto3``.
+
+    Returns ``False`` unless the process was replaced — ``os.execve`` never
+    returns on success, and every ineligible case (already re-exec'd, a different
+    failure, no distro interpreter, or the same interpreter) falls through to the
+    caller's fail-closed ``transport error`` path.
+    """
+    if os.environ.get(REEXEC_MARKER) == "1" or not _missing_boto3(err):
+        return False
+    if not (os.path.isfile(SYSTEM_PYTHON) and os.access(SYSTEM_PYTHON, os.X_OK)):
+        return False
+    if os.path.realpath(sys.executable) == os.path.realpath(SYSTEM_PYTHON):
+        return False
+    env = dict(os.environ)
+    env[REEXEC_MARKER] = "1"
+    script = os.path.abspath(__file__)
+    _execve(SYSTEM_PYTHON,
+            [SYSTEM_PYTHON, script, *(argv if argv is not None else sys.argv[1:])],
+            env)
+    return False
 
 
 def invoke(client, function, payload):
@@ -75,6 +118,7 @@ def main(argv=None):
     try:
         result = invoke(build_client(), function, payload)
     except Exception as err:
+        _maybe_reexec_system_python(argv, err)
         print("transport error: %s: %s" % (type(err).__name__, err), file=sys.stderr)
         return 3
 
