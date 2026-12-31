@@ -464,8 +464,10 @@ class LaunchAllocationTests(LaunchAllocationCase):
         self.assertIn(f"**Model:** `{CODEX_MODEL}`", payload["launch_text"])
         appointment = Appointment.from_dict(payload["appointment"])
         self.assertEqual(appointment.model, CODEX_MODEL)
-        self.assertEqual(AppointmentStore(self.launch_state).get(appointment.appointment_id),
-                         appointment)
+        # A dry run plans the delivery and mints nothing: the frozen decision
+        # lives in the payload, and no appointment is persisted (RM#22).
+        self.assertIsNone(
+            AppointmentStore(self.launch_state).get(appointment.appointment_id))
         # And the delivered command really carries that decision.
         command = payload["delivery"]["command"]
         self.assertEqual(command[:4], ["codex", "exec", "--json", "--model"])
@@ -1286,7 +1288,8 @@ class LaunchContractCase(unittest.TestCase):
         self.assertEqual(command[command.index("--sandbox") + 1], "read-only")
 
     def test_the_claim_receipt_carries_the_same_frozen_decision(self):
-        payload = self.launch(route="S", backend="local")
+        # A claim needs a persisted appointment, so this launch is not a dry run.
+        payload = self.launch(route="S", backend="local", dry_run=False)
 
         claimed = launch_mod.claim_role(
             appointment_id=payload["appointment"]["appointment_id"],
