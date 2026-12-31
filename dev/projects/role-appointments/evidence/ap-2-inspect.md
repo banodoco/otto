@@ -25,7 +25,7 @@ inspect_appointment(reference, *, …same…, ) -> dict
 render_list(payload) -> str ; render_inspect(payload) -> str ; appointments_json(payload) -> str
 AppointmentsRefused(ValueError)            # malformed state, and a reference naming nothing
 HostObservations / NoObservations          # the injected seam; the offline default
-ProviderInventory(transport, page_limit)   # RT-2's live half (paginated, both ways)
+ProviderInventory(transport, page_limit)   # this revision's injected live seam — NOT yet RT-2's contract (see RS1.4)
 opaque_reference(prefix, value)            # a digest, never the identity
 ```
 
@@ -46,9 +46,11 @@ fields are ever published, so an extra key in the state cannot leak a prompt, tr
   `superseded`. Reasons reuse the launcher's own vocabulary (`expired`, `stale_epoch`,
   `receipt_mismatch`, `superseded`).
 * **Live seam** — `live=True` plus an injected transport is the *only* path that reaches a provider,
-  and it is not exercised offline. A complete walk reconciles both ways (forward over the pages, back
-  over the boundary page); an incomplete page, a repeated cursor, a walk past the page limit or a
-  listing that moved render `unknown` with the reason, and no retry leaves the process. Provider-only
+  and it is not exercised offline. The walk below is this revision's own injected `fetch_page` seam,
+  not yet RT-2's contract — RS1.4 replaces it through the agreed port. A complete walk reconciles both
+  ways (forward over the pages, back over the boundary page); an incomplete page, a repeated cursor, a
+  walk past the page limit or a listing that moved render `unknown` with the reason, and no retry
+  leaves the process. Provider-only
   machines are shown only from a *complete* listing; a completed job on a still-running host is
   `cleanup: pending`; a record that declares no wake is `next_wake: absent` with its reason — never
   confused with `unknown` (a source that could not be read).
@@ -89,8 +91,10 @@ Found 8 errors.   # UP017/UP035/C408 only: the same style rules otto/runtime/lau
 the acceptance command was run through `uvx pytest` with `PYTHONPATH=.`, and the same 45 tests pass
 under `python3 -m unittest`. `python3 -m unittest tests.test_cli` fails at import in this environment
 (`ModuleNotFoundError: No module named 'skills.empty_package'`, a pre-existing path assumption in
-`tests/test_cli.py:11`); it is unrelated to this change, which adds no parser entry and no dispatch
-line.
+`tests/test_cli.py:11`); the import failure is unrelated to this change, whose own parser entry and
+dispatch line are the cleared `otto/cli/__init__.py` exception described under **The CLI wiring**
+below. `tests/test_cli.py` never reaches them, and the focused proofs drive the handler directly
+rather than through the console parser.
 
 ### The proofs inside the test file
 
@@ -174,22 +178,30 @@ carries no `otto` import, so it cannot import `otto.exits` — the §2 `cli` str
 
 ## Path reservations — what this branch did not touch
 
-`otto/cli/__init__.py`, `otto/runtime/quick_chat.py`, `otto/wake.py` and
-`tests/test_unified_thread_contract.py` (`#1222`); `otto/config.py`, `otto/checks.py`,
-`otto/__init__.py` and `tests/test_strata_dag.py` (`P3-F1o`); everything under `deploy/aws/**`
-(`#422`); `otto/runtime/schedules.py` and `otto/wake.py` (`#590` / `HC-4b.5`). This branch adds no
-top-level `otto appointments` dispatch line and no parser entry, and no second declaration,
-schedule, board or appointment store: it reads `appointments.json`, `custody/hosts.json` and the
-workspace records, and writes nothing at all.
+`otto/runtime/quick_chat.py`, `otto/wake.py` and `tests/test_unified_thread_contract.py` (`#1222`)
+stay untouched; `otto/cli/__init__.py` is the one explicitly cleared, limited exception — the Lead
+cleared AP-2's two disjoint lines on `#175` (the handler import and the `appointments` dispatch
+branch, separate from `#1222`'s `with_board_receipts` import and `_schedule_command`), so this
+revision does land the top-level `otto appointments` parser entry and dispatch line described under
+**The CLI wiring** above. RS1 Finding 8 (`RS1.8`) subsequently rules that this family migrates under
+`otto role list` / `otto role inspect` in the serialized `AP-3a` change; this record keeps the
+historical merged `appointments` wiring and does not claim an `otto role` surface already exists. The
+other reservations stay genuinely untouched: `otto/config.py`, `otto/checks.py`, `otto/__init__.py`
+and `tests/test_strata_dag.py` (`P3-F1o`); everything under `deploy/aws/**` (`#422`);
+`otto/runtime/schedules.py` and `otto/wake.py` (`#590` / `HC-4b.5`). This branch adds no second
+declaration, schedule, board or appointment store: it reads `appointments.json`, `custody/hosts.json`
+and the workspace records, and writes nothing at all.
 
 ## Gaps and limits
 
 * **`otto appointments` is reachable** — the cleared wiring above is on this branch; `list` and
   `inspect` answer from the console script with exit `0` read / `1` refused.
 * **The live half is proved only against a fake transport.** No provider was called from this host:
-  RT-2's pagination contract is exercised through `ProviderInventory` and a counting transport, and
-  no AWS qualification is implied. The `t3.medium` AP-D1 host and every paid gate stay where the
-  project put them.
+  `ProviderInventory` and its `fetch_page` walk are this revision's **own injected seam**, not yet
+  RT-2's approved read-only inventory/readback contract — RS1 Finding 4 (`RS1.4`) replaces them
+  through the agreed port. The counting transport proves only the seam's own behaviour, and no AWS
+  qualification is implied. The `t3.medium` AP-D1 host and every paid gate stay where the project
+  put them.
 * **Next wake, session, attempt, first STATUS, board delivery, lease and cleanup** are read from the
   workspace record's own `**Field:**` lines (or an injected `records` mapping). The schedule
   (`refs/otto/coordination/schedules`), wake-lease and Fleet allocation authorities are joined by
