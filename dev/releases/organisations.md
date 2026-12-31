@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-release-organisations; sources: release, lane and project records. Do not edit. -->
-[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md) · [Workspace practices](organisations/briefs/workspace-practices.md)
+[Strategy](../strategy.md) · [Multi-repo delivery](organisations/briefs/multi-repo-delivery.md) · [Runtime and allocation](organisations/briefs/runtime-and-allocation.md) · [Templates](organisations/briefs/templates.md) · [Workspace practices](organisations/briefs/workspace-practices.md) · [Pilot standing brief — WR-8 board-to-machine wake](organisations/briefs/wr-pilot.md)
 <!-- block:delivery-links:end -->
 
 **Release:** organisations
@@ -145,3 +145,4 @@ Each project's remaining claims come to the Lead, who maps each to a promise, a 
 | has-lane | lane:workspace-practices | delivery |
 | has-lane | lane:multi-repo-delivery | delivery |
 | has-lane | lane:runtime-and-allocation | delivery |
+| has-lane | lane:wr-pilot | delivery |

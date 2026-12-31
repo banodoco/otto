@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-workspace-runtime-and-coordination; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running) · [Organisations from Otto](../../releases/organisations.md) (active) → [Pilot standing brief — WR-8 board-to-machine wake](../../releases/organisations/briefs/wr-pilot.md) (draft)
 <!-- block:delivery-links:end -->
 
 **Project:** Workspace runtime and coordination
