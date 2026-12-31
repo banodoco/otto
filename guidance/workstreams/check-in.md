@@ -235,17 +235,17 @@ Your role page has your exact command. `--for` takes the name you post in `from:
 **Orchestrator** — the lane's cross-project flow:
 
 - Fast Pulse: reconcile lane flow, dispatch and lane friction on a real wake, act on a stalled card in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the project managers below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any recurring lane friction.
+- Deep Dive: none. An orchestrator runs **no Deep Dive of its own** and writes no `DEEP` record ([orchestrator](../roles/orchestrator.md)); the Release Lead's dive covers its lane, and the orchestrator's obligation is the Fast Pulse and the hourly loop carry.
 
 **Release Lead** — one release's lanes:
 
 - Fast Pulse: reconcile lane handoffs, base drift and failing CI on a real wake, act in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the lanes below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-lane bottleneck.
+- Deep Dive: dive the lanes below you from raw machine evidence (their boards, `otto pulse --full`, Git and GitHub) — lanes write no `DEEP` records to read — verify one random claim, and name the structural cause of any cross-lane bottleneck. Your own result is one `DEEP` record in the [five-field format](#deep-dive-record).
 
 **Initiative Lead** — the workspace, above one or more Release Leads:
 
 - Fast Pulse: reconcile release and workspace throughput on a real wake, act in the same pass, and post nothing if nothing moved.
-- Deep Dive: dive the Release Leads below you — read their `DEEP` records, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict.
+- Deep Dive: dive the Release Leads below you — in Pass 2 only, read their `DEEP` records from the Deep Dive log, verify one random claim against raw evidence, and name the structural cause of any cross-release conflict. Your own result is one `DEEP` record in the [five-field format](#deep-dive-record).
 
 **Chairman** — the portfolio, above every Lead (`--for chairman`):
 
@@ -254,7 +254,7 @@ Your role page has your exact command. `--for` takes the name you post in `from:
 
 ## Cascade and honesty
 
-Each level reads only the `DEEP` records of the level below it, never a verbal roll-up, and re-derives the level above from raw machine evidence: on every dive, pick **one random claim** and check it against the raw Git/GitHub record. A claim that does not survive is a finding, not progress, and the level that reported it corrects its `DEEP` record at its one authoritative home.
+Each level dives the level below it from raw machine evidence, never a verbal roll-up. Where that level writes a `DEEP` record (the Release Lead, the Initiative Lead and the Chairman), it reads the record in **Pass 2 only**, from the Deep Dive log; a level that writes none is read from its boards and the Git/GitHub record alone. On every dive, pick **one random claim** and check it against the raw Git/GitHub record. A claim that does not survive is a finding, not progress, and the level that reported it corrects its `DEEP` record at its one authoritative home.
 
 ## Deep Dive record
 
