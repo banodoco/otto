@@ -9,13 +9,13 @@
 
 **Goal:** Give one person or agent responsibility for a role, show where its work is running and safely return disposable machines when the work ends.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** transitions-dispatch-orchestrator
 
 **Estimate:** Nine delivery cards and two independent review stops. Re-estimate after AP-1 identifies the remaining provider work.
 
-**Waiting on:** Run authority. Placement is settled: this project runs on [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (board [#175](https://github.com/banodoco/otto/issues/175)) and keeps that placement. Fleet changes and live AWS qualification keep their separate gates in [inputs](inputs.md#owner-decisions); `AP-D2` stays open.
+**Waiting on:** `AP-2` only. The pack is **active** on [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (board [#175](https://github.com/banodoco/otto/issues/175)) under the owner's activation ruling ([`#174/8246032658`](https://github.com/banodoco/otto/issues/174#issuecomment-8246032658), 31 December 2026): `AP-1` is delivered ([#1309](https://github.com/banodoco/otto/pull/1309), `a0ecb3cb`) and `AP-2` is dispatched. Fleet changes and live AWS qualification keep their separate gates in [inputs](inputs.md#owner-decisions); `AP-D2` stays open.
 
 ## Outcome and scope
 
