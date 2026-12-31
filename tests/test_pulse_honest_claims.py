@@ -186,7 +186,7 @@ class CustodyAcrossTheWindow(unittest.TestCase):
             self.assertEqual(self.open_after(c.accepted(), stale), {'lead'})
         # The acknowledgement still locks the due time its own ledger carries.
         carried = _loops([c.accepted()], REPOSITORIES)[0]
-        self.assertEqual(carried['lead', '', self.REF][1][0][1]['original_due'],
+        self.assertEqual(carried['lead', '', self.REF, BOARD][1][0][1]['original_due'],
                          '2026-12-10T08:00:00+00:00')
 
     def test_a_window_that_starts_at_the_handover_keeps_the_loop_open(self):
@@ -210,7 +210,7 @@ class CustodyAcrossTheWindow(unittest.TestCase):
         # The due time it carries is the window's own first statement, never a time the read
         # cannot see; and the loop is reported open rather than falsely settled.
         carried = _loops([reposted], REPOSITORIES)[0]
-        self.assertEqual(carried['lead', '', self.REF][1][0][1]['original_due'],
+        self.assertEqual(carried['lead', '', self.REF, BOARD][1][0][1]['original_due'],
                          '2026-12-11T02:00:00+00:00')
         (ask,) = asks(carried, end=T0 + timedelta(hours=30))
         self.assertEqual((ask.owners, ask.deadline, ask.claimant),
@@ -237,7 +237,7 @@ class CustodyAcrossTheWindow(unittest.TestCase):
 
     def entry(self, *later):
         carried, _, dropped = _loops(self.confirmed() + list(later), REPOSITORIES)
-        return carried.get(('lead', '', self.REF)), dropped
+        return carried.get(('lead', '', self.REF, BOARD)), dropped
 
     def test_a_stale_same_role_ledger_cannot_replace_the_holders_entry(self):
         for session, generation in (('s-lead-1', '1'), ('s-lead-2', '1'), ('s-lead-1', '2'), ('', '')):
@@ -253,13 +253,13 @@ class CustodyAcrossTheWindow(unittest.TestCase):
             4, 3, 's-lead-1', '1', loop('org/app#43:y', 'PENDING', 'lead', 'merge@2026-12-10T06:00Z'))
         held, dropped = self.entry(stale)
         self.assertEqual(held[0].comment_id, 3)
-        self.assertNotIn(('lead', '', self.REF), dropped)
+        self.assertNotIn(('lead', '', self.REF, BOARD), dropped)
         # The same ledger from the holder is the whole ledger: the omitted loop is dropped.
         holder = self.holder_ledger(
             4, 3, 's-lead-2', '2', loop('org/app#43:y', 'PENDING', 'lead', 'merge@2026-12-10T06:00Z'))
         held, dropped = self.entry(holder)
         self.assertIsNone(held)
-        self.assertIn(('lead', '', self.REF), dropped)
+        self.assertIn(('lead', '', self.REF, BOARD), dropped)
 
     def test_the_holders_own_newer_ledger_still_replaces_its_entry(self):
         newer = self.holder_ledger(

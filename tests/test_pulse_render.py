@@ -1203,6 +1203,28 @@ class SupplierWaits(unittest.TestCase):
                     self.assertIn('2 scopes (lane:b)', row)
                     self.assertTrue(row.endswith('lead'), row)
 
+    def test_a_busy_project_still_names_every_wait_inside_both_budgets(self):
+        # A project of sixty cards, six waits, a sibling that landed and a read gap: the cards
+        # fold by rank, and the loud waits are never what pays for them.
+        document = copy('project')
+        template = document['cards'][1]
+        document['cards'] = [{**template, 'id': f'task:lead-work-supply/LS-{n}', 'state': 'in_progress',
+                              'ticked': False} for n in range(60)]
+        held = replay('lane:a').to_dict()['obligations']
+        document['obligations'] = held
+        document['gaps'] = [*document.get('gaps', ()), 'board org/app#10: unread']
+        rendered = render_pulse(document)
+        self.assertLessEqual(max(map(len, lines(rendered))), WIDTH)
+        self.assertLessEqual(len(lines(rendered)), HEIGHT)
+        section = obligations(rendered)
+        self.assertEqual(section[0].split()[:2], ['OBLIGATIONS', '6'])
+        self.assertEqual(len(rows_of(section)), 6)
+        for topic in TOPICS:
+            self.assertIn(topic, '\n'.join(section), topic)
+        self.assertIn('FOLDED', rendered)
+        # --full is never folded.
+        self.assertGreater(len(lines(render_pulse(document, full=True))), HEIGHT)
+
     def test_a_lane_that_moved_an_hour_ago_is_moving_and_still_names_what_holds_it(self):
         document = replay('lane:a')
         self.assertEqual((document.summary.state, len(document.obligations)), ('MOVING', 6))

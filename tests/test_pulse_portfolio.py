@@ -967,6 +967,36 @@ class CrossScopeTests(Fixture):
         self.assertEqual(len({(row['workspace'], row['id']) for row in result.document.obligations}),
                          12)
 
+    def test_six_loud_waits_stay_on_the_page_beside_busy_sections_and_quieter_waits_fold_first(self):
+        self.members('alpha', 'beta', 'gamma', 'delta')
+        quiet = ('routine-1', 'routine-2', 'routine-3', 'routine-4')
+
+        def busy(name):
+            held = [waiting('lane:a', topic) for topic in self.TOPICS]
+            routine = [waiting('lane:a', topic, loud=False, review_basis='age', due='2026-12-29T23:00Z',
+                               dependencies=(), owning_pr='') for topic in quiet]
+            return [*held, *routine] if name == 'alpha' else ()
+
+        result = self.read(read_member=reader(
+            obligations=busy, asks=lambda name: [ask(f'decision {index}') for index in range(10)],
+            children=lambda name: [child(f'lane:s{index}', 'JAMMED') for index in range(10)],
+            gaps=lambda name: [f'board org/app#{index}: unread' for index in range(10)],
+            bottlenecks=lambda name: [card_bottleneck(index) for index in range(10)]))
+        text = portfolio.render_portfolio(result).splitlines()
+        self.assertLessEqual(len(text), 45)
+        self.assertLessEqual(max(map(len, text)), 100)
+        section = self.section('\n'.join(text))
+        self.assertEqual(section[0].split()[:3], ['OBLIGATIONS', '6', 'loud'])
+        listed = '\n'.join(section)
+        # Every loud wait survives the fold, each on the one pull request it really awaits;
+        # a routine wait, which names no pull request, is never the one read as awaiting it.
+        for topic in self.TOPICS:
+            self.assertIn(f'  alpha \u00b7 lane:a {topic} \u00b7 app#1222 conflicts', listed)
+        self.assertNotIn('routine', listed)
+        # The sections that carry the room give it up first, and say so.
+        self.assertIn('--full', '\n'.join(text))
+        self.assertEqual(len(portfolio.render_portfolio(result, full=True).splitlines()) > 45, True)
+
     def test_a_workspace_reading_one_wait_twice_never_counts_it_twice(self):
         self.members('alpha')
         twice = reader(obligations=lambda name: [waiting('lane:a', 'adapter')] * 2

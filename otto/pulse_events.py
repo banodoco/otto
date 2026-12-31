@@ -62,8 +62,9 @@ Document rules:
 * An open pull request's ``review_state`` is one of :data:`REVIEW_STATES`, the
   empty string until a reader can record one, and a row's ``jammed_by`` the change
   ``id`` holding it ``JAMMED``: a product review open over a day, still moving,
-  while the row merged no product. ``overdue_jams`` then lists every such review,
-  oldest first, as ``{id, base_ref}``.
+  while the row merged no product. ``overdue_jams`` then lists every such review
+  whose changed paths were read, oldest first, as ``{id, base_ref}``: one that was
+  read only as an unread diff is no proof and never heads, or joins, a jam.
 * A row's ``waiting_projects_count`` counts its projects parked on something, and
   ``heard_read`` says every board speaking for it was read whole, so a null
   ``last_heard_s`` is silence rather than an unread board.
@@ -119,8 +120,9 @@ import re
 import subprocess
 from typing import NamedTuple
 
-from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, ActivitySnapshot,
-                                BranchCheck, BranchChecksPort, CheckContext, JoinRecord)
+from .core.observations import (CHECK_KINDS, CHECK_STATES, CONFLICTING, MERGEABLE, ActivityRecord,
+                                ActivitySnapshot, BranchCheck, BranchChecksPort, CheckContext,
+                                JoinRecord)
 from .core.board_codec import BoardFormatError, parse_message
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
@@ -585,7 +587,7 @@ class ChildRow:
     action_ids: tuple[str, ...] = ()
     #: The change ``id`` holding this row ``JAMMED``, ``None`` when it is not.
     jammed_by: str | None = None
-    #: Every overdue review while the row is ``JAMMED``, ``jammed_by`` first.
+    #: Every proven overdue review while the row is ``JAMMED``, ``jammed_by`` first.
     overdue_jams: tuple[dict, ...] = ()
     waiting_projects_count: int = 0
     heard_read: bool = False
@@ -2568,10 +2570,11 @@ def _displaced(post: _Post, ref: str, custody) -> bool:
 def _loops(posts, repositories, floor: datetime | None = None):
     """``(obligations, named, dropped)`` of the ``LOOP:`` ledgers in ``posts``, oldest first.
 
-    ``obligations`` maps ``(sender, run, ref)`` to the post that last named it and
-    its ``(state, fields)`` entries; the sender is the role, else the board. A
-    ``STATUS`` carrying ``LOOP:`` lines is its sender's whole ledger for that run,
-    so an open loop it omits is ``dropped``, mapped to the ledger that omitted it.
+    ``obligations`` maps ``(sender, run, ref, board)`` to the post that last named it
+    and its ``(state, fields)`` entries; the sender is the role, else the board. A
+    ``STATUS`` carrying ``LOOP:`` lines is its sender's whole ledger for that run on
+    that board, so an open loop it omits is ``dropped``, mapped to the ledger that
+    omitted it; a mirror of the loop on another board is a ledger of its own.
     ``named`` is the refs of each role's latest ledger on each board.
 
     Two things are read from every post, however old, and only ledgers at or after
@@ -2652,8 +2655,8 @@ def _loops(posts, repositories, floor: datetime | None = None):
             # A line settles what its own run carries on its own board; only the holder of
             # record settles the ledgers of every run, as a transfer confirmed on the board.
             for table in (carried, dropped):
-                for key in [key for key, (ledger, _) in table.items()
-                            if key[2] in settled and ledger.board == post.board
+                for key in [key for key in table
+                            if key[2] in settled and key[3] == post.board
                             and (key[1] == post.run or key[2] in held_by_post)]:
                     del table[key]
         if 'LOOP:' in post.body and (mentioned or settled):
@@ -2662,14 +2665,15 @@ def _loops(posts, repositories, floor: datetime | None = None):
             continue
         sender = post.role or post.board
         if post.type == 'STATUS':
-            for key in [key for key in carried if key[:2] == (sender, post.run)
+            for key in [key for key in carried
+                        if (key[0], key[1], key[3]) == (sender, post.run, post.board)
                         and key[2] not in mentioned and key[2] not in stale]:
                 entries = carried.pop(key)[1]
                 if any(state in _OPEN_LOOPS for state, _ in entries):
                     dropped[key] = (post, entries)
         for ref, entries in mentioned.items():
-            carried[sender, post.run, ref] = (post, entries)
-            dropped.pop((sender, post.run, ref), None)
+            carried[sender, post.run, ref, post.board] = (post, entries)
+            dropped.pop((sender, post.run, ref, post.board), None)
     return carried, named, dropped
 
 
@@ -2684,7 +2688,7 @@ def _dropped_rows(dropped, merged, superseded) -> list[DroppedRow]:
     """One finding per sender naming the open loops its newer ledgers left out,
     newest first; a loop its pull request closed was not dropped."""
     left = defaultdict(list)
-    for (sender, _, ref), (ledger, entries) in dropped.items():
+    for (sender, _, ref, _), (ledger, entries) in dropped.items():
         target = ref.partition(':')[0]
         if target not in superseded and not (target in merged and all(
                 _settled_by_merge(fields.get('expect', ''), target) for _, fields in entries)):
@@ -2754,7 +2758,7 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
     found: list[_Obligation] = []
     by_key: dict[tuple, _Obligation] = {}
     newest_first = sorted(obligations.items(), key=lambda item: item[1][0].at, reverse=True)
-    for (sender, run, ref), (post, entries) in newest_first:
+    for (sender, run, ref, _), (post, entries) in newest_first:
         target = ref.partition(':')[0].strip()
         if target in superseded:
             continue
@@ -2898,8 +2902,10 @@ def _review_states(pulls, superseded, owners, end, live):
                  else 'changes_requested' if pull['decision'] == 'CHANGES_REQUESTED'
                  else 'inactive' if stale else 'waiting_on_owner' if owner
                  else 'waiting_on_review' if pull['requested'] or pull['decision'] == 'REVIEW_REQUIRED'
-                 else 'ready' if pull['checks'] == 'SUCCESS'
-                 else '' if pull['requested'] is None and pull['checks'] is None else 'waiting_on_review')
+                 else 'ready' if pull['checks'] == 'SUCCESS' and pull['conflicted'] is False
+                 # Green checks say nothing of a merge GitHub has not computed: never ready.
+                 else '' if pull['checks'] == 'SUCCESS' or pull['requested'] is None
+                 and pull['checks'] is None else 'waiting_on_review')
         states[key] = state
         if stale:
             notes[key] = BACKLOG_NOTE
@@ -3753,7 +3759,8 @@ def _inactive_lanes(workspace, graph, records) -> frozenset[str]:
 def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: datetime,
                          read, records, board_codec: BoardCodec | None = None,
                          historical: bool = False, fetched: dict | None = None,
-                         task_logs: TaskLogs | None = None, closed_pulls=None) -> PulseEventsBundle:
+                         task_logs: TaskLogs | None = None, closed_pulls=None,
+                         merge_words=None) -> PulseEventsBundle:
     """Signals between ``since`` and ``end`` for the scopes of ``graph``.
 
     ``changes`` are the repository changes already read, so nothing is fetched
@@ -3763,7 +3770,11 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     ``since`` is still seen. ``historical`` skips what only the present can
     answer: which open pull requests are green and awaiting review. ``fetched``
     is what :func:`prefetch_boards` started reading and ``task_logs`` what
-    :func:`read_task_logs` read.
+    :func:`read_task_logs` read. ``merge_words(claims, notes, reviews)`` is asked once,
+    after the board claims are known, for the canonical merge state of every pull
+    request it chose to read (``{id: word}``); an open review whose listing was silent
+    is then classified, and its owner asks drawn, from that word, so a conflict read
+    for a held wait is the conflict every open-review row reports.
     """
     name = graph.workspace
     entries = workspace.repositories.entries
@@ -3864,8 +3875,14 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     waits, written_waits = _record_waits(workspace, graph, records, declared, owners, moving, end)
     # Every written wait parks its project; only one that needs the owner asks anybody.
     owed = [wait for wait in waits if 'owner' in wait.owners]
-    asks = _with_awaiting([*asks, *posted, *owed], awaiting, pulls, end, name)
-    asks.sort(key=lambda ask: (ask.deadline or '~', ask.since or '~', ask.ref, ask.action))
+    loops_and_posts = [*asks, *posted, *owed]
+
+    def drawn_asks():
+        found = _with_awaiting(loops_and_posts, awaiting, pulls, end, name)
+        found.sort(key=lambda ask: (ask.deadline or '~', ask.since or '~', ask.ref, ask.action))
+        return found
+
+    asks = drawn_asks()
 
     index, known = defaultdict(list), set()
     for tasks in graph.project_tasks.values():
@@ -3924,6 +3941,13 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         lambda ref, repo: _canonical_ref(ref, repo, repositories),
         checkin=board_codec.checkin if board_codec else None,
         parents=board_codec.review_parents() if board_codec and board_codec.review_parents else {})
+    if merge_words and not historical:
+        words = merge_words(board_claims, notes, states)
+        for key, pull in pulls.items():
+            if pull['conflicted'] is None and (word := words.get(key)) in (CONFLICTING, MERGEABLE):
+                pull['conflicted'] = word == CONFLICTING
+        notes, states, awaiting = _review_states(pulls, superseded, owners, end, True)
+        asks = drawn_asks()
     running = {card.id for card in cards if card.state in ('in_progress', 'in_review')}
     by_id = {*merged, *pulls}
 
