@@ -56,6 +56,7 @@ Listing a reference authorizes no run by itself. The Lead reads placement only t
 1. [Organisation templates](projects/organisation-templates/plan.md) — the template contract both real consumers read.
 2. [Software development template](projects/software-development-template/plan.md) — the reusable software procedure a second team installs.
 3. [Structured sense-checks](projects/structured-sense-checks/plan.md) — the two-workspace sense-check procedure; queued, and not launched.
+4. [Declarable roles, check-ins and reminders](projects/unified-role-schedules/plan.md) — the resolved check-in contract behind [Runtime and allocation](releases/organisations/briefs/runtime-and-allocation.md): one binding, one clock, one composed message and the evidence that it is the message sent. Queued, unallocated and **not launched**; the **next eligible `#590` pull** within `WIP ≤ 8`, with schedule-reader custody reconciled against `WR-4` and `HC-4b.5` before any edit, and the Lead counting WIP, placing it and assigning the holder.
 
 ## Where to invest
 
