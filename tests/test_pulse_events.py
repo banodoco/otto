@@ -15,6 +15,7 @@ from otto import adherence, gh
 from otto.cli import _board_codec
 from otto.config import load_workspace
 from otto.packs.boards.boards import continuation_link
+from otto.packs.boards.checkin import parse_pulse
 from otto.packs.boards.comms import RESOLUTION_MESSAGE_TYPES, parse_field_block
 from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
@@ -329,9 +330,9 @@ def post(number, hours, body, *, author='agent-bot[bot]', association='NONE'):
                 author_association=association)
 
 
-def message(sender, kind, body, *, reply_to='none', message_id=''):
-    head = ['run: fixture', f'message_id: {message_id}', f'from: {sender}', 'to: otto-lead',
-            f'type: {kind}', f'reply_to: {reply_to}']
+def message(sender, kind, body, *, reply_to='none', message_id='', run='fixture', **envelope):
+    head = [f'run: {run}', f'message_id: {message_id}', f'from: {sender}', 'to: otto-lead',
+            f'type: {kind}', f'reply_to: {reply_to}', *(f'{name}: {value}' for name, value in envelope.items())]
     return '\n'.join(head) + '\n\n' + body
 
 
@@ -373,14 +374,15 @@ class Collected(unittest.TestCase):
         self.root.mkdir()
         fixture(self.root)
 
-    def collect(self, reader, *, changes=(), root=None, since=SINCE, tasks=None, task_logs=None):
+    def collect(self, reader, *, changes=(), root=None, since=SINCE, tasks=None, task_logs=None,
+                codec=CODEC):
         workspace = load_workspace(root or self.root)
         scope_graph, records, _ = workspace_scope_graph(workspace)
         scope_graph = ScopeGraph('workspace:w', scope_graph.release_lanes,
                                  scope_graph.lane_projects, tasks or graph().project_tasks)
         return scope_graph, collect_pulse_events(
             workspace, graph=scope_graph, changes=list(changes), since=since, end=END,
-            read=reader, records=records, board_codec=CODEC, task_logs=task_logs)
+            read=reader, records=records, board_codec=codec, task_logs=task_logs)
 
     def commit_table(self, project, text):
         (self.root / f'projects/{project}/tasks.md').write_text(text)
@@ -497,7 +499,7 @@ class Collected(unittest.TestCase):
         self.assertEqual(dict(events.last_heard)['lane:alpha'], ago(1).isoformat())
         self.assertNotIn('started', {point.state for point in events.checkpoints})
 
-    def test_a_block_resolves_on_an_answer_or_an_unblocked_status_only(self):
+    def test_a_block_closes_on_a_resolved_line_never_on_an_answer_or_an_unblocked_status(self):
         lead = dict(author='boss', association='MEMBER')
         boards = {10: [
             post(1111111, 9, message('alpha-orchestrator', 'BLOCKED', 'Needs a host', message_id='m1')),
@@ -507,11 +509,162 @@ class Collected(unittest.TestCase):
             post(5555555, 5, message('beta-orchestrator', 'STATUS', 'check-in: ok | blocked=0')),
             post(6666666, 4, message('otto-lead', 'RULING', 'Unrelated ruling'), **lead),
         ]}
-        _, events = self.collect(Reader(boards))
-        self.assertEqual({(b.summary, b.resolved, b.resolved_by) for b in events.blockers},
-                         {('Needs a host', True, 'otto-lead'),
-                          ('Needs a ruling', True, 'beta-orchestrator'),
-                          ('Needs money', False, None)})
+
+        def standing(extra=()):
+            _, events = self.collect(Reader({10: boards[10] + list(extra)}))
+            return {(b.summary, b.resolved, b.resolved_by) for b in events.blockers}
+
+        # Answered is not recovered: the ruling, the unrelated ruling and beta's zero close nothing.
+        self.assertEqual(standing(), {('Needs a host', False, None), ('Needs a ruling', False, None),
+                                      ('Needs money', False, None)})
+        closing = [post(7777777, 3, message('otto-lead', 'STATUS', 'resolved: m1'), **lead),
+                   post(8888888, 2, message('beta-orchestrator', 'STATUS', 'resolved: m2'))]
+        self.assertEqual(standing(closing), {('Needs a host', True, 'otto-lead'),
+                                             ('Needs a ruling', True, 'beta-orchestrator'),
+                                             ('Needs money', False, None)})
+
+    def test_a_positive_blocked_count_raises_a_block_whatever_the_check_in_state(self):
+        strict = ('check-in: ok | slot=runtime-and-allocation@2026-12-10T10:00Z | did=4 | blocked=6'
+                  ' | ack=none | next=2026-12-10T11:00Z')
+        for codec, line in ((replace(CODEC, checkin=parse_pulse), strict),
+                            (CODEC, 'check-in: ok | blocked=6')):
+            with self.subTest(line=line):
+                boards = {10: [post(1, 3, message('alpha-orchestrator', 'STATUS', line))]}
+                scope_graph, events = self.collect(Reader(boards), codec=codec)
+                [item] = events.blockers
+                self.assertEqual((item.author, item.resolved, item.scope), ('alpha-orchestrator', False, 'lane:alpha'))
+                self.assertIn('blocked=6', item.summary)
+                result = build_pulse(scope_graph, end=END, events=events, viewer='alpha-orchestrator')
+                self.assertRegex(render_pulse(result), r'Blockers\s+1 open')
+
+    def test_a_check_in_without_a_positive_count_or_the_blocked_state_raises_nothing(self):
+        for line in ('check-in: ok | blocked=0', 'check-in: idle', 'prose says blocked=6 here',
+                     'check-in: ok | did=3'):
+            with self.subTest(line=line):
+                _, events = self.collect(Reader({10: [post(1, 3, message('alpha-orchestrator', 'STATUS', line))]}))
+                self.assertEqual(events.blockers, ())
+        # A quoted check-in in a ruling is not the lane reporting.
+        quoted = post(1, 3, message('otto-lead', 'RULING', 'check-in: ok | blocked=6'))
+        self.assertEqual(self.collect(Reader({10: [quoted]}))[1].blockers, ())
+        # The blocked state alone still raises, as it always did.
+        bare = post(1, 3, message('alpha-orchestrator', 'STATUS', 'check-in: blocked\nblocked on the host'))
+        [item] = self.collect(Reader({10: [bare]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved), ('blocked on the host', False))
+
+    def test_a_lead_acknowledgement_leaves_the_block_open_until_recovery_is_stated(self):
+        lead = dict(author='boss', association='MEMBER')
+        raised = post(8192962331, 5, message('alpha-orchestrator', 'BLOCKED', 'Needs a host', message_id='b1'))
+        parked = post(8193297978, 4.8, message('otto-lead', 'ACK', 'Stay parked; do not resume.',
+                                              reply_to='8192962331'), **lead)
+        ruled = post(8193297979, 4.7, message('otto-lead', 'RULING', 'Hold until the pin lands.',
+                                             reply_to='b1'), **lead)
+        other = post(8193297980, 4.6, message('otto-lead', 'STATUS', 'resolved: b2'), **lead)
+        edited = dict(post(8193297981, 4.5, message('otto-lead', 'STATUS', 'resolved: b1'), **lead),
+                      updated_at=stamp(ago(1)))
+        wrong_board = post(8193297982, 4.4, message('otto-lead', 'STATUS', 'resolved: b1'), **lead)
+        boards = {10: [raised, parked, ruled, other, edited], 20: [wrong_board]}
+        [item] = self.collect(Reader(boards))[1].blockers
+        self.assertEqual((item.resolved, item.resolved_by), (False, None))
+        # Recovery stated by the lead on the block's own board does close it, by comment id too.
+        for ref in ('b1', '8192962331'):
+            with self.subTest(ref=ref):
+                closing = post(8193297990, 3, message('otto-lead', 'STATUS', f'resolved: {ref}'), **lead)
+                [item] = self.collect(Reader({10: [raised, parked, closing]}))[1].blockers
+                self.assertEqual((item.resolved, item.resolved_by), (True, 'otto-lead'))
+
+    def test_blocked_zero_reconciles_only_the_reporters_own_aggregate(self):
+        explicit = post(1, 9, message('alpha-orchestrator', 'BLOCKED', 'Needs a host', message_id='m1'))
+        raised = post(2, 8, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6'))
+        sibling = post(3, 7, message('beta-orchestrator', 'STATUS', 'check-in: ok | blocked=0'))
+        other_run = post(4, 6, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0',
+                                       run='another'))
+        edited = dict(post(5, 5, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0')),
+                      updated_at=stamp(ago(1)))
+        gate = post(6, 4.5, message('alpha-orchestrator', 'STATUS', 'check-in: blocked\nblocked on gate X',
+                                    run='gate'))
+
+        def blocks(*extra):
+            _, events = self.collect(Reader({10: [explicit, raised, *extra]}))
+            return [(b.summary, b.resolved) for b in events.blockers]
+
+        # Another reporter, another run or an edited zero reconcile nothing.
+        self.assertEqual(blocks(sibling, other_run, edited),
+                         [('Needs a host', False), ('check-in: ok | blocked=6', False)])
+        zero = post(7, 4, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0'))
+        # The reporter's own zero closes its aggregate, never its explicit BLOCKED or another run's gate.
+        self.assertEqual(blocks(gate, zero), [('Needs a host', False), ('check-in: ok | blocked=6', True),
+                                              ('blocked on gate X', False)])
+
+    def test_a_partial_resolution_keeps_the_aggregate_open_with_its_remaining_count(self):
+        boards = {10: [post(1, 9, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6')),
+                       post(2, 6, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=2'))]}
+        [item] = self.collect(Reader(boards))[1].blockers
+        self.assertEqual((item.resolved, item.summary, item.opened_at),
+                         (False, 'check-in: ok | blocked=2', ago(9).isoformat()))
+        boards[10].append(post(3, 3, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0')))
+        [item] = self.collect(Reader(boards))[1].blockers
+        self.assertEqual((item.resolved, item.resolved_by, item.resolved_at),
+                         (True, 'alpha-orchestrator', ago(3).isoformat()))
+        # One resolved line closes the one block it names, not its siblings.
+        boards = {10: [post(1, 9, message('alpha-orchestrator', 'BLOCKED', 'First', message_id='m1')),
+                       post(2, 8, message('alpha-orchestrator', 'BLOCKED', 'Second', message_id='m2')),
+                       post(3, 7, message('alpha-orchestrator', 'STATUS', 'resolved: m1'))]}
+        self.assertEqual([(b.summary, b.resolved) for b in self.collect(Reader(boards))[1].blockers],
+                         [('First', True), ('Second', False)])
+
+    def test_a_missing_or_edited_report_never_clears_a_block(self):
+        raised = post(1, 9, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6'))
+        # No later report at all: the block stays, however long the lane is silent.
+        [item] = self.collect(Reader({10: [raised]}))[1].blockers
+        self.assertFalse(item.resolved)
+        # A zero or a resolution that was edited after it was read proves nothing, but an
+        # edited report of a block is still loud.
+        late = dict(post(2, 5, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0')),
+                    updated_at=stamp(ago(1)))
+        [item] = self.collect(Reader({10: [raised, late]}))[1].blockers
+        self.assertFalse(item.resolved)
+        edited_raise = dict(post(1, 3, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6')),
+                            updated_at=stamp(ago(1)))
+        [item] = self.collect(Reader({10: [edited_raise]}))[1].blockers
+        self.assertFalse(item.resolved)
+
+    def test_only_the_confirmed_successor_session_reports_for_the_block(self):
+        def report(number, hours, count, session, generation):
+            return post(number, hours, message('alpha-orchestrator', 'STATUS', f'check-in: ok | blocked={count}',
+                                              from_session=session, generation=generation))
+
+        first = report(1, 9, 6, 's-1', 1)
+        successor = report(2, 7, 4, 's-2', 2)
+        stale_zero = report(3, 5, 0, 's-1', 1)
+        # The former session's zero, after the successor reported, closes nothing.
+        [item] = self.collect(Reader({10: [first, successor, stale_zero]}))[1].blockers
+        self.assertEqual((item.resolved, item.summary), (False, 'check-in: ok | blocked=4'))
+        # Nor does another session of the same generation.
+        rival = report(4, 4, 0, 's-3', 2)
+        [item] = self.collect(Reader({10: [first, successor, rival]}))[1].blockers
+        self.assertFalse(item.resolved)
+        # The successor's own zero does.
+        own = report(5, 3, 0, 's-2', 2)
+        [item] = self.collect(Reader({10: [first, successor, stale_zero, own]}))[1].blockers
+        self.assertEqual((item.resolved, item.resolved_by), (True, 'alpha-orchestrator'))
+
+    def test_a_sibling_board_retiring_its_mirror_of_a_loop_does_not_close_the_consumers_loop(self):
+        ref = 'org/app#590:hc-4c.2'
+        line = f'LOOP: {ref} | PENDING | owner=otto-lead | receipt=https://github.com/org/app/issues/10#issuecomment-9 | expect=rule'
+
+        def ledger(sender, *lines, **envelope):
+            return message(sender, 'STATUS', '\n'.join(lines), **envelope)
+
+        consumer = post(1, 6, ledger('alpha-orchestrator', line))
+        mirror = post(2, 5, ledger('beta-orchestrator', line))
+        retired = post(3, 4, ledger('beta-orchestrator', f'resolved: {ref}'))
+        _, events = self.collect(Reader({10: [consumer], 20: [mirror, retired]}))
+        self.assertEqual([a.id for a in events.asks], [ref])
+        # The same line on the consumer's own board and run closes it; another run's does not.
+        own = post(4, 3, ledger('alpha-orchestrator', f'resolved: {ref}'))
+        self.assertEqual(self.collect(Reader({10: [consumer, own], 20: [mirror, retired]}))[1].asks, ())
+        elsewhere = post(4, 3, ledger('alpha-orchestrator', f'resolved: {ref}', run='another'))
+        self.assertEqual([a.id for a in self.collect(Reader({10: [consumer, elsewhere]}))[1].asks], [ref])
 
     def test_asks_name_every_role_and_a_newer_ledger_closes_them(self):
         def ledger(*lines):

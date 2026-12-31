@@ -7,7 +7,7 @@ every one of them, plus a portfolio. Its values are synthetic.
 from __future__ import annotations
 
 from dataclasses import asdict, fields, replace
-from datetime import timedelta
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import unittest
@@ -18,8 +18,10 @@ from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, 
                                Bottleneck, BranchCheck, CardCheckpoint, CardFlow, CardRow,
                                CheckContext, ChildRow, Concern, InterventionRow, JoinRecord,
                                OpenPull, PortfolioDocument, PortfolioWorkspaceRow, PulseV2,
-                               StaleWait, UnownedScope, WindowCounts, bottleneck_order,
-                               change_row, open_pull_row)
+                               StaleWait, UnownedScope, WindowCounts, _blockers, _Declared, _Post,
+                               bottleneck_order, change_row, open_pull_row)
+from otto.packs.boards.checkin import parse_pulse
+from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.surfaces import Change, instant
 
 FIXTURES = Path(__file__).parent / 'fixtures'
@@ -442,3 +444,54 @@ class PulseV2Contract(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class BlockerLifecycleContract(unittest.TestCase):
+    """A block row is open until recovery is stated: an answer is not a recovery."""
+    BOARD = 'org/app#590'
+    AT = datetime(2026, 12, 10, 0, 0, tzinfo=timezone.utc)
+
+    def post(self, number, minutes, role, kind, body, **fields):
+        return _Post(self.BOARD, number, f'https://github.com/org/app/issues/590#issuecomment-{number}',
+                     self.AT + timedelta(minutes=minutes), role, 'otto-lead', kind,
+                     fields.pop('reply_to', ''), fields.pop('message_id', ''), body.partition('\n')[0],
+                     body, run=fields.pop('run', 'r1'), **fields)
+
+    def blockers(self, *posts, checkin=parse_pulse):
+        graph, declared = ScopeGraph('workspace:w', {}, {}, {}), _Declared({}, {}, set(), {}, [])
+        return _blockers(graph, declared, list(posts), set(), 'w', checkin=checkin)
+
+    def assert_row_invariants(self, rows):
+        for row in rows:
+            with self.subTest(summary=row.summary):
+                self.assertEqual(row.resolved, row.resolved_by is not None)
+                self.assertEqual(row.resolved, row.resolved_at is not None)
+                if row.resolved:
+                    self.assertLessEqual(instant(row.opened_at), instant(row.resolved_at))
+                self.assertEqual(BlockerItem(**json.loads(json.dumps(asdict(row)))), row)
+
+    def test_the_590_check_in_raises_a_block_and_a_lead_acknowledgement_does_not_close_it(self):
+        line = ('check-in: ok | slot=runtime-and-allocation@2026-12-10T00:00Z | did=4 | blocked=6'
+                ' | ack=none | next=2026-12-10T01:00Z')
+        report = self.post(1, 0, 'runtime-and-allocation-orchestrator', 'STATUS', line)
+        parked = self.post(2, 12, 'otto-lead', 'ACK', 'Stay parked.', reply_to='1')
+        for posts in ([report], [report, parked]):
+            rows = self.blockers(*posts)
+            self.assert_row_invariants(rows)
+            self.assertEqual([(row.author, row.resolved) for row in rows],
+                             [('runtime-and-allocation-orchestrator', False)])
+            self.assertIn('blocked=6', rows[0].summary)
+
+    def test_each_closing_path_states_who_closed_it_and_when(self):
+        raised = self.post(1, 0, 'a-orchestrator', 'BLOCKED', 'Needs a host', message_id='m1')
+        aggregate = self.post(2, 1, 'b-orchestrator', 'STATUS', 'check-in: ok | blocked=3')
+        closing = (self.post(3, 5, 'otto-lead', 'STATUS', 'resolved: m1'),
+                   self.post(4, 6, 'b-orchestrator', 'STATUS', 'check-in: ok | blocked=0'))
+        rows = self.blockers(raised, aggregate, *closing)
+        self.assert_row_invariants(rows)
+        self.assertEqual([(row.author, row.resolved_by) for row in rows],
+                         [('a-orchestrator', 'otto-lead'), ('b-orchestrator', 'b-orchestrator')])
+        # The paths do not cross over: a zero never closes an explicit BLOCKED.
+        rows = self.blockers(raised, aggregate, closing[1])
+        self.assertEqual([row.resolved for row in rows], [False, True])
+

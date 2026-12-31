@@ -303,7 +303,7 @@ class Records(Case):
         self.assertEqual(state(intervention(1, 2, stall='blocked')), 'WORKED')
         blocked = linked(3, 3, envelope('alpha-orchestrator', 'BLOCKED', 'Needs a host',
                                         message_id='b1'))
-        cleared = linked(4, 0.4, envelope('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0',
+        cleared = linked(4, 0.4, envelope('alpha-orchestrator', 'STATUS', 'resolved: b1',
                                           message_id='s1'))
         self.assertEqual(state(blocked, intervention(1, 2, stall='blocked', ref=url(3)), cleared),
                          'WORKED')
@@ -644,9 +644,9 @@ class Authority(Case):
     def test_a_shared_bot_cannot_speak_as_the_owner_or_close_an_owner_block(self):
         block = envelope('alpha-orchestrator', 'BLOCKED', 'Needs money', message_id='m1', to='owner')
         def ruling(sender):
-            return envelope(sender, 'RULING', 'Spend it', message_id='m2', reply_to='m1')
+            return envelope(sender, 'RULING', 'Spend it\nresolved: m1', message_id='m2', reply_to='m1')
 
-        unblock = envelope('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=0', message_id='s')
+        unblock = envelope('alpha-orchestrator', 'STATUS', 'resolved: m1', message_id='s')
         boards = {10: [linked(1, 3, block, bot=True),
                        linked(2, 2, ruling('owner'), bot=True),
                        linked(3, 2, ruling('boss'), bot=True),
