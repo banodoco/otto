@@ -19,7 +19,7 @@ from unittest import mock
 from otto import cli, gh, templates
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow, Dependency,
+from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow, Dependency, Drag,
                                InterventionRow, Obligation, ProofRow, PulseV2, UnknownViewer,
                                WindowCounts, age_text)
 from otto import pulse_portfolio as portfolio
@@ -996,6 +996,50 @@ class CrossScopeTests(Fixture):
         # The sections that carry the room give it up first, and say so.
         self.assertIn('--full', '\n'.join(text))
         self.assertEqual(len(portfolio.render_portfolio(result, full=True).splitlines()) > 45, True)
+
+    def test_handoffs_over_budget_read_as_one_line_that_busy_sections_never_fold_away(self):
+        self.members('alpha', 'beta', 'gamma', 'delta')
+
+        def dragging(name):
+            if name != 'alpha':
+                return ()
+            rows = []
+            for task, stage, gross, eligible, closed, budget in (
+                    ('A-1', 'dispatch', 29350, 29350, None, 7200), ('A-2', 'decision', 6227, None, None, 3600),
+                    ('A-3', 'dispatch', 9000, 9000, '2026-12-28T10:00:00+00:00', 7200),
+                    ('A-4', 'decision', 4000, 4000, '2026-12-28T09:00:00+00:00', 3600)):
+                subject = f'task:alpha/{task}|{stage}|ref-{task}'
+                rows.append(Bottleneck(
+                    id=f'drag:{subject}', kind='drag', scope='project:alpha', subject=subject,
+                    loud=closed is None and eligible is not None, provisional=eligible is None,
+                    quiet_reason='closed' if closed else '', refs=(f'ref-{task}',),
+                    drag=Drag(f'task:alpha/{task}', stage, '2026-12-28T01:00:00+00:00', closed, gross,
+                              eligible, budget)))
+            return rows
+
+        result = self.read(read_member=reader(
+            bottlenecks=dragging, asks=lambda name: [ask(f'decision {index}') for index in range(10)],
+            children=lambda name: [child(f'lane:s{index}', 'JAMMED') for index in range(10)],
+            gaps=lambda name: [f'board org/app#{index}: unread' for index in range(10)]))
+        text = portfolio.render_portfolio(result).splitlines()
+        self.assertLessEqual(len(text), 45)
+        self.assertLessEqual(max(map(len, text)), 100)
+        self.assertIn('BOTTLENECKS', text)
+        self.assertIn('  DRAG     2 open / 2 recent \u00b7 worst open: alpha alpha/A-1 dispatch 8h9m eligible '
+                      '\u00b7 +1 more open', [line.rstrip() for line in text])
+        self.assertIn('drag 2 open / 2 recent', next(line for line in text if line.startswith('Bottlenecks')))
+        # ``--full`` lists every handoff beneath the line, open ones first, and nothing else changes.
+        full = portfolio.render_portfolio(result, full=True).splitlines()
+        rows = [line for line in full if line.startswith('  DRAG')]
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[1].rstrip(), '  DRAG     alpha alpha/A-1 dispatch 8h9m eligible, budget 2h0m')
+        self.assertEqual(rows[2].rstrip(), '  DRAG     alpha alpha/A-2 decision 1h44m gross, attribution unknown, '
+                                           'budget 1h0m \u00b7 provisional')
+        self.assertTrue(rows[3].endswith('quiet: handoff ended') and rows[4].endswith('quiet: handoff ended'))
+        emitted = json.loads(result.document.to_json())['bottlenecks']
+        self.assertEqual([row['drag']['stage'] for row in emitted][:2], ['dispatch', 'decision'])
+        self.assertIsNone(next(row for row in emitted if row['subject'].endswith('A-2|decision|ref-A-2'))
+                          ['drag']['eligible_s'])
 
     def test_a_workspace_reading_one_wait_twice_never_counts_it_twice(self):
         self.members('alpha')

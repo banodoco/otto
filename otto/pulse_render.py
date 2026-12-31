@@ -131,7 +131,8 @@ FLOW_ORDER = (('ready', 'ready'), ('running', 'in progress'), ('review', 'review
 #: keeps its plan-header name, because that is the field the reader has to look at.
 QUIET_WORDS = {'idle': 'not being worked', 'in_hand': 'in hand a day or less',
                'just_unblocked': 'just unblocked', 'serial': 'Serial: planned order',
-               'explained': 'already explained by a louder wait'}
+               'explained': 'already explained by a louder wait',
+               'closed': 'handoff ended'}
 #: One plain word per ``checks`` state, so a red head is named as its own problem rather
 #: than left to the review state it happens to sit under.
 CHECK_WORDS = {'FAILURE': 'checks red', 'PENDING': 'checks pending', 'SUCCESS': 'checks green'}
@@ -517,7 +518,9 @@ def _view_header(doc):
             f'read in {round(elapsed)}s' if elapsed is not None else f'read in {DASH}']
     if _windows(doc):
         tail.append(' / '.join(_windows(doc)))
-    stuck = sum(1 for row in doc.get('bottlenecks') or () if row.get('loud'))
+    # A drag is two handoffs over budget, said in its own section line, never a verdict here.
+    stuck = sum(1 for row in doc.get('bottlenecks') or ()
+                if row.get('loud') and row.get('kind') != 'drag')
     if stuck:
         counted = ' · '.join([*head, plural(stuck, 'bottleneck'), *tail])
         if len(counted) <= WIDTH:
@@ -1674,18 +1677,24 @@ def _bottleneck_entries(doc, kind, full, actions):
     done about it (``stall: bottleneck <id>``) share one fold group, so no fold can
     leave a ``frees`` line standing under another row.
     """
-    rows = sorted(doc.get('bottlenecks') or (), key=bottleneck_order)
-    if not rows:
+    every = sorted(doc.get('bottlenecks') or (), key=bottleneck_order)
+    # A drag is two handoffs measured, not something work queues behind: it reads as one
+    # line of the section, never as a section or a verdict of its own.
+    drags = [row for row in every if row.get('kind') == 'drag']
+    rows = [row for row in every if row.get('kind') != 'drag']
+    if not rows and not drags:
         return []
     everything = kind in ('project', 'task')
     shown = rows if everything else [row for row in rows if row.get('loud')]
-    if not shown:
+    if not shown and not drags:
         return []
     counted = len(rows) if everything else len(shown)
     tagline = '' if everything else ' \u00b7 still moving, but work queues behind one thing'
     kept = shown if full or kind not in ('workspace', 'release', 'unplaced') \
         else shown[:BOTTLENECK_LIMIT]
-    entries = [(_STALL, _clip(f'BOTTLENECKS  {counted}{tagline}'), 'bottleneck', ('bottleneck', 0))]
+    header = f'BOTTLENECKS  {counted}{tagline}' if shown else \
+        f'BOTTLENECKS \u00b7 DRAG {_drag_counts(drags)}'
+    entries = [(_STALL, _clip(header), 'bottleneck', ('bottleneck', 0))]
     for index, row in enumerate(kept):
         group = ('bottleneck', index)
         entries.append((_URGENT, _clip(_bottleneck_line(doc, row, kind)), 'bottleneck', group))
@@ -1697,7 +1706,67 @@ def _bottleneck_entries(doc, kind, full, actions):
         entries.extend(_group(under, group))
     if len(shown) > len(kept):
         entries.append((_URGENT, f'  +{len(shown) - len(kept)} more (--full)', 'bottleneck'))
+    entries.extend(_drag_entries(doc, drags, kind, full, counts=bool(shown)))
     return entries
+
+
+def _drag_counts(drags) -> str:
+    """``1 open / 2 recent``: the handoffs over budget now, and the ones that ended
+    over it lately (the last twelve hours, whatever the windows)."""
+    ended = sum(1 for row in drags if (row.get('drag') or {}).get('closed_at'))
+    return f'{len(drags) - ended} open / {ended} recent'
+
+
+def _drag_entries(doc, drags, kind, full, *, counts):
+    """The ``DRAG`` lines of a layout. A compact workspace, release or lane gets one: the
+    counts, the worst open example and how many more are folded. A project, a task or
+    ``--full`` lists every handoff, open ones first. The summary folds after its rows, so a
+    layout under pressure keeps the one thing to inspect."""
+    if not drags:
+        return []
+    openings = [row for row in drags if not (row.get('drag') or {}).get('closed_at')]
+    label = f'  {"DRAG":<{KIND_W}}'
+    listing = full or kind in ('project', 'task')
+    if listing:
+        entries = [(_URGENT, _clip(f'{label}{_drag_counts(drags)}'), 'bottleneck', ('bottleneck', 'drag'))] \
+            if counts else []
+        for index, row in enumerate(drags):
+            group = ('bottleneck', 'drag', index)
+            ended = (row.get('drag') or {}).get('closed_at')
+            entries.append((_QUIET if ended else _ROW,
+                            _clip(_fit_bottleneck(label, _bottleneck_body(doc, row))),
+                            'bottleneck', group))
+        return entries
+    worst = (openings or drags)[0]
+    more = len(openings) - 1 if openings else len(drags) - 1
+    tail = f' \u00b7 +{more} more {"open " if openings else ""}(--full)' if more > 0 else ''
+    head = (f'{_drag_counts(drags)} \u00b7 ' if counts else '') \
+        + ('worst open: ' if openings else 'latest: ')
+    room = WIDTH - len(label) - len(head) - len(tail)
+    line = f'{label}{head}{_clip(_drag_facts(worst, compact=True), room)}{tail}'
+    return [(_URGENT if openings else _ROW, line, 'bottleneck', ('bottleneck', 'drag'))]
+
+
+def _drag_measure(drag) -> str:
+    """What was measured: the proven eligible time, else the gross and that it is unattributed.
+
+    Eligible seconds are said only where the pauses were proven, so a measured duration is
+    never read as time that could have been reclaimed."""
+    gross, eligible = drag.get('gross_s'), drag.get('eligible_s')
+    if eligible is None:
+        return f'{age_text(gross)} gross, attribution unknown'
+    return f'{age_text(eligible)} eligible' + (f' of {age_text(gross)}' if eligible != gross else '')
+
+
+def _drag_facts(row, *, compact=False) -> str:
+    """``steerable-motion/LM-1 dispatch · 8h9m eligible · budget 2h0m``: the handoff and what
+    was measured of it, in pieces a long line sheds from the right."""
+    drag = row.get('drag') or {}
+    who = f'{_card_scope(drag.get("task"))} {drag.get("stage") or ""}'
+    budget = f'budget {age_text(drag.get("budget_s"))}'
+    if compact:
+        return f'{who} {_drag_measure(drag)}'
+    return ' \u00b7 '.join((who, _drag_measure(drag), budget))
 
 
 def _bottleneck_of(stall: str) -> str:
@@ -1752,6 +1821,12 @@ def _bottleneck_body(doc, row) -> str:
     held = int(row.get('held') or 0)
     frees = tuple(row.get('frees_now') or ())
     head = ''
+    if kind == 'drag':
+        facts = _drag_facts(row)
+        if not row.get('loud') and row.get('quiet_reason'):
+            return f'{facts} \u00b7 quiet {QUIET_WORDS.get(str(row["quiet_reason"]), row["quiet_reason"])}'
+        return facts + (' \u2192 inspect, not a stall' if row.get('provisional')
+                        else ' \u2192 inspect the handoff')
     if kind == 'base':
         seen = _aged(row.get('head_age_s'), floor=True)
         # The age is when the failure was first *observed*, never a claim it stood red the

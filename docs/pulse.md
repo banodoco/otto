@@ -852,7 +852,7 @@ not be read the line reads `Cards now (≥ all)`, and `flow.unread_projects` nam
 it, so while that list is nonempty every bucket is a lower bound rather than a
 zero.
 
-### The six kinds
+### The seven kinds
 
 | Kind | Fires when | The move it names |
 | --- | --- | --- |
@@ -862,6 +862,55 @@ zero.
 | `REVIEW` | **5 or more** reviewable pull requests wait on one login, their only requested reviewer, and they are at least half the scope's live pull requests | review or delegate |
 | `BASE` | a base is red with **5 or more** live pull requests targeting it | repair the base first |
 | `GATE` | the latest check-ins of **two or more** lanes of one release name the same `gate:` key | same gate reported by N lanes |
+| `DRAG` | one of two handoffs ran past its screening budget ([below](#drag--two-handoffs-measured)) | inspect the handoff |
+
+### DRAG — two handoffs, measured
+
+A sibling merge can keep a lane `MOVING` while one card waits, and a lone draft sits under
+every queue threshold. `DRAG` measures the two **handoffs** where that waiting hides — never how
+long the coding should take. There is no merge clock, no runtime target by route or size, no
+moving median and no wall-to-active ratio.
+
+| Stage | Opens at | Closes at | Screening budget |
+| --- | --- | --- | --- |
+| `dispatch` | the explicit, task-specific launch (`GO` with a typed `task:`), once its stated prerequisites cleared (`after`) | the first matching reservation: a `RESERVE` post or a `claim` task event | `120 min` |
+| `decision` | a submitted, exact-head `READY-PROOF` (a `[ ] [PR]` evidence event, or a `READY-PROOF <card>` post); a draft qualifies only with an explicit inspection handoff, a bare draft never | the first bound `ACCEPT` or `HOLD` (`meta.verdict`) | `60 min` |
+
+A later, explicitly authorized deadline replaces the default budget. A budget picks what to
+inspect; it is not an SLA and says nothing of what failed. Approval, backlog `READY`, a `GO` read
+as a start, a started worker or a branch is not a reservation, and CI, a clean merge state, a
+commit time or a pull request's age says nothing of submission.
+
+**Receipts, not prose.** The reducer reads typed `HandoffReceipt`s (`otto.pulse_events`) that
+the read already holds, before cards collapse to checkpoints: task events (`claim`,
+`hold`/`unhold` with a typed `reason`, `evidence` or `tick` with `meta.verdict`, a `[ ] [PR]`
+submission) and the typed `task:` field or `READY-PROOF <card>` line of a `GO`, `RESERVE` or
+`READY-PROOF` post. Nothing is fetched for it, and an ordinary read makes exactly the requests
+it made before. Boards the read does not hold are not reconstructed; a source that does hold them
+(a lane's own `STATUS`, a raw 12h read) supplies the same receipts, and without one the handoff is
+unknown, never `0`. Times are the provider's own.
+
+A handoff is joined by workspace, task, run, receipt chain and proof head, stops at a withdrawal
+or a replacement, and is never stitched across a retry. `gross_s` runs to the exit, or to the
+read while open. `eligible_s` takes off the **union** of evidenced pauses, clipped to the
+handoff: `dependency`, `authorization` (owner or spend), `custody` (a real overlapping writer),
+`deferral`, `gpu` and `review` in service. An ACK, a sibling merge, a heartbeat or a stale wait
+neither resets nor pauses a clock.
+
+| State | Row |
+| --- | --- |
+| Open, `eligible_s` proven and over budget | `loud` |
+| Over budget gross, eligibility not proven (an unclassified or edited pause, an exit that would not join, history before the floor, a project's logs or a board not read whole) | `provisional`, measured, `eligible_s: null`, not an alarm |
+| Ended within the last `12h`, over budget | quiet (`quiet_reason: closed`), whatever the display windows; never an open intervention |
+| Explained by evidenced pauses, or inside the budget, or a half pair | no row |
+
+A `dispatch` an expected-dispatch finding already owns keeps that finding and is not counted
+twice. A row is `kind: drag`, `id: drag:<task>|<stage>|<opening ref>`, scoped to the task's project,
+with an optional `drag: {task, stage, opened_at, closed_at, gross_s, eligible_s, budget_s}`; `held`
+and `head_age_s` say nothing of it. Open ones read first, the most over budget first. The
+page adds one line to the `BOTTLENECKS` section, `DRAG 1 open / 2 recent · worst open: … · +N more open`;
+a project, a task or `--full` lists every handoff. It is no verdict and no section, and it never
+changes a row's state. The wire stays `otto.pulse/2`.
 
 *Reviewable* is positively established: head checks green, mergeable, not sent
 back, and a request list read whole that names one login and no team. Pending or

@@ -1456,3 +1456,81 @@ class Documents(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def drag_row(task, stage, gross, eligible, *, closed=None, budget=7200):
+    """One ``drag`` bottleneck as a reader emits it: open and loud, open and unattributed
+    (``eligible=None``), or ended and quiet."""
+    drag = {'task': task, 'stage': stage, 'opened_at': '2026-12-27T01:00:00+00:00',
+            'closed_at': closed, 'gross_s': gross, 'eligible_s': eligible, 'budget_s': budget}
+    return bottleneck('drag', f'{task}|{stage}|ref-{task[-4:]}-{stage}',
+                      scope='project:' + task[5:].partition('/')[0], drag=drag,
+                      loud=closed is None and eligible is not None, provisional=eligible is None,
+                      quiet_reason='closed' if closed else '')
+
+
+DRAGS = (drag_row('task:otto/LM-1', 'dispatch', 29350, 29350),
+         drag_row('task:otto/LM-2', 'decision', 6227, None, budget=3600),
+         drag_row('task:otto/LM-3', 'dispatch', 9000, 9000, closed='2026-12-27T03:30:00+00:00'),
+         drag_row('task:otto/LM-4', 'decision', 4000, 4000, closed='2026-12-27T02:30:00+00:00', budget=3600))
+
+
+class DragRendering(unittest.TestCase):
+    """``BOTTLENECKS · DRAG 1 open / 2 recent``: one line of the section, never a section or a verdict."""
+
+    def with_drags(self, document, drags=DRAGS):
+        return {**document, 'bottlenecks': [*document.get('bottlenecks', ()), *drags]}
+
+    def test_a_compact_zoom_adds_one_line_and_changes_nothing_else(self):
+        for zoom in ('workspace', 'release', 'lane'):
+            before = holistic(zoom)
+            plain, drawn = render_pulse(before), render_pulse(self.with_drags(before))
+            with self.subTest(zoom=zoom):
+                found = [line for line in lines(drawn) if line.startswith('  DRAG')]
+                self.assertEqual(found, ['  DRAG    2 open / 2 recent \u00b7 worst open: otto/LM-1 dispatch '
+                                         '8h9m eligible \u00b7 +1 more open (--full)'])
+                if zoom != 'workspace':          # a workspace page is already full: it folds a row for it
+                    self.assertEqual([line for line in lines(drawn) if line not in found], lines(plain))
+                self.assertLessEqual(max(map(len, lines(drawn))), WIDTH)
+                self.assertLessEqual(len(lines(drawn)), HEIGHT)
+                self.assertNotIn('NEEDS YOU', [line for line in lines(drawn) if 'DRAG' in line])
+
+    def test_a_workspace_with_only_handoffs_over_budget_names_them_in_the_section_header(self):
+        document = {**holistic('workspace'), 'bottlenecks': list(DRAGS[:3])}
+        text = render_pulse(document)
+        self.assertIn('BOTTLENECKS \u00b7 DRAG 2 open / 1 recent', lines(text))
+        self.assertIn('  DRAG    worst open: otto/LM-1 dispatch 8h9m eligible \u00b7 +1 more open (--full)',
+                      lines(text))
+        self.assertNotIn('still moving, but work queues behind one thing',
+                         next(line for line in lines(text) if line.startswith('BOTTLENECKS')))
+
+    def test_the_summary_survives_a_crowded_layout_and_full_lists_every_handoff(self):
+        crowded = self.with_drags(holistic('workspace'), DRAGS * 1)
+        crowded['bottlenecks'] += [bottleneck('card', f'task:alpha/C-{n}', held=9 + n) for n in range(12)]
+        compact = render_pulse(crowded)
+        self.assertLessEqual(len(lines(compact)), HEIGHT)
+        self.assertTrue(any(line.startswith('  DRAG    2 open / 2 recent') for line in lines(compact)))
+        everything = render_pulse(crowded, full=True)
+        rows = [line for line in lines(everything) if line.startswith('  DRAG')]
+        self.assertEqual(len(rows), 5)                         # the summary, then each handoff once
+        self.assertIn('otto/LM-1 dispatch \u00b7 8h9m eligible \u00b7 budget 2h0m \u2192 inspect the handoff', rows[1])
+        self.assertIn('otto/LM-2 decision \u00b7 1h44m gross, attribution unknown \u00b7 budget 1h0m', rows[2])
+        self.assertTrue(rows[2].endswith('\u2192 inspect, not a stall'), rows[2])
+
+    def test_a_project_lists_every_handoff_open_first_and_says_why_the_quiet_ones_are(self):
+        document = self.with_drags(copy('project'))
+        text = render_pulse(document)
+        rows = [line for line in lines(text) if line.startswith('  DRAG')]
+        self.assertEqual(len(rows), 4)
+        self.assertIn('otto/LM-1 dispatch \u00b7 8h9m eligible \u00b7 budget 2h0m \u2192 inspect the handoff', rows[0])
+        self.assertIn('not a stall', rows[1])
+        self.assertTrue(rows[2].endswith('quiet handoff ended') and rows[3].endswith('quiet handoff ended'))
+        self.assertIn('BOTTLENECKS \u00b7 DRAG 2 open / 2 recent', lines(text))
+        self.assertLessEqual(max(map(len, lines(text))), WIDTH)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+
+    def test_no_drag_is_a_verdict_or_a_stall(self):
+        before, after = holistic('workspace'), self.with_drags(holistic('workspace'))
+        self.assertEqual(slots(render_pulse(after), 'Merged product'), slots(render_pulse(before), 'Merged product'))
+        self.assertEqual(lines(render_pulse(after))[0], lines(render_pulse(before))[0])
+        self.assertEqual(after['summary']['state'], before['summary']['state'])

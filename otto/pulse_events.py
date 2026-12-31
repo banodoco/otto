@@ -112,7 +112,7 @@ Document rules:
 from __future__ import annotations
 
 from collections import Counter, defaultdict
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime, timedelta, timezone
@@ -169,13 +169,14 @@ VERDICTS = ('ACCEPT', 'HOLD')
 #: What work queues behind while a scope still moves: one ``card``'s fan-out, a
 #: ``serial`` chain, ``ready`` cards nobody takes, one login's ``review``, a red
 #: ``base`` or a ``gate`` several lanes report.
-BOTTLENECK_KINDS = ('card', 'serial', 'ready', 'review', 'base', 'gate')
+BOTTLENECK_KINDS = ('card', 'serial', 'ready', 'review', 'base', 'gate', 'drag')
 #: Why a bottleneck is listed but not loud: its project is not worked (``idle``),
 #: its head has been in hand a day or less (``in_hand``), the head's last
 #: dependency only just cleared (``just_unblocked``), its plan declares it
 #: ``serial``, or a louder wait, block or stall already covers it
-#: (``explained``). ``''`` on every loud one.
-QUIET_REASONS = ('', 'idle', 'in_hand', 'just_unblocked', 'serial', 'explained')
+#: (``explained``), or, for a ``drag``, the handoff already ended (``closed``).
+#: ``''`` on every loud one.
+QUIET_REASONS = ('', 'idle', 'in_hand', 'just_unblocked', 'serial', 'explained', 'closed')
 #: :class:`CardFlow`'s buckets, which a bottleneck's ``head_state`` also names.
 FLOW_BUCKETS = ('to_tick', 'review', 'running', 'parked', 'check', 'waiting', 'ready', 'idle')
 #: What a red head's failures are compared against: ``base`` also red on its base,
@@ -415,6 +416,79 @@ class CardFlow:
     unread_projects: tuple[str, ...] = ()
 
 
+#: The two handoffs ``drag`` measures, and their screening budgets (not deadlines).
+HANDOFF_STAGES = ('dispatch', 'decision')
+DISPATCH_BUDGET = timedelta(minutes=120)
+DECISION_BUDGET = timedelta(minutes=60)
+#: How long an ended breach stays listed (quietly), whatever the display windows.
+DRAG_RECENT = timedelta(hours=12)
+#: A receipt's place in a handoff: ``open`` starts it, ``close`` is its exit (a reservation, an
+#: ``ACCEPT`` or ``HOLD``), ``end`` withdraws it, ``pause``/``resume`` bracket an evidenced pause.
+HANDOFF_PHASES = ('open', 'close', 'end', 'pause', 'resume')
+#: The pauses that stop the eligible clock, and nothing else does.
+PAUSE_KINDS = ('dependency', 'authorization', 'custody', 'deferral', 'gpu', 'review')
+
+
+@dataclass(frozen=True)
+class HandoffReceipt:
+    """One typed receipt of a handoff, as an original source stated it.
+
+    ``at`` is the provider's own time, never the read's. ``task`` is the canonical
+    ``task:<project>/<card>``. A handoff is joined by ``(workspace, task, stage, run,
+    chain, head)``: a field one side leaves empty joins anything, two different non-empty
+    values never join, and a retry (another run or head) is a handoff of its own.
+
+    * ``open``: ``at`` is when the obligation was stated and ``after`` the later instant
+      its stated prerequisites cleared (a conditional release). ``deadline`` is an
+      explicitly authorized later budget end. ``qualifies`` is ``False`` for a draft with
+      no explicit inspection handoff, which opens nothing.
+    * ``close``, ``end``: the exit, or a withdrawal or replacement.
+    * ``pause``/``resume``: ``pause`` names one of :data:`PAUSE_KINDS`; an empty one is
+      unclassified and leaves eligibility unproven. ``verified`` is ``False`` for an
+      edited or ambiguous receipt, which counts for nothing it asserts.
+    """
+
+    task: str
+    stage: str
+    phase: str
+    at: str
+    ref: str = ''
+    actor: str = ''
+    run: str = ''
+    chain: str = ''
+    head: str = ''
+    pause: str = ''
+    after: str = ''
+    deadline: str = ''
+    qualifies: bool = True
+    verified: bool = True
+    workspace: str = ''
+
+    def __post_init__(self):
+        if (self.stage not in HANDOFF_STAGES or self.phase not in HANDOFF_PHASES
+                or self.pause and self.pause not in PAUSE_KINDS):
+            raise ValueError(f'invalid handoff receipt {self.task} {self.stage} {self.phase}')
+
+
+@dataclass(frozen=True)
+class Drag:
+    """The measured clocks of one ``drag`` bottleneck.
+
+    ``gross_s`` runs from the opening to the exit (``closed_at``) or, while open, to the
+    read. ``eligible_s`` is ``gross_s`` less the union of the evidenced pauses, ``None``
+    when that is not proven: the handoff then reads as measured, attribution unknown.
+    ``budget_s`` is the screening budget it was judged against.
+    """
+
+    task: str
+    stage: str
+    opened_at: str
+    closed_at: str | None
+    gross_s: int
+    eligible_s: int | None
+    budget_s: int
+
+
 @dataclass(frozen=True)
 class Bottleneck:
     """One thing work queues behind. ``id`` is ``<kind>:<subject>``, the same at
@@ -432,7 +506,15 @@ class Bottleneck:
     review    ``<scope>@<login>``                 live PRs waiting on it · their ids
     base      ``<repo>@<branch>``                 live PRs targeting it · their ids
     gate      ``<release or workspace>|<key>``    lanes reporting it · their receipts
+    drag      ``<task>|<stage>|<opening ref>``    0 · the opening and closing receipts
     ========= ================================== ======================================
+
+    A ``drag`` is one handoff (``dispatch``: authorization to reservation; ``decision``:
+    submitted READY-PROOF to the first ACCEPT or HOLD) that ran past its screening budget.
+    Its :class:`Drag` carries the measured clocks; ``head_age_s`` and ``held`` say nothing
+    of it. It is ``loud`` only while open with verified eligible seconds over budget; open
+    with eligibility unproven it is ``provisional`` (measured, attribution unknown), and an
+    ended one is quiet (``closed``).
 
     ``frees_now`` names the cards that start the moment the head lands, ``steps``
     the longest chain counting the head (``0`` for a kind with no chain) and
@@ -465,6 +547,7 @@ class Bottleneck:
     refs: tuple[str, ...] = ()
     workspace: str = ''
     serial_reason: str = ''
+    drag: Drag | None = None
 
     def __post_init__(self):
         if (self.kind not in BOTTLENECK_KINDS or self.id != f'{self.kind}:{self.subject}'
@@ -475,13 +558,27 @@ class Bottleneck:
 
 #: Which kind reads first among bottlenecks equally loud: a red base and a shared
 #: gate stop the most work.
-_KIND_RANK = ('base', 'gate', 'card', 'serial', 'review', 'ready')
+_KIND_RANK = ('base', 'gate', 'card', 'serial', 'drag', 'review', 'ready')
+
+
+def drag_excess(drag) -> int:
+    """How far a drag is over its budget: the eligible seconds where proven, else the gross."""
+    get = drag.get if isinstance(drag, Mapping) else lambda key: getattr(drag, key)
+    measured = get('eligible_s')
+    return int((get('gross_s') if measured is None else measured) - get('budget_s'))
 
 
 def bottleneck_order(row) -> tuple:
     """The sort key of a listed bottleneck, as a mapping: loud first, then kind,
-    then the most held."""
-    return (not row['loud'], _KIND_RANK.index(row['kind']), -row['held'],
+    then the most held. A ``drag`` holds no cards: its open ones read first, the most over
+    budget first, and an ended one after them, the latest first."""
+    drag = row.get('drag')
+    closed = None
+    if drag:
+        closed = drag.get('closed_at') if isinstance(drag, Mapping) else drag.closed_at
+    return (not row['loud'], _KIND_RANK.index(row['kind']), -row['held'], bool(closed),
+            -drag_excess(drag) if drag and not closed else 0,
+            -datetime.fromisoformat(closed).timestamp() if closed else 0,
             row.get('workspace', ''), row['id'])
 
 
@@ -677,6 +774,9 @@ class PulseEventsBundle:
     #: ``(card, instant)`` of every explicit ``claim`` task event read in the window, before
     #: any is reduced to a card's earliest checkpoint.
     claims: tuple[tuple[str, str], ...] = ()
+    #: Every typed handoff receipt (:class:`HandoffReceipt`) the read already held, kept before
+    #: any card is reduced to a checkpoint: what the ``drag`` bottleneck is measured from.
+    handoffs: tuple[HandoffReceipt, ...] = ()
     interventions: tuple[InterventionRow, ...] = ()
     boards_unread: int | None = 0
     reviews: tuple[tuple[str, str], ...] = ()
@@ -864,6 +964,8 @@ class PulseV2:
         for row in document['bottlenecks']:
             if not row['serial_reason']:
                 del row['serial_reason']
+            if row['drag'] is None:
+                del row['drag']
         for row in (document['summary'], *document['children']):
             for key in _OPTIONAL_ROW_KEYS:
                 if not row[key]:
@@ -1034,6 +1136,8 @@ class PortfolioDocument:
         for row in document['bottlenecks']:
             if not row.get('serial_reason'):
                 row.pop('serial_reason', None)
+            if not row.get('drag'):
+                row.pop('drag', None)
         for table in ('bottlenecks', 'obligations', 'tool_faults', 'tooling_unverified'):
             if not document[table]:
                 del document[table]
@@ -3219,6 +3323,88 @@ def _board_points(graph, declared, posts, index, known, points):
                            verdict=verdict[1] or verdict[2])
 
 
+_PR_BADGE = re.compile(r'\[ \]\s+\[PR\b')
+_READY_PROOF_LINE = re.compile(r'(?m)^READY-PROOF ([\w.-]+)(?=[ \t]|$)')
+_BLOCK_FIELD = re.compile(r'^([a-z][a-z0-9_-]*):[ \t]*(\S.*?)\s*$')
+
+
+def _first_block(body: str) -> dict[str, str]:
+    """The ``field: value`` lines of a post's body form (the block after its envelope), as
+    the board states them."""
+    head, _, rest = body.partition('\n\n')
+    fields: dict[str, str] = {}
+    for line in (rest if re.search(r'(?m)^type:', head) else body).replace('`', '').splitlines():
+        if not line.strip():
+            break
+        if match := _BLOCK_FIELD.match(line):
+            fields.setdefault(match[1], match[2])
+    return fields
+
+
+def _pause_kind(*words) -> str:
+    """The pause kind a hold names, exactly; anything else is unclassified, never guessed."""
+    for word in words:
+        if isinstance(word, str) and word.strip().lower() in PAUSE_KINDS:
+            return word.strip().lower()
+    return ''
+
+
+def _handoff_receipts(graph, declared, posts, index, known, logs, plans, workspace):
+    """The typed handoff receipts already in hand: task events and strictly typed board posts.
+
+    Nothing is fetched and no prose is read for a time: a receipt is a task event
+    (``claim``, ``hold``/``unhold``, an ``evidence`` or ``tick`` carrying ``meta.verdict``,
+    or a ``[ ] [PR]`` submission), or a ``GO``, ``RESERVE`` or ``READY-PROOF`` post whose
+    own typed ``task:`` field or ``READY-PROOF <card>`` line names its card. An edited post
+    is kept but unverified. A conditional release, a pause a board states or a deadline
+    nobody typed is not read here: a source that holds them supplies it as a receipt.
+    """
+    found = []
+    for plan in sorted(logs.events.keys() & plans):
+        for event in logs.events[plan]:
+            card = f'task:{plan}/{event.task_id}'
+            meta = event.meta or {}
+            common = dict(task=card, at=instant(event.ts).isoformat(), ref=event.event_id,
+                          actor=event.actor, run=str(meta.get('run') or ''), workspace=workspace)
+            if event.kind == 'claim':
+                found.append(HandoffReceipt(stage='dispatch', phase='close', **common))
+            elif event.kind in ('hold', 'unhold'):
+                found.append(HandoffReceipt(
+                    stage='dispatch', phase='pause' if event.kind == 'hold' else 'resume',
+                    pause=_pause_kind(meta.get('pause'), event.reason), **common))
+            elif event.kind in ('evidence', 'tick') and meta.get('verdict') in ('ACCEPT', 'HOLD', 'REJECT'):
+                found.append(HandoffReceipt(stage='decision', phase='close',
+                                            head=str(event.commit or meta.get('head') or ''), **common))
+            elif event.kind == 'evidence' and _PR_BADGE.match(str(meta.get('status') or '')):
+                found.append(HandoffReceipt(
+                    stage='decision', phase='open', head=str(event.commit or meta.get('head') or ''),
+                    qualifies=not meta.get('draft') or bool(meta.get('handoff')), **common))
+    for post in posts:
+        if post.type in ('GO', 'RESERVE'):
+            stage, phase = ('dispatch', 'open' if post.type == 'GO' else 'close')
+        elif post.type in ('READY-PROOF', 'STATUS / READY-PROOF'):
+            stage, phase = 'decision', 'open'
+        else:
+            continue
+        home = declared.scope_of(graph, post.role)
+        scopes = (home,) if home else declared.boards.get(post.board, ())
+        projects = set().union(*(graph.descendants(s) for s in scopes if s in graph.scopes), set())
+        fields = _first_block(post.body)
+        if stage == 'dispatch':
+            named = [fields['task']] if 'task' in fields else []
+        else:
+            named = _READY_PROOF_LINE.findall(post.body.replace('`', ''))
+        cards = {card for text in named for card in _cards_in(text, projects, index, known, explicit=True)}
+        if len(cards) != 1:
+            continue
+        found.append(HandoffReceipt(
+            task=next(iter(cards)), stage=stage, phase=phase, at=post.at.isoformat(), ref=post.url,
+            actor=post.role, run=post.run, head=fields.get('head', '') if stage == 'decision' else '',
+            qualifies=not (stage == 'decision' and fields.get('draft') and not fields.get('handoff')),
+            verified=not post.edited, workspace=workspace))
+    return tuple(sorted(found, key=lambda r: (r.at, r.ref)))
+
+
 def _did_ref_points(said, known, points):
     """Card starts that a check-in's strict ``did-ref: <project>/<card> <stage>
     <GitHub URL>`` reports. A bare or unknown card names none; only ``started``
@@ -4064,6 +4250,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         last_heard=tuple((scope, at.isoformat()) for scope, at in heard.items()),
         gaps=tuple(gaps), listening=frozenset(listening), notes=tuple(notes.items()),
         awaiting=frozenset(awaiting), landed_by=tuple(dict.fromkeys(landed_by)),
+        handoffs=_handoff_receipts(graph, declared, history, index, known, logs, plans, name),
         starts_unread=frozenset(starts_unread), ticks_unread=frozenset(ticks_unread),
         claims=tuple((card, at.isoformat()) for card, at in sorted(points.claims, key=lambda c: (c[1], c[0]))
                      if card in known and since <= at < end),

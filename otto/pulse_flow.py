@@ -1,4 +1,4 @@
-"""What a scope's movement hides: card flow, the six bottleneck kinds and head CI.
+"""What a scope's movement hides: card flow, the bottleneck kinds and head CI.
 
 Pure reductions over observations the caller already read: no clock, storage or
 network, and :mod:`otto.pulse` is never imported. The thresholds and the quiet
@@ -9,10 +9,11 @@ from __future__ import annotations
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 from .core.observations import BranchCheck
-from .pulse_events import Bottleneck, CardFlow, CardRow, UnownedScope
+from .pulse_events import (DECISION_BUDGET, DISPATCH_BUDGET, DRAG_RECENT, Bottleneck, CardFlow,
+                           CardRow, Drag, HandoffReceipt, UnownedScope)
 
 #: Open cards behind one head, spread ``CARD_ABREAST`` wide, that make a ``card``.
 CARD_HELD = 7
@@ -389,3 +390,159 @@ def checks_basis(head: BranchCheck, base: BranchCheck | None) -> str:
             return 'own'
         every_failed = every_failed and other.state == 'FAILURE'
     return 'base' if every_failed else ''
+
+
+# --- drag: two handoffs, measured -------------------------------------------------------
+
+def _when(text) -> datetime | None:
+    """A receipt's instant, UTC; ``None`` when it does not read as one."""
+    try:
+        moment = datetime.fromisoformat(str(text).strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    return moment if moment.tzinfo else moment.replace(tzinfo=timezone.utc)
+
+
+def _joins(held: HandoffReceipt, other: HandoffReceipt) -> bool:
+    """Whether ``other`` speaks of ``held``'s handoff: a field either leaves empty joins
+    anything, two different values never do, so a retry is never stitched on."""
+    return all(not a or not b or a == b for a, b in
+               ((held.run, other.run), (held.chain, other.chain), (held.head, other.head)))
+
+
+@dataclass
+class _Handoff:
+    opening: HandoffReceipt
+    opened: datetime
+    exit: datetime | None = None
+    closing: HandoffReceipt | None = None
+    #: A receipt that should have settled it did not join or could not be trusted.
+    ambiguous: bool = False
+
+
+def _handoffs(stage: str, receipts: list[tuple[datetime, HandoffReceipt]]) -> list[_Handoff]:
+    """The handoffs of one task and stage, each ended by its own exit, a withdrawal, or the
+    next handoff that replaces it, and never stitched across a retry."""
+    found: list[_Handoff] = []
+    active: _Handoff | None = None
+    for at, receipt in receipts:
+        if receipt.phase == 'open':
+            if not receipt.qualifies or not receipt.verified:
+                continue
+            if active is not None and active.exit is None:
+                if _joins(active.opening, receipt) and active.opening.run == receipt.run:
+                    continue  # the same handoff restated
+                active.exit = at
+            after = _when(receipt.after) if receipt.after else None
+            active = _Handoff(receipt, max(at, after) if after else at)
+            found.append(active)
+        elif receipt.phase in ('close', 'end'):
+            if active is None or active.exit is not None or at < _when(active.opening.at):
+                continue
+            if not receipt.verified or not _joins(active.opening, receipt):
+                active.ambiguous = True
+                continue
+            active.exit, active.closing = max(at, active.opened), receipt
+    return found
+
+
+def _pauses(receipts: list[tuple[datetime, HandoffReceipt]]) -> list[tuple[datetime, datetime | None, str]]:
+    """``(start, stop, kind)`` of each pause a task's receipts bracket; ``stop`` is ``None``
+    while open and ``kind`` empty where the pause is unclassified or unverified, which
+    proves nothing about what it paused."""
+    open_: list[list] = []
+    found = []
+    for at, receipt in receipts:
+        kind = receipt.pause if receipt.verified else ''
+        if receipt.phase == 'pause':
+            open_.append([at, kind])
+        elif receipt.phase == 'resume':
+            index = next((i for i, (_, k) in enumerate(open_) if k == kind or not kind), None)
+            if index is not None:
+                start, held = open_.pop(index)
+                found.append((start, at, held))
+    found.extend((start, None, kind) for start, kind in open_)
+    return found
+
+
+def _union_s(spans: list[tuple[datetime, datetime]]) -> int:
+    total, edge = 0.0, None
+    for start, stop in sorted(spans):
+        if edge is not None and start < edge:
+            start = edge
+        if stop > start:
+            total += (stop - start).total_seconds()
+            edge = stop if edge is None else max(edge, stop)
+    return int(total)
+
+
+def drag_bottlenecks(receipts: Iterable[HandoffReceipt], *, end: datetime,
+                     owned: Iterable[tuple[str, str]] = (),
+                     unread: frozenset[str] = frozenset(), boards_whole: bool = True,
+                     floor: datetime | None = None) -> list[Bottleneck]:
+    """``drag``: a handoff that outran its screening budget. Pure, from receipts in hand.
+
+    Two handoffs only: ``dispatch`` (authorization to reservation, 120 minutes) and
+    ``decision`` (a submitted READY-PROOF to its first ACCEPT or HOLD, 60 minutes), each
+    joined by workspace, task, run, chain and head and never across a retry. ``gross`` runs
+    to the exit or ``end``; ``eligible`` takes off the union of the evidenced pauses, clipped
+    to it, and an ACK, sibling merge or heartbeat is no receipt and pauses nothing.
+
+    Only an open handoff with eligible seconds over budget is ``loud``. One over budget gross
+    with eligibility unproven (an unclassified or unverified pause, a receipt that would not
+    join, history before ``floor``, an ``unread`` project's logs or a board not read whole) is
+    kept measured and ``provisional``, never silent and never an alarm. An ended breach stays
+    for :data:`DRAG_RECENT`, quiet. A dispatch another source already owns, as ``owned``
+    ``(task, run)`` pairs, is never counted twice. Missing evidence yields no row, never zero.
+    """
+    by_task: dict[tuple[str, str], list] = defaultdict(list)
+    for receipt in receipts:
+        at = _when(receipt.at)
+        if at is not None and at <= end:
+            by_task[receipt.workspace, receipt.task].append((at, receipt))
+    owned = set(owned)
+    found = []
+    for (_, task), items in sorted(by_task.items()):
+        items.sort(key=lambda item: (item[0], item[1].ref))
+        pauses = _pauses([item for item in items if item[1].phase in ('pause', 'resume')])
+        project = project_of_card(task)
+        for stage, default in (('dispatch', DISPATCH_BUDGET), ('decision', DECISION_BUDGET)):
+            staged = [item for item in items if item[1].stage == stage
+                      and item[1].phase in ('open', 'close', 'end')]
+            for handoff in _handoffs(stage, staged):
+                opening = handoff.opening
+                if stage == 'dispatch' and ((task, opening.run) in owned or any(
+                        t == task for t, run in owned if not opening.run or not run)):
+                    continue
+                stop = handoff.exit or end
+                gross = max(0, int((stop - handoff.opened).total_seconds()))
+                budget = int(default.total_seconds())
+                if opening.deadline and (deadline := _when(opening.deadline)):
+                    budget = max(budget, int((deadline - handoff.opened).total_seconds()))
+                incomplete = (handoff.ambiguous or project in unread or not boards_whole
+                              or floor is not None and handoff.opened < floor)
+                spans = []
+                for start, finish, kind in pauses:
+                    a, b = max(start, handoff.opened), min(finish or stop, stop)
+                    if b <= a:
+                        continue
+                    if kind:
+                        spans.append((a, b))
+                    else:
+                        incomplete = True
+                eligible = None if incomplete else max(0, gross - _union_s(spans))
+                over = gross if eligible is None else eligible
+                ended = handoff.exit is not None
+                if over <= budget or ended and end - handoff.exit > DRAG_RECENT:
+                    continue
+                opened_ref = opening.ref or opening.at
+                subject = f'{task}|{stage}|{opened_ref}'
+                found.append(Bottleneck(
+                    id=f'drag:{subject}', kind='drag', scope=project, subject=subject,
+                    provisional=eligible is None, loud=not ended and eligible is not None,
+                    quiet_reason='closed' if ended else '',
+                    refs=tuple(ref for ref in (opening.ref, handoff.closing.ref if handoff.closing else '')
+                               if ref),
+                    drag=Drag(task, stage, handoff.opened.isoformat(),
+                              handoff.exit.isoformat() if ended else None, gross, eligible, budget)))
+    return found
