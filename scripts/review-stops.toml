@@ -372,3 +372,7 @@
 # declares the agreed stops once they are recorded. Registration grants no run
 # or spend.
 "unified-role-schedules" = { stops = [] }
+
+# Pulse resolutions uses the standard pair under #1215. The records follow
+# separately so the guard can read this declaration from its trusted base.
+"pulse-resolutions" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
