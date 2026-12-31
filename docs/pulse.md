@@ -169,6 +169,40 @@ or block on the waiting board naming the exact topic and the continued hold.
 A later ruling or an expired check calls for another look. An ordinary
 `EXPLAINED` line never substitutes for a managed response or proves delivery.
 
+### Obligations on a supplier
+
+A consumer that holds a wait on another scope's pull request is one **obligation**,
+however many reports repeat it, listed once in the optional `obligations` field of
+`otto.pulse/2` and named by every row that holds it in `obligation_ids`: the row
+that owns it and each row in its `affected_scopes`. It carries the board-scoped
+`id`, the owning `scope`, the `accountable` role, the original `due` (an ETA slide
+never moves it) and whether it is `overdue`, the newest direct `attempt`, the
+`evidence` report still carrying it, the `owning_pr` holding it up, its
+`dependencies` (each pull request's `state`, `merge_state`, `checks` and owning
+scope) and its `impact`, the number of distinct scopes it holds up. It is `loud`
+when the report says nothing is ready while work is blocked (`review_basis:
+blocked`), when it is overdue, or when a dependency cannot land as it stands
+(conflicting, red, drafted, superseded or closed). It is resolved only when every
+pull request it awaits merged. It never changes a row's `state`: a lane that
+merged an hour ago stays `MOVING` and still names what it waits on. A
+dependency's `merge_state` is `unknown` until the read asks GitHub for it, never
+`mergeable`, and asks on a pull request others wait on sort before routine asks of
+the same standing, the widest loud wait first.
+
+### One unreadable pull request is not an unread repository
+
+A gap that names one pull request (`owner/repo#N: changed paths unavailable …`)
+or one branch (`owner/repo@branch: …`) makes the counts of the rows that change
+could belong to a lower bound, and keeps it counted as deliverable; a branch it
+could not compare also forbids a *negative* verdict (nothing moved) for those
+rows. It never hides another scope's proven `JAMMED`, `GATED`, `SILENT`, `IDLE` or
+`QUIET`, nor strips a proven `jammed_by`; a jam proven only by a review whose
+changed paths were not read is not proven. Only a whole repository left unread
+(its pull-request listing, its activity log) forbids every positive and negative
+conclusion. A merged pull request that a shallow checkout cannot compare with a
+parent reads as unavailable locally, never as one that changed no paths, and is
+read from GitHub instead.
+
 ## Managed review in the normal check-in
 
 A normal Pulse read never records delivery. For a managed pass, use the
