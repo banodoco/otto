@@ -565,6 +565,37 @@ class Collected(unittest.TestCase):
                                          if line.startswith('Cards started')))
         self.assertNotIn('cards_claimed', json.dumps(json.loads(unread.to_json())['summary']))
 
+    def test_uncarded_projects_do_not_create_false_claim_coverage(self):
+        # Finding #9: when every carded project lacks a readable task-event ref,
+        # an uncarded project in the same workspace must not turn None into 0(floor).
+        scope_graph, events = self.collect(Reader())
+        with_uncarded = replace(
+            scope_graph,
+            project_tasks={**scope_graph.project_tasks, 'project:c': ()},
+        )
+        unread = build_pulse(with_uncarded, end=END, events=events)
+        for counts in unread.summary.windows:
+            self.assertIsNone(counts.cards_claimed)
+            self.assertFalse(counts.cards_claimed_floor)
+        self.assertNotIn('claimed', next(line for line in render_pulse(unread).splitlines()
+                                         if line.startswith('Cards started')))
+
+    def test_control_pr_never_manufactures_a_card_start_checkpoint(self):
+        # Finding #8: acceptance-record / control PRs opened after a deliverable lands
+        # must not emit a 'started' checkpoint or inflate cards_started.
+        landed = merged(7, 2.0, scope='task:a/A-2')
+        control_open = replace(review(8, 0.8, scope='task:a/A-2'), role='control')
+        control_merged = replace(merged(8, 0.5, scope='task:a/A-2'), role='control')
+        still_open_control = replace(review(9, 0.3, scope='task:a/A-2'), role='control')
+        changes = [landed, control_open, control_merged, still_open_control]
+        scope_graph, events = self.collect(Reader(), changes=changes, task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, end=END, events=events, changes=changes,
+                             scope='project:a', windows=('1h', '3h'))
+        hour = self.windows(result)['1h']
+        self.assertEqual((hour.cards_started, hour.cards_landed), (0, 0))
+        started = [point for point in result.checkpoints if point.card == 'A-2' and point.state == 'started']
+        self.assertEqual(started, [])
+
     def test_a_pull_request_opened_and_merged_in_one_window_starts_and_lands_without_accepting(self):
         opened, landed = review(7, 0.8, scope='task:a/A-2'), merged(7, 0.5, scope='task:a/A-2')
         scope_graph, events = self.collect(Reader(), changes=[opened, landed],
