@@ -59,7 +59,9 @@ import {
   baseAllowed,
   basesFor,
   callerArn,
+  canonicalJson,
   createHandler,
+  landingPolicySha,
   normalizeRoleArn,
   parseAppSecret,
   parseLeadRoleMap,
@@ -68,6 +70,7 @@ import {
   resolveLead,
   roleNameOf,
   slugOf,
+  verdictPolicySha,
   OPERATIONS,
   QUOTA_TTL_ATTRIBUTE,
   SHA_PATTERN,
@@ -193,6 +196,7 @@ function world(opts = {}) {
     quota,
     quotaInputs: [],
     namedReads: 0,
+    policyReads: 0,
     secretReads: 0,
     paramReads: 0,
   };
@@ -421,6 +425,14 @@ function world(opts = {}) {
       } else {
         route = listing(url, "statuses", opt(opts, "statuses", []));
       }
+    } else if (method === "GET" && url.includes("/contents/")) {
+      // The protected landing policy: the one file the broker reads beside the verdict.
+      stores.policyReads += 1;
+      const document = stores.policyReads > 1 && "rereadPolicy" in opts ? opts.rereadPolicy : opt(opts, "policy", POLICY);
+      route = opts.policyStatus
+        ? { status: opts.policyStatus, body: { message: "Not Found" } }
+        : { status: 200, body: { type: "file", encoding: "base64",
+            content: Buffer.from(typeof document === "string" ? document : JSON.stringify(document)).toString("base64") } };
     } else if (method === "GET" && /\/git\/commits\/[0-9a-f]{40}$/.test(url)) {
       const sha = url.slice(-40);
       const commits = {
@@ -2139,12 +2151,32 @@ const VERDICT_BINDING = (over = {}) => {
   return `landing-verdict/v1|repo=${f.repo}|pr=${f.pr}|base_ref=${f.base_ref}|base=${f.base}|head=${f.head}|tree=${f.tree}`;
 };
 
+/**
+ * The protected landing policy fixture: a version 2 document whose digest for PRODUCT
+ * (`POLICY_SHA`) was computed by the publisher's own `landing_verdict.policy_sha`
+ * (canonical JSON, sorted keys, non-ASCII escaped), so the Node digest is checked against Python's.
+ */
+const POLICY = {
+  version: 2,
+  landing: { branches: ["^release/\\d+/main$"], reasons: ["ok", "é☃😀"], zeta: null, alpha: true },
+  repositories: {
+    [PRODUCT]: { jobs: [{ job: "unit", required: true }, { job: "lint", required: false }], coverage: 3, b: { y: 1, x: 2 } },
+    "example-org/other": {},
+  },
+};
+const POLICY_SHA = "0fd7a2dc7ab1793d6714e6eb49c55cf717884cac876f93b757eafe72576447aa";
+/** The same policy with this repository's inventory tightened: what a withdrawn grant looks like. */
+const REVISED_POLICY = { ...POLICY, repositories: { ...POLICY.repositories, [PRODUCT]: { ...POLICY.repositories[PRODUCT], coverage: 4 } } };
+/** The publisher's summary: the machine header, a blank line, then the prose. */
+const verdictSummary = (policySha = POLICY_SHA) =>
+  `verdict_reason=ok\nconclusion=success\npolicy_sha=${policySha}\nevidence_sha256=${"a".repeat(64)}\n\nno new failures`;
+
 /** The publisher's check run for the fixture candidate; `over` makes it wrong in one way. */
 const verdictRun = (over = {}) => ({
   id: 9001, name: VERDICT_NAME, head_sha: SHA, app: { id: VERDICT_APP_ID, slug: "banodoco-otto-lead" },
   status: "completed", conclusion: "success", external_id: VERDICT_BINDING(),
   html_url: "https://github.com/example-org/product/runs/9001",
-  output: { title: "landing", summary: "verdict_reason=ok\nno new failures" },
+  output: { title: "landing", summary: verdictSummary() },
   ...over,
 });
 
@@ -2158,7 +2190,7 @@ function verdictEnv(rule = {}) {
           allowed_repo_bases: { [PRODUCT]: ["release/*/main", "release/19/plan-80"], [ASTRID]: ["main"] },
           require_green_checks: ["release/19/plan-80"],
           trusted_verdict_checks: {
-            [PRODUCT]: [{ base: "release/*/main", check_name: VERDICT_NAME, app_id: VERDICT_APP_ID, merge_method: "MERGE", ...rule }],
+            [PRODUCT]: [{ base: "release/*/main", check_name: VERDICT_NAME, app_id: VERDICT_APP_ID, merge_method: "MERGE", policy_repo: ASTRID, policy_ref: "main", policy_path: "ci/required-checks.json", ...rule }],
           },
         },
       }),
@@ -2185,9 +2217,12 @@ function verdictEnvRaw(value, { whole = false } = {}) {
 test("a success is read as a pass only with a `verdict_reason=ok` header on the first line", async () => {
   const cases = [
     // the publisher's own shape: the machine header first, prose after it
-    ["verdict_reason=ok", true],
-    ["verdict_reason=ok\nseventeen files changed, no new failures", true],
-    ["  verdict_reason=ok  ", true],
+    [`verdict_reason=ok\npolicy_sha=${POLICY_SHA}`, true],
+    [`verdict_reason=ok\npolicy_sha=${POLICY_SHA}\n\nseventeen files changed, no new failures`, true],
+    [`  verdict_reason=ok  \npolicy_sha=${POLICY_SHA}`, true],
+    // the reason alone is a success the broker cannot tie to a policy
+    ["verdict_reason=ok", false],
+    ["verdict_reason=ok\nseventeen files changed, no new failures", false],
     [undefined, false],
     ["", false],
     ["no new failures", false],
@@ -2392,6 +2427,147 @@ test("a verdict withdrawn or a base moved after the approval stops the merge", a
   assert.equal(forked.stores.githubCalls.some((call) => call.method === "PUT" && call.url.endsWith("/merge")), false);
 });
 
+const merged = (stores) => stores.githubCalls.some((call) => call.method === "PUT" && call.url.endsWith("/merge"));
+
+test("the broker computes the publisher's policy digest byte for byte", () => {
+  // Expected strings and digests come from `landing_verdict.canonical` / `policy_sha` in Python.
+  const bound = { landing: POLICY.landing, repository: POLICY.repositories[PRODUCT] };
+  assert.equal(
+    canonicalJson(bound),
+    '{"landing":{"alpha":true,"branches":["^release/\\\\d+/main$"],"reasons":["ok","\\u00e9\\u2603\\ud83d\\ude00"],"zeta":null},' +
+      '"repository":{"b":{"x":2,"y":1},"coverage":3,"jobs":[{"job":"unit","required":true},{"job":"lint","required":false}]}}',
+  );
+  assert.equal(landingPolicySha(POLICY, PRODUCT), POLICY_SHA);
+  // A repository the policy does not list is bound as `null`, as `policy["repositories"].get(repo)` does.
+  assert.equal(landingPolicySha(POLICY, "example-org/unlisted"), "a3219f8892df021b6fd2493869b7f849eafc039e3f139143a0b4f3abb1bfd526");
+  assert.notEqual(landingPolicySha(REVISED_POLICY, PRODUCT), POLICY_SHA);
+  // Not a policy, or a number with no byte-identical spelling: refuse rather than guess.
+  for (const bad of [null, [], {}, { version: 1, landing: {}, repositories: {} }, { version: 2, repositories: {} },
+    { version: 2, landing: {}, repositories: [] }, { version: 2, landing: { rate: 0.5 }, repositories: {} }]) {
+    assert.throws(() => landingPolicySha(bad, PRODUCT), undefined, JSON.stringify(bad));
+  }
+});
+
+test("only one well-formed policy_sha in the machine header counts", () => {
+  const at = (summary) => verdictPolicySha({ output: { summary } });
+  assert.equal(at(`verdict_reason=ok\npolicy_sha=${POLICY_SHA}\nevidence_sha256=x`), POLICY_SHA);
+  assert.equal(at(`verdict_reason=ok\r\npolicy_sha=${POLICY_SHA}\r\n`), POLICY_SHA);
+  for (const summary of [undefined, null, "", "verdict_reason=ok",
+    `verdict_reason=ok\npolicy_sha=${POLICY_SHA.toUpperCase()}`, `verdict_reason=ok\npolicy_sha=${POLICY_SHA.slice(1)}`,
+    `verdict_reason=ok\npolicy_sha=${POLICY_SHA}0`, `verdict_reason=ok\npolicy_sha=${POLICY_SHA}\npolicy_sha=${POLICY_SHA}`,
+    // prose below the header is never the machine header
+    `verdict_reason=ok\n\npolicy_sha=${POLICY_SHA}`, `verdict_reason=ok\npolicy_sha = ${POLICY_SHA}`]) {
+    assert.equal(at(summary), null, String(summary));
+  }
+});
+
+test("a verdict that evaluated the live protected policy merges, and the policy is read at both boundaries", async () => {
+  const { response, payload, stores } = await landing({});
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.landing_verdict_merge, true);
+  const reads = stores.githubCalls.filter((call) => call.url.includes("/contents/"));
+  // once before anything is written, and again right before the pinned merge
+  assert.equal(reads.length, 2);
+  for (const read of reads) {
+    assert.equal(read.url, `${API}/repos/${ASTRID}/contents/ci/required-checks.json?ref=main`);
+  }
+  const events = stores.events;
+  const first = events.findIndex((event) => event.includes("/contents/"));
+  const last = events.findLastIndex((event) => event.includes("/contents/"));
+  assert.ok(first < events.findIndex((event) => event.endsWith("/reviews")), events.join("\n"));
+  assert.ok(last > events.findIndex((event) => event.endsWith("/reviews")) &&
+    last < events.findIndex((event) => event.includes("/merge")), events.join("\n"));
+  // The policy is read with a token of its own: that repository only, contents read only.
+  const mint = stores.githubCalls.find((call) => call.url.endsWith("/access_tokens") && JSON.parse(call.body).repositories[0] === ASTRID.split("/")[1]);
+  assert.deepEqual(JSON.parse(mint.body), { repositories: [ASTRID.split("/")[1]], permissions: { contents: "read" } });
+});
+
+test("a rule names its own protected policy, and an unreadable source refuses closed", async () => {
+  const named = await landing({ ...verdictEnv({ policy_repo: "example-org/policy", policy_ref: "protected", policy_path: "gates/landing.json" }) });
+  assert.equal(named.response.statusCode, 200, named.response.body);
+  assert.ok(named.stores.githubCalls.some((call) =>
+    call.url === `${API}/repos/example-org/policy/contents/gates/landing.json?ref=protected`));
+  // Nothing is assumed: a rule must name the repository, ref and file itself.
+  for (const rule of [{ policy_repo: undefined }, { policy_ref: undefined }, { policy_path: undefined }, { policy_repo: "policy" }, { policy_repo: ["example-org/policy"] }, { policy_ref: "a..b" }, { policy_ref: "" },
+    { policy_path: "../ci/x.json" }, { policy_path: "/ci/x.json" }, { policy_path: "ci/x.json?ref=other" }, { policy_path: 7 }]) {
+    const refused = await landing({ ...verdictEnv(rule) });
+    assert.equal(refused.response.statusCode, 403, JSON.stringify(rule));
+    assert.equal(refused.payload.error, "invalid_verdict_config", JSON.stringify(rule));
+    assert.equal(mutated(refused.stores), false);
+  }
+});
+
+test("a verdict judged under a policy that has since changed or been withdrawn cannot authorize a merge", async () => {
+  // The same B, H and tree throughout: only the protected policy moved after the verdict was published.
+  const changed = await landing({ policy: REVISED_POLICY });
+  assert.equal(changed.response.statusCode, 403, changed.response.body);
+  assert.equal(changed.payload.error, "authority");
+  assert.equal(changed.payload.owner, "gate owner");
+  assert.match(changed.payload.message, /no longer the one this verdict evaluated/);
+  assert.equal(mutated(changed.stores), false);
+  // The repository's grant withdrawn outright is also a different policy.
+  const withdrawn = await landing({ policy: { ...POLICY, repositories: { "example-org/other": {} } } });
+  assert.equal(withdrawn.payload.error, "authority");
+  assert.equal(mutated(withdrawn.stores), false);
+  // Interleaved: an old sweep's green is still newest-but-one beside a newer refusal; the newer refusal wins ...
+  const refused = await landing({
+    policy: REVISED_POLICY,
+    checkRuns: [verdictRun(), verdictRun({ id: 9100, conclusion: "failure", output: { summary: "verdict_reason=authority" } })],
+  });
+  assert.equal(refused.payload.error, "authority");
+  assert.equal(refused.response.statusCode, 409);
+  assert.equal(mutated(refused.stores), false);
+  // ... and when the old green is the newest run, the changed policy is what stops it.
+  const stale = await landing({
+    policy: REVISED_POLICY,
+    checkRuns: [verdictRun({ id: 9100 }), verdictRun({ id: 9001, conclusion: "failure", output: { summary: "verdict_reason=authority" } })],
+  });
+  assert.equal(stale.response.statusCode, 403);
+  assert.equal(stale.payload.error, "authority");
+  assert.equal(mutated(stale.stores), false);
+  // A verdict republished under the new policy is the evidence again.
+  const republished = await landing({
+    policy: REVISED_POLICY,
+    checkRuns: [verdictRun(), verdictRun({ id: 9200, output: { summary: verdictSummary(landingPolicySha(REVISED_POLICY, PRODUCT)) } })],
+  });
+  assert.equal(republished.response.statusCode, 200, republished.response.body);
+});
+
+test("a policy that moves between the first read and the pinned merge stops the merge", async () => {
+  const moved = await landing({ rereadPolicy: REVISED_POLICY });
+  assert.equal(moved.payload.error, "automerge_failed");
+  assert.match(moved.payload.message, /authority/);
+  assert.equal(merged(moved.stores), false);
+  const lost = await landing({ rereadPolicy: "not json" });
+  assert.equal(lost.payload.error, "automerge_failed");
+  assert.equal(merged(lost.stores), false);
+});
+
+test("a verdict with no readable policy_sha is refused, and so is a policy that cannot be read", async () => {
+  for (const summary of ["verdict_reason=ok", `verdict_reason=ok\npolicy_sha=${"0".repeat(63)}`, `verdict_reason=ok\npolicy_sha=${POLICY_SHA.toUpperCase()}`,
+    `verdict_reason=ok\n\npolicy_sha=${POLICY_SHA}`]) {
+    const { response, payload, stores } = await landing({ checkRuns: [verdictRun({ output: { title: "landing", summary } })] });
+    assert.equal(response.statusCode, 409, summary);
+    assert.equal(payload.error, "verdict_binding_mismatch", summary);
+    assert.equal(mutated(stores), false, summary);
+    assert.equal(stores.policyReads, 0, "an unreadable header refuses before any policy is read");
+  }
+  const unreadable = [
+    { policyStatus: 404 }, { policyStatus: 403 }, { policyStatus: 500 },
+    { policy: "{ not json" }, { policy: "[]" }, { policy: "null" },
+    { policy: { ...POLICY, version: 1 } }, { policy: { version: 2, repositories: POLICY.repositories } },
+    { policy: { ...POLICY, landing: { ...POLICY.landing, rate: 0.5 } } },
+  ];
+  for (const opts of unreadable) {
+    const { response, payload, stores } = await landing(opts);
+    assert.equal(response.statusCode, 403, `${JSON.stringify(opts)}: ${response.body}`);
+    assert.equal(payload.error, "authority", JSON.stringify(opts));
+    assert.match(payload.message, /cannot be read|no longer/);
+    assert.equal(mutated(stores), false, JSON.stringify(opts));
+    assert.equal(merged(stores), false);
+  }
+});
+
 test("a merge that is not the verified two-parent candidate is reported, never trusted", async () => {
   const OTHER = "9".repeat(40);
   const wrong = [
@@ -2473,7 +2649,8 @@ test("an unreadable trusted_verdict_checks rule refuses closed, never back to an
   const kept = parseLeadRoleMap(JSON.stringify({
     r: { repositories: [PRODUCT], allowed_repo_bases: { [PRODUCT]: ["release/*/main"] },
       trusted_verdict_checks: { [PRODUCT]: [
-        { base: "release/*/main", check_name: "landing / no-regressions", app_id: 1 },
+        { base: "release/*/main", check_name: "landing / no-regressions", app_id: 1,
+          policy_repo: ASTRID, policy_ref: "main", policy_path: "ci/required-checks.json" },
         { base: "release/19/plan-80" },
       ] } },
   }));

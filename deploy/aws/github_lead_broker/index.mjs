@@ -635,7 +635,10 @@ function parseRepoBases(value, repositories) {
  * The explicit opt-in to a trusted landing verdict:
  * `{"owner/name": [{"base": "release/<star>/main", "check_name": "landing / no-regressions", "app_id": 123, "merge_method": "MERGE"}]}`.
  * Only a listed repository, a well-formed base rule, a non-empty check name and a
- * positive numeric App id survive. A rule that cannot be read is never dropped:
+ * positive numeric App id survive, and so does a `policy_repo`, `policy_ref` and
+ * `policy_path` naming the protected landing policy the verdict must have
+ * evaluated. None has a default: no repository, ref or file is assumed.
+ * A rule that cannot be read is never dropped:
  * dropping it would put the base it was written to guard back on an auto-merge
  * queue with no gate left, so the repository is reported as holding an
  * unreadable opt-in and every merge there refuses closed (`403
@@ -645,7 +648,7 @@ function parseRepoBases(value, repositories) {
  *
  * @param {unknown} value
  * @param {string[]} repositories
- * @returns {{rules: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, invalid: string[]}}
+ * @returns {{rules: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null, policy_repo: string, policy_ref: string, policy_path: string}[]>, invalid: string[]}}
  */
 function parseTrustedVerdicts(value, repositories) {
   const rules = Object.create(null);
@@ -666,7 +669,10 @@ function parseTrustedVerdicts(value, repositories) {
         isBaseRule(rule.base) &&
         typeof rule.check_name === "string" && rule.check_name.trim() !== "" && rule.check_name === rule.check_name.trim() &&
         positiveId(rule.app_id) &&
-        (rule.merge_method === undefined || MERGE_METHODS.includes(rule.merge_method));
+        (rule.merge_method === undefined || MERGE_METHODS.includes(rule.merge_method)) &&
+        (typeof rule.policy_repo === "string" && POLICY_REPO_PATTERN.test(rule.policy_repo)) &&
+        (typeof rule.policy_ref === "string" && POLICY_REF_PATTERN.test(rule.policy_ref)) &&
+        (typeof rule.policy_path === "string" && POLICY_PATH_PATTERN.test(rule.policy_path));
       if (!readable) {
         broken = true;
         continue;
@@ -676,6 +682,9 @@ function parseTrustedVerdicts(value, repositories) {
         check_name: rule.check_name,
         app_id: rule.app_id,
         merge_method: rule.merge_method ?? null,
+        policy_repo: rule.policy_repo,
+        policy_ref: rule.policy_ref,
+        policy_path: rule.policy_path,
       });
     }
     if (broken) invalid.push(repo);
@@ -683,6 +692,10 @@ function parseTrustedVerdicts(value, repositories) {
   }
   return { rules, invalid };
 }
+
+const POLICY_REPO_PATTERN = /^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/;
+const POLICY_REF_PATTERN = /^(?!.*\.\.)[A-Za-z0-9_.\/-]+$/;
+const POLICY_PATH_PATTERN = /^(?!.*(^|\/)\.{1,2}(\/|$))[A-Za-z0-9_.-]+(\/[A-Za-z0-9_.-]+)*$/;
 
 /**
  * The trusted-verdict rule that governs one repository and base, or `null`
@@ -747,6 +760,116 @@ function verdictReason(run) {
   const first = String(run?.output?.summary ?? "").split("\n", 1)[0].trim();
   const match = /^verdict_reason=([a-z_]+)$/.exec(first);
   return match && (match[1] === VERDICT_OK || VERDICT_REASONS.includes(match[1])) ? match[1] : null;
+}
+
+const compareCodePoints = (a, b) => {
+  const left = [...a];
+  const right = [...b];
+  for (let i = 0; i < Math.min(left.length, right.length); i += 1) {
+    const difference = left[i].codePointAt(0) - right[i].codePointAt(0);
+    if (difference !== 0) return difference;
+  }
+  return left.length - right.length;
+};
+
+/**
+ * `json.dumps(value, sort_keys=True, separators=(",", ":"))`, the publisher's
+ * canonical form (`landing_verdict.canonical`): keys in code point order,
+ * non-ASCII escaped as `\uXXXX`. A number that is not a safe integer has no
+ * byte-identical spelling here, so it throws and the caller refuses closed.
+ */
+export function canonicalJson(value) {
+  if (value === null) return "null";
+  if (typeof value === "boolean") return value ? "true" : "false";
+  if (typeof value === "number") {
+    if (!Number.isSafeInteger(value)) throw new RangeError("a non-integer number has no canonical spelling");
+    return String(value);
+  }
+  if (typeof value === "string") {
+    return JSON.stringify(value).replace(/[^\x00-\x7f]/g, (c) => `\\u${c.charCodeAt(0).toString(16).padStart(4, "0")}`);
+  }
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object") {
+    return `{${Object.keys(value).sort(compareCodePoints).map((key) => `${canonicalJson(key)}:${canonicalJson(value[key])}`).join(",")}}`;
+  }
+  throw new TypeError("a value of this type has no canonical spelling");
+}
+
+/**
+ * The revision a verdict is bound to, exactly as the publisher computes it
+ * (`landing_verdict.policy_sha`): the SHA-256 of the canonical landing rules and
+ * this repository's inventory, and nothing else. Throws when the document is not
+ * a version 2 landing policy.
+ */
+export function landingPolicySha(policy, repository) {
+  const repositories = policy?.repositories;
+  if (policy?.version !== 2 || policy.landing === undefined || repositories === null ||
+      typeof repositories !== "object" || Array.isArray(repositories)) {
+    throw new TypeError("not a version 2 landing policy");
+  }
+  const inventory = Object.hasOwn(repositories, repository) ? repositories[repository] : null;
+  return createHash("sha256").update(canonicalJson({ landing: policy.landing, repository: inventory }), "utf8").digest("hex");
+}
+
+/**
+ * The `policy_sha=<64 hex>` the publisher wrote in the machine header of a
+ * check's summary (the lines before the first blank one), or `null` when it is
+ * missing, repeated or not a SHA-256.
+ */
+export function verdictPolicySha(run) {
+  const header = [];
+  for (const line of String(run?.output?.summary ?? "").split(/\r?\n/)) {
+    if (line.trim() === "") break;
+    header.push(line.trim());
+  }
+  const named = header.filter((line) => line.startsWith("policy_sha="));
+  const match = named.length === 1 ? /^policy_sha=([0-9a-f]{64})$/.exec(named[0]) : null;
+  return match ? match[1] : null;
+}
+
+/**
+ * A passing verdict is evidence only for the policy it evaluated. Compare the
+ * `policy_sha` it carries with the digest of the protected policy as it stands
+ * now, so an old success cannot authorize a merge once the policy it was judged
+ * under has changed or been withdrawn. Refuses closed when the digest is
+ * missing or malformed, the policy cannot be read or parsed, or they differ.
+ *
+ * @param {{check_name: string, app_id: number, policy_repo: string, policy_ref: string, policy_path: string}} rule
+ * @param {any} run the verdict run that passed
+ * @param {string} repository the repository the verdict is for
+ * @param {() => Promise<unknown>} readPolicy the protected policy document, as parsed JSON
+ */
+export async function requireCurrentPolicy(rule, run, repository, readPolicy) {
+  const source = `${rule.policy_repo}@${rule.policy_ref}:${rule.policy_path}`;
+  const refuse = (status, code, message, extra = {}) => {
+    throw new Refusal(status, code, message, {
+      evidence_url: evidenceUrl(run),
+      owner: VERDICT_OWNERS[code] ?? null,
+      verdict: {
+        check_name: rule.check_name, app_id: rule.app_id, run_id: run?.id ?? null,
+        status: run?.status ?? null, conclusion: run?.conclusion ?? null, reason: code,
+      },
+      policy: source,
+      ...extra,
+    });
+  };
+  const evaluated = verdictPolicySha(run);
+  if (evaluated === null) {
+    refuse(409, "verdict_binding_mismatch",
+      `the '${rule.check_name}' verdict carries no readable 'policy_sha=<sha256>' header, so the policy it was judged under is unknown`);
+  }
+  let current;
+  try {
+    current = landingPolicySha(await readPolicy(), repository);
+  } catch (error) {
+    refuse(403, "authority",
+      `the protected landing policy ${source} cannot be read (${redact(error?.message ?? error)}), so no verdict is evidence`);
+  }
+  if (current !== evaluated) {
+    refuse(403, "authority",
+      `the protected landing policy ${source} is no longer the one this verdict evaluated ` +
+      `(now ${current.slice(0, 12)}, evaluated ${evaluated.slice(0, 12)}); a verdict published under the current policy is needed`);
+  }
 }
 
 function evidenceUrl(run) {
@@ -847,7 +970,7 @@ export function requireTrustedVerdict(rule, runs, tuple) {
  * one base are dropped: a half-written entry refuses rather than allows.
  *
  * @param {string} text
- * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], trusted_verdicts: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, invalid_verdict_repos: string[], boards: string[], slug: string, merge_method: string}>}
+ * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], trusted_verdicts: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null, policy_repo: string, policy_ref: string, policy_path: string}[]>, invalid_verdict_repos: string[], boards: string[], slug: string, merge_method: string}>}
  */
 export function parseLeadRoleMap(text) {
   let raw;
@@ -1275,6 +1398,38 @@ class GitHub {
       "check_runs",
     );
     return runs.filter((run) => run?.name === name && run.head_sha === sha);
+  }
+
+  /**
+   * The protected landing policy as it stands now, parsed. It is read with a
+   * token of its own, limited to that repository and to `contents: read`, and
+   * never with the merge token, which is minted for the product repository
+   * alone. A repository the App cannot mint for is read as a public one; a
+   * private one then answers 404 and the caller refuses closed.
+   *
+   * @param {{jwt: string, repository: string, ref: string, path: string}} params
+   */
+  async protectedPolicy({ jwt, repository, ref, path }) {
+    let token = null;
+    try {
+      const installation = await this.rest("GET", `/repos/${repository}/installation`, { token: jwt });
+      const minted = await this.rest("POST", `/app/installations/${installation.id}/access_tokens`, {
+        token: jwt,
+        body: { repositories: [repository.split("/")[1]], permissions: { contents: "read" } },
+      });
+      if (typeof minted?.token === "string" && minted.token !== "") token = minted.token;
+    } catch (error) {
+      if (!(error instanceof Refusal)) throw error;
+    }
+    const file = await this.rest(
+      "GET",
+      `/repos/${repository}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${encodeURIComponent(ref)}`,
+      { token },
+    );
+    if (file?.type !== "file" || file.encoding !== "base64" || typeof file.content !== "string") {
+      throw new Refusal(502, "github_error", "GitHub did not return the policy file's content");
+    }
+    return JSON.parse(Buffer.from(file.content, "base64").toString("utf8"));
   }
 
   /**
@@ -2157,6 +2312,15 @@ export function createHandler(deps) {
         };
         const runs = await github.namedCheckRuns(request.repo, request.expectedHeadSha, verdictRule.check_name);
         const run = requireTrustedVerdict(verdictRule, runs, tuple);
+        // Read the protected policy at this boundary, every time: the publisher's
+        // own drift check ran before the evidence was posted, and a verdict that
+        // is still the newest run can predate a change or withdrawal of the policy.
+        await requireCurrentPolicy(verdictRule, run, request.repo, () => github.protectedPolicy({
+          jwt,
+          repository: verdictRule.policy_repo,
+          ref: verdictRule.policy_ref,
+          path: verdictRule.policy_path,
+        }));
         return { headRepo, tuple, run };
       };
       if (verdictRule) {

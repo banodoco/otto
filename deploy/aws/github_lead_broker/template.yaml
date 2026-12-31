@@ -144,9 +144,11 @@ Parameters:
       (a middle "*" stands for exactly one non-"main" segment), and an optional
       "trusted_verdict_checks": {"owner/name": [{"base": "release/*/main",
       "check_name": "landing / no-regressions", "app_id": 123,
-      "merge_method": "MERGE"}]} to opt one repository and base in to a trusted
+      "merge_method": "MERGE", "policy_repo": "owner/name", "policy_ref": "main",
+      "policy_path": "landing-policy.json"}]} to opt one repository and base in to a trusted
       landing verdict from that exact GitHub App id instead of the
-      all-checks-green read. An entry with no repository or
+      all-checks-green read; the verdict is refused unless the policy_sha
+      it carries matches the protected policy read from policy_repo now. An entry with no repository or
       no base is ignored, so a half-written entry refuses rather than allows.
   HostLeadRoleNames:
     Type: CommaDelimitedList

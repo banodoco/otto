@@ -62,7 +62,7 @@ service only when a request arrived through the Function URL, so a direct
 | 15 | Approval only: the PR is not a draft | `409 draft_pull_request` |
 | 16 | Approval only: the App is not the PR's author | `403 self_approval` |
 | 17 | Approval into a `require_green_checks` base: at least one check, none failing or pending | `409 checks_not_green` |
-| 17b | Approval into a base opted in to `trusted_verdict_checks`: the role's own opt-in for this repository is readable, and the trusted App's `landing / no-regressions` verdict is complete, `success`, headed `verdict_reason=ok`, and bound to this exact repo, PR, base, head and tree | `409 waiting_for_evidence` / `stale_base` / `new_failure` / `missing_coverage` / `hard_gate` / `verdict_binding_mismatch`, `403 authority` / `invalid_verdict_config` |
+| 17b | Approval into a base opted in to `trusted_verdict_checks`: the role's own opt-in for this repository is readable, and the trusted App's `landing / no-regressions` verdict is complete, `success`, headed `verdict_reason=ok`, and bound to this exact repo, PR, base, head and tree | `409 waiting_for_evidence` / `stale_base` / `new_failure` / `missing_coverage` / `hard_gate` / `verdict_binding_mismatch`, `403 authority` (including a changed, withdrawn or unreadable protected policy) / `invalid_verdict_config` |
 
 The rows run in exactly the order `index.mjs` enforces them. Every refusal
 carries a stable `error` code plus `retryable` and `next_action` (and
@@ -205,7 +205,10 @@ identity and freshness of the single check the gate owner's publisher issues.
       "base": "release/*/main",
       "check_name": "landing / no-regressions",
       "app_id": 6338541,
-      "merge_method": "MERGE"
+      "merge_method": "MERGE",
+      "policy_repo": "example-org/example-repo",
+      "policy_ref": "main",
+      "policy_path": "landing-policy.json"
     }
   ]
 }
@@ -227,6 +230,11 @@ identity and freshness of the single check the gate owner's publisher issues.
   dedicated landing-verdict App, id `6338541`, once granted *Checks: Read & write*). It
   is configuration, never hardcoded. A same-named check from any other App,
   GitHub Actions or a user is never evidence (`403 authority`).
+- `policy_repo` (`owner/name`), `policy_ref` and `policy_path` are all required and
+  have no default: they name the protected landing policy the publisher
+  evaluates, and the broker assumes none. A rule missing one, or holding a value
+  that is not a plain repository, ref or relative file path (`..`, a leading
+  `/`, a query), is an unreadable rule and fails closed.
 - `merge_method` overrides the role's method for this rule only, so product
   `release/*/main` can use `MERGE` (two parents) while `main` stays `SQUASH`.
 - A rule the broker cannot read -- an unreadable `base`, a non-numeric or
@@ -248,6 +256,18 @@ tree, and finds the check run named exactly `check_name` on the pinned head whos
 header as the first line of its summary, `verdict_reason=ok`: the publisher
 writes `success` for no other reason, so a success whose header is missing,
 unreadable or names another reason is refused, never read as a pass. Its
+summary header must also carry `policy_sha=<sha256>`, the digest of the landing
+rules and this repository's inventory that the publisher judged the candidate
+under. The broker reads the protected policy file (`policy_repo` at `policy_ref`,
+`policy_path`, with a token limited to that repository and `contents: read`) and
+recomputes the same digest -- the SHA-256 of the canonical JSON (sorted keys,
+compact separators, ASCII escapes) of `{"landing": ..., "repository": ...}`, as
+`landing_verdict.policy_sha` does -- at the first read and again right before the
+pinned merge. A verdict without a readable `policy_sha` is `409
+verdict_binding_mismatch`; a policy that cannot be read or parsed, or whose
+digest differs from the verdict's, is `403 authority`, so a green published under
+a policy that has since changed or been withdrawn never authorizes a merge. A
+verdict republished under the current policy is evidence again. Its
 `external_id` must equal exactly
 
 ```
@@ -397,7 +417,7 @@ refused.
 | `allowed_close_repo_bases` | Per-repository rules for `close_pr` and `comment_pr`; defaults to the merge bases. |
 | `allowed_actions` | The operations held. Absent means `approve_and_automerge`, `close_pr`, `ready_pr`, `post_board_comment`; `comment_pr` is never held unless listed. |
 | `require_green_checks` | Bases where the broker reads the checks and merges directly. |
-| `trusted_verdict_checks` | `{"owner/name": [{"base", "check_name", "app_id", "merge_method"}]}`: explicit per-repository, per-base opt-in to one trusted landing verdict; replaces the all-checks-green read on that base only. An entry that cannot be read refuses merges on that repository closed (`403 invalid_verdict_config`) instead of falling back to any weaker read. |
+| `trusted_verdict_checks` | `{"owner/name": [{"base", "check_name", "app_id", "merge_method", "policy_repo", "policy_ref", "policy_path"}]}`: explicit per-repository, per-base opt-in to one trusted landing verdict; replaces the all-checks-green read on that base only. An entry that cannot be read refuses merges on that repository closed (`403 invalid_verdict_config`) instead of falling back to any weaker read. |
 | `boards` | `owner/name#issue` boards `post_board_comment` may write to. |
 | `merge_method`, `slug` | Optional. |
 
