@@ -100,7 +100,7 @@ The mechanical allowlist checks the full current parser.
 | `comms resolve` | `message_id` | `--issue`, `--json`, `--note`, `--reply-to`, `--repo`, `--run`, `--session`, `--state-dir` | role/actor, output, path/state |
 | `comms check-in` | — | `--ack`, `--actor`, `--actor-session`, `--blocked`, `--body-file`, `--did`, `--issue`, `--json`, `--next`, `--repo`, `--role`, `--run`, `--slot`, `--state`, `--to`, `--to-session` | role/actor, output, evidence |
 | `comms dive-brief` | — | `--board`, `--json`, `--pass`, `--scope`, `--window` | output |
-| `comms dive-record` | — | `--actor`, `--actor-session`, `--body-file`, `--json`, `--role`, `--run`, `--slot`, `--to` | role/actor, output |
+| `comms dive-record` | — | `--actor`, `--actor-session`, `--body-file`, `--json`, `--role`, `--run`, `--slot`, `--to`, `--to-session` | role/actor, output |
 | `usage` | — | — | — |
 | `usage record` | — | `--actor`, `--basis`, `--evidence`, `--host-binding`, `--input-tokens`, `--invocation-id`, `--json`, `--model`, `--observed-at`, `--output-tokens`, `--override`, `--provider`, `--reasoning-effort`, `--role`, `--route`, `--run`, `--store`, `--supersedes`, `--task`, `--total-tokens` | role/actor, output, path/state |
 | `usage summary` | — | `--json`, `--store` | output, path/state |
