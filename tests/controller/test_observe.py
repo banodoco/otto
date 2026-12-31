@@ -376,7 +376,8 @@ class PublishTests(NotifyCase):
         self.assertEqual(receipt["published"][-1], "status/status.json")
         status = put.writes[-1][1]
         self.assertEqual({"version", "tick_at", "published_at", "holder", "schedules", "launches",
-                          "last_dispatch_at", "last_receipt_at", "backlog", "held_hosts", "errors"}, set(status))
+                          "last_dispatch_at", "last_receipt_at", "backlog", "tooling", "held_hosts",
+                          "errors"}, set(status))
         self.assertEqual(status["schedules"][0]["last_status"], "completed")
         self.assertEqual(status["last_dispatch_at"], iso(NOW - timedelta(minutes=29)))
         self.assertEqual(status["held_hosts"], ["host-b"])
@@ -605,6 +606,84 @@ class DigestTests(NotifyCase):
         result = observe.run_digest(inputs=str(inputs), directory=self.dir, now=NOW, deliver=False, env={})
         self.assertGreater(result["bytes"], 0)
         self.assertIn("Lead digest", notify.Outbox(self.dir).get(result["operation_id"])["body"])
+
+
+# --------------------------------------------------------------------------- #
+# worker tooling readiness, carried into both published documents
+# --------------------------------------------------------------------------- #
+READINESS = {"status": "ready", "host": "i-0abc", "slot": iso(NOW), "declared_pin": "a" * 40,
+             "observed_pin": "a" * 40, "executable": "/usr/local/bin/omp",
+             "workspace_root": "/opt/workspace", "sender_ready": True, "fault": None,
+             "checked_at": iso(NOW - timedelta(minutes=4))}
+
+
+def with_readiness(**readiness):
+    """The first schedule of the sample evaluation, carrying one readiness record."""
+    doc = evaluation()
+    doc["schedules"][0] = {**doc["schedules"][0], "tool_readiness": {**READINESS, **readiness}}
+    return doc
+
+
+class ToolReadinessPublicationTests(NotifyCase):
+    """A reachable controller is not a host whose worker tooling was usable."""
+
+    def status(self, payload):
+        return observe.build_status(payload, published_at=NOW)
+
+    def test_a_failed_record_is_published_and_named_in_the_adherence_detail(self):
+        status = self.status(with_readiness(status="failed", sender_ready=False, fault="omp_missing"))
+        record = status["schedules"][0]["tool_readiness"]
+        self.assertEqual(("failed", False, "omp_missing"), (record["status"], record["sender_ready"],
+                                                            record["fault"]))
+        self.assertEqual("failed", status["tooling"]["status"])
+        self.assertEqual(["otto-lead-1h"], [fault["schedule_id"] for fault in status["tooling"]["faults"]])
+        self.assertEqual(["omp_missing"], [fault["fault"] for fault in status["tooling"]["faults"]])
+
+    def test_a_ready_record_is_published_as_ready_and_only_when_it_is_one(self):
+        status = self.status(with_readiness())
+        self.assertEqual("ready", status["schedules"][0]["tool_readiness"]["status"])
+        self.assertEqual({"status": "ready", "checked": 1, "faults": []}, status["tooling"])
+        # An unrecognised status is never promoted on the way out of the host.
+        self.assertEqual("unknown", self.status(with_readiness(status="probably_fine"))
+                         ["schedules"][0]["tool_readiness"]["status"])
+
+    def test_a_missing_record_is_published_absent_and_the_detail_reads_unknown(self):
+        status = self.status(evaluation())
+        self.assertNotIn("tool_readiness", status["schedules"][0])
+        self.assertEqual({"status": "unknown", "checked": 0, "faults": []}, status["tooling"])
+
+    def test_nothing_unbounded_or_credential_shaped_leaves_the_host(self):
+        status = self.status(with_readiness(status="failed", fault="ghp_" + "z" * 30,
+                                            executable="/" + "x" * 400,
+                                            workspace_root="/" + "y" * 400))
+        record = status["schedules"][0]["tool_readiness"]
+        self.assertIsNone(record["fault"])
+        self.assertEqual(200, len(record["executable"]))
+        self.assertEqual(200, len(record["workspace_root"]))
+        self.assertNotIn("ghp_", json.dumps(status))
+
+    def test_a_role_whose_tooling_failed_does_not_read_awake(self):
+        ready = self.status(with_readiness())
+        self.assertEqual("awake", observe.build_liveness(ready, evaluation())["roles"]["otto-lead"]["state"])
+        live = observe.build_liveness(self.status(with_readiness(status="failed", sender_ready=False,
+                                                                fault="omp_missing")), evaluation())
+        # The role launched, so the launch alone would have said "awake": the
+        # readiness record is what stops it, and the frozen schema carries no
+        # readiness field, so "unknown" is the only honest value left.
+        self.assertEqual("unknown", live["roles"]["otto-lead"]["state"])
+        parse_liveness_snapshot(live)  # still exactly the document Otto can read
+        self.assertEqual("unknown", live["roles"]["chairman"]["state"])
+
+    def test_the_published_documents_carry_it_end_to_end(self):
+        put = FakePut()
+        observe.publish(with_readiness(status="failed", fault="omp_missing"), directory=self.dir,
+                        put=put, env={}, now=NOW)
+        written = dict(put.writes)
+        status = written["workspace/otto-controller/status/status.json"]
+        liveness = written["workspace/otto-controller/status/liveness.json"]
+        self.assertEqual("failed", status["tooling"]["status"])
+        self.assertEqual("unknown", liveness["roles"]["otto-lead"]["state"])
+        self.assertEqual("unknown", parse_liveness_snapshot(liveness)["otto-lead"].state)
 
 
 # --------------------------------------------------------------------------- #

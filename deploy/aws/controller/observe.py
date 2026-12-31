@@ -43,6 +43,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
 
+from otto.core import tool_readiness as readiness
+
 from . import notify
 
 __all__ = ["ObserveRefused", "build_status", "build_liveness", "fleet_projection", "publish",
@@ -107,6 +109,21 @@ def _dump(document: Any) -> bytes:
 # --------------------------------------------------------------------------- #
 # the three documents
 # --------------------------------------------------------------------------- #
+def _readiness_row(value: Any) -> dict | None:
+    """One bounded, de-secreted tool-readiness record, or nothing to publish.
+
+    The service's record is re-bounded here rather than trusted: this adapter is
+    the last writer before the document leaves the host, and a readiness record
+    that never existed is published as absent — which Pulse reads as *unknown* —
+    rather than as a ready one.
+    """
+    if value is None:
+        return None
+    clean = readiness.sanitize(value)
+    return {field: notify.redact(text)[:readiness.MAX_TEXT] if isinstance(text, str) else text
+            for field, text in clean.items()}
+
+
 def _schedule_row(row: Any, index: int) -> dict:
     if not isinstance(row, Mapping) or not isinstance(row.get("name"), str) or not row["name"]:
         raise ObserveRefused(f"schedules[{index}] has no name")
@@ -122,6 +139,8 @@ def _schedule_row(row: Any, index: int) -> dict:
     for field in ("role", "host"):
         if row.get(field):
             out[field] = notify.redact(row[field])[:128]
+    if (record := _readiness_row(row.get("tool_readiness"))) is not None:
+        out["tool_readiness"] = record
     return out
 
 
@@ -158,6 +177,8 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
     errors = payload.get("errors") or []
     if not isinstance(held, list) or not isinstance(backlog, Mapping) or not isinstance(errors, list):
         raise ObserveRefused("held_hosts, backlog and errors must be a list, an object and a list")
+    tooling = readiness.summarize({row["name"]: row["tool_readiness"] for row in rows
+                                   if row.get("tool_readiness") is not None}, end=tick)
     delivery = payload.get("delivery")
     if delivery is not None:
         if (not isinstance(delivery, Mapping) or delivery.get("status") not in ("ok", "degraded", "unconfigured")
@@ -177,6 +198,7 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
         "last_dispatch_at": _latest(launches, DISPATCHED),
         "last_receipt_at": _latest(launches),
         "backlog": json.loads(notify.redact(json.dumps(backlog, default=str))),
+        "tooling": tooling,
         **({"delivery": delivery} if delivery is not None else {}),
         "held_hosts": sorted({notify.redact(h)[:128] for h in held}),
         "errors": [notify.redact(e)[:300] for e in errors[:MAX_ERRORS]],
@@ -184,9 +206,19 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
 
 
 def build_liveness(status: Mapping[str, Any], payload: Mapping[str, Any]) -> dict:
-    """``{version: 1, published_at, roles}``, proven parseable by the Otto directory."""
+    """``{version: 1, published_at, roles}``, proven parseable by the Otto directory.
+
+    A launch the controller recorded is not, by itself, a role that woke: a role
+    whose host reported unusable worker tooling reads ``unknown`` here rather
+    than ``awake``, because the pin, executable or sender its launch needed was
+    the thing that failed. The frozen snapshot schema carries no readiness field,
+    so this is the one place liveness may reflect it.
+    """
     from otto.runtime.directory import parse_liveness_snapshot  # noqa: PLC0415 - adapter side only
 
+    cutoff = _parse_ts(status.get("published_at")) or _now()
+    unready = {row.get("role") for row in status["schedules"]
+               if row.get("role") and readiness.classify(row.get("tool_readiness"), end=cutoff) == "failed"}
     asks = ((payload.get("backlog") or {}).get("open_asks_by_role") or {})
     seen: dict[str, datetime] = {}
     awake: set[str] = set()
@@ -208,7 +240,8 @@ def build_liveness(status: Mapping[str, Any], payload: Mapping[str, Any]) -> dic
     for role in sorted({*seen, *schedule_role.values()}):
         stamp = seen.get(role)
         count = asks.get(role, 0)
-        roles[role] = {"state": "awake" if role in awake else ("asleep" if stamp else "unknown"),
+        roles[role] = {"state": "unknown" if role in unready
+                       else "awake" if role in awake else ("asleep" if stamp else "unknown"),
                        "last_seen_at": _iso(stamp) if stamp else None,
                        "open_asks": count if type(count) is int and count >= 0 else 0}
     document = {"version": 1, "published_at": status["published_at"], "roles": roles}

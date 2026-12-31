@@ -10,11 +10,13 @@ from __future__ import annotations
 
 from collections import defaultdict
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 from typing import Literal
 
+from .core import tool_readiness
 from .core.dispatch_vocabulary import canonical_task
+from .core.tool_readiness import MAX_TEXT, TOOL_READINESS_MAX_AGE, ToolReadiness
 
 
 DispatchBlocker = Literal['admission_busy', 'missing_grant', 'no_worker', 'schedule_disabled', 'permit_expired', 'dirty_checkout',
@@ -113,17 +115,42 @@ class DispatchEvidence:
 @dataclass(frozen=True)
 class HostObservation:
     """The dispatcher's host, observed by the source itself: reachable and running, and
-    nothing more. It says nothing about any task, so it never recovers one."""
+    nothing more. It says nothing about any task, so it never recovers one.
+
+    ``tool_readiness`` is the *other* question about the same host — whether the
+    worker tooling on it was usable — carried beside it and never inside it:
+    :func:`host_healthy` reads reachability alone, :func:`tool_ready` reads the
+    record alone, and neither one can answer for the other.
+    """
 
     host: str
     observed_at: datetime
     reachable: bool
     running: bool
+    tool_readiness: ToolReadiness | None = None
 
     def __post_init__(self):
         if (not self.host.strip() or not _time(self.observed_at)
                 or not isinstance(self.reachable, bool) or not isinstance(self.running, bool)):
             raise ValueError('expected a named host, a timezone-aware time and boolean reachable and running')
+        if self.tool_readiness is not None and not isinstance(self.tool_readiness, ToolReadiness):
+            raise ValueError('expected the host\'s tool readiness as its bounded record, or nothing')
+
+
+@dataclass(frozen=True)
+class HostState:
+    """The two independent answers about one host, at one instant.
+
+    ``reachable`` is the host being up; ``tool_ready`` is its worker tooling
+    being usable — ``True``, ``False`` for a proven fault, ``None`` when the
+    proof is missing or stale. A reachable host with unusable tooling reads
+    ``(True, False)`` and carries the ``fault`` that names what to fix.
+    """
+
+    reachable: bool | None
+    tool_ready: bool | None
+    fault: str | None
+    checked_at: datetime | None
 
 
 @dataclass(frozen=True)
@@ -188,18 +215,72 @@ def _covered(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> boo
         for item in snapshot.expectations)
 
 
-def host_healthy(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool | None:
-    """Whether the host the source observed was reachable and running at ``end``.
-
-    ``None`` when no host was observed, the observation came after ``end`` or the
-    snapshot no longer holds at ``end``: an unknown host is not a healthy one. This reads
-    no task, finding or evidence, and no task, finding or evidence reads it: a healthy
-    host with a stalled or missed dispatch is still stalled or missed.
-    """
+def _observed_host(snapshot: ExpectedDispatchSnapshot | None, end: datetime) -> HostObservation | None:
+    """The host observation, while it still holds at ``end``."""
     host = snapshot.host if snapshot else None
     if host is None or not host.observed_at <= end <= snapshot.valid_until:
         return None
-    return host.reachable and host.running
+    return host
+
+
+def host_reachable(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool | None:
+    """Whether the host the source observed was reachable and running at ``end``.
+
+    ``None`` when no host was observed, the observation came after ``end`` or the
+    snapshot no longer holds at ``end``: an unknown host is not a healthy one.
+    Reachability says nothing about the host's tooling — that is
+    :func:`tool_ready` — and nothing about any task.
+    """
+    host = _observed_host(snapshot, end)
+    return None if host is None else host.reachable and host.running
+
+
+def host_healthy(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool | None:
+    """The reachability answer, under the name the Pulse document already carries.
+
+    Untouched by tool readiness: a healthy host with a stalled or missed dispatch
+    is still stalled or missed, and a healthy host whose tooling failed is still
+    a healthy host with a *separate* fault :func:`host_tooling_fault` names.
+    """
+    return host_reachable(snapshot, end=end)
+
+
+def tool_ready(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
+               max_age: timedelta = TOOL_READINESS_MAX_AGE) -> bool | None:
+    """Whether the host's worker tooling was *proven* usable at ``end``.
+
+    ``True`` only for a ``ready`` record whose sender is not unready and whose
+    observed pin matches the declared one. ``False`` for an explicit failure —
+    ``status == "failed"`` or ``sender_ready is False`` — which no reachable host
+    and no green launch may clear. ``None`` for a missing, stale, future-dated or
+    undated record: absent proof is unknown, never healthy.
+    """
+    return host_state(snapshot, end=end, max_age=max_age).tool_ready
+
+
+def host_tooling_fault(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
+                       max_age: timedelta = TOOL_READINESS_MAX_AGE) -> str | None:
+    """The bounded, actionable fault on the host's tooling, or ``None``.
+
+    Only a *proven* failure produces one, so the fault survives every later
+    observation that carries no fresh readiness proof of its own.
+    """
+    return host_state(snapshot, end=end, max_age=max_age).fault
+
+
+def host_state(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
+               max_age: timedelta = TOOL_READINESS_MAX_AGE) -> HostState:
+    """Both host answers at once, so no caller can read one as the other."""
+    host = _observed_host(snapshot, end)
+    if host is None:
+        return HostState(None, None, None, None)
+    record = host.tool_readiness
+    state = tool_readiness.classify(record, end=end, max_age=max_age)
+    return HostState(
+        host.reachable and host.running,
+        True if state == 'ready' else False if state == 'failed' else None,
+        tool_readiness.fault_message(record, host=host.host) if state == 'failed' else None,
+        record.checked_at if record is not None else None)
 
 
 def expected_dispatch_visibility(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool:
@@ -243,7 +324,12 @@ def _finding(item, *, state, reason, action='', open=False, start=None, progress
         start.ref if start else '')
 
 
-def _assess(item, *, end, observed_at, visible, evidence, trusted):
+def _tooling(action, fault):
+    """The action a caller can actually take first, when the host's tooling is the cause."""
+    return action if not fault else f'{fault.rstrip(".")}. {action}'[:MAX_TEXT]
+
+
+def _assess(item, *, end, observed_at, visible, evidence, trusted, tooling=None):
     due = item.due_at <= end
     start, progress = (None, None)
     visible = visible and item.observed
@@ -263,18 +349,18 @@ def _assess(item, *, end, observed_at, visible, evidence, trusted):
     if not visible or observed_at < item.due_at:
         cause = f'. Last observed: {_BLOCKERS[item.blocker][0]}' if item.blocker else ''
         return _finding(item, state='unknown', reason='Current dispatch or execution evidence is missing' + cause,
-                        action='Verify the expected dispatch and its execution evidence', open=True,
-                        start=start)
+                        action=_tooling('Verify the expected dispatch and its execution evidence', tooling),
+                        open=True, start=start)
     missed_at = observed_at if start is None else item.due_at if start.observed_at > item.due_at else None
     if start and not item.blocker:
         return _finding(item, state='running', reason='Verified start is awaiting verified progress',
-                        action='Verify progress on the current attempt', start=start,
+                        action=_tooling('Verify progress on the current attempt', tooling), start=start,
                         open=item.missed_at is not None or missed_at is not None, missed_at=missed_at)
     blocker = item.blocker or ('no_worker' if not item.binding else None)
     reason, action = (_BLOCKERS[blocker] if blocker else
                       ('No verified start for the expected dispatch', 'Verify the start and progress'))
-    return _finding(item, state='open', reason=reason, action=action, open=True, start=start,
-                    missed_at=missed_at or observed_at)
+    return _finding(item, state='open', reason=reason, action=_tooling(action, tooling), open=True,
+                    start=start, missed_at=missed_at or observed_at)
 
 
 def reduce_expected_dispatches(snapshot: ExpectedDispatchSnapshot | None, *,
@@ -284,6 +370,7 @@ def reduce_expected_dispatches(snapshot: ExpectedDispatchSnapshot | None, *,
         return ()
     visible = _covered(snapshot, end=end)
     trusted = {_principal(actor) for actor in snapshot.trusted_verifiers} - {''}
+    tooling = host_tooling_fault(snapshot, end=end)
     evidence = defaultdict(list)
     for event in snapshot.evidence:
         evidence[_identity(event)].append(event)
@@ -295,6 +382,6 @@ def reduce_expected_dispatches(snapshot: ExpectedDispatchSnapshot | None, *,
             continue
         shown.add(ident)
         findings.append(_assess(item, end=end, observed_at=snapshot.observed_at,
-                                visible=visible,
+                                visible=visible, tooling=tooling,
                                 evidence=evidence[ident], trusted=trusted))
     return tuple(findings)
