@@ -41,9 +41,12 @@ include-package-data = false
 # Each first-party pack ships its own manifest beside the modules it declares
 # (P3-4): `otto packs check otto/packs/<id>` reads exactly this file. The glob
 # is on the parent so a pack that ships no modules -- `marketing` is declared
-# only -- is not silently left out of the wheel.
+# only -- is not silently left out of the wheel. A pack's declared routing
+# default travels the same way, so an installed wheel materializes the same
+# ``model-routing.yaml`` an authored checkout does (MA-8).
 "otto.packs" = [
     "*/*.toml",
+    "*/routing/*.yaml",
 ]
 "otto.accounting" = [
     "*.yaml",

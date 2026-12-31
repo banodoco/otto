@@ -10,6 +10,7 @@ import tomllib
 import unittest
 
 from otto.config import load_workspace
+from otto.pack_manifest import load_pack
 from otto.records import load_records
 from otto.skills import SkillConfig
 from otto.skills.builder import expected_packages
@@ -112,9 +113,18 @@ class PackagingTests(unittest.TestCase):
             self.assertTrue(matches, pattern)
             found.update(matches)
         # Every pack the catalogue walks ships its own manifest, so an installed
-        # wheel reads the same packs as the checkout rather than refusing one.
+        # wheel reads the same packs as the checkout rather than refusing one,
+        # and every routing default a pack declares travels beside it, so an
+        # installed wheel materializes the same table an authored checkout does
+        # (MA-8).
         expected = {p.relative_to(SOURCE)
                     for p in (SOURCE / "otto/packs").glob("*/pack.toml")}
+        expected.update(Path("otto/packs") / pack.parent.name / source
+                        for pack in (SOURCE / "otto/packs").glob("*/pack.toml")
+                        for template in load_pack(pack).contributes.get(
+                            "organisation_templates", {}).values()
+                        if isinstance(template, dict) and template.get("routing")
+                        for source in [template["routing"]])
         self.assertTrue(expected)
         self.assertEqual(found, expected)
         return found

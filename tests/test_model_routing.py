@@ -40,6 +40,9 @@ from otto.config import load_workspace
 REPO = Path(__file__).resolve().parents[1]
 DEV_ROUTING = REPO / "dev" / "model-routing.yaml"
 EXAMPLE_ROUTING = REPO / "examples" / "model-routing.yaml"
+#: The delivery pack's pinned routing default for the ``software`` template (MA-8).
+PINNED_ROUTING = (REPO / "otto" / "packs" / "delivery" / "routing"
+                  / "software-model-routing.yaml")
 
 #: A second, deliberately unrelated workspace profile.
 CUSTOM = """\
@@ -502,17 +505,17 @@ class ShippedDocumentsTests(unittest.TestCase):
     REQUIRED_FIELDS = {"role", "model", "provider", "model_id", "effort", "transport",
                        "delegate_to", "read_only", "independent", "use_for"}
 
-    #: Every route the two shipped documents declare, and nothing else.
+    #: Every route the shipped documents declare, and nothing else.
     CANONICAL_ROUTES = {"N", "X", "S", "T", "review", "plan_judgment", "advisor",
                         "triage", "lead"}
 
-    #: Every alias the two shipped documents declare.
+    #: Every alias the shipped documents declare.
     CANONICAL_ALIASES = {"deepseek", "deepseek-flash", "sonnet", "astra", "opus", "neon",
                          "modal", "modal-nf", "modal-flash", "bedrock", "gcp", "codex",
                          "codex-bedrock"}
 
-    def test_the_workspace_and_example_files_share_one_schema(self):
-        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+    def test_every_shipped_file_shares_one_schema(self):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
             with self.subTest(path=path):
                 table = load_routing(path=path)
                 self.assertTrue(table["routes"])
@@ -526,14 +529,14 @@ class ShippedDocumentsTests(unittest.TestCase):
                 for alias, model in table["aliases"].items():
                     self.assertTrue(model)
 
-    def test_the_canonical_routes_exist_in_both_documents(self):
-        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+    def test_the_canonical_routes_exist_in_every_shipped_document(self):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
             with self.subTest(path=path):
                 self.assertEqual(set(load_routing(path=path)["routes"]),
                                  self.CANONICAL_ROUTES)
 
     def test_the_canonical_roles_and_aliases_exist(self):
-        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
             with self.subTest(path=path):
                 table = load_routing(path=path)
                 # `qualifier` is a role onto the existing `lead` route (Gemini 4
@@ -547,7 +550,7 @@ class ShippedDocumentsTests(unittest.TestCase):
                 self.assertEqual(set(table["routes"]), self.CANONICAL_ROUTES)
 
     def test_every_route_points_at_an_alias_and_leads_run_on_neon(self):
-        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
             with self.subTest(path=path):
                 table = load_routing(path=path)
                 aliases = table["aliases"]
@@ -560,16 +563,18 @@ class ShippedDocumentsTests(unittest.TestCase):
                 self.assertEqual(table["routes"]["T"]["model"], aliases["opus"])
 
     def test_the_judgment_routes_are_read_only_and_delegating_routes_delegate(self):
-        table = load_routing(path=DEV_ROUTING)
-        for name in ("T", "review", "plan_judgment", "advisor"):
-            with self.subTest(name=name):
-                entry = table["routes"][name]
-                self.assertTrue(entry["read_only"], name)
-                self.assertNotIn(entry["transport"], ("", None))
-        for name in ("X", "S"):
-            with self.subTest(name=name):
-                self.assertEqual(table["routes"][name]["delegate_to"], "N")
-        self.assertFalse(table["routes"]["lead"]["read_only"])
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
+            table = load_routing(path=path)
+            for name in ("T", "review", "plan_judgment", "advisor"):
+                with self.subTest(path=path, name=name):
+                    entry = table["routes"][name]
+                    self.assertTrue(entry["read_only"], name)
+                    self.assertNotIn(entry["transport"], ("", None))
+            for name in ("X", "S"):
+                with self.subTest(path=path, name=name):
+                    self.assertEqual(table["routes"][name]["delegate_to"], "N")
+            with self.subTest(path=path, name="lead"):
+                self.assertFalse(table["routes"]["lead"]["read_only"])
 
     def test_no_core_module_carries_a_vendor_model_literal(self):
         vendor = re.compile(r"(?i)(deepseek|claude|gpt|gemini|glm|astra|luna|terra|"
@@ -645,7 +650,7 @@ class RequiredRoutesTests(unittest.TestCase):
         self.assertEqual(missing_required_routes(None), list(REQUIRED_RUBRIC_ROUTES))
 
     def test_the_shipped_documents_name_every_required_route(self):
-        for path in (DEV_ROUTING, EXAMPLE_ROUTING):
+        for path in (DEV_ROUTING, EXAMPLE_ROUTING, PINNED_ROUTING):
             with self.subTest(path=path):
                 self.assertEqual(missing_required_routes(load_routing(path=path)), [])
 

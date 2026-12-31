@@ -1323,6 +1323,15 @@ class OrganisationTemplate:
     :data:`DIGESTED_FIELDS`, so declaring them in a pack preserves every pin a
     workspace has already recorded (``otto.toml`` authenticates the digest on
     load) while a pin bump that changes the seeded bytes is still reported.
+
+    ``routing`` names this selection's one versioned routing default: the
+    ``model-routing.yaml`` table a workspace that selects this template
+    materializes its own document from (``otto.runtime.routing``). Like
+    ``seeds``/``appends`` it is starter data rather than pin identity — the
+    *content* digest a workspace records in its own file's provenance is what a
+    preview and an invalidation compare — so declaring, moving or editing a
+    default moves no pin, and a default that changes under one version label is
+    still visible.
     """
 
     version: str
@@ -1335,6 +1344,7 @@ class OrganisationTemplate:
     copies: tuple[tuple[str, str], ...] = ()
     seeds: tuple[tuple[str, str], ...] = ()
     appends: tuple[tuple[str, str], ...] = ()
+    routing: str = ""
 
 
 @dataclass(frozen=True)
@@ -1394,7 +1404,7 @@ TEMPLATE_CAPABILITY = "organisation_templates"
 #: The closed key set of one such entry: exactly the starter values it owns.
 TEMPLATE_KEYS = frozenset({"version", "project_templates", "starter_paths", "documents",
                            "declarations", "copies", "seeds", "appends",
-                           "replaceable", "settings"})
+                           "replaceable", "settings", "routing"})
 #: The fields a recorded pin authenticates (see ``OrganisationTemplate``).
 DIGESTED_FIELDS = ("version", "project_templates", "starter_paths", "settings",
                    "replaceable", "documents", "declarations", "copies")
@@ -1507,6 +1517,16 @@ def _template_names(body, key: str, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
+def _template_source(body, key: str, where: str) -> str:
+    """One declared source path inside the pack, or ``""`` when it declares none."""
+    if key not in body:
+        return ""
+    value = body[key]
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"{where}: {key} must be a non-empty path inside the pack")
+    return value
+
+
 def _template_pairs(body, key: str, where: str) -> tuple[tuple[str, str], ...]:
     value = body.get(key, {})
     if not isinstance(value, dict) or not all(
@@ -1559,7 +1579,8 @@ def _template_entry(name: str, body, pack: Path) -> OrganisationTemplate:
         declarations=_template_names(body, "declarations", where),
         copies=_template_pairs(body, "copies", where),
         seeds=_template_pairs(body, "seeds", where),
-        appends=_template_pairs(body, "appends", where))
+        appends=_template_pairs(body, "appends", where),
+        routing=_template_source(body, "routing", where))
 
 
 @dataclass(frozen=True)
@@ -1893,6 +1914,57 @@ def _resolve_declared(name: str, packs: Iterable = (), *, catalogue=None):
     """The entry one template name resolves to, and the pack root that ships it."""
     resolved = _declared_template(name, packs, catalogue=catalogue)
     return resolved.entry, (resolved.pack.root if resolved.pack else None)
+
+
+def pinned_routing(name: str, *, packs: Iterable = (), catalogue=None) -> dict:
+    """The one routing default a selected workspace template declares, and its bytes.
+
+    The pack-contract half of the workspace resolution in
+    ``otto.runtime.routing``: ``name`` is an organisation template — the name a
+    workspace's ``[organisation]`` pin holds — and the returned mapping is the
+    default its publishing pack declares::
+
+        {"pack": ..., "template": ..., "version": ..., "source": ...,
+         "digest": ..., "text": ...}
+
+    ``source`` is the declared path inside that pack, ``digest`` the SHA-256 of
+    exactly the bytes read, and ``text`` the document a workspace materializes
+    its own ``model-routing.yaml`` from, recording ``digest`` as its
+    provenance. Nothing is written, no pack is fetched and no workspace is
+    touched: one declared default, read through the one loader.
+
+    Refused by name (``ValueError``): a template that declares no default, a
+    declared path that leaves its pack, and a declared path that is not a UTF-8
+    file beside its pack.
+    """
+    declared = _declared_template(name, packs, catalogue=catalogue)
+    entry = declared.entry
+    if not entry.routing:
+        raise ValueError(
+            f"organisation template {name!r} declares no routing default; "
+            "add one `routing` source to its pack's organisation template")
+    source = entry.routing
+    parts = PurePosixPath(source).parts
+    if not parts or PurePosixPath(source).is_absolute() or ".." in parts or "\\" in source:
+        raise ValueError(
+            f"organisation template {name!r} declares routing default {source!r}, "
+            "which must be a relative path inside its pack")
+    layers = _template_layers(PACKAGE_ROOT, declared.pack.root if declared.pack else None)
+    path = _resource(layers, source)
+    if not path.is_file():
+        raise ValueError(
+            f"organisation template {name!r} declares routing default {source!r}, "
+            f"which is not a file beside {layers[0]}")
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise ValueError(
+            f"organisation template {name!r} routing default {source!r} is not "
+            f"UTF-8 text: {exc}") from None
+    return {"pack": declared.pack.id if declared.pack else "",
+            "template": name, "version": entry.version, "source": source,
+            "digest": hashlib.sha256(raw).hexdigest(), "text": text}
 
 
 def _template_preset(name: str, declared: DeclaredTemplate) -> tuple[TemplatePreset, ...]:
