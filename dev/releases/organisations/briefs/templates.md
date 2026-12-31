@@ -9,7 +9,7 @@
 
 **Release:** [organisations](../../organisations.md)
 
-**Status:** active
+**Status:** paused
 
 **State:** Every card through the `R1` corrections is landed on `main`; both `R` rounds read 100% closed. Under the [22 December 2026 owner decision](https://github.com/banodoco/otto/issues/174#issuecomment-7972308637), Milestone `T1` is split into **`T1-SW`** (Otto dev's live `SW-8` switch and the released pin) and **`T1-TM`** (the Marketing live switch), and `TM-8` plus `SW-9`/`SW-10`/`SW-11` execute against `main` ahead of those tags — the tags record the published pins and live switches, not preconditions of the rehearsals. `TM-8` and `SW-10` landed on Otto main. Astrid-dev’s Lead [merged SW-9](https://github.com/banodoco/astrid-dev/pull/6563) and [acknowledged the handoff](https://github.com/banodoco/astrid-dev/issues/5140#issuecomment-8174100866). The owner reserved `SW-11` for the next project and retains the tag, pin and live switch decisions. No consumer switch, new package or publication is authorized by this launch.
 

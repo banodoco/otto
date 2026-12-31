@@ -30,7 +30,6 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Software development template](projects/software-development-template/plan.md)
 - [Standing permissions](projects/standing-permissions/plan.md)
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
-- [Unified pulse and task events](projects/unified-pulse-and-task-events/plan.md)
 - [Workspace management](projects/workspace-management/plan.md)
 
 ### Open decisions

@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-organisation-templates; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Templates](../../releases/organisations/briefs/templates.md) (active)
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Templates](../../releases/organisations/briefs/templates.md) (paused)
 <!-- block:delivery-links:end -->
 
 **Project:** Organisation templates
