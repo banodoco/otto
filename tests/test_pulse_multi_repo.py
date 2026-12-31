@@ -15,6 +15,7 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
 from otto import cli
 from otto.config import load_workspace
@@ -25,6 +26,7 @@ from otto.surfaces import Change, RestSource, classify
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW
 from test_pulse import pulse, read_report as read_pulse, state, world
+from test_pulse_events import END, Reader, ago, fixture, stamp
 
 
 class MultiRepoDeclarationTests(unittest.TestCase):
@@ -194,3 +196,45 @@ steps = { approved = "accepted" }
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class StaleReviewConflicts(unittest.TestCase):
+    """A listing never says whether an old review conflicts; the live read asks for it."""
+
+    OLD = dict(number=50, title='old', head={'ref': 'task/a/A-2', 'sha': 'f' * 40}, base={'ref': 'main'},
+               created_at=stamp(ago(30)), updated_at=stamp(ago(30)), user={'login': 'dev'}, draft=False,
+               html_url='https://github.com/org/app/pull/50')
+
+    class Source:
+        def __init__(self, word):
+            self.word, self.asked = word, []
+
+        def merge_states(self, numbers):
+            self.asked.append(list(numbers))
+            return {number: {'merge_state': self.word} for number in numbers}
+
+    def read(self, source, *, at=None):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture(root)
+            with mock.patch('otto.pulse.repository_source', return_value=source):
+                return cli._read_pulse(load_workspace(root), windows=('24h',), at=at,
+                                       read=Reader(pulls=[self.OLD]), dates=lambda repo, shas: {},
+                                       end=END)
+
+    def review_state(self, source, **kwargs):
+        rows = [row for row in self.read(source, **kwargs).open_prs if row['id'] == 'org/app#50']
+        return rows[0]['review_state'] if rows else None
+
+    def test_a_conflict_the_read_found_reaches_the_open_review(self):
+        source = self.Source('conflicting')
+        self.assertEqual(self.review_state(source), 'conflicts')
+        self.assertEqual(source.asked, [[50]])
+
+    def test_an_unknown_answer_never_reads_as_a_conflict_or_as_clean(self):
+        self.assertNotEqual(self.review_state(self.Source('unknown')), 'conflicts')
+
+    def test_a_past_instant_asks_nothing_of_today(self):
+        source = self.Source('conflicting')
+        self.assertNotEqual(self.review_state(source, at=END.isoformat()), 'conflicts')
+        self.assertEqual(source.asked, [])

@@ -200,7 +200,8 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
                           'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
-                          'expected_dispatches', 'expected_dispatch_coverage', 'host_healthy')
+                          'obligations', 'expected_dispatches', 'expected_dispatch_coverage',
+                          'host_healthy')
 
 
 @dataclass(frozen=True)
@@ -573,11 +574,15 @@ class ChildRow:
     flow: CardFlow | None = None
     #: The ``bottlenecks`` this row shows, its own and those it inherits.
     bottleneck_ids: tuple[str, ...] = ()
+    #: The ``obligations`` this row holds: those it owns and those that name it among their
+    #: ``affected_scopes``. A row's own ``state`` never reads them, so a lane that merged
+    #: lately stays ``MOVING`` while an unresolved dependency still shows here.
+    obligation_ids: tuple[str, ...] = ()
 
 
 #: Row and ask keys emitted only when they say something.
 _OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read', 'flow',
-                      'bottleneck_ids')
+                      'bottleneck_ids', 'obligation_ids')
 
 
 def _drop_unsaid(row):
@@ -672,6 +677,59 @@ class Concern:
 
 
 @dataclass(frozen=True)
+class Dependency:
+    """One pull request an :class:`Obligation` waits on, as this read finds it.
+
+    ``state`` is ``open``, ``draft``, ``superseded``, ``merged``, ``closed`` (without
+    merging) or ``unread`` (not in this read). ``merge_state`` is a word of
+    :data:`otto.core.observations.MERGE_STATES`: ``unknown`` whenever nothing read it,
+    never ``mergeable``. ``checks`` is its head's CI and ``scope`` the scope owning it.
+    """
+
+    id: str
+    state: str
+    merge_state: str = 'unknown'
+    checks: str | None = None
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
+class Obligation:
+    """One consumer's obligation on a supplier: a held wait carried by a board report.
+
+    ``id`` is the canonical, board-scoped identity of the wait, so the same wait is
+    one row however many reports repeat it and a mirror on another board is another.
+    ``scope`` owns it; ``affected_scopes`` are the other scopes it touches and
+    ``accountable`` the role that answers for it. ``due`` is the time it was *first*
+    due (an ETA slide never moves it) and ``overdue`` whether that has passed.
+    ``attempt`` is the newest direct pull request of the latest report and
+    ``evidence`` the report that still carries it. ``owning_pr`` is the one pull
+    request holding it up: the first of its ``dependencies`` not merged, else
+    ``attempt``. ``loud`` is set when the wait is blocked at once (``review_basis``
+    ``blocked``), overdue, or a dependency cannot land as it stands (conflicting,
+    failing, closed, superseded or draft); ``impact`` is the number of distinct scopes
+    it holds up, ``scope`` included, so it counts each consumer once.
+    """
+
+    id: str
+    scope: str
+    affected_scopes: tuple[str, ...] = ()
+    accountable: str = ''
+    reason: str = ''
+    review_basis: str = ''
+    since: str = ''
+    due: str = ''
+    overdue: bool = False
+    attempt: str = ''
+    evidence: str = ''
+    receipt: str = ''
+    owning_pr: str = ''
+    dependencies: tuple[Dependency, ...] = ()
+    loud: bool = False
+    impact: int = 1
+
+
+@dataclass(frozen=True)
 class PulseV2:
     """One ``otto.pulse/2`` document, read for ``viewer``. ``elapsed_s`` is what
     the read cost."""
@@ -715,6 +773,9 @@ class PulseV2:
     accountability: dict[str, str] = field(default_factory=dict)
     accountability_evidence: dict[str, dict] = field(default_factory=dict)
     concerns: tuple[Concern, ...] = ()
+    #: Every unresolved consumer-to-supplier wait the scope touches, loudest and widest
+    #: first: each is stored once and every row's ``obligation_ids`` names it.
+    obligations: tuple[Obligation, ...] = ()
     expected_dispatches: tuple[ExpectedDispatchFinding, ...] = ()
     expected_dispatch_coverage: str | None = None
     #: Whether the dispatcher's host was observed reachable and running at ``generated_at``;
@@ -788,8 +849,8 @@ def _fits(document) -> bool:
 #: in order: ``(table, oldest first)``. Open pull requests list oldest first and
 #: lose the oldest; every other table lists what matters most first.
 _LAST_RESORT = (('open_prs', True), ('asks', False), ('blockers', False), ('stale_waits', False),
-                ('dropped', False), ('gaps', False), ('children', False),
-                ('expected_dispatches', False))
+                ('dropped', False), ('obligations', False), ('gaps', False),
+                ('children', False), ('expected_dispatches', False))
 
 
 def _last_resort(document):
