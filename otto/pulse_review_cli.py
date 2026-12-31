@@ -308,15 +308,23 @@ def _respond(args, workspace, binding, now):
     return response
 
 
+def _malformed_check_in(post, error):
+    """One check-in-shaped post the codec refuses, named for the reader.
+
+    The board grammar is the one this reader parses, so a post written in it
+    that will not parse is a real check-in that never landed: it is named with
+    its comment URL and the parse error rather than dropped in silence, and the
+    rest of the history is still returned.
+    """
+    return f"Malformed check-in at {post.url} (comment {post.comment_id}): {error}"
+
+
 def _message(post, route):
     if (post.edited or post.type != "STATUS" or post.run != route.mailbox_run
             or post.board != f"{route.repo}#{route.issue}" or post.role != route.assignment
             or not route.trusted or login(post.author) not in {login(x) for x in route.trusted}):
         return None
-    try:
-        msg = parse_message(post.body)
-    except BoardFormatError:
-        return None
+    msg = parse_message(post.body)
     # Legacy check-ins sometimes describe the host. This only establishes
     # last board activity. A managed receipt requires the canonical session.
     matches = msg.from_session == route.session or (
@@ -418,9 +426,17 @@ class Observations:
             route = self.routes.get(post.role)
             if not route:
                 continue
-            msg = _message(post, route)
+            try:
+                msg = _message(post, route)
+            except BoardFormatError as exc:
+                self.history_gaps.append(_malformed_check_in(post, exc))
+                continue
             if not msg:
-                record = self._historical(post, route)
+                try:
+                    record = self._historical(post, route)
+                except BoardFormatError as exc:
+                    self.history_gaps.append(_malformed_check_in(post, exc))
+                    continue
                 if record:
                     self.records.append(record)
                 continue
@@ -512,10 +528,7 @@ class Observations:
                 or post.board != f"{route.repo}#{route.issue}" or post.role != route.assignment
                 or not writer.has_reviews(post.body)):
             return None
-        try:
-            msg = parse_message(post.body)
-        except BoardFormatError:
-            return None
+        msg = parse_message(post.body)
         checkin = parse_checkin(msg.body)
         data = writer.decode_reviews(msg.body)
         if not checkin or not data:
