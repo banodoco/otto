@@ -1006,6 +1006,79 @@ class PassOneExclusionTests(unittest.TestCase):
             _comms_dive_brief(_DiveBriefArgs(["other/repo#7"]), self.workspace), 0)
 
 
+class DiveRecordEnvelopeTests(unittest.TestCase):
+    """astrid-dev#5476: a DEEP record's envelope must round-trip the real codec.
+
+    ``_comms_dive_record`` built its ``BoardMessage`` with ``from_session`` set
+    and ``to_session`` hardcoded ``None``, so ``format_message`` refused every
+    record -- ``missing board header field 'to_session' for session routing`` --
+    before a single provider call. These pin the symmetric default that
+    ``comms check-in`` already uses and prove the produced envelope parses back
+    unchanged (a mocked ``board_post.post`` never reached the codec).
+    """
+
+    DEEP = ("window: 2026-12-22\npattern: p\nevidence: e\n"
+            "change made: c\nescalation: none")
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+
+    def _workspace(self):
+        from types import SimpleNamespace
+        return SimpleNamespace(config=SimpleNamespace(
+            name="otto-dev", deep_dive_log="banodoco/otto#839",
+            board_type_extensions=None))
+
+    def _args(self, *, to, to_session):
+        from types import SimpleNamespace
+        path = self.root / "deep.txt"
+        path.write_text(self.DEEP, encoding="utf-8")
+        return SimpleNamespace(
+            root=self.root, slot="d@2026-12-22T18:00Z", role="chairman",
+            body_file=path, run="run-1", actor="chairman",
+            actor_session="chair-session", to=to, to_session=to_session, json=False)
+
+    def _run(self, *, to, to_session):
+        from otto.bootstrap import comms as comms_dispatch
+        from otto.cli import emitter
+        from otto.packs.boards.boards import format_message, parse_message
+
+        # The moved use case renders through the shared emitter the CLI wires at
+        # import; wire it here so this test also stands alone.
+        comms_dispatch.wire(emitter)
+        captured = {}
+
+        def fake_post(message, **kwargs):
+            captured["message"] = message
+            return None, {"url": "https://example.test/1"}
+
+        args = self._args(to=to, to_session=to_session)
+        with patch.object(comms_dispatch.board_post, "post", side_effect=fake_post):
+            self.assertEqual(
+                comms_dispatch._comms_dive_record(args, self._workspace(), None,
+                                                  records=lambda probe: ()),
+                0)
+        message = captured["message"]
+        # The real codec -- not the mocked post -- is what the failing path skipped.
+        wire = format_message(message)
+        self.assertEqual(parse_message(wire), message)
+        return message
+
+    def test_a_broadcast_default_routes_the_session_as_all(self):
+        message = self._run(to="all", to_session=None)
+        self.assertEqual(message.to_session, "all")
+
+    def test_a_self_default_routes_the_session_to_the_actor_session(self):
+        message = self._run(to="self", to_session=None)
+        self.assertEqual(message.to_session, "chair-session")
+
+    def test_an_explicit_to_session_overrides_the_default(self):
+        message = self._run(to="all", to_session="custom-sess")
+        self.assertEqual(message.to_session, "custom-sess")
+
+
 class GateFactsTests(unittest.TestCase):
     """BC-4a: gate facts from the one shared predicate, with the honest verdict.
 
