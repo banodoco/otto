@@ -594,7 +594,7 @@ def job_id_for(intent_id: str) -> str:
     return hashlib.sha256(intent_id.encode()).hexdigest()[:32]
 
 
-def tool_readiness_of(adapter: Mapping[str, Any], *, host: str, slot: str,
+def tool_readiness_of(adapter: Mapping[str, Any], *, host: str | None, slot: str,
                       checked_at: Any) -> dict[str, Any]:
     """The adapter's own bounded tool-readiness record, or an explicit unknown.
 
@@ -603,6 +603,12 @@ def tool_readiness_of(adapter: Mapping[str, Any], *, host: str, slot: str,
     reports nothing is ``unknown``, never ``ready``, so an older tick cannot read
     as a healthy toolchain, and the record is bounded and de-secreted here before
     it reaches any receipt, control ref or published document.
+
+    ``host`` is the schedule's *target* — the machine the tick ran on, never the
+    controller's own name. A reported record keeps the time its tooling was proven:
+    an undated one stays undated rather than being stamped ``checked_at`` (the
+    time the *launch* finished), and a ``ready`` proof from some other host reads
+    as ``unknown`` for this one. Only a missing record is dated ``checked_at``.
     """
     reported = adapter.get("tool_readiness")
     if reported is None:
@@ -610,7 +616,11 @@ def tool_readiness_of(adapter: Mapping[str, Any], *, host: str, slot: str,
         reported = adherence.get("tool_readiness") if isinstance(adherence, Mapping) else None
     if reported is None:
         return readiness.missing(host=host, slot=slot, checked_at=checked_at)
-    return readiness.sanitize(reported, host=host, slot=slot, checked_at=checked_at)
+    clean = readiness.sanitize(reported, host=host, slot=slot)
+    if host is not None and clean["host"] != host and not readiness.is_failed(clean):
+        return readiness.missing(host=host, slot=slot, checked_at=checked_at,
+                                 fault="tool_readiness_host_mismatch")
+    return clean
 
 
 def _notification(receipt: dict[str, Any], policy: Any) -> None:
@@ -869,7 +879,7 @@ class ShellLauncher:
             "duration_s": round((finished - started).total_seconds(), 3),
             "timeout_s": timeout,
             "timed_out": timed_out,
-            "tool_readiness": tool_readiness_of(adapter, host=self.host,
+            "tool_readiness": tool_readiness_of(adapter, host=spec.target,
                                                 slot=key.canonical_utc_slot, checked_at=finished),
         }
         if returncode == DEFERRED_EXIT_CODE and adapter.get("outcome") == DEFERRED_NO_LAUNCH:

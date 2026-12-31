@@ -23,6 +23,7 @@ from otto.controller.fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAIL
 from otto.controller.runner import ControllerRunner, ShellLauncher, _iso
 from otto.controller.service import ControllerService
 from otto.core import board_codec, board_reader
+from otto.core import tool_readiness as readiness
 from otto.core.git_cas import GitCasRefused
 from otto.packs.boards import comms
 from otto.runtime import allocation, github_authority, routing
@@ -203,7 +204,7 @@ class BoardTest(IntakeCase):
     def run_board(self, code=0, env=ENV, launch=None):
         def tick(args, batch, adopting, submitted):
             self.launches.append([work.comment_id for work in batch])
-            return code
+            return code, None
         return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
                             clock=lambda: self.now, launch=launch or tick)
 
@@ -222,7 +223,7 @@ class BoardTest(IntakeCase):
         self.gh.add(8, 16, envelope(16, session='lead-seat', from_session=mapped))
         intake.board(self.journal, self.reader(), route, 'controller', [], env=ENV,
                      clock=lambda: self.now, launch=lambda a, b, c, d: self.launches.append(
-                         [work.comment_id for work in b]) or 0)
+                         [work.comment_id for work in b]) or (0, None))
         self.assertEqual([[11, 13]], self.launches)
 
     def test_an_unmapped_route_still_ignores_an_instance_addressed_ask(self):
@@ -353,7 +354,7 @@ class BoardTest(IntakeCase):
         def recover(args, batch, adopting, submitted):
             self.assertTrue(adopting)
             self.assertEqual([(w.comment_id, w.job_id, w.command_id) for w in batch], [(5, JOB, COMMAND)])
-            return 0
+            return 0, None
 
         self.run_board(launch=recover, env={})
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [6])
@@ -398,7 +399,8 @@ if action == "result":
     else:
         failed = mode == "red"
         reply.update(lookup="terminal", status="Failed" if failed else "Success",
-                     command_id="{COMMAND}", exit_code=int(failed))
+                     command_id="{COMMAND}", exit_code=int(failed),
+                     stdout=os.environ.get("TEST_FLEET_STDOUT", ""))
 else:
     reply = {{"status": {{"instance": {{"state": "running"}}}}, "ready": {{"ready": True}},
              "messages": {{"messages": []}}}}[action]
@@ -532,6 +534,44 @@ Path(sys.argv[-1]).write_text(json.dumps(reply))
         self.assertFalse(self.journal.read().pending)
         self.assertEqual([c for c in self.calls if c[0] in ('run', 'result')],
                          [['run', job, None], ['result', job, None], ['result', job, None]])
+
+    def marker(self, **fields):
+        """The gate's readiness marker as the wake's own ``eval`` prints it: job stdout."""
+        body = {"status": "ready", "declared_pin": "a" * 40, "observed_pin": "a" * 40,
+                "executable": "/home/u/otto.env/otto-active/bin/otto", "workspace_root": "/home/u/otto/dev",
+                "sender_ready": True, "fault": None, "checked_at": datetime.now(timezone.utc).strftime(
+                    "%Y-%m-%dT%H:%M:%SZ"), **fields}
+        return "tick-prelude: TOOL_READINESS_JSON " + json.dumps(body, separators=(",", ":")) + "\n"
+
+    def settle_exit_zero(self, stdout):
+        """A wake that runs to ``exit 0`` and returns only ``stdout``, as the real fleet does."""
+        self.run_pass('lost')
+        self.now += 60
+        with patch.dict(os.environ, {'TEST_FLEET_STDOUT': stdout}):
+            result = self.run_pass('green')
+        self.assertEqual((result['returncode'], result['status'], result['adopted']), (0, 'ok', True))
+        return result
+
+    def test_an_exit_zero_stale_tool_receipt_reaches_the_runner_as_a_tool_fault(self):
+        result = self.settle_exit_zero(self.marker(
+            status='failed', observed_pin='b' * 40, fault='PIN_DRIFT,PULSE_UNAVAILABLE'))
+        for record in (result['tool_readiness'], self.state['schedules']['wake']['tool_readiness'],
+                       self.fence.receipt['tool_readiness']):
+            self.assertEqual((record['status'], record['fault'], record['host']),
+                             ('failed', 'PIN_DRIFT,PULSE_UNAVAILABLE', self.host))
+        self.assertTrue(readiness.is_failed(self.state['schedules']['wake']['tool_readiness']))
+
+    def test_a_prelude_that_never_ran_verified_is_a_tool_fault_even_on_exit_zero(self):
+        result = self.settle_exit_zero(self.marker() + 'prelude-missing-or-drifted-report-a-TOOL-FAULT\n')
+        record = self.state['schedules']['wake']['tool_readiness']
+        self.assertEqual((result['tool_readiness']['status'], record['status'], record['fault']),
+                         ('failed', 'failed', 'PRELUDE_MISSING_OR_DRIFTED'))
+
+    def test_an_exit_zero_wake_that_returned_no_marker_is_unknown_never_healthy(self):
+        result = self.settle_exit_zero('check-in: ok\n')
+        self.assertEqual((result['tool_readiness']['status'], result['tool_readiness']['fault']),
+                         ('unknown', 'TOOL_READINESS_ABSENT'))
+        self.assertFalse(readiness.is_ready(self.state['schedules']['wake']['tool_readiness']))
 
     def test_failed_adoption_settles_original_batch(self):
         self.run_pass('lost')

@@ -28,6 +28,7 @@ from uuid import NAMESPACE_URL, uuid5
 from otto import coordination, shared_reads, wake
 from otto.controller.config import CONFIG_ENV, load_controller_config
 from otto.core import board_codec, board_reader
+from otto.core import tool_readiness as readiness
 from otto.core.board_vocabulary import ACTIONABLE, INTERRUPT_TYPES
 from otto.core.github_names import repository_name
 from otto.core.git_cas import canonical_utc_slot
@@ -110,6 +111,12 @@ class _TickUnknown(Exception):
 # Board: the controller owns host exclusion and gives clock work priority.
 # No comment text crosses the tick process boundary.
 def _launch_tick(args, batch, adopting, submitted):
+    """Run one tick; ``(exit code, the tick's own tool readiness or None)``.
+
+    A tick that settled a job (exit 0 or 3) reports the readiness it proved for
+    the host it ran on. It is re-bounded here and handed on beside the exit code,
+    because the exit code alone says only that something ran.
+    """
     work = batch[0]
     env = dict(os.environ, OTTO_CONTROLLER_INTENT_ID=work.intent_id,
                OTTO_CONTROLLER_JOB_ID=work.job_id)
@@ -136,14 +143,15 @@ def _launch_tick(args, batch, adopting, submitted):
         raise _TickUnknown(reason if reason in ('lookup_unsupported', 'lookup_failed',
                                                  'submission_unconfirmed') else 'unconfirmed_tick')
     if not adopting and code == 75 and result['status'] == 'deferred' and result['launched'] is False:
-        return 75
+        return 75, None
     if (code == TICK_REFUSED and result['status'] == 'failed' and result['launched'] is False
             and result.get('outcome') == ('absent' if adopting else 'refused')):
-        return TICK_REFUSED
+        return TICK_REFUSED, None
     require((code, result['status']) in ((0, 'ok'), (3, 'failed'))
             and result['launched'] is (not adopting) and result['adopted'] is adopting,
             'unconfirmed tick')
-    return code
+    reported = result.get('tool_readiness')
+    return code, None if reported is None else readiness.sanitize(reported)
 
 
 def board(journal, reader, route, self_login, args, *, env=os.environ, clock=time.time,
@@ -257,7 +265,7 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
         batch[:] = journal.update(lambda state: [
             _replace(state, item, command_id=command_id) for item in batch])
 
-    code = launch(args, batch, adopting, submitted)
+    code, tooling = launch(args, batch, adopting, submitted)
     require(code in (0, 3, TICK_REFUSED, 75), 'unknown tick outcome')
 
     def settle(state):
@@ -278,6 +286,10 @@ def _run_batch(journal, stream, args, batch, adopting, launch, clock):
               'event_comment_ids': [w.comment_id for w in batch]}
     if code == TICK_REFUSED:
         result['outcome'] = 'absent' if adopting else 'refused'
+    if tooling is not None and code in (0, 3):
+        # The runner reads this beside the exit code: a green exit with a stale or
+        # faulted toolchain is a tooling fault, and only this record can say so.
+        result['tool_readiness'] = tooling
     return code, result
 
 

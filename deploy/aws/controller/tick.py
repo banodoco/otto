@@ -88,6 +88,7 @@ from deploy.aws.driver.ec2_fleet_transport import (
 )
 from otto import adherence as adherence_mod
 from otto.bootstrap.composition import compose
+from otto.core.tool_readiness import TOOL_READINESS_MAX_AGE
 from otto.packs.boards.checkin import CHECK_IN, parse_checkin
 from otto.runtime import allocation as allocation_mod
 from otto.runtime import brief as brief_mod
@@ -108,7 +109,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "57984d1eb8ddd47f8fae676176c2e105dbedebebf99588510f934229d20eac35"
+TICK_PRELUDE_SHA256 = "88b3d36caacde9558c49cae5dbfa071312e4530102b050bfd8c32bbc73b1cb89"
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
@@ -125,9 +126,10 @@ PRELUDE_FAULT_MARKER = "prelude-missing-or-drifted-report-a-TOOL-FAULT"
 DISK_HYGIENE_REQUIRED = "DISK_HYGIENE_REQUIRED"
 DISK_HYGIENE_CRITICAL = "DISK_HYGIENE_CRITICAL"
 
-#: The gate's one bounded ``tool_readiness`` line is only believed this long after
-#: ``checked_at``; an older one is stale and reads as ``unknown``, never ``ready``.
-TOOL_READINESS_MAX_AGE = timedelta(hours=24)
+#: The gate's one bounded ``tool_readiness`` line is only believed for
+#: :data:`otto.core.tool_readiness.TOOL_READINESS_MAX_AGE` after ``checked_at`` —
+#: the one window the controller, the service and Pulse all share, so no layer
+#: accepts a proof another would call stale. An older line reads as ``unknown``.
 TOOL_READINESS_BOUND = 200
 TOOL_STATUSES = ("ready", "failed", "unknown")
 
@@ -566,7 +568,7 @@ def parse_tool_readiness(text: str, *, host: str, slot: str | None, now: datetim
                      for key in ("declared_pin", "observed_pin")))
     if not valid:
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INVALID")
-    if now - checked > TOOL_READINESS_MAX_AGE or checked - now > timedelta(minutes=5):
+    if now - checked > TOOL_READINESS_MAX_AGE or checked > now:
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_STALE")
     result = {"status": status, "host": host, "slot": slot, **fields,
               "sender_ready": sender, "checked_at": raw["checked_at"]}
@@ -1133,6 +1135,11 @@ class Tick:
         facts = host_evidence(evidence)
         readiness = parse_tool_readiness(worker_text or evidence, host=q.host, slot=slot,
                                          now=self.now())
+        if facts.get("prelude_fault"):
+            # The gate never ran verified: whatever else the output says about the
+            # tooling cannot speak for a host nobody proved, so it is a fault.
+            readiness = {**unknown_tool_readiness(q.host, slot, self.now(), "PRELUDE_MISSING_OR_DRIFTED"),
+                         "status": "failed"}
         adherence["tool_readiness"] = readiness
         adherence["tool_ready"] = tool_ready(readiness)
         # A wake that ran is not thereby a healthy delivery: only a proven ready

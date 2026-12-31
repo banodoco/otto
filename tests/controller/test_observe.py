@@ -674,6 +674,24 @@ class ToolReadinessPublicationTests(NotifyCase):
         parse_liveness_snapshot(live)  # still exactly the document Otto can read
         self.assertEqual("unknown", live["roles"]["chairman"]["state"])
 
+    def test_tooling_nobody_proved_fresh_never_reads_awake(self):
+        cases = {
+            "stale": {"checked_at": iso(NOW - timedelta(hours=3))},
+            "undated": {"checked_at": None},
+            "future": {"checked_at": iso(NOW + timedelta(minutes=10))},
+            "unknown": {"status": "unknown", "fault": "TOOL_READINESS_ABSENT"},
+            "pin disagreement": {"observed_pin": "b" * 40},
+        }
+        for name, fields in cases.items():
+            with self.subTest(name):
+                live = observe.build_liveness(self.status(with_readiness(**fields)), evaluation())
+                self.assertEqual("unknown", live["roles"]["otto-lead"]["state"])
+                parse_liveness_snapshot(live)
+
+    def test_a_role_nobody_asked_about_still_reads_from_its_launches(self):
+        live = observe.build_liveness(self.status(evaluation()), evaluation())
+        self.assertEqual("awake", live["roles"]["otto-lead"]["state"])
+
     def test_the_published_documents_carry_it_end_to_end(self):
         put = FakePut()
         observe.publish(with_readiness(status="failed", fault="omp_missing"), directory=self.dir,

@@ -685,7 +685,8 @@ class ToolReadinessTest(ServiceCase):
 
     def test_a_green_launch_never_clears_a_failure_and_only_a_ready_proof_recovers_it(self):
         failed = {"status": "failed", "sender_ready": False, "fault": "omp_missing"} | PINS
-        recovery = {"status": "ready", "sender_ready": True} | PINS
+        recovery = {"status": "ready", "sender_ready": True, "host": "h",
+                    "checked_at": _iso(NOW + timedelta(seconds=61))} | PINS
         popen = self.popen_from([
             {"status": "ok", "launched": True, "tool_readiness": failed},
             {"status": "ok", "launched": True},                                  # exit 0, no proof
@@ -710,6 +711,40 @@ class ToolReadinessTest(ServiceCase):
                         failed_report["errors"])
         self.assertEqual("ready", reports[-1]["tooling"]["status"])
 
+    def sticky_failure(self, *replies):
+        """A recorded fault, then one launch per ``replies`` entry; the last ``tool_readiness`` held."""
+        failed = {"status": "failed", "sender_ready": False, "fault": "omp_missing", "host": "h",
+                  "checked_at": _iso(NOW + timedelta(seconds=30))} | PINS
+        popen = self.popen_from([{"status": "ok", "launched": True, "tool_readiness": failed},
+                                 *({"status": "ok", "launched": True, "tool_readiness": reply}
+                                   for reply in replies)])
+        service = self.service([clock_row("s", "h", kind="cron", schedule="* * * * *")], popen=popen)
+        for _ in range(len(replies) + 2):
+            service.tick()
+            self.finish(service)
+            self.clock.advance(60)
+        return self.readiness()
+
+    def test_an_older_undated_stale_or_other_host_ready_never_clears_a_recorded_failure(self):
+        ready = {"status": "ready", "sender_ready": True} | PINS
+        cases = {
+            "reordered older proof": ready | {"host": "h", "checked_at": _iso(NOW + timedelta(seconds=10))},
+            "same instant": ready | {"host": "h", "checked_at": _iso(NOW + timedelta(seconds=30))},
+            "undated proof": ready | {"host": "h"},
+            "another host": ready | {"host": "other", "checked_at": _iso(NOW + timedelta(seconds=45))},
+        }
+        for name, proof in cases.items():
+            with self.subTest(name):
+                self.setUp()
+                held = self.sticky_failure(proof)
+                self.assertEqual(("failed", "omp_missing"), (held["status"], held["fault"]))
+
+    def test_a_strictly_newer_dated_proof_for_the_same_host_clears_the_failure(self):
+        proof = {"status": "ready", "sender_ready": True, "host": "h",
+                 "checked_at": _iso(NOW + timedelta(seconds=45))} | PINS
+        held = self.sticky_failure(proof)
+        self.assertEqual(("ready", "h"), (held["status"], held["host"]))
+
     def test_the_execution_receipt_carries_the_bounded_record(self):
         popen = self.popen_from([{"status": "ok", "launched": True, "tool_readiness": {
             "status": "failed", "sender_ready": False, "fault": "ghp_" + "z" * 30,
@@ -718,7 +753,8 @@ class ToolReadinessTest(ServiceCase):
         service.tick()
         self.finish(service)
         record = self.fences["s"].reservation("s", SLOT).receipt["tool_readiness"]
-        self.assertEqual(("failed", False, SLOT, service.runner.launcher.host),
+        # Bound to the schedule's target (the worker host), never the controller's own name.
+        self.assertEqual(("failed", False, SLOT, "h"),
                          (record["status"], record["sender_ready"], record["slot"], record["host"]))
         self.assertIsNone(record["fault"], "a credential-shaped fault is dropped, never published")
         self.assertEqual(200, len(record["executable"]))
