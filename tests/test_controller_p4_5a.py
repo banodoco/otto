@@ -169,6 +169,15 @@ import otto.core.tool_readiness
 new = set(sys.modules) - before
 print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))
 """),
+        # ``otto.core.cron_weekdays`` is the one reader of a cron weekday field, shared
+        # with the schedule-collision audit so both name the same day for ``1``.
+        ("otto.core.cron_weekdays", r"""
+import json, sys
+before = set(sys.modules)
+import otto.core.cron_weekdays
+new = set(sys.modules) - before
+print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))
+"""),
     )
 
     def _probe(self, source: str) -> dict:
@@ -193,7 +202,7 @@ print(json.dumps({"otto": sorted(m for m in new if m.startswith("otto"))}))
         # otto.cli. ``otto`` itself is the three-line package header
         # (``__version__``) and nothing more.
         allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.core.tool_readiness",
-                   "otto.controller")
+                   "otto.core.cron_weekdays", "otto.controller")
         unexpected = [m for m in seen["otto"] if not (
             m in allowed or m.startswith("otto.controller."))]
         self.assertEqual([], unexpected, f"the leaf reached outside itself: {unexpected}")

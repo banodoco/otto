@@ -359,7 +359,7 @@ print(json.dumps({"runtime": runtime, "cli": cli, "otto": otto}))
         # (``otto.core.tool_readiness``, reached through ``otto.controller.runner``)
         # -- and nothing else.
         allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.core.tool_readiness",
-                   "otto.controller")
+                   "otto.core.cron_weekdays", "otto.controller")
         outside = [m for m in seen["otto"] if not (
             m in allowed or m.startswith("otto.controller."))]
         self.assertEqual([], outside, f"the adapter reached outside the leaf: {outside}")

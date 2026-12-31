@@ -85,6 +85,7 @@ import tomllib
 from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
 
+from ..core.cron_weekdays import cron_weekdays
 from ..core.schedules import WAKE_OWNERS  # noqa: F401  (re-export; see module note)
 
 SCHEMA_VERSION = "schedules/1"
@@ -921,7 +922,6 @@ def check_comms_schedule_drift(workspace: object) -> list[str]:
 #: A scheduled host with less lease than this left is due for renewal now.
 MIN_LEASE_MINUTES = 180
 
-_CRON_WEEKDAYS = ("mon", "tue", "wed", "thu", "fri", "sat", "sun")
 _CRON_BOUNDS = ((0, 59), (0, 23), (1, 31), (1, 12), (0, 6))
 _MONTH_DAYS = (31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31)
 
@@ -935,8 +935,9 @@ def _enabled(schedules: Iterable[dict]) -> Iterable[tuple[str, dict]]:
 def _cron_sets(expression: object) -> list[set[int]]:
     """The five allowed-value sets of a cron expression, or ``ValueError``.
 
-    Mirrors the dialect of ``otto.controller.runner`` (weekday 0 is Monday), which
-    this pack may not import: ``packs`` may not depend on ``adapters``.
+    The weekday field is read by :func:`otto.core.cron_weekdays.cron_weekdays`, the same
+    reader ``otto.controller.runner`` uses (standard cron: ``0``/``7`` Sunday, ``1`` Monday),
+    so a collision is found on the days the controller really fires.
     """
     fields = str(expression).split()
     if len(fields) != 5:
@@ -944,14 +945,9 @@ def _cron_sets(expression: object) -> list[set[int]]:
     sets: list[set[int]] = []
     for index, (text, (low, high)) in enumerate(zip(fields, _CRON_BOUNDS)):
         allowed: set[int] = set()
-        for part in text.split(","):
-            name = part.strip().lower()[:3]
-            if index == 4 and name in _CRON_WEEKDAYS:
-                allowed.add(_CRON_WEEKDAYS.index(name))
-                continue
-            if index == 4 and name.isdigit() and "/" not in part and "-" not in part:
-                allowed.add(int(part) % 7)
-                continue
+        if index == 4:
+            allowed = set(cron_weekdays(text))
+        for part in () if index == 4 else text.split(","):
             part, _, step = part.partition("/")
             if part == "*":
                 start, end = low, high

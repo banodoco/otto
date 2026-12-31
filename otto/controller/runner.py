@@ -50,6 +50,7 @@ from pathlib import Path
 from typing import Any, Callable, Iterable, Iterator, Mapping, Sequence
 
 from ..core import tool_readiness as readiness
+from ..core.cron_weekdays import cron_weekdays
 from .cas import ControllerRefused, canonical_utc_slot
 from .fence import (
     AMBIGUOUS,
@@ -186,16 +187,10 @@ def _cron_next(expression: str, after: datetime) -> datetime | None:
     hours = values(fields[1], 0, 23)
     days = values(fields[2], 1, 31)
     months = values(fields[3], 1, 12)
-    weekdays_field = fields[4]
-    weekdays: set[int] = set()
-    for part in weekdays_field.split(","):
-        name = part.strip().lower()
-        if name.isdigit():
-            weekdays.add(int(name) % 7)
-        elif name[:3] in _WEEKDAYS:
-            weekdays.add(_WEEKDAYS.index(name[:3]))
-        else:
-            weekdays.update(values(part, 0, 6))
+    try:
+        weekdays = cron_weekdays(fields[4])
+    except ValueError as exc:
+        raise ControllerRefused(f"cron {expression!r}: {exc}") from exc
     moment = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
     for _ in range(366 * 24 * 60):
         if (moment.minute in minutes and moment.hour in hours and moment.month in months
@@ -424,7 +419,8 @@ def _weekly_expression(text: str) -> str:
     if len(parts) > 1 and ":" in parts[1]:
         hour_text, _, minute_text = parts[1].partition(":")
         hour, minute = int(hour_text), int(minute_text)
-    return f"{minute} {hour} * * {_WEEKDAYS.index(day)}"
+    # Standard cron numbers the week from Sunday (0), so Monday is 1 and Sunday 0.
+    return f"{minute} {hour} * * {(_WEEKDAYS.index(day) + 1) % 7}"
 
 
 def wake_role_conflicts(specs: Iterable[ScheduleSpec]) -> list[str]:
