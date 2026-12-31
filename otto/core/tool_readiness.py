@@ -31,7 +31,9 @@ Two rules carry the whole point of the module:
   missing, malformed, future or stale record — never ``ready``.
 * **Only proof clears a failure.** :func:`merge` keeps a ``failed`` record
   (or ``sender_ready is False``) against any later record that is not itself a
-  fresh ready proof, so a green launch cannot wash a broken toolchain away.
+  dated, fresh, strictly newer ready proof bound to the same host
+  (:func:`recovers`), so a green launch, a reordered older record or another
+  host's health cannot wash a broken toolchain away.
 
 It is a *leaf*: standard library only, importing nothing from the wider ``otto``
 package, exactly like :mod:`otto.core.git_cas` beside it.
@@ -59,6 +61,7 @@ __all__ = [
     "missing",
     "pin_conflict",
     "record",
+    "recovers",
     "sanitize",
     "summarize",
 ]
@@ -232,18 +235,43 @@ def classify(value: Any, *, end: Any = None,
     return "ready"
 
 
-def merge(previous: Any, incoming: Any) -> dict[str, Any] | None:
+def recovers(failure: Any, proof: Any, *, end: Any = None,
+             max_age: timedelta = TOOL_READINESS_MAX_AGE) -> bool:
+    """Whether ``proof`` may clear the held ``failure``.
+
+    Only a *ready* record that is all of: dated (an undated record is never given
+    a time on its way in), strictly newer than the failure it would clear (a
+    reordered or replayed older proof proves nothing about *now*), fresh at
+    ``end`` within ``max_age`` (``end=None`` skips only this age test) and bound
+    to the same host as the failure (another host being ready says nothing about
+    this one). A failure that never named its host is cleared by any named host.
+    """
+    held, new = sanitize(failure), sanitize(proof)
+    stamp = _moment(new["checked_at"])
+    if not is_ready(new) or stamp is None or new["host"] is None:
+        return False
+    if end is not None and classify(new, end=end, max_age=max_age) != "ready":
+        return False
+    if held["host"] is not None and new["host"] != held["host"]:
+        return False
+    since = _moment(held["checked_at"])
+    return since is None or stamp > since
+
+
+def merge(previous: Any, incoming: Any, *, end: Any = None,
+          max_age: timedelta = TOOL_READINESS_MAX_AGE) -> dict[str, Any] | None:
     """The record a later launch leaves behind.
 
-    A failure already held survives anything that is not itself a *ready proof*
-    (``status == "ready"`` with ``sender_ready`` true and no pin conflict), so a
-    green launch or an adoption poll that reports nothing cannot clear it.
+    A failure already held survives anything that is not itself a *recovery*
+    (see :func:`recovers`), so a green launch, an adoption poll that reports
+    nothing, or an old, undated or other-host ``ready`` cannot clear it.
     """
     new = None if incoming is None else sanitize(incoming)
     old = None if previous is None else sanitize(previous)
     if new is None:
         return old
-    if old is not None and is_failed(old) and not is_failed(new) and not is_ready(new):
+    if old is not None and is_failed(old) and not is_failed(new) \
+            and not recovers(old, new, end=end, max_age=max_age):
         return old
     return new
 

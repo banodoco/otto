@@ -248,8 +248,10 @@ class ControllerService:
             "interrupted" if receipt.get("outcome") == "interrupted" else receipt["status"])
         # One durable record per schedule, and only proof replaces it. An
         # ``exit 0`` launch, an adoption poll or an older tick that reports no
-        # readiness at all leaves a recorded failure standing.
-        held = readiness.merge(row.get("tool_readiness"), receipt.get("tool_readiness"))
+        # readiness at all leaves a recorded failure standing, as does an older,
+        # undated, stale or other-host ``ready``.
+        held = readiness.merge(row.get("tool_readiness"), receipt.get("tool_readiness"),
+                               end=receipt.get("finished_at"))
         if held is not None:
             row["tool_readiness"] = held
 

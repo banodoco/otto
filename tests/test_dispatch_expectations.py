@@ -113,6 +113,23 @@ class InventoryTests(unittest.TestCase):
         self.assertEqual(len(self.read(3)), 2)
         self.assertFalse(expected_dispatch_visibility(snapshot, end=self.time(21)))
 
+    def test_the_hosts_tool_readiness_is_stored_and_read_back_not_dropped(self):
+        failed = dict(status="failed", host="fleet-1", fault="PIN_DRIFT", checked_at=self.iso(-5))
+        observed = dict(host="fleet-1", observed_at=self.iso(0), reachable=True, running=True,
+                        tool_readiness=failed)
+        self.proof.write_text(json.dumps({"complete": True, "events": [], "through": self.iso(0)}))
+        record(self.root, {"observed_at": self.iso(0), "valid_until": self.iso(20), "complete": True,
+                           "expectations": [], "host": observed})
+        host = read_expected_dispatches(self.workspace, self.time(1), True).host
+        self.assertEqual((host.host, host.tool_readiness.status, host.tool_readiness.fault),
+                         ("fleet-1", "failed", "PIN_DRIFT"))
+        # One snapshot holds one host: two lanes naming different hosts are ambiguous.
+        reports = [dict(observed_at=self.iso(i), valid_until=self.iso(20), complete=True, expectations=[],
+                        host=dict(observed, host=name, observed_at=self.iso(i)))
+                   for i, name in ((2, "fleet-1"), (3, "fleet-2"))]
+        with self.assertRaises(ValueError):
+            record(self.root, reports)
+
     def test_old_healthy_binding_is_not_a_new_expectation(self):
         self.update(0, [dict(self.card, binding="old", observed_binding_only=True)])
         self.assertFalse(self.read(0))

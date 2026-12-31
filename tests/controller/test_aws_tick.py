@@ -68,6 +68,23 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def stdout_lines(done: subprocess.CompletedProcess) -> list[str]:
+    """The gate's stdout with its one readiness marker (a `printf` for the wake's eval) named."""
+    marker = "printf '%s\\n' 'tick-prelude: TOOL_READINESS_JSON {"
+    return ["marker" if line.startswith(marker) else line for line in done.stdout.splitlines()]
+
+
+def evaluated(done: subprocess.CompletedProcess) -> str:
+    """What the wake's own ``eval "$E"`` of the gate's stdout prints.
+
+    That is the only stream the real fleet hands back to the controller (its job
+    stdout and assistant/status messages; never stderr).
+    """
+    ran = subprocess.run(["bash", "-c", 'eval "$1"', "_", done.stdout], capture_output=True,
+                         text=True, timeout=60, cwd=tempfile.gettempdir())
+    return ran.stdout
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -853,6 +870,26 @@ class ToolReadinessTests(TickCase):
                 self.assertFalse(receipt["adherence"]["tool_ready"])
                 self.assertEqual(receipt["adherence"]["delivery"], "unverified")
 
+    def test_the_window_a_proof_is_believed_for_is_the_one_every_layer_shares(self):
+        from otto.core import tool_readiness
+        self.assertEqual(tick.TOOL_READINESS_MAX_AGE, tool_readiness.TOOL_READINESS_MAX_AGE)
+        for name, delta in (("two hours old", timedelta(hours=-2)), ("from the future", timedelta(minutes=3))):
+            with self.subTest(name):
+                self.setUp()
+                stamp = (datetime.now(timezone.utc) + delta).strftime("%Y-%m-%dT%H:%M:%SZ")
+                receipt = self.wake(self.marker(checked_at=stamp))
+                self.assertEqual(receipt["tool_readiness"]["fault"], "TOOL_READINESS_STALE")
+                self.assertEqual(receipt["adherence"]["delivery"], "unverified")
+
+    def test_a_ready_line_beside_the_prelude_fault_marker_is_still_a_tool_fault(self):
+        receipt = self.wake(self.marker() + tick.PRELUDE_FAULT_MARKER + "\n")
+        ready = receipt["tool_readiness"]
+        self.assertEqual((ready["status"], ready["fault"]), ("failed", "PRELUDE_MISSING_OR_DRIFTED"))
+        self.assertEqual((ready["host"], ready["slot"]), (HOST, SLOT))
+        self.assertEqual(receipt["adherence"]["verdict"], "GREEN")
+        self.assertEqual(receipt["adherence"]["delivery"], "tool_fault")
+        self.assertFalse(receipt["adherence"]["tool_ready"])
+
     def test_a_recovered_second_wake_reports_ready(self):
         first = self.wake(self.marker(status="failed", fault="PIN_DRIFT"))
         self.assertEqual(first["adherence"]["delivery"], "tool_fault")
@@ -1147,8 +1184,9 @@ class ShellTests(unittest.TestCase):
 
     def test_prelude_runs_clean_to_stdout_and_reads_its_state_back(self):
         done = self.prelude()
-        # stdout is eval'd by the wake: nothing but env lines may ever be written to it.
-        self.assertEqual(done.stdout, "")
+        # stdout is eval'd by the wake: nothing but env lines and the one readiness
+        # marker (itself a `printf` the eval runs) may ever be written to it.
+        self.assertEqual(stdout_lines(done), ["marker"])
         self.assertIn("tick-prelude: disk free=", done.stderr)
         match = re.search(r"tick-prelude: readback (.+)", done.stderr)
         self.assertIsNotNone(match, done.stderr)
@@ -1276,6 +1314,17 @@ class ToolReadinessShellTests(unittest.TestCase):
         self.uv_log = self.tmp / "uv.log"
         self.store = self.tmp / "store"
         self.store.mkdir()
+        # A host whose GitHub wrapper already works, with a drifted overlay that is
+        # never run: the gate faults on nothing but the tooling under test, so a
+        # `ready` verdict here is not withdrawn by an unrelated gate fault.
+        self.bundle = self.tmp / "bundle"
+        shutil.copytree(BUNDLE, self.bundle, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.bundle / "gh-overlay.sh").write_text("#!/bin/sh\nexit 1\n")
+        self.gh = self.home / ".local" / "bin" / "gh"
+        self.gh.parent.mkdir(parents=True)
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            (self.gh.parent / name).write_text("#!/bin/sh\n# omp-astrid-github previous working wrapper\nexit 0\n")
+            (self.gh.parent / name).chmod(0o700)
         self.env = {
             "PATH": f"{self.fake_bin}:{os.environ['PATH']}", "HOME": str(self.home), "LANG": "C.UTF-8",
             "TICK_PRELUDE_SCRATCH_ROOT": str(self.scratch), "TICK_PRELUDE_MIN_FREE_KIB": "0",
@@ -1294,13 +1343,15 @@ class ToolReadinessShellTests(unittest.TestCase):
     def prelude(self, **extra: str) -> subprocess.CompletedProcess:
         env = {**self.env, **extra}
         env = {key: value for key, value in env.items() if value is not None}
-        return subprocess.run(["bash", str(BUNDLE / "tick-prelude.sh"), "repo", "otto"],
+        return subprocess.run(["bash", str(self.bundle / "tick-prelude.sh"), "repo", "otto"],
                               cwd=self.home, env=env, capture_output=True, text=True, timeout=120)
 
     @staticmethod
     def readiness(done: subprocess.CompletedProcess) -> dict:
-        found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", done.stderr)
-        assert found, done.stderr
+        found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", evaluated(done))
+        assert found, done.stdout
+        # The same bytes never travel on stderr, which the fleet does not return.
+        assert "TOOL_READINESS_JSON" not in done.stderr, done.stderr
         return json.loads(found[-1])
 
     @property
@@ -1339,7 +1390,7 @@ class ToolReadinessShellTests(unittest.TestCase):
         self.assertIn("PIN_DRIFT,INSTALL_FAILED", ready["fault"])
         self.assertIn("SETTINGS_UNAVAILABLE", ready["fault"])
         self.assertIn("PULSE_UNAVAILABLE", ready["fault"])
-        self.assertNotIn(str(stale), done.stdout)
+        self.assertNotIn(f"export PATH={stale}", done.stdout)
         self.assertNotIn("export PATH", done.stdout)
         self.assertEqual(done.returncode, 1)
         self.assertIn("TOOL-FAULT", done.stderr)
@@ -1387,16 +1438,51 @@ class ToolReadinessShellTests(unittest.TestCase):
 
     def test_concurrent_wakes_serialize_on_the_per_pin_lock_and_install_once(self):
         env = {**self.env, "FAKE_UV_SLEEP": "2"}
-        procs = [subprocess.Popen(["bash", str(BUNDLE / "tick-prelude.sh"), "repo", "otto"],
+        procs = [subprocess.Popen(["bash", str(self.bundle / "tick-prelude.sh"), "repo", "otto"],
                                   cwd=self.home, env=env, stdout=subprocess.PIPE,
                                   stderr=subprocess.PIPE, text=True) for _ in range(2)]
         results = [proc.communicate(timeout=120) for proc in procs]
-        for _, stderr in results:
-            found = re.findall(r"TOOL_READINESS_JSON (\{.*\})", stderr)
-            self.assertEqual(json.loads(found[-1])["status"], "ready", stderr)
+        for stdout, stderr in results:
+            found = json.loads(re.findall(r"TOOL_READINESS_JSON (\{.*\})", stdout)[-1])
+            # Both converged on the one pin. The two wakes also race for `~/.gitconfig`,
+            # and the loser's FAULT withdraws its ready verdict (never its pins).
+            self.assertEqual((found["declared_pin"], found["observed_pin"]),
+                             (self.PIN_A, self.PIN_A), stderr)
+            self.assertIn(found["fault"], (None, "PRELUDE_FAULT"), stderr)
         self.assertEqual(self.installs(), 1)
         built = [entry for entry in (self.base / "otto-pins").iterdir() if entry.is_dir()]
         self.assertEqual(len(built), 1)
+
+    def test_a_fault_anywhere_in_the_gate_withdraws_a_ready_verdict_and_it_survives_the_transport(self):
+        clean = self.prelude()
+        self.assertEqual(self.readiness(clean)["status"], "ready")
+        self.assertEqual(clean.returncode, 0, clean.stderr)
+        # The same converged host, but the GitHub wrapper is gone: the gate FAULTs
+        # *after* tooling proved ready, and a ready marker must not outlive that.
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            (self.gh.parent / name).unlink()
+        done = self.prelude()
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("FAULT gh is not authenticated", done.stderr)
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"]), ("failed", "PRELUDE_FAULT"))
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_A, self.PIN_A))
+        # ...and what the controller parses from the stream the fleet returns is a
+        # fault, whatever the job's own exit code was.
+        parsed = tick.parse_tool_readiness(evaluated(done), host=HOST, slot=SLOT,
+                                           now=datetime.now(timezone.utc))
+        self.assertEqual((parsed["status"], parsed["fault"]), ("failed", "PRELUDE_FAULT"))
+        self.assertFalse(tick.tool_ready(parsed))
+
+    def test_a_marker_on_stderr_alone_is_not_evidence_the_fleet_would_ever_return(self):
+        done = self.prelude()
+        carried = f"tick-prelude: TOOL_READINESS_JSON {json.dumps(self.readiness(done))}"
+        parsed = tick.parse_tool_readiness(done.stderr, host=HOST, slot=SLOT,
+                                           now=datetime.now(timezone.utc))
+        self.assertNotIn(carried, done.stderr)
+        self.assertEqual((parsed["status"], parsed["fault"]), ("unknown", "TOOL_READINESS_ABSENT"))
+        self.assertEqual(tick.parse_tool_readiness(evaluated(done), host=HOST, slot=SLOT,
+                                                   now=datetime.now(timezone.utc))["status"], "ready")
 
     def test_a_missing_board_send_store_is_a_sender_fault_not_a_crash(self):
         done = self.prelude(OTTO_BOARD_SEND_STORE=None)
@@ -1418,7 +1504,7 @@ class ToolReadinessShellTests(unittest.TestCase):
         done = self.prelude()
         ready = self.readiness(done)
         self.assertEqual((ready["status"], ready["fault"]), ("unknown", "NO_WORKSPACE_ROOT"))
-        self.assertEqual(done.stdout, "")
+        self.assertEqual(stdout_lines(done), ["marker"])
 
 
 if __name__ == "__main__":

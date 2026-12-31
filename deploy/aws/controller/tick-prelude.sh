@@ -828,9 +828,15 @@ otto_install_pin() {  # <checkout> <pinned> <pin>
 #            swapped in atomically (`otto-active`) only once the probe passes; the
 #            previous link (`otto-prev`) and its environment are kept, so a failed
 #            install leaves the last working environment exactly as it was.
-#   report   `tick-prelude: TOOL_READINESS_JSON {...}` on stderr, which
-#            `deploy.aws.controller.tick` binds to the host and slot. Reachability
-#            of the host or a clean exit never stands in for any of the above.
+#   report   `tick-prelude: TOOL_READINESS_JSON {...}`, which
+#            `deploy.aws.controller.tick` binds to the host and slot. It is the
+#            one machine marker written on *stdout* (as a `printf` the wake's own
+#            `eval` runs): the fleet returns a job's stdout and assistant/status
+#            messages, never its stderr, so only stdout can reach the controller.
+#            It is written once, last, by the EXIT trap `tool_marker`, so a
+#            `ready` proof is withdrawn when any other step of the gate faulted
+#            after it. Reachability of the host or a clean exit never stands in
+#            for any of the above.
 # --------------------------------------------------------------------------- #
 PIN_LOCK_WAIT="${TICK_PRELUDE_PIN_LOCK_WAIT:-300}"
 #: A retired environment is only deleted once it is this old (minutes), so a build
@@ -839,6 +845,11 @@ PIN_PRUNE_AGE_MIN="${TICK_PRELUDE_PIN_PRUNE_AGE_MIN:-60}"
 #: Why the last convergence did not land (`INSTALL_FAILED` or the validation faults
 #: of the build it refused), so the marker names the cause, not just the drift.
 CONVERGE_FAULT=""
+#: The last `tool_report` verdict, held for the EXIT trap that writes the marker:
+#: status, fault code, declared and observed pin, executable, workspace root,
+#: sender (`true|false|null`) and the instant it was proven. Empty = nothing proven.
+TOOL_MARK_STATUS="" TOOL_MARK_CODE="" TOOL_MARK_DECLARED="" TOOL_MARK_OBSERVED=""
+TOOL_MARK_EXEC="" TOOL_MARK_ROOT="" TOOL_MARK_SENDER="null" TOOL_MARK_AT=""
 
 # The workspace root `otto --root` takes: the directory holding the declared pin
 # file (`dev/` in `banodoco/otto`, the checkout root elsewhere).
@@ -932,7 +943,7 @@ tool_sender() {
     return 0
 }
 
-# Judge the last probe and print the one marker line. `failed` raises a structured
+# Judge the last probe and hold its verdict for `tool_marker`. `failed` raises a structured
 # TOOL-FAULT (the script exits non-zero; the wake still has its checkout and env
 # lines), `unknown` is only said: nothing was proven either way.
 tool_report() {  # <declared-pin> <pin-state> <root>
@@ -958,16 +969,35 @@ tool_report() {  # <declared-pin> <pin-state> <root>
     else
         status=ready code=""
     fi
-    printf 'tick-prelude: TOOL_READINESS_JSON {"status":"%s","declared_pin":%s,"observed_pin":%s,"executable":%s,"workspace_root":%s,"sender_ready":%s,"fault":%s,"checked_at":"%s"}\n' \
-        "$status" "$(tool_json_str "$declared")" "$(tool_json_str "$TR_OBSERVED")" \
-        "$(tool_json_str "$TR_EXEC")" "$(tool_json_str "$root")" "${TR_SENDER:-null}" \
-        "$(tool_json_str "$code")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
+    TOOL_MARK_STATUS="$status" TOOL_MARK_CODE="$code" TOOL_MARK_DECLARED="$declared"
+    TOOL_MARK_OBSERVED="$TR_OBSERVED" TOOL_MARK_EXEC="$TR_EXEC" TOOL_MARK_ROOT="$root"
+    TOOL_MARK_SENDER="${TR_SENDER:-null}" TOOL_MARK_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
     case "$status" in
         failed) fault "TOOL-FAULT $(tool_clean "$code") (executable ${TR_EXEC:-none}, declared ${declared:-none}, observed ${TR_OBSERVED:-none})" ;;
         unknown) say "tool readiness unknown: $(tool_clean "$code")" ;;
         *) say "tool readiness ready: $TR_EXEC is $declared" ;;
     esac
 }
+
+# The one machine-readable readiness marker, written to STDOUT as a `printf` the
+# wake's `eval` runs (stdout is the only stream the fleet hands back). It runs as
+# the EXIT trap, after every step: a `ready` verdict is only believed while the
+# whole gate stayed clean, so any FAULT raised after `tool_report` withdraws it
+# (`PRELUDE_FAULT`) rather than leaving a healthy-looking marker on a faulted
+# wake. No verdict at all (the gate died first) writes nothing: absent is unknown.
+tool_marker() {
+    local status="$TOOL_MARK_STATUS" code="$TOOL_MARK_CODE" json
+    [ -n "$status" ] || return 0
+    if [ "$status" = ready ] && [ "$FAULTS" -gt 0 ]; then
+        status=failed code="PRELUDE_FAULT"
+    fi
+    json="$(printf '{"status":"%s","declared_pin":%s,"observed_pin":%s,"executable":%s,"workspace_root":%s,"sender_ready":%s,"fault":%s,"checked_at":"%s"}' \
+        "$status" "$(tool_json_str "$TOOL_MARK_DECLARED")" "$(tool_json_str "$TOOL_MARK_OBSERVED")" \
+        "$(tool_json_str "$TOOL_MARK_EXEC")" "$(tool_json_str "$TOOL_MARK_ROOT")" "$TOOL_MARK_SENDER" \
+        "$(tool_json_str "$code")" "$TOOL_MARK_AT")"
+    printf '%s\n' "printf '%s\\n' 'tick-prelude: TOOL_READINESS_JSON $json'"
+}
+trap tool_marker EXIT
 
 # Run `<command...>` under the exclusive lock `<lockfile>`; 75 when it could not be
 # had within `PIN_LOCK_WAIT` seconds. `flock` where the host has it, else a bounded
