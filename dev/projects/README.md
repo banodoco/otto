@@ -38,7 +38,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Operational issues](operational-issues/plan.md) (queued) | No lane declared |
-| [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
+| [Organisation templates](organisation-templates/plan.md) (paused) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Organisational communication](organisational-communication/plan.md) (done) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Otto Controller](otto-controller/plan.md) (queued) | No lane declared |
 | [Otto Hub Chat](otto-hub-chat/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
@@ -58,7 +58,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Shared GitHub reads](shared-github-reads/plan.md) (active) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
-| [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
+| [Software development template](software-development-template/plan.md) (paused) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Standing permissions](standing-permissions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Stateless role jobs](stateless-role-jobs/plan.md) (queued) | No lane declared |
 | [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |

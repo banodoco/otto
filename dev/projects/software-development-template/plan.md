@@ -14,7 +14,7 @@
 
 It needs no file from astrid-dev. A fresh development workspace started from the template alone runs a full cycle.
 
-**Status:** active
+**Status:** paused
 
 **Owner:** `templates-dispatcher` under `templates-orchestrator` in the [templates lane](../../releases/organisations/briefs/templates.md).
 
