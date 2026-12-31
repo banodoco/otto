@@ -1704,6 +1704,25 @@ ensure_model() {  # <new> <base> <new-name> <base-name> <label>
 ensure_model "us.anthropic.claude-opus-5-6" "us.anthropic.claude-opus-5-5" \
     "Claude Opus 5.6" "Claude Opus 5.5" "opus-5-6"
 
+# Use the bootstrap's own image policy after any clone. --budget --report
+# checks the tested runtime and converges the catalog/config under its lock.
+# The old --budget alone rewrites Claude to 90 and does not check Gemini.
+# Never invoke the installer without arguments or lose a wake on a stale host.
+check_image_policy() {
+    local PATH="$HOME/.bun/bin:$PATH" helper="$HOME/.local/bin/omp-ensure"
+    local report version
+    if [ -x "$helper" ] && report="$(bounded 20 "$helper" --budget --report 2>/dev/null)" \
+            && [[ "$report" =~ ^omp/([0-9]+)\.([0-9]+)\.[0-9]+\ checked=[1-9][0-9]*\ added=[0-9]+\ evictionStep=50$ ]] \
+            && (( BASH_REMATCH[1] > 19 || (BASH_REMATCH[1] == 19 && BASH_REMATCH[2] >= 7) )); then
+        say "image-policy=ready $report"
+    else
+        version="$(bounded 5 omp --version 2>/dev/null)" || version=unknown
+        [[ "$version" =~ ^omp/[0-9]+\.[0-9]+\.[0-9]+$ ]] || version=unknown
+        say "WARNING image-policy=unverified $version; need omp/19.7.0+ and current omp-ensure --budget --report; check imageCountBudget and images.evictionStep=50"
+    fi
+}
+check_image_policy
+
 # --------------------------------------------------------------------------- #
 # 6. The Vertex federation token script: the `gcp` provider's token command
 #    (`~/.omp/agent/vertex-env/bin/python ~/.omp/agent/vertex-token.py`). The

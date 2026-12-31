@@ -1145,6 +1145,38 @@ class ShellTests(unittest.TestCase):
         self.assertFalse((self.home / ".local" / "bin" / "gh").exists())
         self.assertEqual(link.read_text(), "[user]\n\tname = x\n")
 
+    def test_image_policy_delegates_to_the_reporting_guard_without_installing(self):
+        helper = self.home / ".local/bin/omp-ensure"
+        helper.parent.mkdir(parents=True)
+        helper.write_text(
+            '#!/bin/sh\n[ "$*" = "--budget --report" ] || exit 1\n'
+            'echo "omp/19.8.10 checked=26 added=3 evictionStep=50"\n'
+        )
+        helper.chmod(0o700)
+        done = self.prelude()
+        self.assertIn("image-policy=ready omp/19.8.10 checked=26 added=3 evictionStep=50", done.stderr)
+        self.assertNotIn("image-policy", done.stdout)
+
+    def test_unprotected_hosts_warn_without_costing_a_wake(self):
+        binary = self.home / ".bun/bin/omp"
+        binary.parent.mkdir(parents=True)
+        binary.write_text('#!/bin/sh\necho omp/17.4.0\n')
+        binary.chmod(0o700)
+        baseline = self.prelude()
+        self.assertIn("WARNING image-policy=unverified omp/17.4.0", baseline.stderr)
+        helper = self.home / ".local/bin/omp-ensure"
+        for response in ("exit 1", "echo 'omp/17.4.0 checked=10 added=0 evictionStep=50'",
+                         "echo 'omp/19.8.10 checked=0 added=0 evictionStep=50'",
+                         "echo 'omp/19.8.10 checked=10 added=0 evictionStep=1'"):
+            with self.subTest(response=response):
+                helper.write_text('#!/bin/sh\n' + response + '\n')
+                helper.chmod(0o700)
+                done = self.prelude()
+                self.assertEqual(done.returncode, baseline.returncode)
+                self.assertEqual(done.stdout, baseline.stdout)
+                self.assertIn("WARNING image-policy=unverified", done.stderr)
+                self.assertNotIn("FAULT image-policy", done.stderr)
+
     def test_prelude_runs_clean_to_stdout_and_reads_its_state_back(self):
         done = self.prelude()
         # stdout is eval'd by the wake: nothing but env lines may ever be written to it.
