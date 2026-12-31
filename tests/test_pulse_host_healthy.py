@@ -17,7 +17,7 @@ from otto.core.tool_readiness import ToolReadiness
 from otto.pulse import build_pulse
 from otto.pulse_events import PulseV2
 from otto.pulse_expected import (ExpectedDispatch, ExpectedDispatchSnapshot, HostObservation,
-                                 host_healthy, reduce_expected_dispatches, tool_ready)
+                                 host_healthy, host_tooling, reduce_expected_dispatches, tool_ready)
 from otto.pulse_expected_source import encode, latest
 from otto.pulse_render import render_pulse
 from test_pulse_events import END, ago, stamp
@@ -53,10 +53,22 @@ class HostObservationRules(unittest.TestCase):
 
     def test_an_observation_must_name_its_host_its_time_and_two_booleans(self):
         for bad in (dict(host=' '), dict(observed_at=END.replace(tzinfo=None)),
-                    dict(reachable='yes'), dict(running=None)):
+                    dict(reachable='yes'), dict(running=0)):
             fields = dict(host='fleet-1', observed_at=SEEN, reachable=True, running=True)
             with self.assertRaises(ValueError, msg=bad):
                 HostObservation(**{**fields, **bad})
+
+    def test_a_fact_the_source_did_not_observe_is_unknown_never_healthy_or_down(self):
+        for kept, expected in (({'reachable': None, 'running': None}, None),
+                               ({'reachable': True, 'running': None}, None),
+                               ({'reachable': None, 'running': True}, None),
+                               ({'reachable': False, 'running': None}, False),
+                               ({'reachable': None, 'running': False}, False)):
+            self.assertIs(host_healthy(snapshot(observed=host(**kept)), end=END), expected, kept)
+        # Its tooling is a separate answer: unobserved reachability hides no fault.
+        failed = host(reachable=None, running=None, tool_readiness=ToolReadiness(status='failed'))
+        self.assertIsNone(host_healthy(snapshot(observed=failed), end=END))
+        self.assertEqual(host_tooling(snapshot(observed=failed), end=END), 'failed')
 
     def test_the_host_carries_a_bounded_readiness_record_or_nothing_at_all(self):
         # Additive: an older source reports no tooling, so the host answers the
@@ -159,6 +171,17 @@ class AdditiveOnPulseTwo(Case):
         plain = self.document(host())
         self.assertIsNone(plain.host_tooling)
         self.assertNotIn('host_tooling', json.loads(plain.to_json()))
+
+    def test_a_fault_on_a_host_whose_reachability_is_unobserved_still_renders_and_claims_no_reachability(self):
+        unseen = self.document(host(reachable=None, running=None,
+                                    tool_readiness=ToolReadiness(status='failed')))
+        self.assertIsNone(unseen.host_healthy)
+        self.assertNotIn('host_healthy', json.loads(unseen.to_json()))
+        self.assertEqual(json.loads(unseen.to_json())['host_tooling'], 'failed')
+        line, = [row for row in render_pulse(unseen).splitlines() if row.startswith('Host')]
+        self.assertIn('reachability not observed', line)
+        self.assertIn('TOOL FAULT', line)
+        self.assertNotIn('reachable and running', line)
 
     def test_the_rendered_host_line_claims_an_observation_and_no_recovery(self):
         healthy = render_pulse(self.document(host()))

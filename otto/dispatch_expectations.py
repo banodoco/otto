@@ -100,13 +100,14 @@ def _held(previous, observed, at):
     A pass that omits the host altogether (the supervisor could not read it) is not
     an observation of a healthy one: the recorded failed host stands as it was last
     observed, with its original ``observed_at``, so the fault is neither dropped nor
-    re-dated.
+    re-dated. What the pass did *not* see is not carried: that host's reachability
+    and running state become unobserved (``None``), never the old ``True``.
     """
     old = previous.host if previous else None
     if old is None or not tool_readiness.is_failed(old.tool_readiness):
         return observed
     if observed is None:
-        return old
+        return replace(old, reachable=None, running=None)
     if old.host != observed.host:
         return observed
     kept = tool_readiness.merge(old.tool_readiness, observed.tool_readiness, end=at)
@@ -181,6 +182,22 @@ def _merge(previous, report, at, verifier, proof):
     return replace(snapshot, expectations=tuple(items.values()), complete=complete)
 
 
+def _fold(hosts, at):
+    """The one readiness record several rows of the same host agree on, or ``None``.
+
+    Oldest ``checked_at`` first (an undated one before any dated one, a failure after a
+    non-failure at the same instant), so a failure wins a tie, a newer failure beats an
+    older ``ready`` and only a strictly newer, fresh ready proof clears one.
+    """
+    records = [tool_readiness.sanitize(h["tool_readiness"]) for h in hosts
+               if h.get("tool_readiness") is not None]
+    records.sort(key=lambda r: (r["checked_at"] or "", tool_readiness.is_failed(r)))
+    held = None
+    for record in records:
+        held = tool_readiness.merge(held, record, end=at)
+    return held
+
+
 def join(reports):
     """Combine the enrolled lanes in one transaction at their shared coverage cutoff."""
     if not reports:
@@ -196,7 +213,11 @@ def join(reports):
     if len({h.get("host") if isinstance(h, dict) else None for h in hosts}) > 1:
         raise ValueError("conflicting host observations")
     if hosts:
-        joined["host"] = max(hosts, key=lambda h: timestamp(h["observed_at"]))
+        # Reachability is the freshest row's own reading; the tooling record is every
+        # row's, folded oldest-first through ``tool_readiness.merge`` so that the answer
+        # never depends on row order or on which lane happened to observe last.
+        freshest = max(hosts, key=lambda h: timestamp(h["observed_at"]))
+        joined["host"] = dict(freshest, tool_readiness=_fold(hosts, at))
     return joined
 
 

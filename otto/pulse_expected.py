@@ -125,14 +125,16 @@ class HostObservation:
 
     host: str
     observed_at: datetime
-    reachable: bool
-    running: bool
+    reachable: bool | None
+    running: bool | None
     tool_readiness: ToolReadiness | None = None
 
     def __post_init__(self):
         if (not self.host.strip() or not _time(self.observed_at)
-                or not isinstance(self.reachable, bool) or not isinstance(self.running, bool)):
-            raise ValueError('expected a named host, a timezone-aware time and boolean reachable and running')
+                or not all(value is None or isinstance(value, bool)
+                           for value in (self.reachable, self.running))):
+            raise ValueError('expected a named host, a timezone-aware time and boolean or unobserved '
+                             'reachable and running')
         if self.tool_readiness is not None and not isinstance(self.tool_readiness, ToolReadiness):
             raise ValueError('expected the host\'s tool readiness as its bounded record, or nothing')
 
@@ -232,7 +234,18 @@ def host_reachable(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) 
     :func:`tool_ready` — and nothing about any task.
     """
     host = _observed_host(snapshot, end)
-    return None if host is None else host.reachable and host.running
+    return None if host is None else _up(host)
+
+
+def _up(host: HostObservation) -> bool | None:
+    """Up only when both facts were observed true; down on any observed false.
+
+    A fact the source did not observe (``None``) is unknown, never inherited from an
+    earlier pass: ``True`` needs both, ``False`` needs only one observed false.
+    """
+    if host.reachable is False or host.running is False:
+        return False
+    return True if host.reachable is True and host.running is True else None
 
 
 def host_healthy(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime) -> bool | None:
@@ -293,7 +306,7 @@ def host_state(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
     record = host.tool_readiness
     state = tool_readiness.classify(record, end=end, max_age=max_age)
     return HostState(
-        host.reachable and host.running,
+        _up(host),
         True if state == 'ready' else False if state == 'failed' else None,
         tool_readiness.fault_message(record, host=host.host) if state == 'failed' else None,
         record.checked_at if record is not None else None)
