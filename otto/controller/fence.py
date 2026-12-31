@@ -85,6 +85,19 @@ FAILED = "failed"
 DEFERRED_NO_LAUNCH = "deferred_no_launch"
 AMBIGUOUS = "ambiguous"
 
+#: The predecessor states a *generic* caller may move a row from into each
+#: target state. A possibly-launched attempt (``dispatched``/``ambiguous``) is
+#: never deferred by an ordinary callback: ``deferred_no_launch`` is reachable
+#: only from a fresh ``reserved`` row, and only the intent-checked
+#: reconciliation path may derive it from an ``ambiguous`` one.
+_PERMITTED_PREDECESSORS: dict[str, frozenset[str]] = {
+    DISPATCHED: frozenset({RESERVED}),
+    COMPLETED: frozenset({RESERVED, DISPATCHED, AMBIGUOUS}),
+    FAILED: frozenset({RESERVED, DISPATCHED, AMBIGUOUS}),
+    AMBIGUOUS: frozenset({RESERVED, DISPATCHED}),
+    DEFERRED_NO_LAUNCH: frozenset({RESERVED}),
+}
+
 #: The states a slot never leaves once it is touched, whatever the generation.
 #: ``deferred_no_launch`` is deliberately absent: it is the one state that
 #: carries proof nothing ran, and it still needs the evidence to be retried.
@@ -522,9 +535,20 @@ class GitCasScheduleFence:
         return SlotReservation.from_dict(self._write(mutate)["slots"][key.name])
 
     def _advance(self, key: ScheduleSlotKey, holder: str, generation: int, state: str,
-                 *, receipt: Mapping[str, Any] | None = None,
-                 no_launch_evidence: Mapping[str, Any] | None = None,
-                 require_intent: str | None = None) -> SlotReservation:
+                 *, intent_id: str, receipt: Mapping[str, Any] | None = None,
+                 no_launch_evidence: Mapping[str, Any] | None = None) -> SlotReservation:
+        """Move one row to ``state``, bound to its exact attempt and predecessor.
+
+        The caller must name the reservation's own ``intent_id``: a late or
+        duplicated callback carrying another attempt's identity never moves this
+        row, whatever its holder and generation. ``state`` must also be a legal
+        successor of the row's current state, so an ordinary callback can never
+        turn a possibly-launched attempt back into a retryable one.
+        """
+        intent_id = str(intent_id or "").strip()
+        if not intent_id:
+            raise ReservationRefused("a transition needs the reservation's intent_id")
+
         def mutate(sha, document):
             self._validate_holder(document, holder, generation)
             slots = self._slots_of(document)
@@ -539,15 +563,21 @@ class GitCasScheduleFence:
                     f"not {holder} @ {generation}",
                     slot=key.name, state=existing.state, holder=existing.holder,
                     generation=existing.generation)
-            if require_intent is not None and existing.intent_id != require_intent:
+            if existing.intent_id != intent_id:
                 raise ReservationRefused(
                     f"slot {key.name} carries intent {existing.intent_id!r}, not "
-                    f"{require_intent!r}", slot=key.name, state=existing.state,
+                    f"{intent_id!r}", slot=key.name, state=existing.state,
                     holder=existing.holder, generation=existing.generation)
-            if existing.state in (COMPLETED, FAILED):
+            allowed = _PERMITTED_PREDECESSORS.get(state)
+            if allowed is None:
                 raise ReservationRefused(
-                    f"slot {key.name} is already {existing.state}; "
-                    f"a {existing.state} slot is terminal",
+                    f"{state!r} is not a state a caller may record",
+                    slot=key.name, state=existing.state, holder=existing.holder,
+                    generation=existing.generation)
+            if existing.state not in allowed:
+                raise ReservationRefused(
+                    f"slot {key.name} is {existing.state}; {state} needs a predecessor in "
+                    f"{sorted(allowed)}",
                     slot=key.name, state=existing.state, holder=existing.holder,
                     generation=existing.generation)
             now = self._now()
@@ -564,20 +594,21 @@ class GitCasScheduleFence:
         return SlotReservation.from_dict(self._write(mutate)["slots"][key.name])
 
     def record_dispatch(self, key: ScheduleSlotKey, holder: str, generation: int,
-                        launch_receipt: Mapping[str, Any]) -> SlotReservation:
+                        launch_receipt: Mapping[str, Any], *, intent_id: str) -> SlotReservation:
         """Record that this holder dispatched this slot, with the launcher's receipt.
 
         A reservation that is never advanced to ``dispatched`` is the crash-at-
         dispatch case, and it stays ``reserved``: an unproven dispatch is never
         turned into a retry.
         """
-        return self._advance(key, holder, generation, DISPATCHED, receipt=launch_receipt)
+        return self._advance(key, holder, generation, DISPATCHED, intent_id=intent_id,
+                             receipt=launch_receipt)
 
     def record_outcome(self, key: ScheduleSlotKey, holder: str, generation: int, state: str,
                        receipt: Mapping[str, Any] | None = None, *,
                        no_launch_evidence: Mapping[str, Any] | None = None,
-                       intent_id: str | None = None) -> SlotReservation:
-        """Record the slot's outcome.
+                       intent_id: str) -> SlotReservation:
+        """Record the slot's outcome, bound to the reservation's own intent.
 
         ``deferred_no_launch`` requires ``no_launch_evidence`` — the record of
         *why* nothing ran — because that row is the only one a later attempt may
@@ -587,8 +618,8 @@ class GitCasScheduleFence:
             raise ReservationRefused(
                 "deferred_no_launch needs no_launch_evidence; a deferral without proof "
                 "nothing ran is recorded as ambiguous")
-        return self._advance(key, holder, generation, state, receipt=receipt,
-                             no_launch_evidence=no_launch_evidence, require_intent=intent_id)
+        return self._advance(key, holder, generation, state, intent_id=intent_id, receipt=receipt,
+                             no_launch_evidence=no_launch_evidence)
 
     def reconcile_board_deferral(self, reservation: SlotReservation, holder: str, generation: int,
                                   receipt: Mapping[str, Any]) -> None:
@@ -633,9 +664,11 @@ class GitCasScheduleFence:
         self._write(mutate)
 
     def mark_ambiguous(self, key: ScheduleSlotKey, holder: str, generation: int,
-                       receipt: Mapping[str, Any] | None = None) -> SlotReservation:
+                       receipt: Mapping[str, Any] | None = None, *,
+                       intent_id: str) -> SlotReservation:
         """Record an unknown launch outcome. The slot is spent and needs a human."""
-        return self._advance(key, holder, generation, AMBIGUOUS, receipt=receipt)
+        return self._advance(key, holder, generation, AMBIGUOUS, intent_id=intent_id,
+                             receipt=receipt)
 
     def reconcile_ambiguous(self, key: ScheduleSlotKey, holder: str, generation: int, *,
                             resolution: str | None = None) -> str:

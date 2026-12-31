@@ -320,8 +320,8 @@ class TakeoverUniquenessTest(FenceTestCase):
         self.claim("host-a")
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
-        self.fence().record_dispatch(key, "host-a", 1, {"pid": 1})
-        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+        self.fence().record_dispatch(key, "host-a", 1, {"pid": 1}, intent_id="intent-a")
+        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0}, intent_id="intent-a")
 
         takeover = self.fence().claim_ownership("host-b")
         self.assertEqual(2, takeover.generation)
@@ -353,9 +353,11 @@ class TakeoverUniquenessTest(FenceTestCase):
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
         with self.assertRaises(ReservationRefused):
-            self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75})
+            self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                                        intent_id="intent-a")
         self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
-                                    no_launch_evidence={"reason": "host lock busy"})
+                                    no_launch_evidence={"reason": "host lock busy"},
+                                    intent_id="intent-a")
         with self.assertRaises(ReservationRefused) as caught:
             self.fence().reserve_slot(key, "host-a", 1, "intent-retry")
         self.assertEqual(DEFERRED_NO_LAUNCH, caught.exception.state)
@@ -365,7 +367,8 @@ class TakeoverUniquenessTest(FenceTestCase):
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
         self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
-                                    no_launch_evidence={"reason": "host lock busy"})
+                                    no_launch_evidence={"reason": "host lock busy"},
+                                    intent_id="intent-a")
         self.fence().claim_ownership("host-b")
         retried = self.fence().reserve_slot(key, "host-b", 2, "intent-b",
                                             no_launch_evidence={"reason": "host lock busy"})
@@ -399,8 +402,10 @@ class CrashBoundaryTest(FenceTestCase):
         self.claim("host-a")
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
-        self.fence().record_dispatch(key, "host-a", 1, {"launcher": "omp", "pid": 42})
-        self.fence().mark_ambiguous(key, "host-a", 1, {"note": "died before receipt"})
+        self.fence().record_dispatch(key, "host-a", 1, {"launcher": "omp", "pid": 42},
+                                     intent_id="intent-a")
+        self.fence().mark_ambiguous(key, "host-a", 1, {"note": "died before receipt"},
+                                    intent_id="intent-a")
         self.assertEqual(REQUIRES_RECONCILIATION, self.fence().reconcile_ambiguous(key, "host-a", 1))
         with self.assertRaises(ReservationRefused) as caught:
             self.fence().reserve_slot(key, "host-a", 1, "intent-relaunch")
@@ -416,10 +421,11 @@ class CrashBoundaryTest(FenceTestCase):
         self.claim("host-a")
         key = ScheduleSlotKey.of(SCHEDULE, SLOT)
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
-        self.fence().record_dispatch(key, "host-a", 1, {"pid": 7})
-        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+        self.fence().record_dispatch(key, "host-a", 1, {"pid": 7}, intent_id="intent-a")
+        self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0}, intent_id="intent-a")
         with self.assertRaises(ReservationRefused) as caught:
-            self.fence().record_outcome(key, "host-a", 1, DISPATCHED, {"exit": 0})
+            self.fence().record_outcome(key, "host-a", 1, DISPATCHED, {"exit": 0},
+                                        intent_id="intent-a")
         self.assertIn("completed", str(caught.exception))
         self.assertEqual("NO_RECONCILIATION_NEEDED:completed",
                          self.fence().reconcile_ambiguous(key, "host-a", 1))
@@ -430,7 +436,8 @@ class CrashBoundaryTest(FenceTestCase):
         self.fence().reserve_slot(key, "host-a", 1, "intent-a")
         self.fence().claim_ownership("host-b")
         with self.assertRaises(ReservationRefused):
-            self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0})
+            self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0},
+                                        intent_id="intent-a")
         self.assertEqual(RESERVED, self.fence().reservation(key).state)
 
     def test_an_unknown_slot_has_no_reconciliation(self):
@@ -1002,6 +1009,59 @@ class _SingleFence:
 
 def _at(text: str) -> datetime:
     return datetime.strptime(text, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+
+
+class StaleOutcomeIntentTest(FenceTestCase):
+    """F2: a late callback never reopens a possibly-launched attempt.
+
+    Every reservation transition is bound to the exact ``(holder, generation,
+    intent_id)`` attempt, and to a permitted predecessor state, so a delayed or
+    duplicated outcome for attempt A cannot displace attempt B — and the generic
+    writer can never turn a possibly-launched attempt into a retryable one.
+    """
+
+    def test_a_callback_for_another_attempt_is_refused(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        with self.assertRaises(ReservationRefused) as caught:
+            self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0},
+                                        intent_id="intent-of-another-attempt")
+        self.assertIn("intent", str(caught.exception))
+        self.assertEqual(RESERVED, self.fence().reservation(key).state)
+
+    def test_a_transition_without_an_intent_is_refused(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        with self.assertRaises(ReservationRefused):
+            self.fence().record_outcome(key, "host-a", 1, COMPLETED, {"exit": 0}, intent_id="")
+        self.assertEqual(RESERVED, self.fence().reservation(key).state)
+
+    def test_the_generic_surface_cannot_defer_a_possibly_launched_attempt(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        self.fence().record_dispatch(key, "host-a", 1, {"pid": 1}, intent_id="intent-a")
+        for state in (DISPATCHED, AMBIGUOUS):
+            if state == AMBIGUOUS:
+                self.fence().mark_ambiguous(key, "host-a", 1, {"note": "died"},
+                                            intent_id="intent-a")
+            with self.assertRaises(ReservationRefused) as caught:
+                self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                                            no_launch_evidence={"reason": "late callback"},
+                                            intent_id="intent-a")
+            self.assertIn("deferred_no_launch", str(caught.exception))
+            self.assertEqual(state, self.fence().reservation(key).state)
+
+    def test_a_fresh_reservation_is_still_deferrable_with_evidence(self):
+        self.claim("host-a")
+        key = ScheduleSlotKey.of(SCHEDULE, SLOT)
+        self.fence().reserve_slot(key, "host-a", 1, "intent-a")
+        row = self.fence().record_outcome(key, "host-a", 1, DEFERRED_NO_LAUNCH, {"rc": 75},
+                                          no_launch_evidence={"reason": "host lock busy"},
+                                          intent_id="intent-a")
+        self.assertEqual(DEFERRED_NO_LAUNCH, row.state)
 
 
 if __name__ == "__main__":  # pragma: no cover
