@@ -642,6 +642,19 @@ class Drag(unittest.TestCase):
         self.assertEqual(dispatch.id, f'drag:{self.TASK}|dispatch|4869#8241874282')
         self.assertEqual(dispatch.refs, ('4869#8241874282', '6775#8251746983'))
 
+    def test_identical_drag_ids_in_two_workspaces_stay_tellable_apart(self):
+        receipts = [replace(receipt, workspace=name) for name in ('alpha', 'beta')
+                    for receipt in self.lm1()]
+        rows = pulse_flow.drag_bottlenecks(receipts, end=self.NOON)
+        self.assertEqual(len(rows), 4)
+        # The id stays the one every consumer already cites; the workspace says whose it is.
+        self.assertEqual({row.id for row in rows if row.drag.stage == 'dispatch'},
+                         {f'drag:{self.TASK}|dispatch|4869#8241874282'})
+        self.assertEqual(sorted((row.workspace, row.drag.stage) for row in rows),
+                         [('alpha', 'decision'), ('alpha', 'dispatch'),
+                          ('beta', 'decision'), ('beta', 'dispatch')])
+        self.assertEqual({row.workspace for row in pulse_flow.drag_bottlenecks(self.lm1(), end=self.NOON)}, {''})
+
     def test_a_missing_half_of_a_pair_is_unknown_never_zero_or_an_invented_clock(self):
         self.assertEqual(self.drags(self.lm1(order=True, proof=True)), {})        # exits alone
         self.assertEqual(self.drags(self.lm1(reserved=True, verdict=True)).keys(), {'dispatch', 'decision'})

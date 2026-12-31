@@ -567,7 +567,9 @@ def worst_supplier(doc) -> dict | None:
         key = str(ref or '').casefold()
         if key in pulls:
             return key, pulls[key]
-        number = key.rpartition('#')[2] if '/' not in key else ''
+        # Only a bare ``#17`` falls back to the one open pull request of that number: a ref that
+        # names any repository, ``other#17`` included, is that repository's and never this one's.
+        number = key[1:] if key.startswith('#') and key[1:].isdigit() else ''
         hits = [(k, v) for k, v in pulls.items() if number and k.rpartition('#')[2] == number]
         return hits[0] if len(hits) == 1 else (key, None)
 
@@ -577,11 +579,13 @@ def worst_supplier(doc) -> dict | None:
                                        'jammed': False, 'late_s': None, 'aged_s': None,
                                        'holder': '', 'owner': '', 'checks': (pull or {}).get('checks') or ''})
         entry['jammed'] = entry['jammed'] or jammed
+        # The holder moves the ask that makes the pull request latest, so it travels with that ask.
+        latest = late_s is not None and (entry['late_s'] is None or late_s > entry['late_s'])
         for field, value in (('late_s', late_s), ('aged_s', aged)):
             if value is not None and (entry[field] is None or value > entry[field]):
                 entry[field] = value
-        # Who moves the ask is the holder; a pull request's own owner stands in only without one.
-        entry['holder'] = entry['holder'] or holder
+        # A pull request's own owner stands in only without one.
+        entry['holder'] = holder if latest else entry['holder'] or holder
         entry['owner'] = str((pull or {}).get('owner') or '')
 
     for row in (doc.get('summary') or {}, *(doc.get('children') or ())):

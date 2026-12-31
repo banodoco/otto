@@ -1041,6 +1041,35 @@ class WorstSupplier(unittest.TestCase):
         self.assertIn('+1 other overdue (--full)', line)
         self.assertLessEqual(len(lines(text)), HEIGHT)
 
+    def test_a_ref_naming_another_repository_never_borrows_this_ones_pull_request(self):
+        document = copy('workspace')
+        for row in (document['summary'], *document['children']):
+            row.update(state='MOVING', jammed_by=None, overdue_jams=[])
+        document['open_prs'] = [supplier_row(id='banodoco/otto#17', pr_number=17)]
+        late = dict(age_s=3 * 86400, deadline=at(timedelta(days=2)))
+        for ref in ('other-repo#17', 'banodoco/other-repo#17'):
+            with self.subTest(ref=ref):
+                document['asks'] = [pending('foreign', ref=ref, **late)]
+                self.assertNotIn('OVERDUE', render_pulse(document))
+        # The truly bare ref and the full ref are still this repository's pull request.
+        for ref in ('#17', 'banodoco/otto#17'):
+            with self.subTest(ref=ref):
+                document['asks'] = [pending('ours', ref=ref, **late)]
+                line = next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+                self.assertIn('otto#17', line)
+
+    def test_the_holder_is_the_one_of_the_most_overdue_ask_whatever_order_they_are_scanned(self):
+        def holder_of(first, second):
+            document = jammed_workspace(asks=0)
+            document['asks'] = [first, second]
+            line = next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+            return next(part for part in line.split(' \u00b7 ') if part.startswith('holder'))
+
+        mild = pending('mild', ref=JAM, lead='alpha', owners=['alpha'], deadline=at(timedelta(hours=30)))
+        worst = pending('worst', ref=JAM, lead='beta', owners=['beta'], deadline=at(timedelta(hours=40)))
+        self.assertEqual(holder_of(mild, worst), 'holder beta')
+        self.assertEqual(holder_of(worst, mild), 'holder beta')
+
     def test_nothing_overdue_adds_no_line(self):
         document = copy('workspace')
         for row in (document['summary'], *document['children']):
