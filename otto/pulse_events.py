@@ -3942,9 +3942,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         checkin=board_codec.checkin if board_codec else None,
         parents=board_codec.review_parents() if board_codec and board_codec.review_parents else {})
     if merge_words and not historical:
-        words = merge_words(board_claims, notes, states)
+        words = {ref.casefold(): word for ref, word in merge_words(board_claims, notes, states).items()}
         for key, pull in pulls.items():
-            if pull['conflicted'] is None and (word := words.get(key)) in (CONFLICTING, MERGEABLE):
+            if pull['conflicted'] is None and (word := words.get(key.casefold())) in (CONFLICTING, MERGEABLE):
                 pull['conflicted'] = word == CONFLICTING
         notes, states, awaiting = _review_states(pulls, superseded, owners, end, True)
         asks = drawn_asks()
