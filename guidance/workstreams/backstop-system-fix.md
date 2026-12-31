@@ -7,17 +7,17 @@ applies_to: mr-backstop
 
 # Backstop system fix
 
-When the [unblocking deep dive](reliability-audit.md) finds that Pulse, remediation or the machinery **failed to catch or clear a stall**, get the **system** repaired by its owner, not the lane's card fixed by hand. [Mr. Backstop](../roles/mr-backstop.md) owns detection, diagnosis, the corrective request and independent recovery verification; the repair belongs to the [owner below](#procedure). The same workstream is the one home of the [empirical loop](#the-empirical-loop) that grades the fix once it is adopted: a finding is not closed by being fixed, only by an independent `CONFIRMED-CLOSED` verdict. [The map](../../docs/self-improving-loop.md) shows how the pieces fit; the rules live here.
+When a Backstop pass finds that Pulse, remediation or the machinery **failed to catch or clear a stall**, or that a delay or structural deletion is worth removing, get the **system** repaired by its owner, not the lane's card fixed by hand. [Mr. Backstop](../roles/mr-backstop.md) owns detection, diagnosis, the corrective request and independent recovery verification; the repair belongs to the [owner below](#procedure). This is also the one home of the [empirical loop](#the-empirical-loop). **Closure is compulsory and ordered:** diagnosis → bounded fix pull request → independent review of the finished diff → live deployment and readback on the actual consumers → accepted `REMEDY` on the Backstop Board → `24h` independent grade. A merge, ACK, handback or green wrapper never stands in for the next step, and only `CONFIRMED-CLOSED` closes the finding. [The map](../../docs/self-improving-loop.md) shows how the pieces fit.
 
 ## When to use
 
-Per genuine system gap found by the deep dive: a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached its host, a role that lacked the authority, actuator, instruction or signal to unblock. Never to do lane work or to build anything.
+Per genuine system gap from any of three sources: the `6h` deep dive (a stall no detector raised, a route that lost a problem, an escalation nobody read, a fix that never reached its host, a role that lacked the authority, actuator, instruction or signal), the `12h` audit's accepted friction finding, or an owner-approved Monday deletion. Never to do lane work or to build anything.
 
-**Requests go to the owner; they never become the requester's mandate.** A workspace's bound watchdog keeps whatever authority it was given, and this workstream neither widens it nor retires it — a packaged pass is a default, and reallocating a live one is an explicit, owner-approved migration ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).
+**Requests go to the owner; they never become the requester's mandate.** This workstream neither widens nor retires a bound watchdog's authority ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).
 
 ## Outcome
 
-The repair owner has the request before anything is built, and the original stall's recovery, and the detector's catch of that class, are verified independently on later wakes.
+The repair owner has the request before anything is built and acts on the first authorized opportunity, no later than its next pass. The original stall's recovery, and the detector's catch of that class, are verified independently on later wakes.
 
 ## Inputs
 
@@ -29,14 +29,16 @@ The deep dive's finding: its evidence, its recorded chain, its root-cause read a
 
    | Gap | Owner | The owner |
    | --- | --- | --- |
-   | Shared machinery: Pulse, intervention lifecycle, dispatcher, controller, scheduler, escalation path, host adapter | [Chairman](../roles/chairman.md) | commissions the engineering through [Iterate](iterate.md) and authorizes its adoption |
+   | Shared machinery: Pulse, intervention lifecycle, dispatcher, controller, scheduler, escalation path, host adapter | [Chairman](../roles/chairman.md) | commissions the engineering through [Iterate](iterate.md), has the finished diff reviewed independently ([Review](review.md)), then deploys it and reads it back on the actual consumers |
    | A role or workstream rule | the Behaviour Improver ([split the write authority](chairman-meta-checkin.md#fast-pulse-and-deep-dive)) | changes it through [Improve](improve.md) |
    | One lane's local remediation | its Lead or Orchestrator | [routes the repair](check-in.md#own-the-outcome-delegate-the-engineering) |
 
 2. **Send one corrective request before anything is built**, to that owner, naming the failed chain step, the missing authority, actuator, instruction or signal, the evidence, the cause read and the readback that will prove recovery. Post it only with [write authority you already hold](../roles/mr-backstop.md#the-five-horizons-on-one-tick-clock), and carry it as a [loop](check-in.md#closed-loop-carry-over).
-3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a **separately authorized assignment** from the owner; never merge, deploy, edit a rule or contact a worker. The deep dive's two conditions ([where you may act now](reliability-audit.md#where-you-may-act-now)) permit an **already-authorized restorative operation** and no more: an emergency is never a licence to implement, merge or deploy by implication, and it grants no scope that did not already exist.
+3. **Build nothing.** You may run bounded read-only investigation. Implementation, by you or a subagent, needs a **separately authorized assignment** from the owner; never merge, deploy, edit a rule or contact a worker. An emergency ([where you may act now](reliability-audit.md#where-you-may-act-now)) permits an already-authorized restorative operation and no more.
 4. **An unavailable owner changes nothing.** A Chairman that is silent or past its cycle goes to the owner, through the declared owner path or the `12h` pass's human alert, never quietly to a Lead. Keep the request open and take over neither the build nor the adoption.
-5. **Verify recovery on later wakes**, from raw evidence: the original stall is gone and the detector now raises that class. A merge, a deploy receipt or an acknowledgement is not proof. A miss follows [first and second miss](check-in.md#closed-loop-carry-over). Where the fix is adopted, the grade is [the `24h` verdict](#the-24h-verdict), not your own readback.
+5. **Verify recovery without taking over.**
+   - **Who can now do what without us?** For each `6h`/`12h` repair or approved Monday deletion, name the role, trigger and observable authorized action in `expected_effect`. Supply the missing signal, tool, instruction or duly approved grant, or remove the wait. A rescue alone is containment.
+   - **Check recovery next wake; [carry misses](check-in.md#closed-loop-carry-over).** The [independent judge](#the-24h-verdict) needs a covered comparison showing the next comparable live case worked without exceptional help and the unsafe variant still stops. No opportunity is inconclusive. Retire temporary help on proof. A merge, deploy receipt or acknowledgement is not proof.
 
 ## The empirical loop
 
@@ -48,19 +50,9 @@ Three board records carry a system finding from observation to proof, on the Bac
 | `REMEDY` | the **adopting owner** — the [Chairman](../roles/chairman.md) for shared machinery, fleet and Otto core; the accountable Lead or Orchestrator for a local workspace fix. Where a local owner holds no Backstop Board write permission, Mr. Backstop may record the `REMEDY` **only from an independently verified adoption receipt**, naming the immutable `builder`, `adopter` and `requester`. | only **after adoption**: the record carries `deployed_at`, `deployed_to`, `pr_or_commit` and `generation` |
 | `VERDICT` | **judged** read-only by a fresh Astra `:high` that is none of the `builder`, `adopter`, `requester` or `facts_gatherer`; **published** by the authorized Backstop publisher (Mr. Backstop's Neon orchestrator). The judge never posts. | once `now >= verify_after` |
 
-`REMEDY` and `VERDICT` may carry `evidence_ref`, `baseline` and `deployed_at`; a record that omits them claims nothing they would prove. The five horizons feed the loop and nothing else is added to it:
+`REMEDY` and `VERDICT` may carry `evidence_ref`, `baseline` and `deployed_at`; a record that omits them claims nothing they would prove. A fix inside one lane's surface is adopted by that lane's Lead or Orchestrator; shared machinery is deployed by the Chairman, who records `deployed_at` once it runs where the fleet runs it. A branch, a proposal or a merge is neither, and Mr. Backstop never deploys, adopts or grades a fix.
 
-| Horizon | Does | Writes to the board |
-| --- | --- | --- |
-| `3h` [report](backstop-report.md) | observes and reports; diagnoses nothing | **nothing** |
-| `6h` [deep dive](reliability-audit.md) | an unblocking deep dive from raw evidence first; finds the miss and the one missing thing | `SYSTEM-FINDING` and the one corrective request above |
-| `12h` [throughput audit](backstop-throughput.md) | measures delay and cycle time on moving lanes | `SYSTEM-FINDING`; commissions bounded engineering only under the [custody and handback gate](backstop-throughput.md#the-custody-and-handback-gate) |
-| `24h` [verdict pass](#the-24h-verdict) | grades mature adopted fixes; one outside-in blindspot sample | the judge's `VERDICT` (through the publisher) and, after the recurrence threshold, a meta-finding |
-| `7d` [Monday synthesis](#the-monday-synthesis) | the same daily pass, then one zoomed-out synthesis | the same, plus at most one structural recommendation |
-
-**Local adoption is not shared deployment.** A fix that lands inside one lane's own surface is adopted by that lane's Lead or Orchestrator, who records its own `REMEDY`; a fix to shared machinery is deployed by the Chairman, the single deployer, who records `deployed_at` once it runs where the fleet runs it. A branch, a proposal or a merge is neither. Mr. Backstop never deploys, never adopts and never grades a fix itself, whoever built it.
-
-**Observation is not proof.** A quiet window, a merged pull request, a deploy receipt, a green check or an acknowledgement shows that something happened; it does not show that the class stopped recurring. Only a comparison against the recorded `baseline`, over a window the evidence covers, grades a fix.
+**Observation is not proof.** A quiet window, a merged pull request, a deploy receipt, a green check or an acknowledgement shows that something happened, not that the class stopped recurring. Only a comparison against the recorded `baseline`, over a window the evidence covers, grades a fix.
 
 ### The four verdict outcomes
 

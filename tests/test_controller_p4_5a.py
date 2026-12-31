@@ -985,6 +985,38 @@ class ControllerConfigTest(unittest.TestCase):
                 load_controller_config(path)
             self.assertIn("git", str(caught.exception))
 
+    def test_indeterminate_git_tracking_is_refused_not_read_as_untracked(self):
+        """Git unavailable is not the same answer as git saying "untracked"."""
+        with tempfile.TemporaryDirectory() as tmp:
+            path = self._config(tmp)
+            saved = os.environ.get("PATH", "")
+            os.environ["PATH"] = ""
+            try:
+                with self.assertRaises(ControllerRefused) as caught:
+                    load_controller_config(path)
+            finally:
+                os.environ["PATH"] = saved
+            self.assertIn("indeterminate", str(caught.exception))
+
+    def test_a_symlinked_alias_cannot_mask_a_tracked_file(self):
+        """The real file, not the alias directory, decides whether git tracks it."""
+        with tempfile.TemporaryDirectory() as tmp:
+            env = {**os.environ, **IDENTITY}
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            subprocess.run(["git", "init", "-q", str(repo)], check=True, env=env)
+            real = repo / "controller.toml"
+            real.write_text("holder = 'host-a'\n", encoding="utf-8")
+            real.chmod(0o600)
+            subprocess.run(["git", "-C", str(repo), "add", "controller.toml"], check=True, env=env)
+            alias_dir = Path(tmp) / "alias"
+            alias_dir.mkdir()
+            alias = alias_dir / "controller.toml"
+            alias.symlink_to(real)
+            with self.assertRaises(ControllerRefused) as caught:
+                load_controller_config(alias)
+            self.assertIn("git", str(caught.exception))
+
 
 class _FixedClock:
     def __init__(self, moment="2026-01-10T00:00:00Z"):

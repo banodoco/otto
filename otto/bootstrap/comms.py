@@ -18,6 +18,31 @@ from . import board_post
 from .boards import check_authored_body, gate_observer
 from .pin_instructions import remind
 
+def _comms_sender(config, args, binding=None):
+    """Enter the board-sender assignment this comms write publishes under.
+
+    A provisioned host resolves its private profile from the concrete
+    assignment its session names -- falling back to the actor/role the verb was
+    given, and to the binding's trusted posters -- so ``otto comms send`` and
+    ``otto comms dive-record`` find ``~/.config/otto/board-senders/<role>.toml``
+    without ``OTTO_BOARD_POSTER``/``OTTO_BOARD_SEND_STORE``. An unprovisioned
+    host keeps that environment pair: entering the context leaves ``resolve``'s
+    fallback untouched."""
+    from ..engine import board_sender
+    from ..packs.boards.correspondence import CorrespondenceError, binding_for_session
+
+    session = getattr(args, "actor_session", None)
+    if binding is None and config is not None and session:
+        try:
+            binding = binding_for_session(config, session)
+        except CorrespondenceError:
+            binding = None
+    name = (binding.assignment if binding is not None
+            else getattr(args, "actor", None) or getattr(args, "role", None))
+    trusted = tuple(binding.trusted) if binding is not None else ()
+    return board_sender.assignment(name, session, trusted)
+
+
 def run(args, *, records=None) -> int:
     """CL-2: the sender's declared lines, and one validated send with its receipt."""
     records = records or _comms_records
@@ -117,11 +142,12 @@ def run(args, *, records=None) -> int:
         emitter.out(f"comms send: {plan.message_id} already on {args.repo}#{args.issue}; "
               "reconciled, not resent")
         return exits.OK
-    created, result = board_post.post(
-        message, repository=args.repo, issue=args.issue, run=args.run, actor=args.actor,
-        actor_session=args.actor_session, extra_types=extra_types, reconcile=True,
-        noun="comms send")
-    posted_at = _comms_posted_at(args, plan.message_id, records=records)
+    with _comms_sender(config, args, binding):
+        created, result = board_post.post(
+            message, repository=args.repo, issue=args.issue, run=args.run,
+            actor=args.actor, actor_session=args.actor_session, extra_types=extra_types,
+            reconcile=reconciliation.found, noun="comms send")
+        posted_at = _comms_posted_at(args, plan.message_id, records=records)
     receipt = comms_module.render_receipt(
         "POSTED", url=result["url"], message_id=plan.message_id,
         reply_due_by=comms_module.reply_deadline(
@@ -304,10 +330,11 @@ def _comms_dive_record(args, workspace, config, *, records=None) -> int:
         emitter.out(f"comms dive-record: {plan.message_id} already on "
               f"{plan.repo}#{plan.issue}; reconciled, not resent")
         return exits.OK
-    created, result = board_post.post(
-        message, repository=plan.repo, issue=plan.issue, run=args.run, actor=args.actor,
-        actor_session=args.actor_session, extra_types=extra_types, reconcile=True,
-        noun="comms dive-record")
+    with _comms_sender(config, args):
+        created, result = board_post.post(
+            message, repository=plan.repo, issue=plan.issue, run=args.run,
+            actor=args.actor, actor_session=args.actor_session, extra_types=extra_types,
+            reconcile=reconciliation.found, noun="comms dive-record")
     if args.json:
         emitter.out(json.dumps({"message_id": plan.message_id, "repo": plan.repo,
                           "issue": plan.issue, "url": result["url"],

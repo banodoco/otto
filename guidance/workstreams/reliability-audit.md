@@ -13,9 +13,7 @@ One **independent** read of whether the fleet is genuinely moving, **why the rol
 
 Every `6h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `2×` — as its own read-only pass: never merged into a lane's check-in, the [owner report](backstop-report.md) or the [speed and throughput audit](backstop-throughput.md), because a pass that supervises itself is not independent. It adds no writer authority beyond what [the passes](../roles/mr-backstop.md#the-five-horizons-on-one-tick-clock) give it.
 
-**What this pass owns, and what it does not.** It owns **missed obligations, stalls and failures to recover** — a card that was due and did not start, a holder that stopped, a loop that did not close — **including inside a lane that otherwise reads `MOVING`**, since one lane can be advancing on one card and stuck on another. It does **not** own the reason *progressing* work is slower than the machinery allows: that is the [speed and throughput audit](backstop-throughput.md). A **mixed lane may appear in both**, but a finding has exactly one diagnosis owner and one repair owner, and this pass never re-opens the throughput audit's.
-
-The passes Otto ships here are reusable defaults; a workspace's own bound watchdog keeps running until the **owner** migrates it explicitly ([live bindings](../roles/mr-backstop.md#live-bindings-and-reusable-defaults)).
+**What this pass owns.** **Missed obligations, stalls and failures to recover** — a card that was due and did not start, a holder that stopped, a loop that did not close — **including inside a lane that otherwise reads `MOVING`**. Why *progressing* work is slower than the machinery allows is the [speed and throughput audit](backstop-throughput.md)'s; a mixed lane may appear in both, with one diagnosis owner and one repair owner per finding ([the passes](../roles/mr-backstop.md#the-five-horizons-on-one-tick-clock)).
 
 ## Outcome
 
@@ -43,8 +41,8 @@ The workspace's declared lanes, releases and boards; task tables, reservations, 
    **Name it from evidence, not from the shortest story.** Read the permission, actuator and grant record for the role that held the work — the scope it was given, the verb or host it needed, the wake it was owed. Where that evidence is **not shown**, the missing thing is `UNKNOWN`: say so, and say what would settle it, rather than picking one of several plausible capabilities the record never mentions.
 
 6. **Prove the dispatcher separately.** Configuration is not proof. Each real task needs machine evidence of an **assignment**, an **authorized launch**, an **actual worker process**, a returned **result**, an **independent verification** and a **released reservation**. Require two successive **distinct** tasks on the same dispatcher revision and binding; a failure or a material change (revision, binding, configuration or host) resets the streak ([programmatic dispatch](../settings.md#programmatic-dispatch)). Shared dispatcher proof goes to the Chairman.
-7. **Equip and empower the accountable role; do not take its lane.** The remedy of record is the one that lets the accountable Lead, Orchestrator or Chairman close this *class* on its next pass without you: the missing thing from step 5, the smallest change that supplies it, the owner of that change, and the readback that will prove it landed. A remedy that only moves this one card forwards is not a finding closed — it is the audit mis-scoped ([improve the system](../roles/mr-backstop.md#primary-principle)).
-8. **Report exceptions only:** `UNKNOWN` lanes (every pass until read), new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting. A system gap goes to [Backstop system fix](backstop-system-fix.md).
+7. **Equip the accountable role; do not take its lane.** The remedy of record lets that role close this *class* next time without you: the missing thing from step 5, its smallest supplier and owner, and the readback. Then check **pickup** for every open `SYSTEM-FINDING`: an accepted overdue finding with no commission, a named loop with no pickup, a merged-only change and a rejected remedy are each still open, and none reads handled because someone posted. Hand each to [Backstop system fix](backstop-system-fix.md) for one bounded request, or an evidenced blocker with its holder, safe default and next deadline ([improve the system](../roles/mr-backstop.md#primary-principle)).
+8. **Report exceptions only:** `UNKNOWN` lanes, new failures, meaningful changes, outstanding ownership, and whether previous remedies worked. Do not re-raise an unchanged problem whose owner is still acting.
 
 ## The evidence join — what a `PASS` requires
 
@@ -68,9 +66,7 @@ You may act directly on the **condition** — never on the lane's own work — o
 - an **explicit standing or owner grant** names the scope of what you may change and who may merge it; or
 - the **machinery is broken for everyone** — the scheduler, relay, dispatcher or host path every role stands on — and your action is the smallest step that restores the declared path, taken inside a scope that already authorizes it and recorded as such with its evidence.
 
-**An emergency is a permission to restore, never a permission to build.** The second condition permits an **already-authorized restorative operation** and nothing more: it authorizes no implementation, no merge and no deployment by implication, and it grants no scope that did not already exist. Where the smallest fix is code rather than a restore, the pass requests it — through [Backstop system fix](backstop-system-fix.md) and the Chairman's commissioning — and does not write it.
-
-Outside those two, a request and a proof of recovery are the whole of your action, and the repair belongs to its owner. A second direct action on the same class is itself a system gap: raise it through step 7 and stop acting on it.
+**An emergency is a permission to restore, never a permission to build.** The second condition permits an **already-authorized restorative operation** and nothing more: no implementation, merge or deployment by implication, and no scope that did not already exist. Where the smallest fix is code, request it through [Backstop system fix](backstop-system-fix.md); outside those two conditions a request and a proof of recovery are the whole of your action. A second direct action on the same class is itself a system gap: raise it through step 7 and stop acting on it.
 
 ## Completion
 

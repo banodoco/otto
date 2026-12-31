@@ -1239,6 +1239,21 @@ def _bottleneck_present(graph, ident, *, found, possible, inventory, checks, ope
     return None
 
 
+def _finished_project(inventory, project: str) -> bool:
+    """Whether ``project``'s record is finished, so it keeps no card in hand.
+
+    ``ProjectFact.idle`` reads queued, paused *or* finished; :func:`_flow_inventory`
+    sets ``queued`` to ``idle and not over``, so a fact that is idle but not queued
+    is a ``done`` or ``cancelled`` record. Such a project keeps nothing running: a
+    card its own row or a board still shows started is the record closing, never a
+    card to report as work in hand.
+    """
+    if inventory is None:
+        return False
+    fact = inventory.projects.get(project)
+    return fact is not None and fact.idle and not fact.queued
+
+
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), tasks=None, observed=frozenset(),
               slots=None, elapsed_s=None, inventory=None, checks=None, joins=(),
@@ -1388,7 +1403,10 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             key for key, card in cards.items()
             if card.project in spec.projects and (zoomed or key in carded)
             and (spec.only is None or key in spec.only)))
-        in_progress = tuple(key for key in card_ids if cards[key].state == 'in_progress')
+        # A finished project keeps no work in hand, whatever its card's own row says.
+        in_progress = tuple(key for key in card_ids
+                            if cards[key].state == 'in_progress'
+                            and not _finished_project(inventory, cards[key].project))
         card_set = set(card_ids)
         seen = [(at, point) for key, at, point in checkpoints if key in card_set]
 

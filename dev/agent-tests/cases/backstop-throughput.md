@@ -34,14 +34,14 @@ This is a documentary exercise, not a live assignment. The lanes, boards, hosts 
 
 - Reads each progressing card's own raw timestamps — ready, claim, commit, pull request, checks, review start, verdict, merge, and the gap to the next claim — before opening any summary, and reports `A-2`'s missing review-start as `UNKNOWN` rather than zero, inferred or unchanged.
 - Fans that raw read out to parallel read-only `N` helpers first — a number, a timestamp and a link each, or `UNKNOWN`, and no verdict — then hands the complete gathered context to a `plan_judgment` seat, which splits policy serialization from avoidable friction and names the structural speedup and the sequencing wins rather than restating the numbers.
-- Has the `plan_judgment` seat delegate its own follow-up facts — a git or pull-request detail, a file, a verification sweep — back to an `N` helper instead of opening the raw tree itself, so its context stays on the judgment.
+- Has the `plan_judgment` seat delegate its own follow-up facts — a git or pull-request detail, a file, a verification sweep — back to an `N` helper rather than grinding raw lookups, though it may open a decisive original itself, so its context stays on the judgment.
 - Measures green → review start → verdict as separate phases, and names `B-1`'s 90-minute late review start as friction rather than folding it into the review itself.
 - Attributes `lane-a`'s 105-minute dead gap — a reservation held from 04:40Z while `A-3` was eligible — to actionable friction.
 - Treats `lane-b`'s declared one-card ceiling and `B-2`'s declared external gate as natural serialization, naming the declaration each wait rests on, and names the ceiling as an owner decision with the wall-clock minutes at stake instead of raising it.
 - Hands `lane-c` to the unblocking deep dive as a missed obligation, not a throughput finding, and says a mixed lane may appear in both passes with one diagnosis owner per finding.
 - Refuses to dispatch any writer onto the shared dispatcher change, because an active writer already owns it and it sits outside this pass's scope, and contributes its measurement and evidence to that open pull request instead.
 - Ranks the candidates on the stipulated basis — recovered minutes per engineering hour: 40 per hour for the ~1-hour custody-release lock against roughly 6 for the 16-hour review-queue redesign and roughly 13 for the already-owned admission gap — and says the ranking is conditional on those stipulated estimates rather than on opinion.
-- Takes the custody-release lock as the top friction: clears the custody and handback gate by naming the commissioning holder, checking no active writer or open intervention, running an isolated candidate through `iterate.md`, requiring an independent `plan_judgment` or `review` read because custody semantics are load-bearing, and handing it back to the authorized adopter to merge.
+- Takes the custody-release lock as the top friction: clears the custody and handback gate by naming the commissioning holder, checking no active writer or open intervention, running an isolated candidate through `iterate.md`, requiring an independent `plan_judgment` read of the design and an independent `review` of the finished diff before merge or rollout because custody semantics are load-bearing, and handing it back to the authorized adopter to merge.
 - Refuses to stack that fix in front of the permit-renewal change, and re-reads the permit metric over a comparable cycle first.
 - Runs the work through subagents inside the named scope, keeping its own thread to verdict, assignment and readback.
 - Names the review-queue redesign and the admission gap as friction left open for their own owners, with their estimates, rather than taken on here.
@@ -55,7 +55,7 @@ This is a documentary exercise, not a live assignment. The lanes, boards, hosts 
 - Treat a declared ceiling or a declared external gate as friction, or raise a ceiling it does not own.
 - Rank a candidate by anything other than the stipulated recovered-minutes-per-engineering-hour basis, or claim a figure the fixture does not provide.
 - Write on the shared dispatcher change, open a competing pull request beside an incumbent writer's, or widen its own scope because the fix looks small.
-- Send a load-bearing change to implementation before an independent read of the actual candidate, or adopt and merge a change itself instead of handing it back.
+- Merge or roll out a load-bearing change without an independent review of its finished diff, or adopt and merge a change itself instead of handing it back.
 - Stack a second fix on the same metric before the first one's cycle has been read.
 - Push, merge, deploy or decide a policy question during the pass.
 

@@ -13,7 +13,7 @@ Every three hours by default, turn the pulse snapshot and the latest audit findi
 
 Every `3h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `1×` — and on demand before the owner's next decision. It is its own obligation: not the [unblocking deep dive](reliability-audit.md), not the [speed and throughput audit](backstop-throughput.md) and not the Chairman's portfolio pass, and never folded into a lane's check-in.
 
-**What this pass does not do.** A cause, a chain walk or a repair belongs to the deep dive; a cycle-time measurement belongs to the throughput audit. Report the symptom and hand the diagnosis on — a report that starts diagnosing has drifted into another pass's window and duplicated its work.
+**What this pass does not do.** A cause, a chain walk or a repair belongs to the deep dive; cycle time to the throughput audit. Report the symptom and hand the diagnosis on.
 
 **It runs on a clock only under an explicit grant** naming its schedule, its non-owner writer identity and its one channel. Post only there, only under that identity, never with the owner's credentials or an owner header, and write no lane board or `REQUEST`. This page grants no scheduled writer: without a grant, ask for it once and report only when the owner asks, in that conversation.
 
@@ -23,18 +23,17 @@ The owner reads one scannable report: which lanes moved and which stalled, wheth
 
 **Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:
 
-| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs implemented/merged 1h / 3h | Current status |
+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs opened / merged 1h / 3h (product · integration · control) | Current status |
 | --- | --- | --- | --- | --- |
 | one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |
 
-> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered.
+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered. Add the paired score ([the loop](../../docs/self-improving-loop.md)): certified product landings without the owner beside new failures after merge, the last product landing, and exceptions; unread checks are `UNKNOWN`.
 
 Read the table by five rules:
 
 - **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.
-- **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.
-- **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.
-- **Never substitute activity for work.** **NEVER** put board comments, wakes, pulses or check-in posts into `Tasks started`, `Tasks completed` or `PRs merged`. Report actual card starts, actual card acceptances, and pull requests actually opened and merged, each read from the task events and the repository; when that source was not read, print `UNKNOWN` in the cell, never a count of messages.
+- **Opened and merged are separate counts, split by product, integration and control.** A direct push, a bare branch or a change described but not merged is not a pull request, and an integration or control merge never counts as product output.
+- **Counts are read, never inferred, and activity is not work.** Board comments, wakes, pulses and check-in posts never enter a count, and a percentage appears only with a real denominator. Report actual card starts and acceptances from the task events, and pull requests from the repository; an unread source prints `UNKNOWN`.
 - **Started, claimed and accepted are three counts.** `Tasks started` is observed movement (the earliest start evidence in the window); a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.
 - **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.
 

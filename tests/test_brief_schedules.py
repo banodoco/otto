@@ -29,6 +29,7 @@ from otto.runtime.schedules import (
     read_briefs,
     read_relay_projection,
 )
+from otto.wake import WakeRoute
 
 GOOD = """state = "running"
 role = "orchestrator"
@@ -386,7 +387,7 @@ class WakeOwner(unittest.TestCase):
 class RealLaneBriefs(unittest.TestCase):
     """The lane briefs under dev/ derive their live routes once the State token runs."""
 
-    def test_the_lane_briefs_derive_a_relay_wake_owner_route(self):
+    def test_the_lane_briefs_derive_their_declared_wake_owner(self):
         root = Path(__file__).resolve().parents[1]
         release = root / "dev/releases/dispatch-mechanism.md"
         lane = root / "dev/releases/dispatch-mechanism/briefs/boards-and-hosts.md"
@@ -410,9 +411,15 @@ class RealLaneBriefs(unittest.TestCase):
             armed_routes = {route["role"]: route for route in
                             derive_routes_from_paths([armed], default_check_in="3h")["routes"]}
         self.assertEqual(set(armed_routes), {"boards-hosts-orchestrator"})
-        self.assertEqual(armed_routes["boards-hosts-orchestrator"]["board"],
-                         "banodoco/otto#176")
-        self.assertEqual(armed_routes["boards-hosts-orchestrator"]["wake_owner"], "relay")
+        armed = armed_routes["boards-hosts-orchestrator"]
+        self.assertEqual(armed["board"], "banodoco/otto#176")
+        # ``personal-relay`` no longer owns this lane's wake, and a manual owner is a
+        # human's act, never a derived one: re-arming the lane wakes nobody by itself.
+        self.assertEqual(armed["wake_owner"], "manual")
+        self.assertFalse(armed["wake"])
+        # The declared route stays valid where the relay reads it: ``WakeRoute``
+        # refuses ``wake_owner = "manual"`` beside an automatic ``wake``.
+        self.assertFalse(WakeRoute.from_route(armed).wake)
 
 
 class FeedsPlanSchedule(unittest.TestCase):

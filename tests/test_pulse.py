@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest import mock
 
-from otto import adherence, cli, gh
+from otto import adherence, cli, gh, pulse_flow
 from otto.packs.boards import health
 from otto.adherence import Tick, window_key
 from otto.config import load_workspace
@@ -29,7 +29,7 @@ from otto.pulse import (_live_dependencies, _local_files, _read_merge_states, _w
 from otto.runtime.lanes import CONTROL_ENV
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
 from otto.core.observations import ActivitySnapshot
-from otto.pulse_events import AskItem, DEFAULT_VIEWER, PulseEventsBundle
+from otto.pulse_events import AskItem, CardRow, DEFAULT_VIEWER, PulseEventsBundle
 from otto.pulse_claims import extract_board_claims
 from otto.surfaces import Change, RestSource, instant
 from tests.dev_candidate import load_candidate_dev
@@ -556,6 +556,37 @@ def review(number, scope, hours, **kwargs):
 def lanes(*, changes=(), errors=(), scope='release:one'):
     document = build_pulse(GRAPH, end=END, scope=scope, changes=changes, errors=errors)
     return document, {row.scope: row for row in (document.summary, *document.children)}
+
+
+class FinishedProjectsKeepNoCardInHand(unittest.TestCase):
+    """A ``Status: done`` project reports no card in progress, however its card's row reads."""
+
+    graph = ScopeGraph('workspace:w', {}, {'lane:a': ('project:done', 'project:live')},
+                       {'project:done': ('task:done/R',), 'project:live': ('task:live/A',)})
+    #: Both cards are started and neither is ticked; only ``project:live`` is still worked.
+    cards = (CardRow('task:done/R', 'project:done', 'in_progress', False, 'R review the candidate'),
+             CardRow('task:live/A', 'project:live', 'in_progress', False, 'A first'))
+    facts = {'project:done': pulse_flow.ProjectFact(status='done', idle=True),
+             'project:live': pulse_flow.ProjectFact(status='active', active=True)}
+
+    def read(self, **facts):
+        inventory = pulse_flow.Inventory(projects={**self.facts, **facts})
+        document = build_pulse(self.graph, end=END, events=PulseEventsBundle(cards=self.cards),
+                               inventory=inventory, scope='lane:a')
+        return {row.scope: row for row in (document.summary, *document.children)}, document
+
+    def test_a_finished_projects_started_card_is_not_reported_in_progress(self):
+        rows, document = self.read()
+        self.assertEqual(rows['project:done'].in_progress_card_ids, ())
+        self.assertEqual(rows['project:live'].in_progress_card_ids, ('task:live/A',))
+        self.assertEqual(document.summary.in_progress_cards, 1)
+
+    def test_an_idle_project_that_is_not_finished_still_carries_its_card(self):
+        # ``idle`` is queued, paused or finished: only a finished record keeps no work in hand.
+        rows, document = self.read(**{'project:done': pulse_flow.ProjectFact(
+            status='paused', idle=True, queued=True)})
+        self.assertEqual(rows['project:done'].in_progress_card_ids, ('task:done/R',))
+        self.assertEqual(document.summary.in_progress_cards, 2)
 
 
 class ScopedGapsKeepVerdicts(unittest.TestCase):
