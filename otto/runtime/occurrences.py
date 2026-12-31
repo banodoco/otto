@@ -8,7 +8,9 @@ older producers describe the *same* wake in other words: a pack's
 and an ``otto-host`` block names the wall clock (``cadence_cron = "50 */3 * * *"``).
 This module compiles all three into one typed :class:`Occurrence` — the UTC instant
 a check-in will fire — so no declaration owns a second scheduler and no reader has
-to re-derive a due time from prose.
+to re-derive a due time from prose. The composition is loader-backed
+(:func:`workspace_obligation_occurrences`): the caller names a workspace root and
+its briefs, never a manifest path.
 
 The cron matcher is built on the shared weekday reader
 :func:`otto.core.cron_weekdays.cron_weekdays` (the same one the controller's slot
@@ -22,7 +24,9 @@ It also renders the **shadow next-slot comparison**: today's rendered
 ``otto-schedule`` rows (``due_minutes`` in a declared timezone) compiled to the same
 :class:`Occurrence`, so a migration can name every difference before any timer
 moves. The module authors no schedule, installs nothing, reads no host and calls no
-model. Standard library only (Python 3.11+).
+model; its one workspace read is the loader composition
+:func:`workspace_obligation_occurrences` makes from the ``[[packs]]`` selection.
+Standard library and this package only (Python 3.11+).
 """
 
 from __future__ import annotations
@@ -31,10 +35,12 @@ import re
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Protocol
 from zoneinfo import ZoneInfo
 
 from ..core.cron_weekdays import cron_weekdays
+from .role_spec import _host_block, parse_host_spec
 
 #: The pack-obligation ``due`` vocabulary and the period each names, in days.
 #: It is the closed set ``packs/*/pack.toml`` writes today; an unknown word is
@@ -271,22 +277,101 @@ def obligation_instants(obligation: Mapping[str, object], *, cadence_cron: str,
     return tuple(found)
 
 
+def role_cadences(briefs: Mapping[str, str]) -> dict[str, str]:
+    """Every role brief's ``otto-host`` ``cadence_cron``, by role id.
+
+    The briefs are read by the one ``otto-host`` reader
+    (:func:`otto.runtime.role_spec.parse_host_spec`), so a cadence is exactly the
+    wall clock the brief declares. A brief with no ``otto-host`` block — and one
+    whose block declares no ``cadence_cron`` — contributes no cadence rather than
+    a guessed one, so a caller that needs a cadence fails closed on that role
+    alone; a malformed block is still refused, never skipped. Keys are sorted, so
+    the mapping is deterministic whatever order the briefs arrive in.
+    """
+    cadences: dict[str, str] = {}
+    for role in sorted(briefs):
+        text = briefs[role]
+        try:
+            spec = parse_host_spec(text, role=role)
+        except ValueError:
+            if _host_block(text) is None:
+                continue  # no otto-host block: this brief declares no cadence
+            raise
+        if spec.cadence_cron is not None:
+            cadences[role] = spec.cadence_cron
+    return cadences
+
+
+def declared_obligation_occurrences(obligations: Iterable[tuple],
+                                    cadences: Mapping[str, str], after: datetime, *,
+                                    count: int = 1) -> tuple[Occurrence, ...]:
+    """Every declared pack obligation compiled through its role's declared cadence.
+
+    ``obligations`` is what the loader yields — one ``(name, body, where)`` per
+    ``[[contributes.obligations]]`` row
+    (:func:`otto.pack_manifest.contribution_entries`), of which only the name and
+    the body are read. The body's ``role`` names the brief whose ``cadence_cron``
+    is the wall clock, so the row is compiled exactly as
+    :func:`obligation_instants` reads it and no caller re-derives a due time.
+    An obligation whose role declares no cadence is refused by name and by role
+    rather than fired on a guessed clock. Rows come back sorted by ``(id, due)``.
+    """
+    rows: list[Occurrence] = []
+    for entry in obligations:
+        name, body = entry[0], entry[1]
+        role = body.get("role") if isinstance(body, Mapping) else None
+        cadence = cadences.get(role) if isinstance(role, str) else None
+        if cadence is None:
+            raise ValueError(
+                f"obligation {name!r} names role {role!r}, which declares no cadence_cron")
+        rows.extend(obligation_instants(body, cadence_cron=cadence, after=after, count=count))
+    return tuple(sorted(rows, key=lambda row: (row.id, row.due)))
+
+
+def workspace_obligation_occurrences(root: Path | str, briefs: Mapping[str, str],
+                                     after: datetime, *, count: int = 1) -> tuple[Occurrence, ...]:
+    """The loader-backed entry point: a workspace root and its briefs, nothing else.
+
+    The workspace's own ``[[packs]]`` selection is composed once
+    (:func:`otto.templates.workspace_packs`) and every ``[[contributes.obligations]]``
+    row of every selected pack is collected in compose order through
+    :func:`otto.pack_manifest.contribution_entries`, then compiled through
+    :func:`role_cadences` and :func:`declared_obligation_occurrences`. A refused
+    composition is raised, never read past, and a workspace that selects no pack
+    declares no obligation.
+    """
+    from ..inventory import ComposedInventory
+    from ..pack_manifest import contribution_entries
+    from ..templates import workspace_packs
+
+    composed = workspace_packs(root)
+    obligations: list[tuple] = []
+    if isinstance(composed, ComposedInventory):
+        composed.require_composable()
+        for pack in composed.packs:
+            obligations.extend(contribution_entries(
+                "obligations", pack.manifest.contributes.get("obligations")))
+    return declared_obligation_occurrences(obligations, role_cadences(briefs), after, count=count)
+
+
 def rendered_row_occurrences(row: Mapping[str, object], after: datetime, *,
                              count: int = 1) -> tuple[Occurrence, ...]:
     """Today's rendered ``otto-schedule`` row compiled to the same typed occurrence.
 
     The row names ``due_minutes`` in a declared ``timezone`` and recurs hourly, so
     the shadow side is the next ``count`` minute-of-hour hits in that zone,
-    converted to UTC.
+    converted to UTC. The walk steps real UTC minutes and reads the zone's local
+    minute, so an hour the zone skips (a spring-forward) fires nothing rather
+    than re-firing one instant under a second wall clock.
     """
     after = _utc(after)
     zone = ZoneInfo(str(row["timezone"]))
     minutes = {int(value) for value in row["due_minutes"]}  # type: ignore[union-attr]
-    moment = after.astimezone(zone).replace(second=0, microsecond=0) + timedelta(minutes=1)
+    moment = after.replace(second=0, microsecond=0) + timedelta(minutes=1)
     found: list[Occurrence] = []
     horizon = moment + timedelta(days=366)
     while moment < horizon and len(found) < count:
-        if moment.minute in minutes:
+        if moment.astimezone(zone).minute in minutes:
             found.append(Occurrence(due=moment.astimezone(timezone.utc),
                                     role=str(row.get("role", "")),
                                     binding=str(row.get("binding_id", "")),
