@@ -18,7 +18,7 @@ from otto.git_mirror import GitMirror
 from otto.ids import LocatedError
 from otto.policies import BranchPolicy, BranchPolicySet, parse_policy
 from otto.packs.delivery.dispatch_types import ScopeGraph
-from otto.pulse import _local_files, _proof_changes, build_pulse
+from otto.pulse import _PR_ERROR, _local_files, _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
 from otto.surfaces import (PAGE_CAP, Inspections, RestSource, classify, instant,
                            repository_changes)
@@ -162,7 +162,7 @@ class BranchCompareCost(unittest.TestCase):
 
     def test_an_undatable_tip_is_missing_coverage_not_a_comparison(self):
         compared, _, errors = self.compared([('gone', 'a')], {})
-        self.assertEqual((compared, errors), ([], ['org/app:gone: tip commit date unavailable']))
+        self.assertEqual((compared, errors), ([], ['org/app@gone: tip commit date unavailable']))
 
         def offline(repository, shas):
             raise OSError('offline')
@@ -829,6 +829,100 @@ class LocalCheckoutReads(unittest.TestCase):
                          [(c.id, c.step, c.scope, c.role) for c in remote])
 
 
+class ChangedPathGapsAreScoped(unittest.TestCase):
+    """An unreadable diff names the pull request or branch, never the repository.
+
+    ``otto.pulse`` reads a gap matching no ``owner/repo#N`` as an unread *repository*,
+    which marks every row's output unread and makes ``JAMMED`` unreachable document
+    wide: one diff that could not be read must not cost the workspace its state.
+    """
+
+    APP = Repository('org/app', control=('dev/**',))
+
+    def merged(self, number, *, commit='m1', base='main'):
+        row = pull(number, f'work/{number}', base=base, merged='10:00')
+        row['merge_commit_sha'] = commit
+        return row
+
+    def refusing(self, pages, marker):
+        """``pages``, with every read whose path holds ``marker`` refused."""
+        def read(path):
+            if marker in path:
+                raise OSError('rate limited')
+            return pages(path)
+        return read
+
+    def test_an_empty_checkout_answer_falls_back_to_the_source(self):
+        asked, pages = [], read_pages([self.merged(1)], files={1: ['dev/one.py']})
+
+        def read(path):
+            asked.append(path)
+            return pages(path)
+
+        changes, errors = observe(read, repository=self.APP, local_files=lambda sha: [])
+        self.assertEqual(errors, [])
+        self.assertEqual([path for path in asked if '/files' in path],
+                         ['/repos/org/app/pulls/1/files?per_page=100&page=1'])
+        self.assertEqual({c.role for c in changes}, {'control'})
+
+    def test_an_unread_file_list_is_reported_against_its_pull_request(self):
+        changes, errors = observe(self.refusing(read_pages([self.merged(1)]), '/pulls/1/files'),
+                                  repository=self.APP)
+        self.assertEqual([c.id for c in changes], ['org/app#1', 'org/app#1'])
+        self.assertEqual({c.role for c in changes}, {'deliverable'})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith('org/app#1: changed paths unavailable'), errors)
+        self.assertIn('files stage', errors[0])
+        self.assertIn('scope=unplaced', errors[0])
+        self.assertIsNotNone(_PR_ERROR.match(errors[0]))
+
+    def test_a_checkout_that_answers_nothing_still_names_the_pull_request(self):
+        read = self.refusing(read_pages([self.merged(1)]), '/pulls/1/files')
+        changes, errors = observe(read, repository=self.APP, local_files=lambda sha: [])
+        self.assertEqual([c.id for c in changes], ['org/app#1', 'org/app#1'])
+        self.assertEqual({c.role for c in changes}, {'deliverable'})
+        self.assertEqual([error.split(':', 1)[0] for error in errors], ['org/app#1'])
+
+    def test_no_answer_at_all_is_unread_rather_than_an_empty_change(self):
+        with mock.patch.object(RestSource, 'files', lambda self, numbers, page_cap, **kw: {}):
+            changes, errors = observe(read_pages([self.merged(1)]), repository=self.APP)
+        self.assertEqual([c.id for c in changes], ['org/app#1', 'org/app#1'])
+        self.assertEqual({c.role for c in changes}, {'deliverable'})
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith('org/app#1: changed paths unavailable'), errors)
+        self.assertIn('no answer', errors[0])
+
+    def test_a_verified_empty_file_list_is_a_deliverable_not_a_gap(self):
+        changes, errors = observe(read_pages([pull(1, 'x', merged='10:00')], files={1: []}),
+                                  repository=self.APP)
+        self.assertEqual(errors, [])
+        self.assertEqual([(c.id, c.role) for c in changes],
+                         [('org/app#1', 'deliverable'), ('org/app#1', 'deliverable')])
+
+    def test_a_partial_failure_leaves_every_other_pull_request_readable(self):
+        rows = [pull(number, f'work/{number}', merged='10:00') for number in (1, 2, 3)]
+        pages = read_pages(rows, files={2: ['dev/two.py'], 3: ['src/three.py']})
+
+        def read(path):
+            if '/pulls/1/files' in path:
+                raise OSError('rate limited')
+            return pages(path)
+
+        changes, errors = observe(read, repository=self.APP)
+        self.assertEqual({c.id: c.role for c in changes},
+                         {'org/app#1': 'deliverable', 'org/app#2': 'control',
+                          'org/app#3': 'deliverable'})
+        self.assertEqual([error.split(':', 1)[0] for error in errors], ['org/app#1'])
+
+    def test_a_branch_whose_comparison_is_unread_is_reported_against_the_branch(self):
+        read = self.refusing(read_pages(branches=[('b1', 'a')], ahead={'a'}), '/compare/')
+        changes, errors = observe(read, repository=self.APP)
+        self.assertEqual(changes, [])
+        self.assertEqual(len(errors), 1, errors)
+        self.assertTrue(errors[0].startswith('org/app@b1: comparison unread:'), errors)
+        self.assertIn('scope=', errors[0])
+
+
 class ImmutableFileLists(unittest.TestCase):
     """A merged pull request's file list can never change, so the source is told which can."""
 
@@ -878,7 +972,10 @@ class BatchedReads(unittest.TestCase):
         # Renaming product code into control paths still ships product.
         self.assertEqual((landed.draft, landed.merger, landed.role), (False, 'lin', 'deliverable'))
         self.assertEqual([c.branch for c in changes if c.step == 'in-progress'], ['pushed'])
-        self.assertEqual(errors, ['org/app: cannot compare main...lost'])
+        self.assertEqual(
+            errors,
+            ['org/app@lost: comparison unread: cannot compare main...lost; '
+             'scope=unplaced basis=unplaced'])
         self.assertFalse([call for call in run.calls if '/branches' in call])
 
     def test_workspaces_sharing_a_source_read_its_listings_once(self):
@@ -1073,7 +1170,11 @@ class ComparisonCompleteness(unittest.TestCase):
 
         changes, errors = repository_changes(
             self.APP, read, dates=tips, since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={})
-        self.assertEqual((changes, errors), ([], ['org/app:wide: truncated file list']))
+        self.assertEqual(changes, [])
+        self.assertEqual(
+            errors,
+            ['org/app@wide: compare file list truncated at 300 files; not counted, '
+             'scope=unplaced basis=unplaced'])
 
 
 class MirroredBrokerHost(unittest.TestCase):
