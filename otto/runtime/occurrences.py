@@ -23,10 +23,13 @@ readers can never silently disagree.
 It also renders the **shadow next-slot comparison**: today's rendered
 ``otto-schedule`` rows (``due_minutes`` in a declared timezone) compiled to the same
 :class:`Occurrence`, so a migration can name every difference before any timer
-moves. The module authors no schedule, installs nothing, reads no host and calls no
-model; its one workspace read is the loader composition
-:func:`workspace_obligation_occurrences` makes from the ``[[packs]]`` selection.
-Standard library and this package only (Python 3.11+).
+moves, and the **upgrade diff** (:func:`declaration_diff`): two resolutions of one
+declaration compared so an upgrade names, row by row, the digest of each document,
+the inherited source it still resolves to, the overrides a ``[[schedules]]`` delta
+makes, every changed frequency and every removal. The module authors no schedule,
+installs nothing, reads no host and calls no model; its one workspace read is the
+loader composition :func:`workspace_obligation_occurrences` makes from the
+``[[packs]]`` selection. Standard library and this package only (Python 3.11+).
 """
 
 from __future__ import annotations
@@ -379,6 +382,81 @@ def rendered_row_occurrences(row: Mapping[str, object], after: datetime, *,
                                     message=str(row.get("session", ""))))
         moment += timedelta(minutes=1)
     return tuple(found)
+
+
+def _clock_text(clock: _Clock | None) -> str:
+    """One clock as the upgrade diff writes it — ``cron 5 * * * *``, or ``none``."""
+    return f"{clock.kind} {clock.value}" if clock is not None else "none"
+
+
+def _declared_rows(declaration) -> dict[tuple[str, str], tuple[_Schedule, str]]:
+    """Every resolved ``(binding, id)`` of one declaration beside the role it serves.
+
+    The role is the one the binding names, so a row can be reported beside the
+    ``role.<role>.check_ins.<id>`` it inherited from. A row whose binding the
+    declaration does not name is still reported, with an empty role, rather than
+    dropped.
+    """
+    roles = {name: binding.role for name, binding in declaration.comms.bindings.items()}
+    return {key: (row, roles.get(key[0], ""))
+            for key, row in declaration.schedules.resolved.items()}
+
+
+def _moved_fields(row: _Schedule, default) -> tuple[str, ...]:
+    """The resolved fields ``row`` moves away from its role's declared default."""
+    if default is None:
+        return ()
+    return tuple(name for name in ("clock", "message", "enabled")
+                 if getattr(row, name) != getattr(default, name))
+
+
+def declaration_diff(before, after, *, digest_before: str,
+                     digest_after: str) -> list[str]:
+    """Every schedule difference a declaration upgrade makes, each explained (URS-1).
+
+    ``before`` and ``after`` are two resolved declarations — each exposing its
+    ``schedules`` and the ``comms.bindings`` naming every row's role — and the two
+    digests are the declaration documents they were read from. The report names, in
+    ``(binding, id)`` order, the **document digest** of each side, the **inherited
+    source** (``role.<role>.check_ins.<id>``) every row still resolves to, the
+    **overrides** a ``[[schedules]]`` delta makes to that source, every **changed
+    frequency** and every **removal** — plus the rows an upgrade adds.
+
+    A row is ``inherited`` while its resolved fields still equal its role's
+    declared default and ``override`` — with the fields it moves — once a delta
+    departs from it, so the resolution order *pack → template → binding defaults →
+    named delta* is readable from the report alone. The source is the effective
+    ``[role.<id>.check_ins.<name>]`` row; composition has already merged pack and
+    template fragments into it, so the report names the one row a reader can edit,
+    never a fragment that no longer exists on its own. A frequency is ``changed``
+    whenever the two sides name a different clock — including a clock an upgrade
+    introduces or drops, which is reported as ``none``.
+    """
+    lines = [f"document: sha256 {digest_before} (unchanged)" if digest_before == digest_after
+             else f"document: sha256 {digest_before} -> sha256 {digest_after}"]
+    left, right = _declared_rows(before), _declared_rows(after)
+    for key in sorted(set(left) | set(right)):
+        binding, name = key
+        old, new = left.get(key), right.get(key)
+        role = (new or old)[1]
+        source = f"role.{role or '<unbound>'}.check_ins.{name}"
+        if new is None:
+            lines.append(f"removed: binding={binding!r} id={name!r} source={source!r}")
+            continue
+        if old is None:
+            lines.append(f"added: binding={binding!r} id={name!r} source={source!r}")
+        elif _clock_text(old[0].clock) != _clock_text(new[0].clock):
+            lines.append(f"changed frequency: binding={binding!r} id={name!r} "
+                         f"{_clock_text(old[0].clock)!r} -> {_clock_text(new[0].clock)!r}")
+        default = next((row for row in after.schedules.check_ins.get(role, ())
+                        if row.name == name), None)
+        moved = _moved_fields(new[0], default)
+        if moved:
+            lines.append(f"override: binding={binding!r} id={name!r} source={source!r} "
+                         f"fields={','.join(moved)}")
+        else:
+            lines.append(f"inherited: binding={binding!r} id={name!r} source={source!r}")
+    return lines
 
 
 def shadow_differences(declared: Iterable[Occurrence],
