@@ -1,31 +1,53 @@
-"""HC-4b.6 -- the one generated Contact Directory the Hub app renders.
+"""HC-4b.6/HC-3 -- the one generated Contact Directory the Hub app renders.
 
 A contact list is not an authority and must not become one.  Otto already knows
-three separate things about a role, and each has exactly one source:
+four separate things about a role, and each has exactly one source:
 
 * **who exists and where they are reached** -- the declared CL-4a comms lines,
-  projected from ``[bindings.<assignment>]`` (``otto.runtime.schedules``);
+  projected from ``[bindings.<assignment>]`` (``otto.runtime.schedules``), or the
+  Hub's own channel records;
 * **who holds the role now** -- the accepted assignment for that role;
+* **is that still the board** -- the verified continuation chain read from GitHub
+  (``otto.core.board_reader``), so a handoff is followed to the current board and
+  a closed board is refused instead of posted to;
 * **are they awake** -- a timestamped, *redacted* observation the personal relay
   publishes (never ``ledger.sqlite3``, which belongs to one local controller).
 
-:func:`build_directory` joins those three into the exact JSON contract the Hub app
-consumes, so the app only renders what Otto generated and never infers a contact
-from Markdown:
+:func:`build_directory` joins the first, second and fourth of those (the declared
+address, exactly as before); :func:`resolve_contacts` is the **one** resolver and
+joins all four, keyed by ``(repo, root_board, run, role)`` (D7).  Both produce the
+same pinned document the Hub app consumes, so the app only renders what Otto
+generated and never infers a contact from Markdown:
 
 .. code-block:: json
 
-    {"version": 1, "generated_at": "<iso>", "contacts": [
+    {"version": 2, "generated_at": "<iso>", "contacts": [
       {"id": "...", "kind": "chairman|initiative|release_lead|lane|project",
        "role": "...", "parent": "..." | null, "repo": "owner/name" | null,
+       "root_board": "owner/name#N" | null, "run": "..." | null,
        "board": "owner/name#N" | null, "holder": "..." | null, "vacant": true,
        "address_valid": true, "address_error": null,
        "liveness": {"state": "awake|asleep|unknown", "last_seen_at": "<iso>" | null}}]}
 
+``(repo, root_board, run, role)`` -- :func:`contact_key` -- is one conversation.
+``root_board`` is the verified root of the board's continuation chain and
+``board`` the current segment a message is posted to; one row means the board is
+its own root.  One role may hold several conversations (simultaneous releases),
+so ``id`` is the role's label, never its identity.
+
 Address and liveness are separate questions.  A **vacant** role is visible (not
 deleted) and an **asleep** holder is still sendable -- the app says "will wake".
 Only an invalid, closed, unverified or conflicting *address* blocks Send, so
-:func:`sendable` reads ``address_valid`` and nothing else.  Standard library only.
+:func:`sendable` reads ``address_valid`` and nothing else.
+
+**Precedence, conflict and refusal (D7, D10).**  A live accepted assignment beats
+a summary that may lag, fact by fact; two sources of *equal* standing that
+disagree are competing routes, so the contact is listed with
+``address_valid: false`` and Send disabled rather than one route being guessed.
+A row that names no run, a board that cannot be verified within the reader's own
+bound, an unknown kind or state, and an unparseable channel document are all
+refused -- never a partial, sendable contact.  Standard library plus
+``otto.core.board_reader`` only.
 """
 from __future__ import annotations
 
@@ -35,8 +57,11 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Any, Iterable, Mapping
 
-#: The directory document's schema, refused when it is anything else.
-VERSION = 1
+from ..core.board_reader import BoardReadError, resolve_plan_segments
+
+#: The directory document's schema, refused when it is anything else.  Version 2
+#: adds the ``run`` and ``root_board`` components of the D7 conversation key.
+VERSION = 2
 
 #: The contact kinds, in the order the app groups them.  ``kind`` is explicit --
 #: never inferred from a role name or a ``roles/*.md`` scope -- so a role classed
@@ -49,12 +74,29 @@ LIVENESS_STATES = ("awake", "asleep", "unknown")
 #: The relay's redacted liveness snapshot schema and version.
 LIVENESS_VERSION = 1
 
+#: HC-3: the two states one source row can be in, most authoritative first.  An
+#: ``accepted`` row is a live accepted assignment; a ``summary`` row is a channel
+#: record or workspace summary that may lag.
+STATE_ACCEPTED = "accepted"
+STATE_SUMMARY = "summary"
+STATES = (STATE_ACCEPTED, STATE_SUMMARY)
+
 #: The exact field set of one contact and one liveness record.
-CONTACT_FIELDS = frozenset({"id", "kind", "role", "parent", "repo", "board", "holder",
-                            "vacant", "address_valid", "address_error", "liveness"})
+CONTACT_FIELDS = frozenset({"id", "kind", "role", "parent", "repo", "root_board", "run",
+                            "board", "holder", "vacant", "address_valid", "address_error",
+                            "liveness"})
 LIVENESS_FIELDS = frozenset({"state", "last_seen_at"})
 DOCUMENT_FIELDS = frozenset({"version", "generated_at", "contacts"})
 SNAPSHOT_FIELDS = frozenset({"version", "published_at", "roles"})
+
+#: HC-3: the Hub's channel-record document -- the pinned shape of the records a
+#: resolver is handed.  A record is a portfolio contact the Hub already keeps; its
+#: ``state`` says whether it is live or a summary that may lag, and it carries no
+#: prose, so nothing here can be mistaken for an instruction.
+CHANNEL_VERSION = 1
+CHANNEL_DOCUMENT_FIELDS = frozenset({"version", "channels"})
+CHANNEL_FIELDS = frozenset({"channel", "role", "kind", "parent", "repo", "board",
+                            "run", "state", "holder"})
 
 
 class DirectoryRefused(ValueError):
@@ -81,22 +123,84 @@ class Liveness:
 
 @dataclass(frozen=True)
 class Assignment:
-    """One accepted assignment: the role it fills, who holds it and its place."""
+    """One source row a contact is derived from: the role, its holder and its place.
+
+    A row is an **accepted assignment** (authoritative) or a declared channel
+    record/binding (a summary that may lag); which one it is, is ``state``.  A
+    field a row does not declare is ``None``, so precedence can tell "this source
+    says nothing about the run" apart from "this source says the run is ``x``".
+    """
 
     role: str
     holder: str | None = None
     assignment: str = ""
-    kind: str = "lane"
+    kind: str | None = None
     parent: str | None = None
     board: str | None = None
     repo: str | None = None
+    #: HC-3: the run this row is reached in -- the third component of the D7 key.
+    run: str | None = None
+    #: HC-3: :data:`STATE_ACCEPTED` or :data:`STATE_SUMMARY`.
+    state: str = STATE_ACCEPTED
 
     def __post_init__(self) -> None:
         if not str(self.role or "").strip():
-            raise DirectoryRefused("an assignment must name a role")
-        if self.kind not in KINDS:
+            raise DirectoryRefused("a contact source must name a role")
+        if self.kind is not None and self.kind not in KINDS:
             raise DirectoryRefused(
                 f"unknown contact kind {self.kind!r}; expected one of " + ", ".join(KINDS))
+        if self.state not in STATES:
+            raise DirectoryRefused(
+                f"unknown contact state {self.state!r}; expected one of " + ", ".join(STATES))
+
+
+def parse_channel_records(data: Any) -> list[dict[str, Any]]:
+    """Read the Hub's channel-record document into rows, or refuse (fail closed).
+
+    The document is ``{"version": 1, "channels": [record, ...]}``.  Every record
+    names the ``channel`` it is and the ``role`` it reaches and may declare the
+    ``kind``, ``parent``, ``repo``, ``board``, ``run``, ``state`` and ``holder``
+    the Hub last knew -- no prose, so a record can never smuggle an instruction
+    into the directory.  An unexpected key, version, kind, state or field type
+    refuses the whole document rather than half-reading it.
+    """
+    if not isinstance(data, Mapping):
+        raise DirectoryRefused("a channel document must be a mapping")
+    unknown = sorted(set(data) - CHANNEL_DOCUMENT_FIELDS)
+    if unknown:
+        raise DirectoryRefused("the channel document carries unexpected keys: "
+                               + ", ".join(unknown))
+    if data.get("version") != CHANNEL_VERSION:
+        raise DirectoryRefused(f"unsupported channel document version "
+                               f"{data.get('version')!r}; expected {CHANNEL_VERSION}")
+    channels = data.get("channels")
+    if not isinstance(channels, list):
+        raise DirectoryRefused("a channel document's channels must be a list")
+    rows: list[dict[str, Any]] = []
+    for record in channels:
+        if not isinstance(record, Mapping):
+            raise DirectoryRefused("a channel record must be a mapping")
+        extra = sorted(set(record) - CHANNEL_FIELDS)
+        if extra:
+            raise DirectoryRefused("a channel record carries unexpected keys: "
+                                   + ", ".join(extra))
+        missing = [name for name in ("channel", "role") if not _text(record.get(name))]
+        if missing:
+            raise DirectoryRefused("a channel record must name " + " and ".join(missing))
+        for name, vocabulary in (("kind", KINDS), ("state", STATES)):
+            if record.get(name) is not None and _text(record.get(name)) not in vocabulary:
+                raise DirectoryRefused(
+                    f"a channel record's {name} must be one of " + ", ".join(vocabulary))
+        for name in ("parent", "repo", "board", "run", "holder", "kind", "state"):
+            value = record.get(name)
+            if value is not None and not isinstance(value, str):
+                raise DirectoryRefused(
+                    f"a channel record's {name} must be a string or null")
+        row = {name: _text(record.get(name)) for name in CHANNEL_FIELDS}
+        row["role"] = _text(record["role"])
+        row["state"] = _text(record.get("state")) or STATE_SUMMARY
+        rows.append(row)
+    return rows
 
 
 def parse_liveness_snapshot(data: Any) -> dict[str, Liveness]:
@@ -144,9 +248,30 @@ def _row_value(row: Any, name: str) -> Any:
     return getattr(row, name, None)
 
 
-def _contact_kind(row: Any) -> str:
-    kind = _row_value(row, "kind")
-    return "lane" if kind is None else str(kind)
+def _text(value: Any) -> str | None:
+    """One declared name: its stripped text, or ``None`` when it is not one."""
+    if not isinstance(value, str):
+        return None
+    return value.strip() or None
+
+
+def _source(row: Any, *, state: str) -> Assignment:
+    """Normalise one row (a mapping or an object) into an :class:`Assignment`.
+
+    ``state`` is the row's own default -- a channel record is a summary, an
+    accepted assignment is authoritative -- and a row may declare its own.
+    """
+    declared = _row_value(row, "state")
+    return Assignment(
+        role=_text(_row_value(row, "role")) or "",
+        holder=_text(_row_value(row, "holder")),
+        assignment=str(_row_value(row, "assignment") or ""),
+        kind=_text(_row_value(row, "kind")),
+        parent=_text(_row_value(row, "parent")),
+        board=_row_value(row, "board"),
+        repo=_text(_row_value(row, "repo")),
+        run=_text(_row_value(row, "run")),
+        state=state if declared is None else str(declared))
 
 
 #: The one shape a contact's board may take: strict ``owner/repo#issue``.
@@ -183,6 +308,176 @@ def _address(role: str, board: Any) -> tuple[bool, str | None, str | None]:
     return True, None, match.group("repository")
 
 
+def _board_parts(board: Any) -> tuple[str, int] | None:
+    """The ``(repository, issue)`` a declared board names, or ``None``."""
+    if not isinstance(board, str):
+        return None
+    match = _BOARD.match(board.strip())
+    if match is None:
+        return None
+    return match.group("repository"), int(match.group("issue"))
+
+
+def _declared(rows: Iterable[Assignment], name: str, *,
+              fallback: bool = True) -> tuple[Any, list[Any]]:
+    """One routing fact, from the most authoritative rows that declare it.
+
+    Returns ``(value, rivals)``: the value the highest-precedence state declares,
+    and -- when that state is itself divided -- the values that compete, which is a
+    conflict rather than a guess.  With ``fallback`` a state that declares nothing
+    defers to the next one down, so a live accepted assignment that names no board
+    still reaches the declared route.  The holder is read without fallback: a stale
+    summary may not appoint a holder the live source did not.
+    """
+    for state in STATES:
+        group = [row for row in rows if row.state == state]
+        if not group:
+            continue
+        values: list[Any] = []
+        for row in group:
+            value = getattr(row, name)
+            if value in (None, ""):
+                continue
+            if value not in values:
+                values.append(value)
+        if len(values) > 1:
+            return None, values
+        if values:
+            return values[0], []
+        if not fallback:
+            return None, []
+    return None, []
+
+
+def _conflict(role: str, name: str, rivals: list[Any]) -> str:
+    """The routing-unavailable message for one divided fact."""
+    if name == "board":
+        return (f"role {role!r} is bound to {len(rivals)} boards; "
+                "a conflicting address blocks Send")
+    return (f"role {role!r} has {len(rivals)} competing {name} values; routing is "
+            "unavailable until one source is retracted")
+
+
+def _github_route(reader: Any, *, repository: str, issue: int,
+                  run: str) -> tuple[str | None, str | None, str | None]:
+    """Follow a declared board's verified continuation chain to the current board.
+
+    Returns ``(current board, root board, error)``.  The walk is the board reader's
+    own (:func:`otto.core.board_reader.resolve_plan_segments`), so it is bounded by
+    that reader's cap and refuses -- a cycle, an unverifiable link, a chain at the
+    cap, a page it cannot read -- rather than looping or truncating.  A current
+    segment that is not open is a closed board: routing is unavailable, never a
+    post to a closed issue, and ``root`` is still reported for the record.
+    """
+    try:
+        segments = resolve_plan_segments(reader, repository=repository, root_issue=issue,
+                                         run=run)
+    except BoardReadError as exc:
+        return None, None, (f"the current board for {repository}#{issue} could not be "
+                            f"verified: {exc}")
+    number, current = segments[-1]
+    root = f"{repository}#{segments[0][0]}"
+    state = current.get("state")
+    if state != "open":
+        return None, root, (f"the board {repository}#{number} is not open "
+                            f"(state {state!r}); routing is unavailable")
+    return f"{repository}#{number}", root, None
+
+
+def _slots(rows: Iterable[Assignment]) -> list[list[Assignment]]:
+    """Group rows into routing slots: one role, in one run.
+
+    Rows that name one role declare one conversation unless they name different
+    runs -- simultaneous releases are their own conversations, each with its own
+    board.  A row that names no run joins the single run its role declares; where a
+    role declares several runs, a run-less row cannot be placed, so it keeps its own
+    slot, which :func:`_contact` then refuses rather than guessing which release it
+    belongs to.
+    """
+    groups: dict[str, list[Assignment]] = {}
+    for row in rows:
+        groups.setdefault(row.role, []).append(row)
+    slots: list[list[Assignment]] = []
+    for members in groups.values():
+        runs = [run for run in dict.fromkeys(row.run for row in members) if run]
+        if len(runs) < 2:
+            slots.append(members)
+            continue
+        for run in runs:
+            slots.append([row for row in members if row.run == run])
+        loose = [row for row in members if row.run is None]
+        if loose:
+            slots.append(loose)
+    return slots
+
+
+def _contact(rows: list[Assignment], *, seen: Mapping[str, Liveness],
+             boards: Any = None) -> dict[str, Any]:
+    """One conversation: every row that claims it, joined into one contact."""
+    role = rows[0].role
+    board, board_rivals = _declared(rows, "board")
+    declared_repo, repo_rivals = _declared(rows, "repo")
+    parent, parent_rivals = _declared(rows, "parent")
+    kind, kind_rivals = _declared(rows, "kind")
+    holder, holder_rivals = _declared(rows, "holder", fallback=False)
+    run, run_rivals = _declared(rows, "run")
+    valid, error, board_repo = _address(role, board)
+    for name, rivals in (("board", board_rivals), ("repo", repo_rivals), ("run", run_rivals),
+                         ("parent", parent_rivals), ("kind", kind_rivals),
+                         ("holder", holder_rivals)):
+        if rivals:
+            valid, error = False, _conflict(role, name, rivals)
+            break
+    repo = declared_repo or board_repo
+    if valid and declared_repo and board_repo and declared_repo != board_repo:
+        valid, error = False, (f"role {role!r} declares repository {declared_repo!r} but "
+                               f"its board {board!r} lives in {board_repo!r}")
+    root_board = board
+    if valid and boards is not None:
+        repository, issue = _board_parts(board)
+        if run is None:
+            valid, error = False, f"role {role!r} names no run; the route cannot be resolved"
+        else:
+            current, root, failure = _github_route(boards, repository=repository,
+                                                   issue=issue, run=run)
+            if failure:
+                valid, error = False, failure
+            else:
+                board, root_board = current, root
+    return {
+        "id": role,
+        "kind": kind or "lane",
+        "role": role,
+        "parent": parent,
+        "repo": repo,
+        "root_board": root_board,
+        "run": run,
+        "board": board,
+        "holder": holder,
+        "vacant": holder is None,
+        "address_valid": bool(valid),
+        "address_error": error,
+        "liveness": (seen.get(role) or Liveness()).to_dict(),
+    }
+
+
+def _directory(rows: Iterable[Assignment], *, liveness: Mapping[str, Liveness] | None = None,
+               generated_at: str | None = None, boards: Any = None) -> dict[str, Any]:
+    """The one join: normalised rows -> the pinned directory document."""
+    generated_at = generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
+    seen = dict(liveness or {})
+    contacts = [_contact(slot, seen=seen, boards=boards) for slot in _slots(rows)]
+    contacts.sort(key=lambda contact: (KINDS.index(contact["kind"]), contact["role"],
+                                       contact["run"] or "", contact["root_board"] or ""))
+    return {"version": VERSION, "generated_at": generated_at, "contacts": contacts}
+
+
+def contact_key(contact: Mapping[str, Any]) -> tuple[str | None, str | None, str | None, str]:
+    """One contact's conversation identity, D7's ``(repo, root_board, run, role)``."""
+    return (contact.get("repo"), contact.get("root_board"), contact.get("run"),
+            str(contact.get("role") or ""))
+
+
 def build_directory(*, bindings: Iterable[Any] = (), assignments: Iterable[Any] = (),
                     liveness: Mapping[str, Liveness] | None = None,
                     generated_at: str | None = None) -> dict[str, Any]:
@@ -196,66 +491,45 @@ def build_directory(*, bindings: Iterable[Any] = (), assignments: Iterable[Any] 
     visible; a role with a holder but no binding is still listed (its address may be
     valid via the assignment's own board).  Two bindings that give one role
     different boards are a **conflict** and mark the address invalid rather than
-    picking one.
+    picking one.  The address is the one declared here; :func:`resolve_contacts`
+    additionally verifies it against the current GitHub board.
     """
-    generated_at = generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
-    liveness = dict(liveness or {})
+    rows = [_source(binding, state=STATE_SUMMARY) for binding in bindings]
+    rows += [_source(assignment, state=STATE_ACCEPTED) for assignment in assignments]
+    return _directory(rows, liveness=liveness, generated_at=generated_at)
 
-    holders: dict[str, Assignment] = {}
-    for assignment in assignments:
-        role = str(_row_value(assignment, "role") or "")
-        if role:
-            holders.setdefault(role, assignment)
 
-    boards: dict[str, set[str]] = {}
-    order: list[str] = []
-    for binding in bindings:
-        role = str(_row_value(binding, "role") or "")
-        if not role:
-            continue
-        if role not in order:
-            order.append(role)
-        board = _row_value(binding, "board")
-        boards.setdefault(role, set())
-        if board:
-            boards[role].add(str(board).strip())
-    for role in holders:
-        if role not in order:
-            order.append(role)
+def resolve_contacts(*, boards: Any, channels: Iterable[Any] = (),
+                     assignments: Iterable[Any] = (),
+                     liveness: Mapping[str, Liveness] | None = None,
+                     generated_at: str | None = None) -> dict[str, Any]:
+    """HC-3: the one resolver -- channel records, accepted assignments, current
+    GitHub boards and observed reach, joined into the pinned directory contract.
 
-    contacts: list[dict[str, Any]] = []
-    for role in order:
-        assignment = holders.get(role)
-        declared = sorted(boards.get(role, ()))
-        conflict = len(declared) > 1
-        board = declared[0] if len(declared) == 1 else (None if conflict else
-                                                        _row_value(assignment, "board"))
-        kind = _contact_kind(assignment) if assignment is not None else "lane"
-        repo_declared = _row_value(assignment, "repo") if assignment is not None else None
-        valid, error, repo_from_board = _address(role, board)
-        if conflict:
-            valid, error = False, (f"role {role!r} is bound to {len(declared)} boards; "
-                                   "a conflicting address blocks Send")
-        repo = repo_from_board or (str(repo_declared) if repo_declared else None)
-        holder = None if assignment is None else _row_value(assignment, "holder")
-        holder = str(holder) if holder else None
-        seen = liveness.get(role) or Liveness()
-        contacts.append({
-            "id": role,
-            "kind": kind,
-            "role": role,
-            "parent": None if assignment is None or not _row_value(assignment, "parent")
-            else str(_row_value(assignment, "parent")),
-            "repo": repo,
-            "board": board,
-            "holder": holder,
-            "vacant": holder is None,
-            "address_valid": bool(valid),
-            "address_error": error,
-            "liveness": seen.to_dict(),
-        })
-    contacts.sort(key=lambda contact: (KINDS.index(contact["kind"]), contact["role"]))
-    return {"version": VERSION, "generated_at": generated_at, "contacts": contacts}
+    ``channels`` is the Hub's own channel records (rows, or
+    :func:`parse_channel_records`' result) and is a **summary** that may lag;
+    ``assignments`` is the accepted assignments and is **authoritative** -- a live
+    accepted assignment beats a stale summary, fact by fact (D7).  ``boards`` is the
+    injected board reader (``otto.core.board_reader.ConditionalBoardReader``-shaped)
+    whose verified continuation chain decides the *current* board, and ``liveness``
+    is the relay's redacted snapshot.
+
+    Each row that names one role and one run is one conversation, keyed
+    ``(repo, root_board, run, role)``; rows that name different runs are different
+    conversations (simultaneous releases).  A contact is sendable only when its
+    address is well formed, its run resolves, every source of equal standing agrees
+    on it and the current board is open -- otherwise it is listed with
+    ``address_valid: false`` and Send disabled, never guessed.
+
+    The only paginated read here is the board reader's own verified continuation
+    walk, bounded by that reader's cap (D10); no comment page is ever read, so
+    there is no unread count, presence or body search to get stale (D12).
+    """
+    if boards is None:
+        raise DirectoryRefused("a contact resolver needs the board reader it joins GitHub with")
+    rows = [_source(record, state=STATE_SUMMARY) for record in channels]
+    rows += [_source(assignment, state=STATE_ACCEPTED) for assignment in assignments]
+    return _directory(rows, liveness=liveness, generated_at=generated_at, boards=boards)
 
 
 def sendable(contact: Mapping[str, Any]) -> bool:
@@ -284,6 +558,12 @@ def parse_directory(data: Any) -> dict[str, Any]:
             raise DirectoryRefused("a contact is not exactly the pinned field set")
         if contact["kind"] not in KINDS:
             raise DirectoryRefused(f"unknown contact kind {contact['kind']!r}")
+        run = contact["run"]
+        if run is not None and (not isinstance(run, str) or not run.strip()):
+            raise DirectoryRefused("a contact's run must be a nonempty string or null")
+        root_board = contact["root_board"]
+        if root_board is not None and _board_parts(root_board) is None:
+            raise DirectoryRefused("a contact's root_board must be an owner/repo#issue link")
         seen = contact.get("liveness")
         if not isinstance(seen, Mapping) or set(seen) != LIVENESS_FIELDS:
             raise DirectoryRefused("a contact's liveness is not exactly "
