@@ -13,6 +13,7 @@ from datetime import datetime, timedelta, timezone
 import tempfile
 import unittest
 from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import otto.bootstrap  # noqa: F401  (wires the engine seams otto.config reads)
 from otto.config import _cron_error, load_workspace
@@ -23,12 +24,15 @@ from otto.runtime.occurrences import (
     clock_instants,
     compile_declaration,
     cron_instants,
+    declared_obligation_occurrences,
     duration_seconds,
     interval_instants,
     obligation_instants,
     occurrences,
     rendered_row_occurrences,
+    role_cadences,
     shadow_differences,
+    workspace_obligation_occurrences,
 )
 
 AFTER = datetime(2027, 1, 6, 12, 0, tzinfo=timezone.utc)  # a Wednesday
@@ -165,6 +169,121 @@ class ObligationOccurrenceTests(unittest.TestCase):
             obligation_instants({"id": "x", "role": "r", "due": "fortnightly"},
                                 cadence_cron="0 0 * * *", after=AFTER)
         self.assertIn("fortnightly", str(raised.exception))
+
+
+class DeclaredObligationCompilerTests(unittest.TestCase):
+    """The loader-backed compiler: selected pack rows plus brief cadences, nothing else.
+
+    ``cadence_cron = "50 */3 * * *"`` is a multi-hour grid (``:50`` every third
+    hour), so a ``daily`` and a ``weekly`` obligation over the same cadence prove
+    the period selects *days*, not a second grid: one occurrence per obligation
+    per period, at the earliest declared grid point strictly after ``after``.
+    """
+
+    CADENCE = "50 */3 * * *"
+    HOST = ('```otto-host\nname = "accountant"\nsize = "t3.small"\nminutes = 60\n'
+            'repos = ["banodoco/otto"]\ncadence_cron = "50 */3 * * *"\n```\n')
+    SELECTION = ('version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n\n'
+                 '[[packs]]\nid = "cost-accounting"\norigin = "local"\n'
+                 'path = ".otto/packs/cost-accounting"\n')
+    # ``review-weekly`` is declared *first* so the compiled order can only come
+    # from the compiler's sort, never from the manifest's table order.
+    MANIFEST = ('version = 1\nid = "cost-accounting"\nname = "Cost accounting"\n'
+                'applies_to = "*"\nbindings = []\n\n'
+                '[[contributes.obligations]]\nid = "review-weekly"\nrole = "accountant"\n'
+                'due = "weekly"\nclear = "week-reviewed"\n\n'
+                '[[contributes.obligations]]\nid = "reconcile-daily"\nrole = "accountant"\n'
+                'due = "daily"\nclear = "period-reconciled"\n')
+    ROW = {"role": "orchestrator", "binding_id": "lane:runtime/orchestrator",
+           "timezone": "Europe/London", "recurrence": "hourly", "due_minutes": [30],
+           "check_in": "1h", "session": "runtime-orchestrator"}
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name) / "workspace"
+        pack = self.root / ".otto/packs/cost-accounting"
+        pack.mkdir(parents=True)
+        (self.root / "otto.toml").write_text(self.SELECTION, encoding="utf-8")
+        (pack / "pack.toml").write_text(self.MANIFEST, encoding="utf-8")
+
+    def obligations(self):
+        """The two rows exactly as the loader yields them: ``(name, body, where)``."""
+        return [("review-weekly", {"id": "review-weekly", "role": "accountant",
+                                   "due": "weekly", "clear": "week-reviewed"}, 0),
+                ("reconcile-daily", {"id": "reconcile-daily", "role": "accountant",
+                                     "due": "daily", "clear": "period-reconciled"}, 1)]
+
+    def test_each_period_yields_one_wake_at_the_next_declared_grid_point(self):
+        rows = declared_obligation_occurrences(self.obligations(),
+                                               {"accountant": self.CADENCE}, AFTER)
+        # 12:00 Wednesday: the next ``:50`` on the three-hour grid is 12:50 the same
+        # day. The weekly row's cadence day field is ``*``, so it keeps that weekday.
+        self.assertEqual([(row.id, row.due) for row in rows],
+                         [("reconcile-daily", datetime(2027, 1, 6, 12, 50, tzinfo=timezone.utc)),
+                          ("review-weekly", datetime(2027, 1, 6, 12, 50, tzinfo=timezone.utc))])
+        self.assertEqual({row.role for row in rows}, {"accountant"})
+        self.assertEqual(rows[1].due.weekday(), AFTER.weekday())
+
+    def test_a_weekly_row_lands_on_the_weekday_its_cadence_names(self):
+        rows = declared_obligation_occurrences(
+            [("review-weekly", {"id": "review-weekly", "role": "accountant",
+                                "due": "weekly"}, 0)],
+            {"accountant": "50 */3 * * 1"}, AFTER)
+        self.assertEqual(rows, (Occurrence(id="review-weekly", role="accountant",
+                                           due=datetime(2027, 1, 11, 0, 50,
+                                                        tzinfo=timezone.utc)),))
+        self.assertEqual(rows[0].due.weekday(), 0)  # the first Monday after Wednesday
+
+    def test_a_brief_with_no_otto_host_block_declares_no_cadence(self):
+        briefs = {"zulu": self.HOST.replace('name = "accountant"', 'name = "zulu"'),
+                  "accountant": self.HOST, "custodian": "# custodian\n\nNo host block.\n"}
+        self.assertEqual(role_cadences(briefs),
+                         {"accountant": self.CADENCE, "zulu": self.CADENCE})
+        self.assertEqual(list(role_cadences(briefs)), ["accountant", "zulu"])
+
+    def test_an_obligation_whose_role_declares_no_cadence_is_refused(self):
+        with self.assertRaises(ValueError) as raised:
+            declared_obligation_occurrences(
+                [("deslop-sweep-due", {"id": "deslop-sweep-due", "role": "sweep-coordinator",
+                                       "due": "weekly"}, 0)],
+                {"accountant": self.CADENCE}, AFTER)
+        self.assertIn("deslop-sweep-due", str(raised.exception))
+        self.assertIn("sweep-coordinator", str(raised.exception))
+
+    def test_the_workspace_entry_point_reads_the_selected_packs(self):
+        briefs = {"accountant": self.HOST}
+        rows = workspace_obligation_occurrences(self.root, briefs, AFTER)
+        self.assertEqual(rows, declared_obligation_occurrences(
+            self.obligations(), role_cadences(briefs), AFTER))
+        self.assertEqual([row.id for row in rows], ["reconcile-daily", "review-weekly"])
+
+    def test_a_workspace_that_selects_no_pack_declares_no_obligation(self):
+        (self.root / "otto.toml").write_text(
+            'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n',
+            encoding="utf-8")
+        self.assertEqual(workspace_obligation_occurrences(self.root,
+                                                          {"accountant": self.HOST}, AFTER), ())
+
+    def test_the_workspace_entry_point_refuses_a_role_with_no_cadence(self):
+        with self.assertRaises(ValueError) as raised:
+            workspace_obligation_occurrences(self.root, {}, AFTER)
+        self.assertIn("review-weekly", str(raised.exception))
+        self.assertIn("accountant", str(raised.exception))
+
+    def test_a_row_across_a_spring_forward_boundary_stays_on_the_utc_grid(self):
+        # Europe/London leaves GMT at 01:00 UTC on 2027-03-28, so the local hour
+        # 01:00–01:59 never happens: the hourly ``:30`` grid skips it in UTC too.
+        rows = rendered_row_occurrences(self.ROW, datetime(2027, 3, 28, 0, 0,
+                                                           tzinfo=timezone.utc), count=3)
+        self.assertEqual([row.due for row in rows],
+                         [datetime(2027, 3, 28, 0, 30, tzinfo=timezone.utc),
+                          datetime(2027, 3, 28, 1, 30, tzinfo=timezone.utc),
+                          datetime(2027, 3, 28, 2, 30, tzinfo=timezone.utc)])
+        london = [row.due.astimezone(ZoneInfo("Europe/London")) for row in rows]
+        self.assertEqual([(moment.hour, moment.minute, moment.utcoffset()) for moment in london],
+                         [(0, 30, timedelta(0)), (2, 30, timedelta(hours=1)),
+                          (3, 30, timedelta(hours=1))])
 
 
 class ShadowComparisonTests(unittest.TestCase):
