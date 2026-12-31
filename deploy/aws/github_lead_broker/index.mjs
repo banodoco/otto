@@ -2442,6 +2442,10 @@ export function createHandler(deps) {
               const again = await readVerdict(fresh, verdictBinding.treeSha);
               mergeNow = again.headRepo === verdictBinding.headRepo &&
                 again.run.id >= verdictBinding.run.id;
+              // The run read last is the operative one: a newer valid run that
+              // arrived during the approval is what the merge rests on, so the
+              // receipt names it and its evidence, never the superseded first read.
+              if (mergeNow) verdictBinding = { ...again, treeSha: verdictBinding.treeSha };
             }
             if (!mergeNow) autoMergeFailure = "the pull request changed after its checks were read";
           } catch (error) {
