@@ -887,8 +887,19 @@ the read already holds, before cards collapse to checkpoints: task events (`clai
 submission) and the typed `task:` field or `READY-PROOF <card>` line of a `GO`, `RESERVE` or
 `READY-PROOF` post. Nothing is fetched for it, and an ordinary read makes exactly the requests
 it made before. Boards the read does not hold are not reconstructed; a source that does hold them
-(a lane's own `STATUS`, a raw 12h read) supplies the same receipts, and without one the handoff is
-unknown, never `0`. Times are the provider's own.
+supplies the same receipts, and without one the handoff is unknown, never `0`. A lane's own `STATUS`
+supplies them as typed lines, one per receipt, for the projects of its own scope:
+
+```text
+handoff: task:<project>/<card> <dispatch|decision> <open|close|end|pause|resume> <UTC> [ref=<original comment URL>] [by=<actor>] [run=..] [chain=..] [head=<sha>] [after=<UTC>] [deadline=<UTC>] [pause=<kind>] [draft] [edited]
+```
+
+These are the fields of `HandoffReceipt`, one for one: the time, `ref` and actor are the original's (the
+`STATUS` stands in for a field the line leaves out), `after` is the instant a conditional order's stated
+prerequisites cleared, `draft` an inspection-less draft and `edited` an unverified receipt. A malformed
+line, a repeated field or a project outside the lane is skipped, and the same receipt repeated by later
+hourly `STATUS` posts counts once. A mirror is a reported projection of a board nobody here read, not a
+verification of it. Times are the provider's own.
 
 A handoff is joined by workspace, task, run, receipt chain and proof head, stops at a withdrawal
 or a replacement, and is never stitched across a retry. `gross_s` runs to the exit, or to the

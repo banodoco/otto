@@ -717,6 +717,52 @@ class Collected(unittest.TestCase):
         self.assertIn(drag.id, rows(result)['lane:alpha'].bottleneck_ids)
         self.assertEqual(json.loads(result.to_json())['bottlenecks'][0]['drag']['gross_s'], 5 * 3600)
 
+    def status_board(self, *bodies):
+        return {10: [post(n, 8 - n, message('alpha-orchestrator', 'STATUS', body)) for n, body in enumerate(bodies, 1)]}
+
+    def test_a_lane_status_reports_receipts_of_a_board_the_read_does_not_hold(self):
+        base = 'https://github.com/org/app/issues/'
+        lines = [
+            f'handoff: task:a/A-2 dispatch open {stamp(ago(6))} ref={base}1#issuecomment-11 by=lead '
+            f'after={stamp(ago(5.9))}',
+            f'handoff: task:a/A-2 dispatch close {stamp(ago(5))} ref={base}2#issuecomment-22 by=orch chain=22',
+            f'handoff: task:a/A-2 decision open {stamp(ago(4.5))} ref={base}2#issuecomment-33 head=abc1234 chain=22 draft',
+            f'handoff: task:a/A-2 dispatch pause {stamp(ago(5.5))} pause=gpu',
+            f'handoff: task:a/A-2 decision close {stamp(ago(3))} ref={base}2#issuecomment-44 chain=22 edited',
+        ]
+        junk = ['handoff: task:zzz/Z-1 dispatch open ' + stamp(ago(2)),            # outside this lane
+                'handoff: task:a/A-2 merge open ' + stamp(ago(2)),                 # not a handoff stage
+                'handoff: task:a/A-2 dispatch pause ' + stamp(ago(2)) + ' pause=lunch',
+                'handoff: task:a/A-2 dispatch open ' + stamp(ago(2)) + ' ref=a ref=b',
+                'GO on task:a/A-2, probably ' + stamp(ago(2))]
+        # The first receipt is repeated by the next hour's STATUS: still one receipt.
+        _, events = self.collect(Reader(self.status_board('\n'.join(lines[:3]), '\n'.join([*lines[2:], *junk]))),
+                                 task_logs=logs(a=[], b=[]))
+        shaped = [(r.stage, r.phase, r.ref.rsplit('#', 1)[-1], r.actor, r.chain, r.head, r.pause, r.after,
+                   r.qualifies, r.verified) for r in events.handoffs]
+        self.assertEqual(shaped, [
+            ('dispatch', 'open', 'issuecomment-11', 'lead', '', '', '', stamp(ago(5.9)), True, True),
+            ('dispatch', 'pause', 'issuecomment-2', 'alpha-orchestrator', '', '', 'gpu', '', True, True),
+            ('dispatch', 'close', 'issuecomment-22', 'orch', '22', '', '', '', True, True),
+            ('decision', 'open', 'issuecomment-33', 'alpha-orchestrator', '22', 'abc1234', '', '', False, True),
+            ('decision', 'close', 'issuecomment-44', 'alpha-orchestrator', '22', '', '', '', True, False)])
+        self.assertEqual({r.task for r in events.handoffs}, {'task:a/A-2'})
+        self.assertEqual({r.at for r in events.handoffs}, {stamp(ago(h)) for h in (6, 5.5, 5, 4.5, 3)})
+        self.assertEqual(len(events.handoffs), 5)
+        self.assertEqual([r.verified for r in events.handoffs if r.phase == 'close' and r.stage == 'decision'], [False])
+
+    def test_a_status_projection_makes_the_pair_a_drag_with_no_request_for_the_other_board(self):
+        order = f'handoff: task:a/A-2 dispatch open {stamp(ago(6))} ref=https://github.com/org/app/issues/1#issuecomment-11 after={stamp(ago(5.9))}'
+        boards = self.status_board(order)
+        reader = Reader(boards)
+        scope_graph, events = self.collect(reader, changes=[merged(1, 1)], task_logs=logs(a=[], b=[]))
+        plain = Reader(self.status_board('nothing to report'))
+        self.collect(plain, changes=[merged(1, 1)], task_logs=logs(a=[], b=[]))
+        self.assertEqual(sorted(reader.paths), sorted(plain.paths), 'the same requests, receipts or none')
+        result = build_pulse(scope_graph, end=END, events=events, changes=[merged(1, 1)])
+        drag, = [row for row in result.bottlenecks if row.kind == 'drag']
+        self.assertEqual((drag.drag.stage, drag.loud, drag.drag.gross_s), ('dispatch', True, int(5.9 * 3600)))
+
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
         full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
         scope_graph, events = self.collect(Reader({10: full_page}))

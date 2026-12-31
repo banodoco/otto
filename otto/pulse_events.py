@@ -3324,6 +3324,14 @@ def _board_points(graph, declared, posts, index, known, points):
 
 
 _PR_BADGE = re.compile(r'\[ \]\s+\[PR\b')
+#: One ``handoff:`` line of a lane ``STATUS``: a receipt of another board that the lane already read,
+#: carried in the shape of :class:`HandoffReceipt` (``handoff: <task> <stage> <phase> <UTC> [key=value ...]
+#: [draft] [edited]``). The line states the original provider's time and comment; the STATUS only reports it.
+_STATUS_HANDOFF = re.compile(
+    r'^handoff: (task:[\w.-]+/[\w.-]+) (dispatch|decision) (open|close|end|pause|resume) '
+    r'(\d{4}-\d\d-\d\dT\d\d:\d\d(?::\d\d)?Z)((?: (?:[a-z]+=\S+|draft|edited))*)$')
+_STATUS_HANDOFF_KEYS = {'ref': 'ref', 'by': 'actor', 'run': 'run', 'chain': 'chain', 'head': 'head',
+                        'after': 'after', 'deadline': 'deadline', 'pause': 'pause'}
 _READY_PROOF_LINE = re.compile(r'(?m)^READY-PROOF ([\w.-]+)(?=[ \t]|$)')
 _BLOCK_FIELD = re.compile(r'^([a-z][a-z0-9_-]*):[ \t]*(\S.*?)\s*$')
 
@@ -3349,6 +3357,44 @@ def _pause_kind(*words) -> str:
     return ''
 
 
+def _status_handoffs(post, projects, workspace):
+    """The receipts a lane ``STATUS`` reports in its ``handoff:`` lines, for a lane's own projects only.
+
+    Each is a *reported projection* of an original receipt on a board the read does not hold: ``at``,
+    ``ref`` and ``actor`` are the original's, the STATUS being only its carrier (its own time, link and
+    role stand in for a field the line leaves out). A line that is malformed, repeats a field, names a
+    project outside the lane's scope or fails :class:`HandoffReceipt`'s own checks is skipped, never
+    guessed at. An edited STATUS is kept, unverified.
+    """
+    found = []
+    for line in post.body.replace('`', '').splitlines():
+        match = _STATUS_HANDOFF.fullmatch(line.strip())
+        if not match or 'project:' + match[1][5:].partition('/')[0] not in projects:
+            continue
+        fields: dict = {}
+        flags = set()
+        for token in match[5].split():
+            key, _, value = token.partition('=')
+            if not value:
+                flags.add(token)
+            elif key in _STATUS_HANDOFF_KEYS and _STATUS_HANDOFF_KEYS[key] not in fields:
+                fields[_STATUS_HANDOFF_KEYS[key]] = value
+            else:
+                fields = None
+                break
+        if fields is None:
+            continue
+        try:
+            found.append(HandoffReceipt(
+                task=match[1], stage=match[2], phase=match[3], at=match[4],
+                ref=fields.pop('ref', post.url), actor=fields.pop('actor', post.role),
+                run=fields.pop('run', post.run), qualifies='draft' not in flags,
+                verified='edited' not in flags and not post.edited, workspace=workspace, **fields))
+        except ValueError:
+            continue
+    return found
+
+
 def _handoff_receipts(graph, declared, posts, index, known, logs, plans, workspace):
     """The typed handoff receipts already in hand: task events and strictly typed board posts.
 
@@ -3357,7 +3403,9 @@ def _handoff_receipts(graph, declared, posts, index, known, logs, plans, workspa
     or a ``[ ] [PR]`` submission), or a ``GO``, ``RESERVE`` or ``READY-PROOF`` post whose
     own typed ``task:`` field or ``READY-PROOF <card>`` line names its card. An edited post
     is kept but unverified. A conditional release, a pause a board states or a deadline
-    nobody typed is not read here: a source that holds them supplies it as a receipt.
+    nobody typed is not read from the board's own prose: a source that holds them supplies it
+    as a receipt, and a lane ``STATUS`` does, in typed ``handoff:`` lines
+    (:func:`_status_handoffs`), which are reported projections of boards the read does not hold.
     """
     found = []
     for plan in sorted(logs.events.keys() & plans):
@@ -3380,6 +3428,12 @@ def _handoff_receipts(graph, declared, posts, index, known, logs, plans, workspa
                     stage='decision', phase='open', head=str(event.commit or meta.get('head') or ''),
                     qualifies=not meta.get('draft') or bool(meta.get('handoff')), **common))
     for post in posts:
+        if post.type == 'STATUS':
+            home = declared.scope_of(graph, post.role)
+            scopes = (home,) if home else declared.boards.get(post.board, ())
+            found.extend(_status_handoffs(post, set().union(
+                *(graph.descendants(s) for s in scopes if s in graph.scopes), set()), workspace))
+            continue
         if post.type in ('GO', 'RESERVE'):
             stage, phase = ('dispatch', 'open' if post.type == 'GO' else 'close')
         elif post.type in ('READY-PROOF', 'STATUS / READY-PROOF'):
@@ -3402,7 +3456,10 @@ def _handoff_receipts(graph, declared, posts, index, known, logs, plans, workspa
             actor=post.role, run=post.run, head=fields.get('head', '') if stage == 'decision' else '',
             qualifies=not (stage == 'decision' and fields.get('draft') and not fields.get('handoff')),
             verified=not post.edited, workspace=workspace))
-    return tuple(sorted(found, key=lambda r: (r.at, r.ref)))
+    # An hourly STATUS carries a receipt on until it is no longer new: the same receipt, however many
+    # posts repeat it, is one.
+    unique = {(r.task, r.stage, r.phase, r.at, r.ref, r.head, r.pause): r for r in found}
+    return tuple(sorted(unique.values(), key=lambda r: (r.at, r.ref)))
 
 
 def _did_ref_points(said, known, points):
