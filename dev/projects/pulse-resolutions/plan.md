@@ -32,11 +32,12 @@ otto pulse lane:payments --for payments-orchestrator --resolutions
 ```text
 Payments · 19:45 UTC · last complete check 19:00 · next 20:00
 NEEDS YOU
-  [ ] Deploy still blocked · verify worker start at 20:00 (in 15m)
+  [ ] Possible stale hold · check whether the adapter really blocks T-2
+NEXT CHECK
+  [ ] Deploy still blocked · you verify worker start at 20:00 (in 15m)
       08:00 raised · 08:05 acknowledged · 09:00 replacement requested
       09:10 worker replied · fix reported · 14:00 (6h) no start found
-      Next 20:00 (12h) · check the attempt receipt or change approach
-  [ ] Possible stale hold · check whether the adapter really blocks T-2
+      14:05 changed worker · 20:00 (12h) check start and progress
 WAITING ON
       Test account · release lead owes access · recheck 21:00 · evidence linked
 HISTORY
@@ -63,14 +64,14 @@ Keep a single accountable holder through delegation. Show who must act next sepa
 
 1. **Read once.** Include this checklist in the holder's existing managed Fast Pulse slot. Use the full set of required rows in scheduled checks. Manual inspection stays read-only. Check scope, gaps and next due even when the list is empty.
 2. **Do the work.** For each new, changed, reopened or due item you owe, act now or name the exact impediment, next actor, expected artifact and recheck. Use the existing thread for `ack=` and replies. Acknowledge a handback, adopt the fix when authorized and check it on the affected work. Leave an in-date supported wait alone.
-3. **Record once.** Use the delivered handle with `pulse respond` and proof. Choose `follow` for a pending result, `explained` for a supported wait or `fixed` to report the change. The normal checked STATUS carries the answer. Where a source already records the action, link it. Preserve mandatory requests, faults, loop carry and silent unchanged passes. A partial or unanswered pass must identify the outstanding work, even if STATUS was sent.
+3. **Record once.** Keep the original action or mail receipt. Only a delivered managed handle calls for `pulse respond`. Link the evidence and choose `follow` for a pending result, `explained` for a supported wait or `fixed` to report the change. The checked STATUS carries the answer. An ordinary `EXPLAINED` line can quiet advice while the managed answer remains due. Preserve mandatory requests, faults, loop carry and silent unchanged passes. A partial or unanswered pass must identify the outstanding work, even if STATUS was sent.
 4. **Finish or carry.** Mark the action done at its existing source. Give the outcome a check mark only on the [matching proof](sources.md) and a fresh check that the original condition cleared. Show the verifying source, time and check. Otherwise show the next move. A reply can finish a reply duty while the task stays blocked. Keep dismissal, supersession, supported waiting and recovery distinct.
 
 ### When to intervene
 
 - **Hourly coverage.** For every active continuing assignment, reuse an existing hourly or faster check. Count a covered review only with a matching completed pass and account for every required response. Show last complete triage and next expected slot, including on zero rows. A skipped read, partial evidence or a remote reader unable to verify a silent receipt leaves a visible gap. Route a proven missed wake through existing health checks. The [rollout decision](inputs.md#owner-decisions) covers slower schedules.
 - **Evidence checks.** Keep actual source deadlines, holds and promised checks. For an otherwise unscheduled open outcome, propose checks at six and twelve hours from its first trusted observation. Evaluate them on the existing pass. At six hours show the result and receipt. If still open show the twelve-hour time and countdown. At twelve hours demand a concrete next action, owner and check if unresolved. Never wait for these times when earlier action is due. See [check attribution](sources.md#which-check-proved-it).
-- **Neglect.** Surface a missed required review to the direct supervisor immediately through existing exceptions. If three hourly slots pass unanswered, show the original age and repeated miss with the same escalation. Escalate further only on the supervisor's own eligible miss. For a stall left unattended through a full cycle, the next level acts. For a missed attempt, change holder or method on the first failure and escalate on the second. Use one linked REQUEST and carry the LOOP to the responsible role. Confirm delivery and track the reply. Custody changes only on confirmed handover. Never wait three hours on an urgent fault.
+- **Neglect.** Surface the first proven omission to the direct supervisor. The second eligible omission marks the same exception repeated, even on a faster schedule. After three unanswered hourly slots show elapsed neglect on that exception without another alert. Escalate further only on the supervisor's own eligible miss. For a stall left unattended through a full cycle, the next level acts. For a missed attempt, change holder or method on the first failure and escalate on the second. Use one linked REQUEST and carry the LOOP to the responsible role. Confirm delivery and track the reply. Custody changes only on confirmed handover. Never wait three hours on an urgent fault.
 
 ## Existing work and decision
 

@@ -12,9 +12,11 @@
 2. On [the Lead board](https://github.com/banodoco/otto/issues/174#issuecomment-8262727410) the lane reported new landings and explicitly retired [one earlier block](https://github.com/banodoco/otto/issues/174#issuecomment-8192962331). [The later hourly STATUS](https://github.com/banodoco/otto/issues/174#issuecomment-8264417968) still reported other waits. [#1320](https://github.com/banodoco/otto/pull/1320) separates an answer from recovery and limits the reach of a mirror's closure. Use the shape of the incident in fixtures, without live data or inferred proof.
 3. [Interventions](../../../docs/pulse.md#stalls-and-what-is-being-done-about-them) show latest attempts. Answered, retired or aged-out items can leave the read. [The managed view](../../../otto/pulse_review_cli.py#L829) folds before creating a receipt. [The writer](../../../otto/packs/boards/reviews.py#L200) compacts it and can report a history gap. A fourth, transient concern can escape an after-the-fact list. [The source map](sources.md) identifies exactly what to keep.
 
+**Current cadence:** [Defaults](../../../guidance/settings.md#check-in-cadence) give orchestrators a 30–60 minute fallback and Release Leads an hourly one. Initiative Leads have a six-hour fallback and the Chairman a three-hour pass. Managers need their actual binding checked. Workers report milestones. Check actual overrides before recommending any changes. The six- and twelve-hour Lead Deep Dives answer a separate question from whether a specific fix worked.
+
 **Approach:** Leaving things alone makes a holder reconcile ordinary Pulse, interventions, outstanding mail and review history each hour. A display-only filter loses that fourth item and the retirement reason. A separate tracker would repeat assignments and closure rules. Extend the existing reader and preserve only otherwise lost evidence on its checked path. This replaces the manual comparison. It adds no recurring second scan or acknowledgement form.
 
-**Challenge:** Two independent Astra Max planning reads returned HOLD on the initial proposal. The planner checked their findings against the [Golden Path](../../technical-philosophy.md#4a-operational-accountability-the-golden-path-custody-verification--escalation), source and fixtures. Dispositions below cover the design, not implementation proof.
+**Challenge:** Two independent Astra Max planning reads returned HOLD on the initial proposal. The planner checked their findings against the [Golden Path](../../technical-philosophy.md#4a-operational-accountability-the-golden-path-custody-verification--escalation), source and fixtures. These are planning decisions. Delivery still has to demonstrate them.
 
 | Findings | Disposition in this draft |
 | --- | --- |
@@ -23,6 +25,17 @@
 | Architecture 4 and workflow 1, missing hourly checks | Accepted. RES-4 tests coverage against the expected slot, including no findings, no holder, silent local checks and remote uncertainty. Adoption requires a verified hourly route. |
 | Architecture 5 and workflow 2 and 4, clocks and escalation | Accepted. Show gaps for late checks and count only eligible omissions. The holder acts through existing routes. No new age-triggered sender. |
 | Architecture 6 and workflow 5, remove duplicate work | Accepted. One read feeds both views. Keep slot, handles and checked STATUS. No second workflow for operators or blanket access to subordinate history. |
+
+**Written-plan review:** A fresh Astra Max reader held draft `e90c6eb7`. All six findings were accepted. The first four were blocking.
+
+| Risk | Required demonstration |
+| --- | --- |
+| Early truncation | RES-1 and RES-2 count 41 eligible waits before the cap, hide the sibling and include a green owner ask with no mail. |
+| Wrong holder credited | RES-4 distinguishes two assignments, a schedule change and simultaneous modes using the existing occurrence evidence. |
+| An unchanged failure vanishes | RES-3 and RES-4 retain the first real result per checkpoint once. A clean supervisor sees the six-hour failure and twelve-hour recovery. |
+| Reply drops a guarded duty | RES-2 groups by logical board and uses available dispatch evidence. Missing or rejected proof leaves the reply visible and the duty unsettled. |
+| Double entry | Keep native receipts. Require a managed answer only for a delivered handle. RES-4 separates an ordinary explanation from that proof. |
+| Extra alert | Reuse the [second-miss exception](../../../otto/pulse_reviews.py#L1294). RES-4 checks one identity at faster and hourly cadences. |
 
 **Taste / UX check:** Planning judgment uses the `plan_judgment` purpose in [model routing](../../model-routing.yaml), with independent Astra Max readers requested by the owner here. At RES-2 have a fresh read-only `T` reader try the mixed list as a holder and supervisor. Require them to identify who acts, what was tried and which result is still unproven without a second list. Apply useful simplifications in that card. This is design feedback, outside the two delivery rounds.
 
