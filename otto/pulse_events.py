@@ -697,6 +697,7 @@ class PulseEventsBundle:
     #: ``(lane, key, named since, receipt)`` of each lane's latest ``gate:`` keys.
     gates: tuple[tuple[str, str, str, str], ...] = ()
     tool_faults_24h: int = 0
+    tool_fault_concerns: tuple[Concern, ...] = ()
     board_claims: tuple[BoardClaim, ...] = ()
     explanations: tuple[Explanation, ...] = ()
 
@@ -3289,6 +3290,8 @@ def _change_points(changes, known, opened, points):
         evidence = f'#{number}' if number else change.branch
         stands = change.role == 'deliverable'
         if change.step in ('in-progress', 'in-review'):
+            if not stands:
+                continue
             if change.step == 'in-review' and change.id in opened:
                 evidence = f'open PR #{number}'
             points.add(card, 'started', change.at, evidence, pr=pr, stands=stands)
@@ -3795,6 +3798,37 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     return rows
 
 
+def _tool_fault_concerns(graph, declared, said, owners, floor) -> tuple[Concern, ...]:
+    """One deduplicated :class:`Concern` per 24h ``TOOL-FAULT`` key, keeping its
+    own identity, summary, repair destination and receipt URLs."""
+    grouped: dict[str, list[_Post]] = {}
+    for post, evidence in said:
+        if not evidence.tool_faults or post.at < floor:
+            continue
+        identity = evidence.fault_key or f'{post.board}/{post.comment_id}'
+        grouped.setdefault(identity, []).append(post)
+    concerns = []
+    for identity, posts in grouped.items():
+        ordered = sorted(posts, key=lambda p: (p.at, p.comment_id or 0))
+        latest = ordered[-1]
+        roles = _addressees(latest.to, owners)
+        destination = roles[0] if roles else 'chairman'
+        scope = _post_scope(graph, declared, latest) or graph.workspace
+        headline = short(_request_line(latest) or identity, SUMMARY_LIMIT)
+        reason = f'{identity} \u00b7 {headline}' if headline != identity else identity
+        refs = tuple(dict.fromkeys(p.url for p in ordered if p.url))
+        concerns.append(Concern(
+            id=f'tool_fault:{identity}',
+            scope=scope,
+            reason=reason,
+            action=f'repair tool fault at source and verify recovery ({destination})',
+            owner=destination,
+            refs=refs,
+            state='open',
+        ))
+    return tuple(concerns)
+
+
 def _inactive_lanes(workspace, graph, records) -> frozenset[str]:
     """The lanes retired, closed or yet to start."""
     return frozenset(str(record.ref) for record in records
@@ -3967,8 +4001,7 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         if state == 'landed' and stands:
             landings[card] = max(at, landings.get(card, at))
     day = end - LEDGER_AGE
-    tool_faults = {evidence.fault_key or (post.board, post.comment_id)
-                   for post, evidence in said if evidence.tool_faults and post.at >= day}
+    tool_fault_concerns = _tool_fault_concerns(graph, declared, said, owners, day)
     declared_repositories = {repo.ref.casefold() for repo in entries}
     gaps.extend(_undeclared_receipts(said, declared_repositories, since))
 
@@ -4051,7 +4084,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         written_waits=written_waits - {wait.scope for wait in stale_waits},  # over, so explains nothing
         reheld=frozenset(card for card, at in holds.items()
                          if card in landings and at > landings[card]),
-        tool_faults_24h=len(tool_faults))
+        tool_faults_24h=len(tool_fault_concerns),
+        tool_fault_concerns=tool_fault_concerns)
 
 
 # PRP-5 is an explicitly constructed, in-process read-only candidate. It is

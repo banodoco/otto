@@ -313,6 +313,27 @@ class Workspace(unittest.TestCase):
         later = self.read({'A-1': [], 'A-2': []}, boards={**boards, 20: cleared})
         self.assertFalse([b for b in later.bottlenecks if b.kind == 'gate'])
 
+        # Finding #10: deduplicated TOOL-FAULT posts keep their own concern identity,
+        # repair destination and receipt URLs instead of collapsing into a bare integer.
+        fault_concern, = (c for c in result.concerns if c.id == f'tool_fault:{"a" * 64}')
+        self.assertEqual((fault_concern.owner, fault_concern.scope, fault_concern.state),
+                         ('otto-lead', 'lane:alpha', 'open'))
+        self.assertIn('broken', fault_concern.reason)
+        self.assertIn('otto-lead', fault_concern.action)
+        self.assertEqual(len(fault_concern.refs), 2)
+
+        second = 'run: fixture\nmessage_id: f2\nfrom: beta-orchestrator\nto: chairman\n' \
+            'type: TOOL-FAULT\nfault_key: pin-drift-host-b\nreply_to: none\n\nstale wheel on host-b'
+        both = self.read({'A-1': [], 'A-2': []},
+                         boards={**boards, 20: boards[20] + [post(6, 0.5, second, author='member', association='MEMBER')]})
+        self.assertEqual(both.tool_faults_24h, 2)
+        by_id = {c.id: c for c in both.concerns if c.id.startswith('tool_fault:')}
+        self.assertEqual(set(by_id), {f'tool_fault:{"a" * 64}', 'tool_fault:pin-drift-host-b'})
+        self.assertEqual((by_id['tool_fault:pin-drift-host-b'].owner,
+                          by_id['tool_fault:pin-drift-host-b'].scope),
+                         ('chairman', 'lane:beta'))
+        self.assertIn('stale wheel on host-b', by_id['tool_fault:pin-drift-host-b'].reason)
+
     def test_base_ci_is_asked_of_the_port_bases_first_and_a_past_instant_asks_nothing(self):
         asked = []
 

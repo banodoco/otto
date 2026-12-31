@@ -1407,6 +1407,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         output_ok = not (unread_repos or attribution)
         floor = places(spec) or bool(unread_changes) if spec.kind == 'workspace' else (
             places(spec) or any(spec.counts(c) for k, c in latest.items() if k in unread_changes))
+        tabled_projects = spec.projects & tabled
         unread_starts = spec.projects & events.starts_unread
         unread_ticks = spec.projects & events.ticks_unread
 
@@ -1415,13 +1416,12 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             covered, one of them covered, or a hit *in that window* from a source that
             covers none of them whole. A hit in a wider window proves nothing of a narrower."""
             return bool(spec.projects) and (
-                not unread or not (spec.projects & tabled) <= unread
+                not unread or not tabled_projects <= unread
                 or any(point.state == state for point in points))
 
-        # Custody is read only from the task event logs, so it is observable where one of the
-        # scope's projects has its log, and exact only where every one has.
-        claims_seen = bool(spec.projects) and (
-            not unread_starts or bool(spec.projects - events.starts_unread))
+        # Custody is read only from carded projects' task event logs, so it is observable
+        # where at least one carded project has its log, and exact only where every one has.
+        claims_seen = bool(tabled_projects) and bool(tabled_projects - events.starts_unread)
         claimed_at = [(key, instant(at)) for key, at in events.claims
                       if (card := cards.get(key)) and card.project in spec.projects
                       and (spec.only is None or key in spec.only)]
@@ -1446,7 +1446,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 cards_ticked=moved_cards['ticked'] if ticks_seen else None,
                 cards_ticked_floor=ticks_seen and bool(unread_ticks),
                 cards_claimed=len({key for key, at in claimed_at if at >= start}) if claims_seen else None,
-                cards_claimed_floor=claims_seen and bool(unread_starts),
+                cards_claimed_floor=claims_seen and bool(tabled_projects & events.starts_unread),
                 verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
                 verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
                 wakes=None if woke is None else sum(at >= start for at in woke),

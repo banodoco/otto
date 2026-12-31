@@ -130,6 +130,10 @@ def reconcile(graph, *, selected, records, events, tasks, observed, opened, merg
             refs = tuple(dict.fromkeys((*findings[ident].refs, *refs)))
         findings[ident] = Concern(ident, scope, reason, action, claim.role, refs, 'contradicted')
 
+    for fault in events.tool_fault_concerns:
+        if not task and (selected == graph.workspace or fault.scope in members):
+            findings[fault.id] = _explain(fault, graph, events, end)
+
     priority = {'contradicted': 0, 'recheck': 1, 'open': 2, 'explained': 3}
     ordered = tuple(sorted(findings.values(), key=lambda c: (
         priority[c.state], not c.id.startswith('ownership:'), not c.owner, c.id)))
