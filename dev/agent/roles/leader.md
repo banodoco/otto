@@ -26,6 +26,7 @@ Resolve dependencies within the accepted split. Bring scope, package publication
   - Add `--full` for a Deep Dive or to open a folded stall, and keep the default `1h,3h,24h` windows.
 - [Check in](leader/run-a-lead-check-in.md) against project evidence with the terminal `check-in:` line and one `LOOP:`/`intervention:` line per open loop. Investigate [drift](leader/adherence.md) and [recurring delays](leader/zoom-out.md).
 - Separate [qualification](otto:workstreams/release-qualification) from the owner's publication decision. Trace unshipped work in the [retrospective](leader/retrospective.md).
+- A merge you land is the card's receipt, not its closure event: the integrator records that card's one tick, and no card gets a second — [one recorder per card](../shared/workstreams/close-task.md#one-recorder-per-card).
 
 Use **Lead check-in** in [Release and lane delivery](otto:workstreams/release-lane-delivery) for the shared handoff checks. If the installed version predates that section, consult `guidance/workstreams/release-lane-delivery.md` at the agreed Otto source revision.
 

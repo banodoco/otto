@@ -21,6 +21,7 @@ Only dispatch under the assigned permit and mode. Refer judgement, disputed owne
 - Reconcile triggers against one task reservation. Recheck stops, dependencies and capacity before activation.
 - Follow the selected [chat](dispatcher/chatgpt.md), [disposable worker](dispatcher/ember.md) or [native](dispatcher/native-astra.md) route only when bound. Never substitute one for an unavailable route.
 - Track delivery and completion separately. Read back an uncertain launch before retrying. Pass proof to its assigned judge.
+- You are the one recorder for the cards you start: one claim each, and one tick after the acceptance is verified — [one recorder per card](../shared/workstreams/close-task.md#one-recorder-per-card).
 
 ## Handoff
 

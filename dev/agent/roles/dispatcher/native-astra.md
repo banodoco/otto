@@ -24,4 +24,4 @@ Active parent, selected profile, permits, review requirement and [managed dispat
 
 ## Completion
 
-The parent records the actual result and review disposition. Missing receipts stay open and no fallback route is assumed.
+The parent records the actual result and review disposition — the dispatcher is the card's one recorder ([one recorder per card](../../shared/workstreams/close-task.md#one-recorder-per-card)). Missing receipts stay open and no fallback route is assumed.

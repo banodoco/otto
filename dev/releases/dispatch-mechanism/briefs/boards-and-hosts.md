@@ -80,7 +80,7 @@ wake_owner = "relay"
 ```
 - **Cap:** as the release page's [capacity](../../dispatch-mechanism.md#schedule-and-capacity) says: no lane cap on Ember; `X`, `S` and review sessions run natively on EC2 at the release page's cap (owner, 9 December 2026). A native `GO` holds its slot until the task is MERGED, its review report is merged, or the dispatcher posts `RELEASE <task>`.
 - **Proof:** the dispatcher proves each task on its own Otto checkout, on the task head and again on the merged project head, whether a native session or an Ember worker wrote it.
-- **Merges:** the dispatcher merges tasks into their project branch and ticks `tasks.md` on main. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2a/HB-2b, HB-3 and HB-4 land on main as soon as each is accepted.
+- **Merges:** the dispatcher merges tasks into their project branch and is the card's one recorder: it records the one claim and the one tick on the plan's task event ref, as [card events](../organisations/references/astrid-execution.md#card-events-one-recorder-per-card) says, not in a `tasks.md` pull request. The orchestrator prepares accepted slices as PRs to main, and the Lead merges them. HB-2a/HB-2b, HB-3 and HB-4 land on main as soon as each is accepted.
 
 ## Roles
 
