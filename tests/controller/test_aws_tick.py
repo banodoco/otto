@@ -64,6 +64,10 @@ INTENT = "intent-lead-174-20261230T1000Z"
 COMMAND = "11111111-2222-3333-4444-555555555555"
 
 
+def utc_now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
 def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
@@ -778,6 +782,93 @@ class AdoptOnlyTests(TickCase):
         self.assertEqual(len(fleet.submits), 1)
 
 
+class ToolReadinessTests(TickCase):
+    """The gate's ``tool_readiness`` line is bound to the wake and never read as healthy by default."""
+
+    PIN = "a" * 40
+
+    def marker(self, **fields) -> str:
+        body = {"status": "ready", "declared_pin": self.PIN, "observed_pin": self.PIN,
+                "executable": "/home/u/otto.env/otto-active/bin/otto",
+                "workspace_root": "/home/u/otto/dev", "sender_ready": True, "fault": None,
+                "checked_at": utc_now(), **fields}
+        return "tick-prelude: TOOL_READINESS_JSON " + json.dumps(body, separators=(",", ":")) + "\n"
+
+    def wake(self, text: str, **env) -> dict:
+        fleet = self.fleet()
+        out = self.green_output()
+        out["stdout"] = text + out["stdout"]
+        fleet.poll_script = [out]
+        code, receipt = self.run_tick(fleet, env=self.env(**env))
+        self.assertEqual((code, receipt["status"]), (0, "ok"))
+        return receipt
+
+    def test_a_proven_ready_marker_is_bound_to_this_host_and_slot_and_is_healthy(self):
+        receipt = self.wake(self.marker())
+        ready = receipt["tool_readiness"]
+        self.assertEqual((ready["status"], ready["host"], ready["slot"]), ("ready", HOST, SLOT))
+        self.assertEqual(ready["observed_pin"], self.PIN)
+        self.assertEqual(set(ready), {"status", "host", "slot", "declared_pin", "observed_pin",
+                                      "executable", "workspace_root", "sender_ready", "fault",
+                                      "checked_at"})
+        self.assertEqual(receipt["adherence"]["delivery"], "healthy")
+        self.assertTrue(receipt["adherence"]["tool_ready"])
+        ticks, _ = adherence.read_ticks(self.state)
+        detail = json.loads(ticks[0].detail)
+        self.assertEqual(detail["tool_readiness"], ready)
+        self.assertEqual(detail["delivery"], "healthy")
+
+    def test_a_green_exit_never_recovers_a_failed_proof(self):
+        receipt = self.wake(self.marker(status="failed", observed_pin=None, fault="PIN_DRIFT,PULSE_UNAVAILABLE"))
+        self.assertEqual(receipt["tool_readiness"]["status"], "failed")
+        self.assertEqual(receipt["tool_readiness"]["fault"], "PIN_DRIFT,PULSE_UNAVAILABLE")
+        self.assertEqual(receipt["adherence"]["verdict"], "GREEN")       # observation never crashes or flips
+        self.assertEqual(receipt["adherence"]["delivery"], "tool_fault")
+        self.assertFalse(receipt["adherence"]["tool_ready"])
+        self.assertIn("tool_fault: PIN_DRIFT,PULSE_UNAVAILABLE", " ".join(receipt["reasons"]))
+
+    def test_a_sender_that_cannot_write_is_never_ready_even_if_the_line_says_ready(self):
+        receipt = self.wake(self.marker(sender_ready=False))
+        self.assertEqual(receipt["tool_readiness"]["status"], "failed")
+        self.assertIs(receipt["tool_readiness"]["sender_ready"], False)
+        self.assertEqual(receipt["adherence"]["delivery"], "tool_fault")
+        self.assertFalse(receipt["adherence"]["tool_ready"])
+
+    def test_a_missing_stale_forged_or_contradictory_line_is_unknown_never_ready(self):
+        stale = (datetime.now(timezone.utc) - timedelta(days=3)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        cases = {
+            "TOOL_READINESS_ABSENT": "",
+            "TOOL_READINESS_STALE": self.marker(checked_at=stale),
+            "TOOL_READINESS_INVALID": "tick-prelude: TOOL_READINESS_JSON {not json}\n",
+            "TOOL_READINESS_INVALID ": self.marker(executable="x" * 201),
+            "TOOL_READINESS_INCONSISTENT": self.marker(observed_pin="b" * 40),
+        }
+        for fault, text in cases.items():
+            with self.subTest(fault=fault):
+                self.setUp()
+                receipt = self.wake(text)
+                ready = receipt["tool_readiness"]
+                self.assertEqual((ready["status"], ready["fault"]), ("unknown", fault.strip()))
+                self.assertEqual((ready["host"], ready["slot"]), (HOST, SLOT))
+                self.assertFalse(receipt["adherence"]["tool_ready"])
+                self.assertEqual(receipt["adherence"]["delivery"], "unverified")
+
+    def test_a_recovered_second_wake_reports_ready(self):
+        first = self.wake(self.marker(status="failed", fault="PIN_DRIFT"))
+        self.assertEqual(first["adherence"]["delivery"], "tool_fault")
+        self.setUp()
+        second = self.wake(self.marker(), OTTO_CONTROLLER_INTENT_ID="intent-lead-174-20261230T1100Z",
+                           OTTO_SLOT_OB="lead@2026-12-30T11:00Z")
+        self.assertEqual(second["tool_readiness"]["status"], "ready")
+        self.assertEqual(second["adherence"]["delivery"], "healthy")
+
+    def test_a_dry_run_or_unsettled_receipt_still_carries_an_unknown_readiness(self):
+        code, receipt = self.run_tick(self.fleet(), "--dry-run")
+        self.assertEqual(code, 0)
+        self.assertEqual(receipt["tool_readiness"]["status"], "unknown")
+        self.assertEqual(receipt["tool_readiness"]["host"], HOST)
+
+
 # --------------------------------------------------------------------------- #
 class VerdictTests(TickCase):
     def test_a_failed_job_is_red_exit_3(self):
@@ -1125,6 +1216,209 @@ class ShellTests(unittest.TestCase):
         self.assertTrue((stale / "work" / "dirty.txt").exists(), "a checkout is never pruned")
         self.assertFalse(plain.exists(), "plain stale scratch is")
         self.assertTrue(self.scratch.exists(), "the scratch root itself is never removed")
+
+
+FAKE_UV = r"""#!/bin/sh
+echo "$@" >> "$FAKE_UV_LOG"
+case "$1" in
+venv)
+    for a; do d="$a"; done
+    mkdir -p "$d/bin" && ln -s "$FAKE_PY" "$d/bin/python3" ;;
+pip)
+    [ -n "$FAKE_UV_FAIL" ] && { echo "simulated install failure" >&2; exit 1; }
+    sleep "${FAKE_UV_SLEEP:-0}"
+    for a; do spec="$a"; done
+    prev=""
+    for a; do [ "$prev" = --python ] && py="$a"; prev="$a"; done
+    env="$(dirname "$(dirname "$py")")"
+    dist="$env/lib/python3/site-packages/banodoco_otto-0.8.0.dist-info"
+    mkdir -p "$dist"
+    printf '{"url":"x","vcs_info":{"vcs":"git","commit_id":"%s"}}' "${spec##*@}" > "$dist/direct_url.json"
+    cat > "$env/bin/otto" <<'OTTO'
+#!/bin/sh
+root=""
+if [ "$1" = --root ]; then root="$2"; shift 2; fi
+case "$1" in
+    settings) [ "$2" = --help ] && exit 0; [ -n "$root" ] && grep -q 'workspace = "ok"' "$root/otto.toml" 2>/dev/null ;;
+    pulse) [ -z "$FAKE_OTTO_NO_PULSE" ] ;;
+    *) exit 0 ;;
+esac
+OTTO
+    chmod +x "$env/bin/otto" ;;
+esac
+"""
+
+#: What a stale `0.5.0` host holds: an `otto` with neither `settings` nor `pulse`.
+STALE_OTTO = "#!/bin/sh\n[ \"$1\" = --version ] && echo 'otto 0.5.0' && exit 0\nexit 2\n"
+
+
+@unittest.skipUnless(shutil.which("bash") and hasattr(os, "geteuid") and os.geteuid() != 0,
+                     "needs bash and an unprivileged user")
+class ToolReadinessShellTests(unittest.TestCase):
+    """The gate converges, proves and reports the worker's Otto, against a fake installer."""
+
+    PIN_A = "a" * 40
+    PIN_B = "b" * 40
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.checkout = self.home / "otto"
+        (self.checkout / "dev").mkdir(parents=True)
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        self.fake_bin = self.tmp / "fake-bin"
+        self.fake_bin.mkdir()
+        (self.fake_bin / "uv").write_text(FAKE_UV)
+        (self.fake_bin / "uv").chmod(0o755)
+        self.uv_log = self.tmp / "uv.log"
+        self.store = self.tmp / "store"
+        self.store.mkdir()
+        self.env = {
+            "PATH": f"{self.fake_bin}:{os.environ['PATH']}", "HOME": str(self.home), "LANG": "C.UTF-8",
+            "TICK_PRELUDE_SCRATCH_ROOT": str(self.scratch), "TICK_PRELUDE_MIN_FREE_KIB": "0",
+            "AWS_REGION": "us-east-1", "GIT_TERMINAL_PROMPT": "0",
+            "AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": os.devnull,
+            "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+            "FAKE_UV_LOG": str(self.uv_log), "FAKE_PY": os.path.realpath(sys.executable),
+            "OTTO_BOARD_SEND_STORE": str(self.store / "send.sqlite3"),
+        }
+        self.declare(self.PIN_A)
+
+    def declare(self, pin: str, *, valid: bool = True) -> None:
+        (self.checkout / "dev" / "otto.toml").write_text(
+            ('workspace = "ok"\n' if valid else "") + f'[otto]\ncommit = "{pin}"\n')
+
+    def prelude(self, **extra: str) -> subprocess.CompletedProcess:
+        env = {**self.env, **extra}
+        env = {key: value for key, value in env.items() if value is not None}
+        return subprocess.run(["bash", str(BUNDLE / "tick-prelude.sh"), "repo", "otto"],
+                              cwd=self.home, env=env, capture_output=True, text=True, timeout=120)
+
+    @staticmethod
+    def readiness(done: subprocess.CompletedProcess) -> dict:
+        found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", done.stderr)
+        assert found, done.stderr
+        return json.loads(found[-1])
+
+    @property
+    def base(self) -> Path:
+        return Path(str(self.checkout) + ".env")
+
+    def installs(self) -> int:
+        lines = self.uv_log.read_text().splitlines() if self.uv_log.exists() else []
+        return sum(1 for line in lines if line.startswith("pip "))
+
+    def test_a_converged_host_reports_ready_bound_to_the_pin_and_the_active_link(self):
+        done = self.prelude()
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"], ready["sender_ready"]), ("ready", None, True))
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_A, self.PIN_A))
+        self.assertEqual(ready["workspace_root"], str(self.checkout / "dev"))
+        active = self.base / "otto-active"
+        self.assertTrue(active.is_symlink())
+        self.assertEqual(ready["executable"], str(active / "bin" / "otto"))
+        self.assertIn(f"export PATH={active}/bin", done.stdout)
+        self.assertTrue(re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ", ready["checked_at"]))
+        # A settled host re-proves the pin without installing again.
+        self.assertEqual(self.readiness(self.prelude())["status"], "ready")
+        self.assertEqual(self.installs(), 1)
+
+    def test_a_stale_fallback_is_refused_and_flagged_never_put_on_path(self):
+        stale = self.base / "otto-pinned" / "bin"
+        stale.mkdir(parents=True)
+        (stale / "otto").write_text(STALE_OTTO)
+        (stale / "otto").chmod(0o755)
+        done = self.prelude(FAKE_UV_FAIL="1")
+        ready = self.readiness(done)
+        self.assertEqual(ready["status"], "failed")
+        self.assertIsNone(ready["observed_pin"])
+        self.assertEqual(ready["executable"], str(stale / "otto"))
+        self.assertIn("PIN_DRIFT,INSTALL_FAILED", ready["fault"])
+        self.assertIn("SETTINGS_UNAVAILABLE", ready["fault"])
+        self.assertIn("PULSE_UNAVAILABLE", ready["fault"])
+        self.assertNotIn(str(stale), done.stdout)
+        self.assertNotIn("export PATH", done.stdout)
+        self.assertEqual(done.returncode, 1)
+        self.assertIn("TOOL-FAULT", done.stderr)
+        self.assertFalse((self.base / "otto-active").exists())
+
+    def test_a_wrong_workspace_root_is_refused_and_never_activated(self):
+        self.declare(self.PIN_A, valid=False)
+        done = self.prelude()
+        ready = self.readiness(done)
+        self.assertEqual(ready["status"], "failed")
+        self.assertEqual(ready["fault"], "PIN_DRIFT,WORKSPACE_REJECTED,OTTO_MISSING")
+        self.assertEqual(ready["workspace_root"], str(self.checkout / "dev"))
+        self.assertFalse((self.base / "otto-active").exists())
+        self.assertNotIn("export PATH", done.stdout)
+        built = [entry for entry in (self.base / "otto-pins").iterdir() if entry.is_dir()]
+        self.assertEqual(built, [], "a rejected build is deleted, not left behind")
+
+    def test_a_failed_install_leaves_the_prior_working_environment_intact(self):
+        self.assertEqual(self.readiness(self.prelude())["status"], "ready")
+        prior = (self.base / "otto-active").resolve()
+        self.declare(self.PIN_B)
+        done = self.prelude(FAKE_UV_FAIL="1")
+        ready = self.readiness(done)
+        self.assertEqual(ready["status"], "failed")
+        self.assertEqual(ready["fault"], "PIN_DRIFT,INSTALL_FAILED")
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_B, self.PIN_A))
+        self.assertEqual((self.base / "otto-active").resolve(), prior)
+        self.assertTrue((prior / "bin" / "otto").exists())
+        self.assertEqual([entry.resolve() for entry in (self.base / "otto-pins").iterdir() if entry.is_dir()], [prior])
+        # The previous environment still works, so it stays usable — flagged, never silent.
+        self.assertIn(f"export PATH={self.base}/otto-active/bin", done.stdout)
+        self.assertIn("which is NOT the pin", done.stderr)
+
+    def test_a_second_wake_after_recovery_reports_ready_and_keeps_the_previous_env(self):
+        self.prelude()
+        first = (self.base / "otto-active").resolve()
+        self.declare(self.PIN_B)
+        self.assertEqual(self.readiness(self.prelude(FAKE_UV_FAIL="1"))["status"], "failed")
+        done = self.prelude()
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["observed_pin"]), ("ready", self.PIN_B))
+        self.assertNotEqual((self.base / "otto-active").resolve(), first)
+        self.assertEqual((self.base / "otto-prev").resolve(), first)
+        self.assertTrue((first / "bin" / "otto").exists())
+
+    def test_concurrent_wakes_serialize_on_the_per_pin_lock_and_install_once(self):
+        env = {**self.env, "FAKE_UV_SLEEP": "2"}
+        procs = [subprocess.Popen(["bash", str(BUNDLE / "tick-prelude.sh"), "repo", "otto"],
+                                  cwd=self.home, env=env, stdout=subprocess.PIPE,
+                                  stderr=subprocess.PIPE, text=True) for _ in range(2)]
+        results = [proc.communicate(timeout=120) for proc in procs]
+        for _, stderr in results:
+            found = re.findall(r"TOOL_READINESS_JSON (\{.*\})", stderr)
+            self.assertEqual(json.loads(found[-1])["status"], "ready", stderr)
+        self.assertEqual(self.installs(), 1)
+        built = [entry for entry in (self.base / "otto-pins").iterdir() if entry.is_dir()]
+        self.assertEqual(len(built), 1)
+
+    def test_a_missing_board_send_store_is_a_sender_fault_not_a_crash(self):
+        done = self.prelude(OTTO_BOARD_SEND_STORE=None)
+        ready = self.readiness(done)
+        self.assertEqual(ready["status"], "failed")
+        self.assertIs(ready["sender_ready"], False)
+        self.assertEqual(ready["fault"], "OTTO_BOARD_SEND_STORE_MISSING")
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_A, self.PIN_A))
+        # The environment itself is fine, so fallback reporting keeps its otto.
+        self.assertIn("export PATH", done.stdout)
+        self.assertEqual(done.returncode, 1)
+        unwritable = self.prelude(OTTO_BOARD_SEND_STORE=str(self.tmp / "nope" / "send.sqlite3"))
+        self.assertEqual(self.readiness(unwritable)["fault"], "SEND_STORE_UNWRITABLE")
+        relative = self.prelude(OTTO_BOARD_SEND_STORE="send.sqlite3")
+        self.assertEqual(self.readiness(relative)["fault"], "SEND_STORE_NOT_ABSOLUTE")
+
+    def test_no_workspace_root_is_unknown_and_never_ready(self):
+        shutil.rmtree(self.checkout)
+        done = self.prelude()
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"]), ("unknown", "NO_WORKSPACE_ROOT"))
+        self.assertEqual(done.stdout, "")
 
 
 if __name__ == "__main__":

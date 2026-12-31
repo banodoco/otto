@@ -815,31 +815,259 @@ otto_install_pin() {  # <checkout> <pinned> <pin>
     bounded 600 "$py" -m pip install --quiet --upgrade --force-reinstall "$spec" >&2
 }
 
-# The pin check `repo` mode runs: resolve the checkout's pin, compare it to what
-# its `otto-pinned` interpreter built, install the exact commit when they disagree
-# and re-read. A failure is a `PIN_DRIFT` fault when this is the wake's own
-# workspace, or when an interpreter exists and disagrees; a generic candidate that
-# merely has not been built yet is said, and the caller falls back.
-otto_ensure_pin() {  # <checkout> <pinned> <own-workspace:0|1>
-    local checkout="$1" pinned="$2" own="$3" was_built=0
-    otto_resolve_pin "$checkout"
-    [ "$PIN_STATE" = absent ] && return 0
-    otto_pin_unusable "$checkout" && return 1
-    if otto_pin_installed "$pinned" "$PIN"; then
-        say "otto pin $PIN is installed ($pinned)"
-        return 0
-    fi
-    [ -x "$pinned/bin/otto" ] && was_built=1
-    if otto_install_pin "$checkout" "$pinned" "$PIN" && otto_pin_installed "$pinned" "$PIN"; then
-        say "installed otto pin $PIN into $pinned"
-        return 0
-    fi
-    if [ "$own" = 1 ] || [ "$was_built" = 1 ]; then
-        fault "PIN_DRIFT: $checkout pins $PIN but $pinned does not have it and could not install it"
-    else
-        say "no otto pin installed at $pinned yet (could not build $PIN)"
-    fi
+# --------------------------------------------------------------------------- #
+# Tool readiness. A wake that cannot run the Otto its workspace pins must say so,
+# in one bounded, non-secret, machine-readable line, never fall through to
+# whichever `otto` the host happens to hold (the stale `0.5.0` whose `pulse` verb
+# does not exist, the wrong checkout's interpreter) and read as healthy.
+#
+#   probe    the *actual* executable, as the worker user: it resolves first on
+#            `PATH`, it names the declared pin as its installed VCS commit, it has
+#            the `settings` and `pulse` verbs, and it loads the workspace root.
+#   converge an isolated per-pin environment, built under a per-pin lock and
+#            swapped in atomically (`otto-active`) only once the probe passes; the
+#            previous link (`otto-prev`) and its environment are kept, so a failed
+#            install leaves the last working environment exactly as it was.
+#   report   `tick-prelude: TOOL_READINESS_JSON {...}` on stderr, which
+#            `deploy.aws.controller.tick` binds to the host and slot. Reachability
+#            of the host or a clean exit never stands in for any of the above.
+# --------------------------------------------------------------------------- #
+PIN_LOCK_WAIT="${TICK_PRELUDE_PIN_LOCK_WAIT:-300}"
+#: A retired environment is only deleted once it is this old (minutes), so a build
+#: another wake is still running is never pruned from under it.
+PIN_PRUNE_AGE_MIN="${TICK_PRELUDE_PIN_PRUNE_AGE_MIN:-60}"
+#: Why the last convergence did not land (`INSTALL_FAILED` or the validation faults
+#: of the build it refused), so the marker names the cause, not just the drift.
+CONVERGE_FAULT=""
+
+# The workspace root `otto --root` takes: the directory holding the declared pin
+# file (`dev/` in `banodoco/otto`, the checkout root elsewhere).
+otto_workspace_dir() {  # <checkout>
+    local file
+    for file in "${OTTO_PIN_FILES[@]}"; do
+        [ -f "$1/$file" ] && { dirname -- "$1/$file"; return 0; }
+    done
+    printf '%s' "$1"
+}
+
+# `<value>` cut to 200 characters of a conservative alphabet: nothing in a marker
+# can carry a quote, a control character or an unbounded stream.
+tool_clean() {
+    printf '%s' "$1" | head -c 200 | tr -c 'A-Za-z0-9._/@:+=~, -' '?'
+}
+
+tool_json_str() {
+    if [ -n "$1" ]; then printf '"%s"' "$(tool_clean "$1")"; else printf 'null'; fi
+}
+
+# The commit `<env>`'s installed `banodoco_otto` was built from (PEP 610), or empty.
+otto_observed_pin() {  # <env-dir>
+    local record commit
+    for record in "$1"/lib/*/*/banodoco_otto-*.dist-info/direct_url.json; do
+        [ -f "$record" ] || continue
+        commit="$(sed -n 's/.*"commit_id"[[:space:]]*:[[:space:]]*"\([0-9a-f]\{40\}\)".*/\1/p' \
+            "$record" | head -n 1)"
+        [ -n "$commit" ] && { printf '%s' "$commit"; return 0; }
+    done
     return 1
+}
+
+# Probe `<bin>/otto` against workspace `<root>` (may be empty). Sets `TR_EXEC`,
+# `TR_OBSERVED` and `TR_FUNC`: a comma list of what stops it from being used at all
+# (empty when it is usable). The pin comparison is the caller's, so a *working but
+# drifted* environment can be told apart from a broken one.
+tool_probe() {  # <bin-dir> <root>
+    local bin="$1" root="$2"
+    TR_EXEC="" TR_OBSERVED="" TR_FUNC=""
+    if [ -z "$bin" ] || [ ! -x "$bin/otto" ]; then
+        TR_FUNC="OTTO_MISSING"
+        return 0
+    fi
+    TR_EXEC="$bin/otto"
+    TR_OBSERVED="$(otto_observed_pin "$(dirname -- "$bin")" || true)"
+    if [ "$(PATH="$bin:$PATH" command -v otto)" != "$bin/otto" ]; then
+        TR_FUNC="${TR_FUNC:+$TR_FUNC,}EXEC_SHADOWED"
+    fi
+    if ! bounded 60 env PATH="$bin:$PATH" otto settings --help >/dev/null 2>&1; then
+        TR_FUNC="${TR_FUNC:+$TR_FUNC,}SETTINGS_UNAVAILABLE"
+    elif [ -n "$root" ] &&
+         ! bounded 60 env PATH="$bin:$PATH" otto --root "$root" settings >/dev/null 2>&1; then
+        TR_FUNC="${TR_FUNC:+$TR_FUNC,}WORKSPACE_REJECTED"
+    fi
+    if [ -n "$root" ] &&
+       ! bounded 60 env PATH="$bin:$PATH" otto --root "$root" pulse --help >/dev/null 2>&1; then
+        TR_FUNC="${TR_FUNC:+$TR_FUNC,}PULSE_UNAVAILABLE"
+    fi
+    return 0
+}
+
+# Can this worker write the board? Sets `TR_SENDER` (true|false|null) and
+# `TR_SENDER_FAULT`. A provisioned host sender profile or an absolute, writable
+# `OTTO_BOARD_SEND_STORE` is what `otto board` writes need; `null` only for a host
+# that opted out of board writes.
+tool_sender() {
+    local store="${OTTO_BOARD_SEND_STORE:-}" profile found=0
+    TR_SENDER=true TR_SENDER_FAULT=""
+    if [ "${TICK_PRELUDE_BOARD_WRITES:-1}" = 0 ]; then
+        TR_SENDER=null
+        return 0
+    fi
+    if [ -n "$store" ]; then
+        case "$store" in
+            /*) if [ -d "$(dirname -- "$store")" ] && [ -w "$(dirname -- "$store")" ] &&
+                   [ ! -d "$store" ] && { [ ! -e "$store" ] || [ -w "$store" ]; }; then
+                    return 0
+                fi
+                TR_SENDER=false TR_SENDER_FAULT="SEND_STORE_UNWRITABLE" ;;
+            *) TR_SENDER=false TR_SENDER_FAULT="SEND_STORE_NOT_ABSOLUTE" ;;
+        esac
+        return 0
+    fi
+    for profile in "$HOME/.config/otto/board-senders"/*.toml; do
+        [ -f "$profile" ] && [ ! -L "$profile" ] && [ -O "$profile" ] && found=1
+    done
+    if [ "$found" = 0 ]; then
+        TR_SENDER=false TR_SENDER_FAULT="OTTO_BOARD_SEND_STORE_MISSING"
+    fi
+    return 0
+}
+
+# Judge the last probe and print the one marker line. `failed` raises a structured
+# TOOL-FAULT (the script exits non-zero; the wake still has its checkout and env
+# lines), `unknown` is only said: nothing was proven either way.
+tool_report() {  # <declared-pin> <pin-state> <root>
+    local declared="$1" state="$2" root="$3" faults="" status code
+    if [ -n "$root" ]; then
+        case "$state" in
+            malformed) faults="PIN_MALFORMED" ;;
+            unreadable) faults="PIN_UNREADABLE" ;;
+        esac
+        if [ -n "$declared" ] && [ "$TR_OBSERVED" != "$declared" ]; then
+            faults="${faults:+$faults,}PIN_DRIFT"
+            [ -n "$CONVERGE_FAULT" ] && faults="$faults,$CONVERGE_FAULT"
+        fi
+        [ -n "$TR_FUNC" ] && faults="${faults:+$faults,}$TR_FUNC"
+    fi
+    [ -n "${TR_SENDER_FAULT:-}" ] && faults="${faults:+$faults,}$TR_SENDER_FAULT"
+    if [ -n "$faults" ]; then
+        status=failed code="$faults"
+    elif [ -z "$root" ]; then
+        status=unknown code="NO_WORKSPACE_ROOT"
+    elif [ -z "$declared" ]; then
+        status=unknown code="PIN_UNDECLARED"
+    else
+        status=ready code=""
+    fi
+    printf 'tick-prelude: TOOL_READINESS_JSON {"status":"%s","declared_pin":%s,"observed_pin":%s,"executable":%s,"workspace_root":%s,"sender_ready":%s,"fault":%s,"checked_at":"%s"}\n' \
+        "$status" "$(tool_json_str "$declared")" "$(tool_json_str "$TR_OBSERVED")" \
+        "$(tool_json_str "$TR_EXEC")" "$(tool_json_str "$root")" "${TR_SENDER:-null}" \
+        "$(tool_json_str "$code")" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >&2
+    case "$status" in
+        failed) fault "TOOL-FAULT $(tool_clean "$code") (executable ${TR_EXEC:-none}, declared ${declared:-none}, observed ${TR_OBSERVED:-none})" ;;
+        unknown) say "tool readiness unknown: $(tool_clean "$code")" ;;
+        *) say "tool readiness ready: $TR_EXEC is $declared" ;;
+    esac
+}
+
+# Run `<command...>` under the exclusive lock `<lockfile>`; 75 when it could not be
+# had within `PIN_LOCK_WAIT` seconds. `flock` where the host has it, else a bounded
+# `mkdir` lock (a stale one — its owner gone — is reclaimed).
+with_pin_lock() {  # <lockfile> <command...>
+    local lock="$1" waited=0 owner rc
+    shift
+    if command -v flock >/dev/null 2>&1; then
+        ( flock -w "$PIN_LOCK_WAIT" 9 || exit 75; "$@" ) 9>"$lock"
+        return
+    fi
+    until mkdir "$lock.d" 2>/dev/null; do
+        owner="$(cat "$lock.d/pid" 2>/dev/null || true)"
+        if [ -n "$owner" ] && ! kill -0 "$owner" 2>/dev/null; then
+            rm -rf "$lock.d"
+            continue
+        fi
+        [ "$waited" -ge "$PIN_LOCK_WAIT" ] && return 75
+        sleep 1
+        waited=$((waited + 1))
+    done
+    printf '%s' "$$" > "$lock.d/pid"
+    "$@"
+    rc=$?
+    rm -rf "$lock.d"
+    return "$rc"
+}
+
+# Point `<link>` at `<target>` in one rename: a reader sees the old environment or
+# the new one, never neither.
+atomic_link() {  # <target> <link>
+    local tmp="$2.tmp.$$"
+    rm -f "$tmp"
+    ln -s "$1" "$tmp" || return 1
+    mv -Tf "$tmp" "$2" 2>/dev/null && return 0
+    rm -f "$2" && mv -f "$tmp" "$2"
+}
+
+# Remove retired environments: anything under `<pins>` that neither `otto-active`
+# nor `otto-prev` names and that no running build can still be using.
+otto_prune_envs() {  # <env-base>
+    local base="$1" keep entry
+    keep=" $(basename -- "$(readlink "$base/otto-active" 2>/dev/null)") $(basename -- "$(readlink "$base/otto-prev" 2>/dev/null)") "
+    while IFS= read -r entry; do
+        case "$keep" in *" ${entry##*/} "*) continue ;; esac
+        rm -rf "$entry"
+    done < <(find "$base/otto-pins" -mindepth 1 -maxdepth 1 -type d -mmin "+$PIN_PRUNE_AGE_MIN" 2>/dev/null)
+}
+
+# The locked half of convergence. Re-checks first (a concurrent wake that held the
+# lock may already have installed the pin), then builds a fresh directory, proves
+# it, and only then swaps `otto-active`. A failed build is deleted and nothing else
+# is touched.
+otto_converge_locked() {  # <checkout> <pin>
+    local checkout="$1" pin="$2" base="$1.env" new ws
+    if [ -x "$base/otto-active/bin/otto" ] && otto_pin_installed "$base/otto-active" "$pin"; then
+        return 0
+    fi
+    ws="$(otto_workspace_dir "$checkout")"
+    new="$base/otto-pins/$pin-$(date +%s)-$$"
+    say "building the otto environment for pin $pin at $new"
+    if otto_install_pin "$checkout" "$new" "$pin" && otto_pin_installed "$new" "$pin"; then
+        tool_probe "$new/bin" "$ws"
+        if [ -z "$TR_FUNC" ]; then
+            [ -L "$base/otto-active" ] &&
+                atomic_link "$(readlink "$base/otto-active")" "$base/otto-prev"
+            atomic_link "otto-pins/${new##*/}" "$base/otto-active" || return 1
+            rm -f "$base/otto-pins/.$pin.fault"
+            otto_prune_envs "$base"
+            return 0
+        fi
+        say "the new otto environment failed validation ($TR_FUNC); keeping the previous one"
+        printf '%s' "$TR_FUNC" > "$base/otto-pins/.$pin.fault"
+    else
+        say "could not install otto pin $pin; keeping the previous environment"
+        printf '%s' "INSTALL_FAILED" > "$base/otto-pins/.$pin.fault"
+    fi
+    rm -rf "$new"
+    return 1
+}
+
+# Converge `<checkout>`'s `otto-active` environment onto `<pin>`. Settled hosts pay
+# one validation read and no lock; a host that is not settled serializes on a
+# per-pin lock. Returns 0 only when `otto-active` is the pin and was proven.
+otto_converge() {  # <checkout> <pin>
+    local checkout="$1" pin="$2" base="$1.env" rc
+    CONVERGE_FAULT=""
+    mkdir -p "$base/otto-pins" 2>/dev/null || { say "cannot create $base/otto-pins"; return 1; }
+    if [ -x "$base/otto-active/bin/otto" ] && otto_pin_installed "$base/otto-active" "$pin"; then
+        say "otto pin $pin is installed ($base/otto-active)"
+        return 0
+    fi
+    with_pin_lock "$base/otto-pins/.$pin.lock" otto_converge_locked "$checkout" "$pin"
+    rc=$?
+    [ "$rc" = 75 ] && say "timed out waiting for the otto pin lock for $pin"
+    if [ "$rc" != 0 ]; then
+        CONVERGE_FAULT="$(head -c 100 "$base/otto-pins/.$pin.fault" 2>/dev/null | tr -c 'A-Z_,' '?')"
+        [ "$rc" = 75 ] && CONVERGE_FAULT="PIN_LOCK_TIMEOUT"
+    fi
+    return "$rc"
 }
 
 astrid_checkout() {
@@ -994,6 +1222,19 @@ SELECTED_OTTO_BIN="" SELECTED_OTTO_ROOT=""
 if [ "$MODE" = "astrid" ]; then
     SELECTED_OTTO_BIN="$ASTRID_PINNED/bin"
     astrid_checkout
+    # The astrid interpreter is installed by `astrid_checkout` (or its own setup
+    # script) in place, so it is only *proven* here, never replaced: its readiness
+    # is judged against the pin the checkout declares, whatever that step reported.
+    astrid_root=""
+    if [ -d "$ASTRID_CHECKOUT" ]; then
+        otto_resolve_pin "$ASTRID_CHECKOUT"
+        astrid_root="$(otto_workspace_dir "$ASTRID_CHECKOUT")"
+    else
+        PIN="" PIN_STATE=absent
+    fi
+    tool_probe "$ASTRID_PINNED/bin" "$astrid_root"
+    tool_sender
+    tool_report "$PIN" "$PIN_STATE" "$astrid_root"
     quarantine_expired_permits
     if [ -d "$ASTRID_CHECKOUT" ]; then
         printf 'export PATH=%q\n' "$ASTRID_PINNED/bin:$PATH"
@@ -1055,13 +1296,28 @@ else
             fi
         done
     fi
-    otto_converged=1
+    otto_converged=1 otto_pin="" otto_pin_state=absent otto_ws=""
     if [ -n "$otto_root_dir" ]; then
         SELECTED_OTTO_ROOT="$otto_root_dir"
-        otto_ensure_pin "$otto_root_dir" "$otto_root_dir.env/otto-pinned" "$otto_own" ||
+        otto_ws="$(otto_workspace_dir "$otto_root_dir")"
+        otto_resolve_pin "$otto_root_dir"
+        otto_pin="$PIN" otto_pin_state="$PIN_STATE"
+        if [ "$otto_pin_state" = ok ]; then
+            if otto_converge "$otto_root_dir" "$otto_pin"; then
+                otto_bin_dir="$otto_root_dir.env/otto-active/bin"
+            else
+                otto_converged=0
+            fi
+        elif [ "$otto_pin_state" != absent ]; then
             otto_converged=0
-        [ -x "$otto_root_dir.env/otto-pinned/bin/otto" ] &&
-            otto_bin_dir="$otto_root_dir.env/otto-pinned/bin"
+        fi
+        # What a host already holds comes next, but only ever as a *flagged*
+        # fallback: the probe below judges it against the declared pin.
+        if [ -z "$otto_bin_dir" ]; then
+            for otto_prior in "$otto_root_dir.env/otto-active" "$otto_root_dir.env/otto-pinned"; do
+                [ -x "$otto_prior/bin/otto" ] && { otto_bin_dir="$otto_prior/bin"; break; }
+            done
+        fi
     fi
     # Only then a generic ``.venv/bin/otto`` (a bare ``uv venv`` install).
     if [ -z "$otto_bin_dir" ]; then
@@ -1078,6 +1334,19 @@ else
     if [ -z "$otto_bin_dir" ] && [ -x "$ASTRID_PINNED/bin/otto" ]; then
         otto_bin_dir="$ASTRID_PINNED/bin"
     fi
+    # Prove whatever was found against the declared pin and workspace before it is
+    # trusted. A pin-declaring workspace never runs on an executable that fails the
+    # probe: that is how a stale `0.5.0` (no `pulse`, wrong pin) read as healthy.
+    # An executable that works but is not the pin (the previous environment after
+    # a failed install) is kept and flagged; one that does not work is refused.
+    tool_probe "$otto_bin_dir" "$otto_ws"
+    tool_sender
+    otto_usable=1
+    [ -n "$TR_FUNC" ] && otto_usable=0
+    if [ -n "$otto_bin_dir" ] && [ "$otto_pin_state" != absent ] && [ "$otto_usable" = 0 ]; then
+        say "refusing $otto_bin_dir/otto for $otto_root_dir: $TR_FUNC"
+        otto_bin_dir=""
+    fi
     if [ -n "$otto_bin_dir" ]; then
         SELECTED_OTTO_BIN="$otto_bin_dir"
         printf 'export PATH=%q\n' "$otto_bin_dir:$PATH"
@@ -1089,6 +1358,7 @@ else
     else
         say "no pinned otto at any of $otto_tried, $ASTRID_PINNED/bin/otto: otto verbs may be missing on PATH"
     fi
+    tool_report "$otto_pin" "$otto_pin_state" "$otto_ws"
 fi
 
 # --------------------------------------------------------------------------- #

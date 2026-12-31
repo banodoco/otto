@@ -108,7 +108,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "882b1970208367c6ed1637e198a37d292d1f628d1d2c0aa51322d3c9397ea565"
+TICK_PRELUDE_SHA256 = "57984d1eb8ddd47f8fae676176c2e105dbedebebf99588510f934229d20eac35"
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
@@ -124,6 +124,12 @@ PRELUDE_FAULT_MARKER = "prelude-missing-or-drifted-report-a-TOOL-FAULT"
 #: The two structured disk markers the gate prints (read back from job output).
 DISK_HYGIENE_REQUIRED = "DISK_HYGIENE_REQUIRED"
 DISK_HYGIENE_CRITICAL = "DISK_HYGIENE_CRITICAL"
+
+#: The gate's one bounded ``tool_readiness`` line is only believed this long after
+#: ``checked_at``; an older one is stale and reads as ``unknown``, never ``ready``.
+TOOL_READINESS_MAX_AGE = timedelta(hours=24)
+TOOL_READINESS_BOUND = 200
+TOOL_STATUSES = ("ready", "failed", "unknown")
 
 PRELUDE_MODE_ASTRID = "astrid"
 PRELUDE_MODE_REPO = "repo"
@@ -179,6 +185,8 @@ _LOCAL_WORKER = re.compile(
 _SETUP_STATE = re.compile(
     r"tick-prelude: astrid-setup-state status=(\S+) stage=(\S*) exit=(\S*) rev=(\S*)")
 _READBACK = re.compile(r"tick-prelude: readback (.+)")
+_TOOL_READINESS = re.compile(r"tick-prelude: TOOL_READINESS_JSON (\{[^\n]*\})")
+_HEX40 = re.compile(r"\A[0-9a-f]{40}\Z")
 _SECRET = re.compile(
     r"(?:AKIA|ASIA)[A-Z0-9]{16}|(?:gh[pousr]_|github_pat_|sk-)[A-Za-z0-9_./+=-]{12,}"
     r"|(?i:bearer\s+)[A-Za-z0-9_./+=-]{8,}|X-Amz-[A-Za-z-]+=[^&\s]+")
@@ -509,6 +517,73 @@ def host_evidence(evidence: str) -> dict[str, Any]:
     return facts
 
 
+# --------------------------------------------------------------------------- #
+# the tool readiness the gate proved, bound to this host and slot
+# --------------------------------------------------------------------------- #
+def unknown_tool_readiness(host: str, slot: str | None, now: datetime, fault: str) -> dict[str, Any]:
+    """The shared ``tool_readiness`` of a wake nobody proved anything about."""
+    return {"status": "unknown", "host": host, "slot": slot, "declared_pin": None,
+            "observed_pin": None, "executable": None, "workspace_root": None,
+            "sender_ready": None, "fault": fault, "checked_at": utc_stamp(now)}
+
+
+def _bounded_text(value: Any) -> str | None | bool:
+    """``value`` when it is ``None`` or a short control-free string; ``False`` otherwise."""
+    if value is None:
+        return None
+    if isinstance(value, str) and len(value) <= TOOL_READINESS_BOUND and not _CONTROL.search(value):
+        return value
+    return False
+
+
+def parse_tool_readiness(text: str, *, host: str, slot: str | None, now: datetime) -> dict[str, Any]:
+    """The last ``TOOL_READINESS_JSON`` line of the gate's output, as the shared contract.
+
+    ``host`` and ``slot`` are bound here (the evidence came from that job on that
+    host), never taken from the line. A missing, malformed, oversized, contradictory
+    or stale line is ``unknown``: reachability and a clean exit prove nothing, so
+    neither can ever produce ``ready`` or recover a ``failed`` / ``sender_ready=False``
+    proof.
+    """
+    found = _TOOL_READINESS.findall(text or "")
+    if not found:
+        return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_ABSENT")
+    try:
+        raw = json.loads(found[-1])
+    except ValueError:
+        raw = None
+    if not isinstance(raw, dict):
+        return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INVALID")
+    fields = {key: raw.get(key) for key in ("declared_pin", "observed_pin", "executable",
+                                            "workspace_root", "fault")}
+    checked = parse_stamp(raw.get("checked_at"))
+    sender = raw.get("sender_ready")
+    status = raw.get("status")
+    valid = (status in TOOL_STATUSES and checked is not None
+             and (sender is None or isinstance(sender, bool))
+             and all(_bounded_text(value) is not False for value in fields.values())
+             and all(fields[key] is None or _HEX40.match(fields[key])
+                     for key in ("declared_pin", "observed_pin")))
+    if not valid:
+        return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INVALID")
+    if now - checked > TOOL_READINESS_MAX_AGE or checked - now > timedelta(minutes=5):
+        return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_STALE")
+    result = {"status": status, "host": host, "slot": slot, **fields,
+              "sender_ready": sender, "checked_at": raw["checked_at"]}
+    if status == "ready":
+        if sender is False:
+            result.update(status="failed", fault=result["fault"] or "SENDER_NOT_READY")
+        elif not result["declared_pin"] or result["declared_pin"] != result["observed_pin"] \
+                or result["fault"]:
+            return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INCONSISTENT")
+    return result
+
+
+def tool_ready(readiness: Mapping[str, Any]) -> bool:
+    """True only for a proven ``ready``: a tooling fault or a sender that cannot write is never ready."""
+    return readiness.get("status") == "ready" and readiness.get("sender_ready") is not False
+
+
 def evaluate_adherence(*, terminal: Mapping[str, Any] | None, check_in: dict | None,
                        owes_check_in: bool, evidence: str, job_id: str,
                        require_dispatch: bool) -> dict[str, Any]:
@@ -716,6 +791,8 @@ class Tick:
             "target": request.target, "lane": request.lane, "workspace": request.workspace,
             "fleet_workspace": FLEET_WORKSPACE, "event_comment_ids": request.event_comment_ids,
             "deep": request.deep, "at": self.started_at, "reasons": [],
+            "tool_readiness": unknown_tool_readiness(
+                request.host, request.slot, self.started, "TOOL_READINESS_ABSENT"),
         }
         self.store = IntentStore(request.state_dir, request.host)
 
@@ -1054,16 +1131,28 @@ class Tick:
             owes_check_in=bool(record.get("slot_ob") or q.slot), evidence=evidence,
             job_id=record["job_id"], require_dispatch=q.require_dispatch)
         facts = host_evidence(evidence)
+        readiness = parse_tool_readiness(worker_text or evidence, host=q.host, slot=slot,
+                                         now=self.now())
+        adherence["tool_readiness"] = readiness
+        adherence["tool_ready"] = tool_ready(readiness)
+        # A wake that ran is not thereby a healthy delivery: only a proven ready
+        # toolchain is. A failed one is an explicit tooling fault, whatever the exit.
+        adherence["delivery"] = (
+            "tool_fault" if readiness["status"] == "failed" or readiness["sender_ready"] is False
+            else "healthy" if adherence["verdict"] == "GREEN" and adherence["tool_ready"]
+            else "unverified" if adherence["verdict"] == "GREEN" else "failed")
         keep_warm = self.receipt["adopted"] or not q.stop_after_tick
         policy = STOP_POLICY_WARM if keep_warm else STOP_POLICY_AFTER_TICK
         adherence["stop_policy"] = policy
-        self.receipt.update(adherence=adherence, host_evidence=facts or None,
+        self.receipt.update(adherence=adherence, host_evidence=facts or None, tool_readiness=readiness,
                             check_in=check_in, evidence={"sha256": sha256_hex(evidence),
                                                          "bytes": len(evidence.encode("utf-8"))})
         if facts.get("setup_state", {}).get("status") == "failed":
             self.note("host_setup_failed", json.dumps(facts["setup_state"], sort_keys=True))
         if facts.get("disk_hygiene") == "critical":
             self.note("disk_hygiene_critical", "the gate refused new work")
+        if adherence["delivery"] == "tool_fault":
+            self.note("tool_fault", readiness["fault"] or "tool readiness failed")
         if facts.get("prelude_fault"):
             self.note("prelude_fault", PRELUDE_FAULT_MARKER)
         self._record_adherence(record, terminal, adherence, evidence)
@@ -1100,6 +1189,8 @@ class Tick:
             "red_reason": adherence["red_reason"], "job_status": terminal.get("status"),
             "exit_code": terminal.get("exit_code"), "checkin_state": adherence["checkin_state"],
             "reporting_complete": adherence["reporting_complete"],
+            "tool_readiness": adherence["tool_readiness"], "tool_ready": adherence["tool_ready"],
+            "delivery": adherence["delivery"],
             "active_workers": adherence["active_workers"], "stop_policy": adherence["stop_policy"],
             "sent_prompt_sha256": record.get("prompt_sha256"), "evidence_sha256": sha256_hex(evidence),
             "duration_s": round(self.elapsed(), 2),
