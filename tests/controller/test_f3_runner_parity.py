@@ -287,6 +287,25 @@ class DeferralProofTest(_Base):
         self.assertEqual("deferred", receipt["status"])
         self.assertEqual(75, receipt["returncode"])
 
+    def test_a_contradictory_woke_false_launched_true_is_unknown(self):
+        # ``woke=False`` alone is not proof when ``launched=True`` contradicts
+        # it: a tick schedule (whose ``confirmed`` never reads the indicator)
+        # must still collapse the pair.
+        with self._deferring({"status": "deferred", "woke": False, "launched": True}):
+            receipt = self.launcher()(self.spec(target_instance="host-a",
+                                                command=self._TICK),
+                                      ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f3")
+        self.assertEqual("unknown", receipt["status"])
+        self.assertEqual(1, receipt["returncode"])
+
+    def test_a_contradictory_woke_true_launched_false_is_unknown(self):
+        with self._deferring({"status": "deferred", "woke": True, "launched": False}):
+            receipt = self.launcher()(self.spec(target_instance="host-a",
+                                                command=self._TICK),
+                                      ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f3")
+        self.assertEqual("unknown", receipt["status"])
+        self.assertEqual(1, receipt["returncode"])
+
     def test_a_bare_deferral_grants_no_retry_authority(self):
         store = self.store(SCHEDULE)
         runner = self.runner(
