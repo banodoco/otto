@@ -336,3 +336,69 @@ class CommsConfig:
                 if selector not in rows:
                     rows.append(selector)
         return tuple(rows)
+
+
+@dataclass(frozen=True)
+class Clock:
+    """One atomic choice of when a binding wakes (URS-1).
+
+    ``kind`` is ``"cron"``, ``"interval"`` or ``"at"`` and ``value`` the text
+    the declaration wrote.  A schedule names exactly one, so a ``(binding, id)``
+    delta replaces the clock whole and can never leave another form's fields
+    behind.
+    """
+
+    kind: str
+    value: str
+
+
+@dataclass(frozen=True)
+class CheckIn:
+    """One inherited ``[role.<id>.check_ins.<name>]`` default (URS-1).
+
+    A default, never an executable schedule: it names the workstream the binding
+    reports to, the message document it is asked to write, one optional clock and
+    whether it is on.  ``clock`` is ``None`` while nothing has supplied one yet —
+    a template fragment's inert default, or a default a ``[[schedules]]`` delta
+    is about to time.
+    """
+
+    name: str
+    workstream: str
+    message: str
+    clock: Clock | None = None
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class Schedule:
+    """One schedule a binding instantiates, after the ``(binding, id)`` delta rule (URS-1)."""
+
+    binding: str
+    id: str
+    workstream: str
+    message: str
+    clock: Clock | None = None
+    enabled: bool = True
+
+
+@dataclass(frozen=True)
+class ScheduleConfig:
+    """What a workspace declares about when its bindings wake (URS-1).
+
+    ``check_ins`` maps each role to the defaults it declares; ``resolved`` is the
+    one merge of those defaults with the workspace's ``[[schedules]]`` deltas,
+    keyed by ``(binding, id)`` — so a delta moves exactly one binding's check-in
+    and can never shadow a sibling by table order or a generic deep merge.  Both
+    are empty for a workspace that declares neither surface, so such a workspace
+    resolves exactly as it does today.
+    """
+
+    check_ins: Mapping[str, tuple[CheckIn, ...]] = field(
+        default_factory=lambda: MappingProxyType({}))
+    resolved: Mapping[tuple[str, str], Schedule] = field(
+        default_factory=lambda: MappingProxyType({}))
+
+    def for_binding(self, binding: str) -> tuple[Schedule, ...]:
+        """Every schedule ``binding`` instantiates, in declared order."""
+        return tuple(row for (name, _), row in self.resolved.items() if name == binding)
