@@ -1076,11 +1076,17 @@ def _bottlenecks(graph, *, inventory, buckets, events, merged, opened, active, b
     # nothing a landed head's tick waits on.
     staffing_waits = waits | events.written_waits
 
-    def explained(scope, path=frozenset(), *, staffing=True):
+    def explained(scope, path=frozenset(), *, staffing=True, startable=False):
         """A recorded wait, block or ask on ``scope`` or the path, or ``scope``'s own
-        row already reading a louder stall; a sibling's never counts."""
+        row already reading a louder stall; a sibling's never counts.
+
+        A wait recorded on the whole scope speaks for what it holds up, not for a head
+        anyone may start now: ``startable`` is a head whose prerequisites are met, not
+        held and not taken, which no project-wide wait blocks. Only a wait that names
+        the path itself (a card or a task scope on it) explains that.
+        """
         held = staffing_waits if staffing else waits
-        if scope in held or not held.isdisjoint(path):
+        if not held.isdisjoint(path) or scope in held and not startable:
             return True
         found = row_for(scope)
         if found.state == 'JAMMED':
@@ -1505,8 +1511,11 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             and (in_progress or not unread_starts) else None,
             in_progress_card_ids=in_progress if busy else (),
             jammed_by=jammed_by if state == 'JAMMED' else None,
+            # The proven overdue reviews stay on the row whatever verdict it reads: a scope
+            # that ``NEEDS YOU`` is still jammed, and a reader of the compact view must be
+            # able to be shown the worst of them.
             overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in proven)
-            if state == 'JAMMED' else (),
+            if jammed_by else (),
             waiting_projects_count=len({project for ask in waits
                                         if (project := project_of(graph, ask.scope))
                                         and project.startswith('project:')}),

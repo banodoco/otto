@@ -232,7 +232,7 @@ def chain_bottlenecks(inventory: Inventory, buckets: Mapping[str, Mapping[str, s
             elif (state != 'to_tick' and info.serial
                   and info.serial[0] == head.partition('/')[2]):
                 quiet = 'serial'
-            elif explained(project, path, staffing=state != 'to_tick'):
+            elif explained(project, path, staffing=state != 'to_tick', startable=state == 'ready'):
                 quiet = 'explained'
             else:
                 quiet = ''

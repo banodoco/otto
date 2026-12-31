@@ -72,7 +72,7 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from .config import CATALOGUE_SKEW
-from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
+from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION, OVERDUE,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
                            WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
                            intervention_order, intervention_phrase, intervention_urgency, login,
@@ -547,6 +547,86 @@ def _ask_lines(doc, viewer, full):
     lines.extend(_watching_lines(doc, watching, unread, full))
     lines.append(_owed_line(others, unread, full))
     return lines
+
+
+def worst_supplier(doc) -> dict | None:
+    """The overdue supplier the document holds up longest, or ``None``.
+
+    A supplier is a pull request others wait on: one a scope is proven jammed by, or one an
+    ask names whose deadline has passed. Taken only off the document's own rows, so it costs
+    no read: ``holder`` is the ask's lead, else the pull request's owner, else ``UNKNOWN``;
+    ``checks`` is the head's CI as the read recorded it, else ``UNKNOWN``. ``late_s`` is how
+    late the ask is, or the pull request's age where only a jam names it. The worst is the
+    one latest; ``more`` counts the others.
+    """
+    as_of = doc.get('generated_at')
+    pulls = {str(row.get('id') or '').casefold(): row for row in doc.get('open_prs') or ()}
+    found: dict[str, dict] = {}
+
+    def pull_of(ref):
+        key = str(ref or '').casefold()
+        if key in pulls:
+            return key, pulls[key]
+        number = key.rpartition('#')[2] if '/' not in key else ''
+        hits = [(k, v) for k, v in pulls.items() if number and k.rpartition('#')[2] == number]
+        return hits[0] if len(hits) == 1 else (key, None)
+
+    def note(ref, scope, late_s, aged, holder, jammed):
+        key, pull = pull_of(ref)
+        entry = found.setdefault(key, {'ref': str((pull or {}).get('id') or ref), 'scope': scope,
+                                       'jammed': False, 'late_s': None, 'aged_s': None,
+                                       'holder': '', 'owner': '', 'checks': (pull or {}).get('checks') or ''})
+        entry['jammed'] = entry['jammed'] or jammed
+        for field, value in (('late_s', late_s), ('aged_s', aged)):
+            if value is not None and (entry[field] is None or value > entry[field]):
+                entry[field] = value
+        # Who moves the ask is the holder; a pull request's own owner stands in only without one.
+        entry['holder'] = entry['holder'] or holder
+        entry['owner'] = str((pull or {}).get('owner') or '')
+
+    for row in (doc.get('summary') or {}, *(doc.get('children') or ())):
+        for jam in _jam_records(doc, row):
+            _, pull = pull_of(jam['ref'])
+            aged = _elapsed(as_of, (pull or {}).get('at'))
+            note(jam['ref'], row.get('scope') or '', None, aged, '', True)
+    for ask in doc.get('asks') or ():
+        key, pull = pull_of(ask.get('ref'))
+        late = _elapsed(as_of, _named(ask, 'deadline'))
+        if pull is not None and late is not None and late > 0:
+            note(ask.get('ref'), ask.get('scope') or '', late, _elapsed(as_of, pull.get('at')),
+                 lead_of(ask), False)
+    if not found:
+        return None
+    # How long past due: an ask's own lateness, else a jam's age beyond the day a review may stay open.
+    day = OVERDUE.total_seconds()
+
+    def past(item):
+        if item['late_s'] is not None:
+            return item['late_s']
+        return (item['aged_s'] or 0) - day
+
+    ranked = sorted(found.values(), key=lambda item: (-past(item), item['ref']))
+    return {**ranked[0], 'more': len(ranked) - 1}
+
+
+def _supplier_entries(doc, full):
+    """The worst overdue supplier, one line that no compact fold may remove.
+
+    It is :data:`_KEEP`, so the lines the page gives up to stay within :data:`HEIGHT` are
+    the routine ones. ``--full`` already lists every row and ask, and prints nothing extra.
+    """
+    if full or (item := worst_supplier(doc)) is None:
+        return []
+    late = item['late_s']
+    when = f'LATE {age_text(late)}' if late is not None else (
+        f'jammed {age_text(item["aged_s"])}' if item['aged_s'] is not None else 'age UNKNOWN')
+    checks = CHECK_WORDS.get(item['checks'], 'checks UNKNOWN') if item['checks'] else 'checks UNKNOWN'
+    parts = [_qualified_ref(item['ref']), ('JAMMED ' if item['jammed'] else '') + when,
+             f'holder {item["holder"] or item["owner"] or "UNKNOWN"}', checks]
+    if item['more']:
+        parts.append(f'+{item["more"]} other overdue (--full)')
+    parts.append(str(item['scope'] or DASH).partition(':')[2] or DASH)
+    return [(_KEEP, _clip('OVERDUE  ' + ' \u00b7 '.join(parts)), 'supplier')]
 
 
 def _owed_nothing(doc, unread) -> str:
@@ -1450,6 +1530,7 @@ def _workspace_view(doc, *, full, viewer):
     # Built first, so what is done about a bottleneck prints under it, not under a row.
     stuck = _bottleneck_entries(doc, _kind(doc), full, actions)
     entries.extend(actions.under(summary, '  '))
+    entries.extend(_supplier_entries(doc, full))
     entries.extend(_attention_entries(doc, viewer, full))
     entries.extend(_obligation_entries(doc, full))
     entries.extend(stuck)
@@ -2229,6 +2310,7 @@ def _lane_view(doc, *, full, viewer):
     entries = _entries(head, head=len(head))
     stuck = _bottleneck_entries(doc, 'lane', full, actions)
     entries.extend(actions.under(summary, '  '))
+    entries.extend(_supplier_entries(doc, full))
     entries.extend(_attention_entries(doc, viewer, full))
     entries.extend(_obligation_entries(doc, full))
     entries.extend(stuck)
@@ -2495,6 +2577,7 @@ def _project_view(doc, *, full, viewer):
         iid for iid in summary.get('action_ids') or ()
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
     entries.extend(actions.under(elsewhere, '  '))
+    entries.extend(_supplier_entries(doc, full))
     entries.extend(_attention_entries(doc, viewer, full))
     entries.extend(_obligation_entries(doc, full))
     entries.extend(_checkpoint_entries(doc, shown, actions))
