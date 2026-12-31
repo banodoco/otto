@@ -53,6 +53,7 @@ class Route:
     board_run: str = ""
     worker_boards: tuple[str, ...] = ()
     worker_since: datetime | None = None
+    schedule_ids: tuple[str, ...] = ()
 
     @property
     def mailbox_run(self):
@@ -99,6 +100,14 @@ def _routes(workspace):
             board_run = row["board_run"]
             if not isinstance(board_run, str) or not re.fullmatch(r"[a-zA-Z0-9._-]+", board_run):
                 raise ValueError(f"Invalid board_run for {name}")
+        schedule_ids = ()
+        if not bindings and "schedule_ids" in row:
+            schedule_ids = row["schedule_ids"]
+            if (not isinstance(schedule_ids, list)
+                    or any(not isinstance(entry, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._-]*", entry)
+                           for entry in schedule_ids)):
+                raise ValueError(f"Invalid schedule_ids for {name}")
+            schedule_ids = tuple(dict.fromkeys(schedule_ids))
         workers = row.get("worker_boards", []) if not bindings else []
         if (not isinstance(workers, list) or len(workers) > 32 or
                 any(not isinstance(key, str) or not re.fullmatch(re.escape(board[1]) + r"#[1-9]\d*", key)
@@ -110,7 +119,8 @@ def _routes(workspace):
         routes[name] = Route(name, row["role"], row["scope"], row["run"], row["session"],
                              row["generation"], board[1], int(board[2]), row.get("reports_to") or "",
                              tuple(row.get("trusted") or ()), not bindings, row.get("root", False), board_run,
-                             tuple(dict.fromkeys(workers)), instant(since) if workers else None)
+                             tuple(dict.fromkeys(workers)), instant(since) if workers else None,
+                             schedule_ids=schedule_ids)
     return routes
 
 
@@ -230,7 +240,7 @@ def _slot(route, slot, session, now):
         raise ValueError("Use the existing check-in slot with --managed SLOT")
     if route.host_bound:
         owner, _, stamp = slot.partition("@")
-        if owner != "slot:" + route.assignment or not stamp:
+        if not stamp or (owner != "slot:" + route.assignment and owner not in route.schedule_ids):
             raise ValueError("Slot does not belong to this assignment")
         if not -120 <= (now - instant(stamp)).total_seconds() <= 7200:
             raise ValueError("Slot is outside this check-in window")
