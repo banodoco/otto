@@ -62,7 +62,7 @@ service only when a request arrived through the Function URL, so a direct
 | 15 | Approval only: the PR is not a draft | `409 draft_pull_request` |
 | 16 | Approval only: the App is not the PR's author | `403 self_approval` |
 | 17 | Approval into a `require_green_checks` base: at least one check, none failing or pending | `409 checks_not_green` |
-| 17b | Approval into a base opted in to `trusted_verdict_checks`: the trusted App's `landing / no-regressions` verdict is complete, `success`, and bound to this exact repo, PR, base, head and tree | `409 waiting_for_evidence` / `stale_base` / `new_failure` / `missing_coverage` / `hard_gate` / `verdict_binding_mismatch`, `403 authority` |
+| 17b | Approval into a base opted in to `trusted_verdict_checks`: the role's own opt-in for this repository is readable, and the trusted App's `landing / no-regressions` verdict is complete, `success`, headed `verdict_reason=ok`, and bound to this exact repo, PR, base, head and tree | `409 waiting_for_evidence` / `stale_base` / `new_failure` / `missing_coverage` / `hard_gate` / `verdict_binding_mismatch`, `403 authority` / `invalid_verdict_config` |
 
 The rows run in exactly the order `index.mjs` enforces them. Every refusal
 carries a stable `error` code plus `retryable` and `next_action` (and
@@ -213,27 +213,42 @@ identity and freshness of the single check the gate owner's publisher issues.
 
 - `base` is an exact branch, `prefix/*`, or a pattern with **one `*` strictly
   between two literal segments** (`release/*/main`). That `*` stands for exactly
-  one segment of `[A-Za-z0-9._-]+` that is not `main`, so `release/19/main` and a
-  future `release/20/main` match with no redeploy, while `main`,
-  `release/19/plan-80`, `release/19/a/main` and `release/main/main` never do. The
-  same middle-`*` form is accepted in `allowed_repo_bases` and `base_branches`
-  (the trailing form is still not accepted in `base_branches`).
+  one segment that is not `main`, so `release/19/main` and a future
+  `release/20/main` match with no redeploy, while `main`, `release/19/plan-80`,
+  `release/19/a/main` and `release/main/main` never do. In the release line
+  (`release/*` + `/main`) it stands for a **numeric release id alone**
+  (`/^[0-9]+$/`) -- the branch the landing policy this verdict wire comes from
+  evaluates (`^release/[0-9]+/main$`), so `release/foo/main`, `release/19.1/main`
+  and `release/r_2-x/main` never match either; every other middle-`*` rule keeps
+  the wider `[A-Za-z0-9._-]+` alphabet. The same middle-`*` form is accepted in
+  `allowed_repo_bases` and `base_branches` (the trailing form is still not
+  accepted in `base_branches`).
 - `app_id` is the numeric GitHub App id of the trusted publisher (for example the
   dedicated landing-verdict App, id `6338541`, once granted *Checks: Read & write*). It
   is configuration, never hardcoded. A same-named check from any other App,
   GitHub Actions or a user is never evidence (`403 authority`).
 - `merge_method` overrides the role's method for this rule only, so product
   `release/*/main` can use `MERGE` (two parents) while `main` stays `SQUASH`.
-- A rule with an unreadable `base`, a non-numeric or non-positive `app_id`, an
-  empty `check_name`, an unknown method, or for a repository the role does not
-  list is dropped, which leaves that base under its previous guard.
+- A rule the broker cannot read -- an unreadable `base`, a non-numeric or
+  non-positive `app_id`, an empty or padded `check_name`, an unknown
+  `merge_method`, or anything that is not a rule object at all -- **fails
+  closed**: the repository is recorded as holding an unreadable opt-in and every
+  merge there refuses `403 invalid_verdict_config`. Dropping such a rule would
+  put the base it was written to guard back on an auto-merge queue with no gate
+  at all. A `trusted_verdict_checks` key that is not a map refuses *every*
+  repository the role holds, exactly as an unreadable `require_green_checks`
+  does. A rule for a repository the role does not list is ignored: the role can
+  merge nothing there anyway.
 
 Before approving, the broker re-reads the live pull request (head, base ref and
 commit, head repository, draft flag, `mergeable_state`), reads the head commit's
 tree, and finds the check run named exactly `check_name` on the pinned head whose
 `app.id` is `app_id`. The newest such run decides. It must be
-`status: completed` and `conclusion: success`, and its `external_id` must equal
-exactly
+`status: completed`, `conclusion: success` **and** carry the publisher's machine
+header as the first line of its summary, `verdict_reason=ok`: the publisher
+writes `success` for no other reason, so a success whose header is missing,
+unreadable or names another reason is refused, never read as a pass. Its
+`external_id` must equal exactly
 
 ```
 landing-verdict/v1|repo=<owner/repo>|pr=<n>|base_ref=<ref>|base=<B>|head=<H>|tree=<T>
@@ -249,7 +264,8 @@ an `owner` hint:
 | `stale_base` | the verdict was issued for another base commit (a base race), or the pull request is `behind` / `dirty`, or the check says so |
 | `new_failure`, `missing_coverage`, `hard_gate` | the check failed; the reason is the first line of its summary, `verdict_reason=<code>` (default `new_failure`) |
 | `authority` | only a same-named check from another publisher exists, or the verdict says so |
-| `verdict_binding_mismatch` | the verdict is bound to another head, tree, pull request, repository or base ref, or carries no readable binding |
+| `verdict_binding_mismatch` | the verdict is bound to another head, tree, pull request, repository or base ref, or carries no readable binding, or published `success` without a first-line `verdict_reason=ok` header |
+| `invalid_verdict_config` | the role's own `trusted_verdict_checks` entry for this repository cannot be read, so nothing is merged there until the role map is repaired |
 
 Then it approves and merges with a **synchronous REST merge pinned to the head
 SHA** (`PUT /pulls/{n}/merge`, `sha: <H>`); `enablePullRequestAutoMerge` is never
@@ -377,11 +393,11 @@ refused.
 | --- | --- |
 | `repositories` | Required. Pull request verbs may name only these. |
 | `base_branches` | Exact merge/ready/close bases for every repository. |
-| `allowed_repo_bases` | Per-repository rules (exact, `prefix/*` for one more segment, or one middle `*` as in `release/*/main`). When present it alone decides and `base_branches` is ignored; a repository it does not name can merge nothing. |
+| `allowed_repo_bases` | Per-repository rules (exact, `prefix/*` for one more segment, or one middle `*` as in `release/*/main`; in the release line that middle `*` is a numeric release id alone). When present it alone decides and `base_branches` is ignored; a repository it does not name can merge nothing. |
 | `allowed_close_repo_bases` | Per-repository rules for `close_pr` and `comment_pr`; defaults to the merge bases. |
 | `allowed_actions` | The operations held. Absent means `approve_and_automerge`, `close_pr`, `ready_pr`, `post_board_comment`; `comment_pr` is never held unless listed. |
 | `require_green_checks` | Bases where the broker reads the checks and merges directly. |
-| `trusted_verdict_checks` | `{"owner/name": [{"base", "check_name", "app_id", "merge_method"}]}`: explicit per-repository, per-base opt-in to one trusted landing verdict; replaces the all-checks-green read on that base only. |
+| `trusted_verdict_checks` | `{"owner/name": [{"base", "check_name", "app_id", "merge_method"}]}`: explicit per-repository, per-base opt-in to one trusted landing verdict; replaces the all-checks-green read on that base only. An entry that cannot be read refuses merges on that repository closed (`403 invalid_verdict_config`) instead of falling back to any weaker read. |
 | `boards` | `owner/name#issue` boards `post_board_comment` may write to. |
 | `merge_method`, `slug` | Optional. |
 

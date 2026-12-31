@@ -377,6 +377,7 @@ const REFUSAL_HINTS = Object.freeze({
   head_sha_mismatch: { retryable: false, next_action: "re-review PR head before re-running" },
   draft_pull_request: { retryable: false, next_action: "run ready_pr at the same commit, then approve" },
   checks_not_green: { retryable: false, next_action: "fix the failing checks, then merge the new commit" },
+  invalid_verdict_config: { retryable: false, next_action: "stop; repair this role's trusted_verdict_checks entry for the repository, then redeploy the role map" },
   waiting_for_evidence: { retryable: true, next_action: "wait for the trusted landing verdict to complete on this head, then retry once" },
   stale_base: { retryable: false, next_action: "refresh the branch onto the current base through its authorized writer, rerun the landing verdict, then retry" },
   new_failure: { retryable: false, next_action: "repair the new failure the landing verdict names, then merge the new commit" },
@@ -537,14 +538,28 @@ function isBaseRule(rule) {
   return star === -1 || (star === rule.length - 1 && star >= 2 && rule[star - 1] === "/") || isMiddleWildcardRule(rule);
 }
 
-/** One release segment a middle `*` may stand for; never a `/`, and never `main`. */
+/** One segment a middle `*` may stand for; never a `/`, and never `main`. */
 const WILDCARD_SEGMENT = /^[A-Za-z0-9._-]+$/;
+
+/**
+ * The one rule that names a release line. Its middle `*` stands for a numeric
+ * release id alone -- exactly the branch the landing policy
+ * (`ci/required-checks.json`, `^release/[0-9]+/main$`) evaluates and the wire
+ * the publisher binds a verdict to, so the gate the broker reads and the branch
+ * the publisher judged can never disagree.
+ */
+const RELEASE_LINE_RULE = "release/*/main";
+
+/** The release id a middle `*` in {@link RELEASE_LINE_RULE} stands for. */
+const RELEASE_SEGMENT = /^[0-9]+$/;
 
 /**
  * A rule with exactly one whole-segment `*` strictly between literal segments
  * (`release/*` + `/main`): it names a family of branches that differ in one
- * segment, so a future release needs no redeploy. A `*` that is first, last,
- * inside a segment or repeated is not this form.
+ * segment, so a future release needs no redeploy; the release line
+ * (`release/*` + `/main`) narrows its `*` to a numeric release id alone (see
+ * `baseAllowed`). A `*` that is first, last, inside a segment or repeated is
+ * not this form.
  *
  * @param {unknown} rule
  */
@@ -560,9 +575,14 @@ function isMiddleWildcardRule(rule) {
 /**
  * Whether `branch` satisfies one of `rules`. `prefix/*` matches exactly one
  * further path segment, as GitHub's own `fnmatch` rulesets do; a middle `*`
- * (`release/*` + `/main`) matches exactly one segment of `[A-Za-z0-9._-]+` that
- * is not `main`, so neither `main` nor `release/19/a/main` nor a path with an
- * extra `/` can match.
+ * (`release/*` + `/main`) matches exactly one segment that is not `main`, so
+ * neither `main` nor `release/19/a/main` nor a path with an extra `/` can
+ * match. In the release line (`release/*` + `/main`) that segment is a numeric
+ * release id alone (`/^[0-9]+$/`): `release/19/main` and a future
+ * `release/20/main` match, while `release/foo/main`, `release/main/main` and
+ * `release/19.1/main` never do, because the landing policy the publisher binds
+ * to names no other branch. Every other middle-`*` rule keeps the wider
+ * `[A-Za-z0-9._-]+` alphabet.
  *
  * @param {string[]} rules
  * @param {string|null} branch
@@ -573,10 +593,11 @@ export function baseAllowed(rules, branch) {
     if (isMiddleWildcardRule(rule)) {
       const want = rule.split("/");
       const have = branch.split("/");
+      const segment = rule === RELEASE_LINE_RULE ? RELEASE_SEGMENT : WILDCARD_SEGMENT;
       return want.length === have.length &&
-        want.every((segment, index) => segment === "*"
-          ? WILDCARD_SEGMENT.test(have[index]) && have[index] !== "main"
-          : segment === have[index]);
+        want.every((part, index) => part === "*"
+          ? segment.test(have[index]) && have[index] !== "main"
+          : part === have[index]);
     }
     if (!rule.endsWith("/*")) return rule === branch;
     const prefix = rule.slice(0, -1);
@@ -614,21 +635,42 @@ function parseRepoBases(value, repositories) {
  * The explicit opt-in to a trusted landing verdict:
  * `{"owner/name": [{"base": "release/<star>/main", "check_name": "landing / no-regressions", "app_id": 123, "merge_method": "MERGE"}]}`.
  * Only a listed repository, a well-formed base rule, a non-empty check name and a
- * positive numeric App id survive; a rule that cannot be read is dropped, which
- * leaves that base under the strict all-checks-green default.
+ * positive numeric App id survive. A rule that cannot be read is never dropped:
+ * dropping it would put the base it was written to guard back on an auto-merge
+ * queue with no gate left, so the repository is reported as holding an
+ * unreadable opt-in and every merge there refuses closed (`403
+ * invalid_verdict_config`). The same principle as an unreadable
+ * `require_green_checks` applies when the key itself is not a map: the whole
+ * role refuses.
+ *
+ * @param {unknown} value
+ * @param {string[]} repositories
+ * @returns {{rules: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, invalid: string[]}}
  */
 function parseTrustedVerdicts(value, repositories) {
-  const out = Object.create(null);
-  if (!value || typeof value !== "object" || Array.isArray(value)) return out;
-  for (const [repo, rules] of Object.entries(value)) {
-    if (!repositories.includes(repo) || !Array.isArray(rules)) continue;
+  const rules = Object.create(null);
+  if (value === undefined || value === null) return { rules, invalid: [] };
+  if (typeof value !== "object" || Array.isArray(value)) return { rules, invalid: [...repositories] };
+  const invalid = [];
+  for (const [repo, entries] of Object.entries(value)) {
+    // A repository this role does not hold can merge nothing there anyway.
+    if (!repositories.includes(repo)) continue;
+    if (!Array.isArray(entries)) {
+      invalid.push(repo);
+      continue;
+    }
     const kept = [];
-    for (const rule of rules) {
-      if (!rule || typeof rule !== "object") continue;
-      if (!isBaseRule(rule.base)) continue;
-      if (typeof rule.check_name !== "string" || rule.check_name.trim() === "" || rule.check_name !== rule.check_name.trim()) continue;
-      if (!positiveId(rule.app_id)) continue;
-      if (rule.merge_method !== undefined && !MERGE_METHODS.includes(rule.merge_method)) continue;
+    let broken = false;
+    for (const rule of entries) {
+      const readable = Boolean(rule) && typeof rule === "object" && !Array.isArray(rule) &&
+        isBaseRule(rule.base) &&
+        typeof rule.check_name === "string" && rule.check_name.trim() !== "" && rule.check_name === rule.check_name.trim() &&
+        positiveId(rule.app_id) &&
+        (rule.merge_method === undefined || MERGE_METHODS.includes(rule.merge_method));
+      if (!readable) {
+        broken = true;
+        continue;
+      }
       kept.push({
         base: rule.base,
         check_name: rule.check_name,
@@ -636,9 +678,10 @@ function parseTrustedVerdicts(value, repositories) {
         merge_method: rule.merge_method ?? null,
       });
     }
-    if (kept.length > 0) out[repo] = kept;
+    if (broken) invalid.push(repo);
+    if (kept.length > 0) rules[repo] = kept;
   }
-  return out;
+  return { rules, invalid };
 }
 
 /**
@@ -657,6 +700,8 @@ export function trustedVerdictFor(lead, repository, branch) {
 export const VERDICT_REASONS = Object.freeze([
   "waiting_for_evidence", "stale_base", "new_failure", "missing_coverage", "hard_gate", "authority",
 ]);
+/** The one reason under which the publisher may publish `success` (`landing.reasons[0]` of the landing policy). */
+export const VERDICT_OK = "ok";
 const VERDICT_OWNERS = Object.freeze({
   waiting_for_evidence: "landing verdict publisher",
   stale_base: "branch writer",
@@ -693,11 +738,15 @@ function parseBinding(text) {
   return fields;
 }
 
-/** The `verdict_reason=<code>` the publisher wrote on the first line of a check's summary, or `null`. */
+/**
+ * The `verdict_reason=<code>` the publisher wrote on the first line of a check's
+ * summary, or `null` when that line is missing, is not the machine header, or
+ * names no reason the publisher is allowed to write.
+ */
 function verdictReason(run) {
   const first = String(run?.output?.summary ?? "").split("\n", 1)[0].trim();
   const match = /^verdict_reason=([a-z_]+)$/.exec(first);
-  return match && VERDICT_REASONS.includes(match[1]) ? match[1] : null;
+  return match && (match[1] === VERDICT_OK || VERDICT_REASONS.includes(match[1])) ? match[1] : null;
 }
 
 function evidenceUrl(run) {
@@ -712,8 +761,9 @@ function evidenceUrl(run) {
  * passing landing verdict for exactly this candidate. Throws a structured
  * `Refusal` otherwise; returns the run on a pass. Nothing is parsed from test
  * output and nothing is waived: a same-named check from any other publisher is
- * never evidence, only literal `completed`/`success` from the pinned App id on
- * the exact `(repo, pr, base_ref, base, head, tree)` tuple passes.
+ * never evidence, and only literal `completed`/`success` from the pinned App id,
+ * whose summary's first line reads `verdict_reason=ok`, on the exact
+ * `(repo, pr, base_ref, base, head, tree)` tuple passes.
  *
  * @param {{check_name: string, app_id: number}} rule
  * @param {any[]} runs every same-named check run on the head commit
@@ -753,8 +803,19 @@ export function requireTrustedVerdict(rule, runs, tuple) {
   }
   if (run.conclusion !== "success") {
     const softMiss = run.conclusion === "neutral" || run.conclusion === "skipped";
-    const code = reason ?? (softMiss ? "waiting_for_evidence" : "new_failure");
+    const code = (reason === VERDICT_OK ? null : reason) ?? (softMiss ? "waiting_for_evidence" : "new_failure");
     refuse(409, code, `the '${rule.check_name}' verdict concluded ${run.conclusion ?? "with no conclusion"}: ${code}`, run);
+  }
+  // The publisher writes `success` for one reason alone: `verdict_reason=ok`
+  // with no blocker left. A success whose machine header is missing, unreadable
+  // or names any other reason is a publication the broker cannot read, and is
+  // never accepted as a pass.
+  if (reason !== VERDICT_OK) {
+    refuse(409, "verdict_binding_mismatch",
+      reason === null
+        ? `the '${rule.check_name}' verdict concluded success with no readable 'verdict_reason=ok' header on its summary`
+        : `the '${rule.check_name}' verdict concluded success while its header reads verdict_reason=${reason}, which the publisher never publishes as success`,
+      run);
   }
   const expected = landingVerdictBinding(tuple);
   if (run.external_id !== expected) {
@@ -786,7 +847,7 @@ export function requireTrustedVerdict(rule, runs, tuple) {
  * one base are dropped: a half-written entry refuses rather than allows.
  *
  * @param {string} text
- * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], trusted_verdicts: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, boards: string[], slug: string, merge_method: string}>}
+ * @returns {Record<string, {repositories: string[], actions: string[], base_branches: string[], repo_bases: Record<string, string[]>|null, close_repo_bases: Record<string, string[]>|null, green_check_bases: string[], trusted_verdicts: Record<string, {base: string, check_name: string, app_id: number, merge_method: string|null}[]>, invalid_verdict_repos: string[], boards: string[], slug: string, merge_method: string}>}
  */
 export function parseLeadRoleMap(text) {
   let raw;
@@ -839,6 +900,9 @@ export function parseLeadRoleMap(text) {
     const mergeMethod = MERGE_METHODS.includes(entry.merge_method)
       ? entry.merge_method
       : DEFAULT_MERGE_METHOD;
+    // An opt-in that cannot be read refuses its repository closed rather than
+    // reverting it to an unguarded queue (`parseTrustedVerdicts`).
+    const verdicts = parseTrustedVerdicts(entry.trusted_verdict_checks, repositories);
     map[key] = {
       repositories,
       actions,
@@ -846,7 +910,8 @@ export function parseLeadRoleMap(text) {
       repo_bases: repoBases,
       close_repo_bases: closeRepoBases,
       green_check_bases: green,
-      trusted_verdicts: parseTrustedVerdicts(entry.trusted_verdict_checks, repositories),
+      trusted_verdicts: verdicts.rules,
+      invalid_verdict_repos: verdicts.invalid,
       boards,
       slug,
       merge_method: mergeMethod,
@@ -2046,6 +2111,16 @@ export function createHandler(deps) {
       // A repository/base the role explicitly opts into a trusted landing
       // verdict is gated by that one verdict instead of by every raw check; it
       // always merges directly at the pinned head, never by deferred auto-merge.
+      // An opt-in this role cannot read for this repository refuses closed:
+      // silently dropping the rule would leave the base it was written to guard
+      // on an auto-merge queue with no gate at all.
+      if (request.operation === "approve_and_automerge" && lead.invalid_verdict_repos.includes(request.repo)) {
+        throw new Refusal(403, "invalid_verdict_config",
+          `this role's trusted_verdict_checks entry for ${request.repo} cannot be read, so no merge there is authorized`, {
+            repository: request.repo,
+            owner: "gate owner",
+          });
+      }
       const verdictRule =
         request.operation === "approve_and_automerge" ? trustedVerdictFor(lead, request.repo, baseRef) : null;
       const guarded =
