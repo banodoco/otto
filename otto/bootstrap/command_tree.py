@@ -934,7 +934,9 @@ def _parser() -> argparse.ArgumentParser:
                 "explicit `otto schedule add` (Linux/EC2 systemd --user or cron) or the "
                 "workspace's central scheduler."))
     launch.add_argument("--role", required=True,
-                        choices=("lead", "orchestrator", "manager", "worker", "reviewer"))
+                        help="the role to launch: one the shipped ladder declares, or one "
+                             "this workspace declares as [role.<id>] in its own otto.toml "
+                             "(an undeclared role is refused, never rendered as another role's brief)")
     launch.add_argument("--target", required=True,
                         help="the object the role is accountable for: a release (lead) or a lane")
     launch.add_argument("--workspace", type=Path, default=None,

@@ -24,6 +24,7 @@ from otto.runtime.occurrences import (
     clock_instants,
     compile_declaration,
     cron_instants,
+    declaration_diff,
     declared_obligation_occurrences,
     duration_seconds,
     interval_instants,
@@ -316,6 +317,163 @@ class ShadowComparisonTests(unittest.TestCase):
     def test_agreeing_sides_report_no_difference(self):
         rendered = rendered_row_occurrences(self.ROW, AFTER, count=1)
         self.assertEqual(shadow_differences(rendered, rendered), [])
+
+
+class DeclarationDiffTests(unittest.TestCase):
+    """URS-1: the upgrade diff explains every schedule an upgrade moves.
+
+    The report names the **document digest** of each side, the **inherited source**
+    (``role.<role>.check_ins.<id>``) each row resolves to, the **overrides** a
+    ``[[schedules]]`` delta makes, every **changed frequency** and every
+    **removal** — so a migration reads what an upgrade does before any timer moves,
+    and a delta on one binding is never reported against its sibling.
+    """
+
+    BASE = '''version = 1
+
+[workspace]
+name = "sample"
+skill_namespace = "sample-"
+
+[role.curator]
+lines = []
+
+[role.curator.check_ins.pulse]
+workstream = "check-in"
+message = "check-ins/curator-pulse.md"
+cron = "5 * * * *"
+
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+interval = "6h"
+
+[bindings.catalogue]
+role = "curator"
+
+[bindings.ledger]
+role = "curator"
+'''
+
+    def setUp(self):
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        self.declaration = self.root / "otto.toml"
+
+    def declare(self, text):
+        """One declaration read through the real loader, exactly as an upgrade reads it."""
+        self.declaration.write_text(text, encoding="utf-8")
+        return load_workspace(self.root).config
+
+    def diff(self, before_text, after_text, *, digests=("aa", "bb")):
+        return declaration_diff(self.declare(before_text), self.declare(after_text),
+                                digest_before=digests[0], digest_after=digests[1])
+
+    def test_the_diff_names_the_document_digest_of_each_side(self):
+        lines = self.diff(self.BASE, self.BASE, digests=("before-sha", "after-sha"))
+        self.assertEqual(lines[0], "document: sha256 before-sha -> sha256 after-sha")
+
+    def test_one_unchanged_document_reports_one_digest(self):
+        lines = self.diff(self.BASE, self.BASE, digests=("same-sha", "same-sha"))
+        self.assertEqual(lines[0], "document: sha256 same-sha (unchanged)")
+
+    def test_an_inherited_row_names_the_source_it_resolves_to(self):
+        lines = self.diff(self.BASE, self.BASE)
+        self.assertIn("inherited: binding='catalogue' id='pulse' "
+                      "source='role.curator.check_ins.pulse'", lines)
+        self.assertIn("inherited: binding='ledger' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+        self.assertFalse([line for line in lines if line.startswith("override:")], lines)
+
+    def test_one_binding_delta_is_a_changed_frequency_and_leaves_its_sibling_alone(self):
+        after = self.BASE + '''
+[[schedules]]
+binding = "ledger"
+id = "deep"
+interval = "1h"
+'''
+        lines = self.diff(self.BASE, after)
+        self.assertIn("changed frequency: binding='ledger' id='deep' "
+                      "'interval 6h' -> 'interval 1h'", lines)
+        self.assertIn("override: binding='ledger' id='deep' "
+                      "source='role.curator.check_ins.deep' fields=clock", lines)
+        # The sibling binding the delta never names still inherits the default.
+        self.assertIn("inherited: binding='catalogue' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+
+    def test_a_removed_row_names_the_source_it_disappeared_from(self):
+        after = self.BASE.replace('''
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+interval = "6h"
+''', "")
+        lines = self.diff(self.BASE, after)
+        self.assertIn("removed: binding='catalogue' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+        self.assertIn("removed: binding='ledger' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+
+    def test_an_opt_out_moves_one_field_and_reports_no_changed_frequency(self):
+        after = self.BASE + '''
+[[schedules]]
+binding = "ledger"
+id = "deep"
+enabled = false
+'''
+        lines = self.diff(self.BASE, after)
+        self.assertIn("override: binding='ledger' id='deep' "
+                      "source='role.curator.check_ins.deep' fields=enabled", lines)
+        self.assertFalse([line for line in lines if line.startswith("changed frequency:")],
+                         lines)
+
+    def test_a_moved_frequency_on_the_role_default_is_reported_for_every_binding(self):
+        after = self.BASE.replace('cron = "5 * * * *"', 'cron = "30 * * * *"')
+        lines = self.diff(self.BASE, after)
+        self.assertIn("changed frequency: binding='catalogue' id='pulse' "
+                      "'cron 5 * * * *' -> 'cron 30 * * * *'", lines)
+        self.assertIn("changed frequency: binding='ledger' id='pulse' "
+                      "'cron 5 * * * *' -> 'cron 30 * * * *'", lines)
+        # The field still equals the (moved) default, so the row stays inherited.
+        self.assertIn("inherited: binding='catalogue' id='pulse' "
+                      "source='role.curator.check_ins.pulse'", lines)
+
+    def test_a_dropped_clock_is_reported_as_a_changed_frequency(self):
+        after = self.BASE.replace('''
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+interval = "6h"
+''', '''
+[role.curator.check_ins.deep]
+workstream = "audit"
+message = "check-ins/curator-deep.md"
+enabled = false
+''')
+        lines = self.diff(self.BASE, after)
+        self.assertIn("changed frequency: binding='catalogue' id='deep' "
+                      "'interval 6h' -> 'none'", lines)
+        # The default itself moved, so the row still inherits it whole.
+        self.assertIn("inherited: binding='catalogue' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+        self.assertFalse([line for line in lines if line.startswith("override:")], lines)
+
+    def test_a_new_binding_instantiates_the_rows_an_upgrade_adds(self):
+        after = self.BASE + '''
+[bindings.nightshift]
+role = "curator"
+'''
+        lines = self.diff(self.BASE, after)
+        self.assertIn("added: binding='nightshift' id='pulse' "
+                      "source='role.curator.check_ins.pulse'", lines)
+        self.assertIn("added: binding='nightshift' id='deep' "
+                      "source='role.curator.check_ins.deep'", lines)
+
+    def test_an_unchanged_pair_still_names_every_inherited_row(self):
+        lines = self.diff(self.BASE, self.BASE)
+        self.assertEqual([line for line in lines if line.startswith("document:")], [lines[0]])
+        self.assertEqual(len([line for line in lines if line.startswith("inherited:")]), 4)
 
 
 class CronReaderParityTests(unittest.TestCase):

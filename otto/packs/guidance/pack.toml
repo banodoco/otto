@@ -59,11 +59,13 @@ description = "Keeps the operating contract, the role directory and the workstre
 # effective_role_ladder``: a ``select`` that leaves a role out drops it and two
 # selected packs declaring one role id are refused as a name collision. Pack
 # directories handed to ``declared_role_ladder`` are a discovery overlay that
-# shadows by id and activates nothing. It is NOT yet true that a workspace can
-# rename or drop a role with zero Core change: ``otto launch`` still hardcodes
-# its five ``--role`` names (``otto/cli/__init__.py``) and
-# ``otto/runtime/launch.py`` still branches on "leader"/"orchestrator"/"manager".
-# No scheduled card owns closing that gap yet; it is recorded as finding B2 in
+# shadows by id and activates nothing. ``otto launch --role`` names no role list
+# of its own: it validates the role against the workspace's declaration — the
+# shipped ladder plus every ``[role.<id>]`` the workspace declares — and refuses
+# an undeclared role instead of rendering the default role's brief (URS-1). It is
+# NOT yet true that a workspace can *drop or rename* a role with zero Core change:
+# ``otto/runtime/launch.py`` still branches on "leader"/"orchestrator"/"manager"
+# for scope and route. That is finding B2 in
 # dev/projects/p3-strata-cli-and-pack-composition/evidence/rt1-round-1.md.
 #
 # Nothing here activates on load and nothing here grants authority: the table is

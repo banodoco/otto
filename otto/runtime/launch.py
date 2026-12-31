@@ -134,6 +134,8 @@ __all__ = [
     "render_claim_receipt",
     "launch_role",
     "claim_role",
+    "declared_roles",
+    "ROLE_APPOINTMENTS_JOIN",
     "DEFAULT_MIN_DISK_MIB",
     "HostPreflight",
     "evaluate_host_preflight",
@@ -154,6 +156,16 @@ STATE_REDEEMED = "redeemed"
 #: Otto installs no wake path; the operator owns the schedule. Reported on every
 #: delivery so a launch can never imply a cadence it did not verify.
 SCHEDULE_OPERATOR_MANAGED = "operator-managed"
+
+#: The one join a workspace-declared role still waits on (URS-D2, finding B2).
+#: ``role-appointments`` (``AP-5``) owns resolving a role a workspace declares in
+#: its own ``otto.toml`` through that workspace's role capability; until that
+#: change lands, a launch reports exactly this join waiting and never pretends the
+#: declared role was resolved.
+ROLE_APPOINTMENTS_JOIN = "role-appointments"
+
+#: The state a join is reported in while it is still owed.
+JOIN_WAITING = "waiting"
 
 #: The built-in backends. ``aws`` is an accepted short spelling of ``aws-ec2``.
 BUILTIN_BACKENDS: tuple[str, ...] = ("manual", "local", "aws-ec2")
@@ -1733,6 +1745,106 @@ def _projects_root(root: Path) -> Path:
     return root / PROJECT_DIRS[-1]
 
 
+def _workspace_declaration(root: Path | str):
+    """The resolved declaration at ``root``, or ``None`` when there is none.
+
+    A launch outside a workspace, and one whose declaration cannot be read, both
+    read as ``None``: the shipped role ladder stays the whole vocabulary, and the
+    readers that must refuse a malformed declaration (the permission block, the
+    brief) still do, with their own location.
+    """
+    if not (Path(root) / "otto.toml").is_file():
+        return None
+    from ..config import load_workspace
+    try:
+        return load_workspace(root, validate_registrations=False).config
+    except (OSError, ValueError):
+        return None
+
+
+def _from_ladder(role: str) -> bool:
+    """Whether the shipped role ladder carries ``role`` (URS-D2, finding B2)."""
+    from .context import BRIEF_ROLES
+
+    return role in BRIEF_ROLES
+
+
+def _declared_roles(declaration) -> frozenset[str]:
+    """The shipped role ladder plus the roles one declaration declares."""
+    from .context import BRIEF_ROLES
+
+    roles = set(BRIEF_ROLES)
+    if declaration is not None:
+        roles.update(binding.role for binding in declaration.comms.bindings.values())
+        roles.update(declaration.comms.lines)
+    return frozenset(roles)
+
+
+def declared_roles(root: Path | str) -> frozenset[str]:
+    """Every role id a launch at ``root`` may name (URS-1, finding B2).
+
+    The shipped role ladder, plus every ``[role.<id>]`` the workspace declares in
+    its own ``otto.toml``. A role nobody declares is therefore refused at
+    validation rather than rendered as the **default** role's brief, and a
+    workspace that declares no role of its own keeps exactly the ladder it has.
+    """
+    return _declared_roles(_workspace_declaration(root))
+
+
+def _clock_text(clock) -> str:
+    """One declared clock as a brief writes it — ``cron 5 * * * *``, or ``none``."""
+    return f"{clock.kind} {clock.value}" if clock is not None else "none"
+
+
+def _declared_role_text(declaration, role: str) -> str:
+    """The Layer-1 prose for a role the shipped ladder does not carry (URS-D2).
+
+    A workspace declares its own role in ``otto.toml``; the shipped ladder holds no
+    prose for it, and the ladder's fallback prose is the **default** role's
+    instructions. The declaration is therefore rendered as that role's own posture —
+    the role it names, the assignments that bind it and every check-in it declares —
+    so a custom-role brief states its own duties and never borrows a sibling's.
+    """
+    bindings = sorted(name for name, binding in declaration.comms.bindings.items()
+                      if binding.role == role)
+    rows = sorted((row for row in declaration.schedules.resolved.values()
+                   if row.binding in bindings), key=lambda row: (row.binding, row.id))
+    lines = [f"# Role `{role}`", "",
+             f"This workspace declares the role `{role}` in its own `otto.toml`"
+             + (", bound by " + ", ".join(f"`{name}`" for name in bindings) + "."
+                if bindings else "."),
+             ""]
+    if rows:
+        lines += ["## Declared check-ins", "",
+                  "| check-in | binding | workstream | message | clock | enabled |",
+                  "| --- | --- | --- | --- | --- | --- |"]
+        lines += [f"| `{row.id}` | `{row.binding}` | `{row.workstream}` | `{row.message}` "
+                  f"| `{_clock_text(row.clock)}` | {'yes' if row.enabled else 'no'} |"
+                  for row in rows]
+        lines.append("")
+    return "\n".join(lines)
+
+
+def _unmet_joins(role: str) -> dict[str, dict[str, str]]:
+    """The joins ``role`` still waits on, by name (URS-D2, finding B2).
+
+    A role the shipped ladder carries is resolved by the launcher itself, so
+    nothing waits and the mapping is empty. A role the workspace declares in its own
+    ``otto.toml`` is resolved through that workspace's own role capability — the
+    outcome ``role-appointments`` (``AP-5``, finding B2) owns and has not landed —
+    so exactly that one join is reported ``waiting``, with its reason, and no other
+    claim is made about it.
+    """
+    if _from_ladder(role):
+        return {}
+    return {ROLE_APPOINTMENTS_JOIN: {
+        "state": JOIN_WAITING,
+        "reason": f"role {role!r} is declared by this workspace, not by the shipped "
+                  "ladder: resolving a declared role through the workspace's own role "
+                  "capability is role-appointments' outcome (AP-5, finding B2) and has "
+                  "not landed"}}
+
+
 def _primary_scope(role: str, target: str, release: str | None,
                    lane: str | None) -> tuple[str | None, str | None]:
     """Map ``--target`` onto the right scope for the role, honouring overrides.
@@ -2020,12 +2132,16 @@ def _permission_block(root, role, resolver=None):
 
 
 def _refused_launch(role: str, target: str, reasons: Sequence[str]) -> dict:
-    """A launch refused before any appointment existed: nothing was written."""
+    """A launch refused before any appointment existed: nothing was written.
+
+    ``joins`` is empty: a refusal taken before the role was accepted claims
+    nothing about a join either way.
+    """
     return {"ok": False, "refused": True, "schema": LAUNCH_SCHEMA_VERSION,
             "role": role, "target": target, "reasons": list(reasons),
             "execution_context": None, "lead_rubric": None, "delivery": None,
             "appointment": None, "launch_text": None, "allocation": None,
-            "schedule_status": SCHEDULE_OPERATOR_MANAGED}
+            "joins": {}, "schedule_status": SCHEDULE_OPERATOR_MANAGED}
 
 
 # --------------------------------------------------------------------------- #
@@ -2074,6 +2190,19 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     fallback_policy = (fallback or profile.fallback or "allow").strip().lower()
     if fallback_policy not in ("allow", "deny"):
         raise ValueError(f"fallback must be 'allow' or 'deny', got {fallback_policy!r}")
+
+    # One role decision, taken once, before anything is rendered or written: a role
+    # this workspace does not declare is refused here, never rendered as the
+    # default role's brief (URS-1).
+    declaration = _workspace_declaration(root)
+    declared = _declared_roles(declaration)
+    if role not in declared:
+        return _refused_launch(role, target, [
+            f"otto.toml: role {role!r} is not declared — declare it as [role.{role}] "
+            "with its guidance and bind it, or name a role this workspace declares ("
+            + ", ".join(sorted(declared)) + ")"])
+    if role_text is None and declaration is not None and not _from_ladder(role):
+        role_text = _declared_role_text(declaration, role)
 
     # One decision, taken once, before the brief is rendered: the brief, the
     # appointment and the request must all name the same model, executor and
@@ -2163,6 +2292,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 "execution_context": rendered.get("execution_context"),
                 "lead_rubric": None, "allocation": None,
                 "delivery": None, "appointment": None, "launch_text": None,
+                "joins": _unmet_joins(role),
                 "schedule_status": SCHEDULE_OPERATOR_MANAGED}
 
     store = BindingStore(_state_directory(state_dir) / "custody")
@@ -2235,6 +2365,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         "allocation": allocation_selection,
         "brief_sha256": rendered["brief_sha256"],
         "appointment": appointment.to_dict(),
+        "joins": _unmet_joins(role),
         "execution_context": rendered.get("execution_context"),
         "lead_rubric": (rendered["lead_rubric"].summary()
                         if rendered.get("lead_rubric") is not None else None),

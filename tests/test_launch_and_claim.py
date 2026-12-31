@@ -41,6 +41,7 @@ from otto.runtime.brief import classify_lane_run_mode
 from otto.runtime.launch import (
     APPOINTMENT_SCHEMA_VERSION,
     LAUNCH_SCHEMA_VERSION,
+    ROLE_APPOINTMENTS_JOIN,
     SCHEDULE_OPERATOR_MANAGED,
     Appointment,
     AppointmentStore,
@@ -54,6 +55,7 @@ from otto.runtime.launch import (
     claim_command,
     claim_role,
     custody_epoch,
+    declared_roles,
     default_state_dir,
     discover_reference_docs,
     find_credentials,
@@ -693,6 +695,113 @@ class CliTests(LaunchCase):
 
     def test_the_default_state_dir_lives_under_the_otto_home(self):
         self.assertEqual(default_state_dir(), self.root / "otto-home" / "launch")
+
+
+# --------------------------------------------------------------------------- #
+# the declared role — `otto launch --role` validates against the workspace
+# --------------------------------------------------------------------------- #
+#: A workspace that declares its own role from its own ``otto.toml`` (URS-D2).
+CUSTOM_ROLE_WORKSPACE = '''version = 1
+
+[workspace]
+name = "fixture"
+skill_namespace = "fixture-"
+
+[role.curator]
+lines = []
+
+[role.curator.check_ins.pulse]
+workstream = "check-in"
+message = "check-ins/curator-pulse.md"
+cron = "5 * * * *"
+
+[bindings.catalogue]
+role = "curator"
+'''
+
+
+class DeclaredRoleTests(LaunchCase):
+    """URS-1/URS-D2: a launch names a declared role, or is refused by name.
+
+    The shipped ladder is the vocabulary of a workspace that declares no role of
+    its own; a workspace that declares one (``[role.curator]``) may launch it, and
+    a role nobody declares is refused with its file and field rather than rendered
+    as the **default** role's brief. A declared role is resolved through the
+    workspace's own role capability, which ``role-appointments`` owns: the launch
+    reports exactly that one join ``waiting`` and claims nothing more.
+    """
+
+    def declare(self):
+        (self.workspace / "otto.toml").write_text(CUSTOM_ROLE_WORKSPACE, encoding="utf-8")
+        return self.workspace / "otto.toml"
+
+    def test_the_shipped_ladder_is_the_vocabulary_of_a_workspace_that_declares_none(self):
+        self.assertIn("orchestrator", declared_roles(self.workspace))
+        self.assertNotIn("curator", declared_roles(self.workspace))
+
+    def test_a_declared_role_joins_the_vocabulary(self):
+        self.declare()
+        self.assertIn("curator", declared_roles(self.workspace))
+
+    def test_an_undeclared_role_is_refused_naming_its_file_and_field(self):
+        payload = self.launch(role="nosuchrole", target="catalogue")
+        self.assertFalse(payload["ok"])
+        self.assertEqual(payload["reasons"][0].split(":")[0], "otto.toml")
+        self.assertIn("role 'nosuchrole' is not declared", payload["reasons"][0])
+        self.assertIn("[role.nosuchrole]", payload["reasons"][0])
+        # Nothing was minted, and no other role's instructions were rendered.
+        self.assertIsNone(payload["appointment"])
+        self.assertIsNone(payload["launch_text"])
+
+    def test_the_cli_refuses_an_undeclared_role_with_the_same_message(self):
+        self.declare()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli.main(["--root", str(self.workspace), "launch",
+                             "--role", "nosuchrole", "--target", "catalogue",
+                             "--backend", "manual", "--state-dir", str(self.state)])
+        self.assertEqual(code, 1)
+        self.assertIn("otto.toml", stderr.getvalue())
+        self.assertIn("role 'nosuchrole' is not declared", stderr.getvalue())
+
+    def test_a_declared_role_launches_with_its_own_brief(self):
+        self.declare()
+        self.write_profile()
+        payload = self.launch(role="curator", target="catalogue")
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        # A real role: the workspace's own declaration, never the default role's
+        # instructions.
+        self.assertIn("Role `curator`", payload["launch_text"])
+        self.assertIn("| `pulse` | `catalogue` | `check-in` | `check-ins/curator-pulse.md` "
+                      "| `cron 5 * * * *` | yes |", payload["launch_text"])
+        from otto.runtime.context import fallback_role_prose
+
+        borrowed = fallback_role_prose("curator").strip()
+        self.assertTrue(borrowed, "the ladder must otherwise substitute its default prose")
+        self.assertNotIn(borrowed, payload["launch_text"])
+        # ...and a real launch path: an appointment, a claim command, a delivery.
+        self.assertTrue(payload["appointment"]["appointment_id"].startswith("apt-"))
+        self.assertIn(f"otto claim --appointment {payload['appointment']['appointment_id']}",
+                      payload["launch_text"])
+        self.assertEqual(payload["delivery"]["backend"], "manual")
+        self.assertEqual(payload["delivery"]["status"], "printed")
+
+    def test_a_declared_role_reports_only_the_role_appointments_join_waiting(self):
+        self.declare()
+        self.write_profile()
+        payload = self.launch(role="curator", target="catalogue")
+
+        self.assertEqual(sorted(payload["joins"]), [ROLE_APPOINTMENTS_JOIN])
+        self.assertEqual(payload["joins"][ROLE_APPOINTMENTS_JOIN]["state"], "waiting")
+        self.assertIn("role-appointments", payload["joins"][ROLE_APPOINTMENTS_JOIN]["reason"])
+        self.assertIn("has not landed", payload["joins"][ROLE_APPOINTMENTS_JOIN]["reason"])
+
+    def test_a_shipped_ladder_role_reports_nothing_waiting(self):
+        self.write_profile()
+        payload = self.launch()
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["joins"], {})
 
 
 # --------------------------------------------------------------------------- #
