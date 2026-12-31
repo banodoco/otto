@@ -18,6 +18,7 @@ import os
 import sys
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
@@ -1080,6 +1081,114 @@ class CliWiringTests(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(sent["function"], "otto-host-ops")
         self.assertEqual(sent["payload"], {"action": "host-repin", "host_id": H1})
+
+
+class CliSystemPythonFallbackTests(unittest.TestCase):
+    """``tick-prelude.sh`` shadowing ``python3`` must not break ``otto-host``.
+
+    The prelude prepends the Otto virtualenv's ``bin`` to ``PATH``, so the
+    ``python3`` ``/usr/local/bin/otto-host`` resolves raises
+    ``ModuleNotFoundError: No module named 'boto3'`` while ``/usr/bin/python3``
+    can import it. The CLI re-execs the distro interpreter exactly once, and
+    fails closed (exit 3) in every case where it must not.
+    """
+
+    VENV_PYTHON = "/opt/otto/venv/bin/python3"
+
+    def setUp(self):
+        import cli
+        self.cli = cli
+        self.calls = []
+        self._saved = {
+            "build_client": cli.build_client,
+            "_execve": cli._execve,
+            "SYSTEM_PYTHON": cli.SYSTEM_PYTHON,
+            "function": os.environ.get("OTTO_HOST_OPS_FUNCTION"),
+            "marker": os.environ.get(cli.REEXEC_MARKER),
+        }
+        cli._execve = lambda path, args, env: self.calls.append((path, args, env))
+        os.environ["OTTO_HOST_OPS_FUNCTION"] = "otto-host-ops"
+        os.environ.pop(cli.REEXEC_MARKER, None)
+
+    def tearDown(self):
+        self.cli.build_client = self._saved["build_client"]
+        self.cli._execve = self._saved["_execve"]
+        self.cli.SYSTEM_PYTHON = self._saved["SYSTEM_PYTHON"]
+        for name, value in (("OTTO_HOST_OPS_FUNCTION", self._saved["function"]),
+                            (self.cli.REEXEC_MARKER, self._saved["marker"])):
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+
+    def _run(self, err, argv, executable=VENV_PYTHON):
+        self.cli.build_client = lambda: (_ for _ in ()).throw(err)
+        stderr = io.StringIO()
+        with mock.patch.object(sys, "executable", executable), \
+                contextlib.redirect_stderr(stderr):
+            code = self.cli.main(list(argv))
+        return code, stderr.getvalue()
+
+    @staticmethod
+    def _missing_boto3():
+        return ModuleNotFoundError("No module named 'boto3'", name="boto3")
+
+    def test_reexecs_the_distro_interpreter_when_a_venv_hides_boto3(self):
+        code, _ = self._run(self._missing_boto3(), ["stop-orphan", H1])
+        self.assertEqual([call[0] for call in self.calls], [self.cli.SYSTEM_PYTHON])
+        path, args, env = self.calls[0]
+        self.assertEqual(path, "/usr/bin/python3")
+        self.assertEqual(args, ["/usr/bin/python3", os.path.abspath(self.cli.__file__),
+                                "stop-orphan", H1])
+        self.assertEqual(env[self.cli.REEXEC_MARKER], "1")
+        self.assertEqual(env["OTTO_HOST_OPS_FUNCTION"], "otto-host-ops")
+        # The re-exec carries a copy of the environment: the marker must not
+        # leak into this process, which would silently disable a later re-exec.
+        self.assertNotIn(self.cli.REEXEC_MARKER, os.environ)
+        # ``_execve`` is stubbed here, so ``main`` reaches its fail-closed path;
+        # a real exec never returns.
+        self.assertEqual(code, 3)
+
+    def test_reexecs_when_only_the_message_names_boto3(self):
+        err = ModuleNotFoundError("No module named 'boto3'")
+        err.name = None
+        self._run(err, ["status"])
+        self.assertEqual(len(self.calls), 1)
+        self.assertEqual(self.calls[0][1], ["/usr/bin/python3",
+                                            os.path.abspath(self.cli.__file__), "status"])
+
+    def test_reexec_happens_once_only(self):
+        os.environ[self.cli.REEXEC_MARKER] = "1"
+        code, stderr = self._run(self._missing_boto3(), ["status"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, 3)
+        self.assertIn("transport error: ModuleNotFoundError", stderr)
+
+    def test_no_reexec_when_already_the_distro_interpreter(self):
+        code, stderr = self._run(self._missing_boto3(), ["inventory"],
+                                 executable=self.cli.SYSTEM_PYTHON)
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, 3)
+        self.assertIn("No module named 'boto3'", stderr)
+
+    def test_no_reexec_when_the_distro_interpreter_is_absent(self):
+        self.cli.SYSTEM_PYTHON = "/nonexistent/bin/python3"
+        code, _ = self._run(self._missing_boto3(), ["status"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, 3)
+
+    def test_no_reexec_for_a_different_missing_module(self):
+        code, stderr = self._run(ModuleNotFoundError("No module named 'json'", name="json"),
+                                 ["status"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, 3)
+        self.assertIn("transport error: ModuleNotFoundError", stderr)
+
+    def test_no_reexec_for_a_non_import_transport_error(self):
+        code, stderr = self._run(RuntimeError("lambda unavailable"), ["status"])
+        self.assertEqual(self.calls, [])
+        self.assertEqual(code, 3)
+        self.assertIn("transport error: RuntimeError: lambda unavailable", stderr)
 
 
 if __name__ == "__main__":
