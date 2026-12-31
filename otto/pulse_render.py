@@ -45,6 +45,23 @@ The dense layouts obey the vocabulary of the document they read:
   Its review age reads ``opened`` rather than ``waiting`` — and ``untouched`` only once a
   matched push proves the head moved — because no read here can prove when a reviewer was
   first asked.
+* ``OBLIGATIONS`` names every unresolved wait one scope holds on another scope's pull
+  request, once each however many reports repeated it: the scope that holds it and the
+  topic, the pull request it awaits and why that one cannot land as it stands
+  (``conflicts``, ``checks red``, ``draft``, ``superseded``, ``closed``), the due time it
+  was *first* given (``LATE`` once it passed), how many scopes it holds up and which, and
+  the role that answers for it. A ``MOVING`` row still names what it waits on, and a loud
+  obligation is never folded ahead of a routine wait: what will not fit is counted
+  ``+N more (--full)``, and ``--full`` adds every dependency, the evidence and the reason
+  the wait was raised.
+* A ``jammed by`` line says why the pull request holding a row cannot land as it stands
+  (``· conflicts``, ``· draft``) whenever the same read proved it, and an open review
+  line carries the one label its ``review_state`` maps to.
+* A host is two answers, never one: ``Host`` reads what was observed about its
+  reachability, then what was read about its own tooling — ``tooling ready``,
+  ``TOOL FAULT: worker tooling not ready`` or ``tooling unverified``. A reachable and
+  running host whose tooling failed is never printed as a healthy one, and a read that
+  carried no readiness record says nothing about tooling at all.
 """
 from __future__ import annotations
 
@@ -58,7 +75,8 @@ from .config import CATALOGUE_SKEW
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
                            WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
-                           intervention_order, intervention_phrase, intervention_urgency, login)
+                           intervention_order, intervention_phrase, intervention_urgency, login,
+                           obligation_order)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
@@ -99,6 +117,10 @@ KIND_W = 8
 WHEN_W = 15
 #: How many of a workspace's or release's loud bottlenecks a compact layout names.
 BOTTLENECK_LIMIT = 3
+#: How many loud obligations a compact layout names before it counts the rest. A local
+#: list is short; a portfolio's is not, and a reader of one still has to see which
+#: scope another scope is holding up.
+OBLIGATION_LIMIT = 6
 #: The buckets of a row's :class:`otto.pulse_events.CardFlow`, in the order a reader
 #: acts on them: what is startable first, what merely waits last. ``idle`` is left out
 #: of the line because a card in an unworked project is not work anyone can take.
@@ -128,6 +150,18 @@ REVIEW_LABELS = {'ready': 'ready', 'draft': 'draft', 'inactive': 'inactive 7d+',
                  'conflicts': 'conflicts', 'superseded': 'superseded',
                  'changes_requested': 'changes requested',
                  'waiting_on_owner': 'waiting on owner', 'waiting_on_review': 'waiting on review'}
+#: What a pull request that cannot land as it stands is called on a jam line, one plain
+#: word per ``review_state``: the states that mean it is nobody's to merge yet.
+JAM_STATES = {'conflicts': 'conflicts', 'draft': 'draft', 'superseded': 'superseded',
+              'changes_requested': 'changes requested'}
+#: What one ``Dependency.state`` reads as when the pull request it names is not open.
+DEPENDENCY_STATES = {'draft': 'draft', 'superseded': 'superseded', 'closed': 'closed',
+                     'merged': 'merged', 'unread': 'unread'}
+#: The word for a dependency whose ``merge_state`` says it cannot land as it stands.
+CONFLICT_WORD = 'conflicts'
+#: What a host's own tooling reads as, beside what is known about its reachability.
+HOST_TOOLING_WORDS = {'ready': 'tooling ready', 'failed': 'TOOL FAULT: worker tooling not ready',
+                      'unknown': 'tooling unverified'}
 #: A watcher past `waited`, matched in the label column a pull request prints.
 _LOGIN = re.compile(r'@([\w.-]+)')
 #: Where an ask says when it is owed by, most specific first. An ask that carried only a
@@ -1125,6 +1159,168 @@ def _short_gap(gap):
     return str(gap).split(': ')[0].strip()
 
 
+# --- the waits one scope holds on another --------------------------------------------
+
+def _obligation_entries(doc, full, limit=OBLIGATION_LIMIT):
+    """The ``OBLIGATIONS`` section: every wait one scope holds on another's pull request.
+
+    A document listing none prints nothing, so an absent section can only mean this read
+    found no such wait. The loud ones — blocked at once, overdue, or awaiting a pull
+    request that cannot land as it stands — come first and are never folded ahead of a
+    routine wait; what a compact layout cannot name it counts, and ``--full`` adds the
+    quieter ones, every dependency behind them and the reason each wait was raised. A row
+    and the detail under it fold as one group, so no ``awaits`` line is ever left
+    standing under the wait above it.
+    """
+    rows = sorted(doc.get('obligations') or (), key=obligation_order)
+    if not rows:
+        return []
+    loud = [row for row in rows if row.get('loud')]
+    quiet = [row for row in rows if not row.get('loud')]
+    shown = rows if full else loud[:limit]
+    entries = [(_KEEP, _field('OBLIGATIONS', obligation_head(loud, quiet)), '')]
+    for index, row in enumerate(shown):
+        group = ('obligation', index)
+        rank = _STALL if row.get('loud') else _ROW
+        entries.append((rank, obligation_line(row), 'obligation', group))
+        if full:
+            entries.extend(_group([(rank, line, 'obligation detail')
+                                   for line in _obligation_detail(row)], group))
+    folded = []
+    if not full and len(loud) > len(shown):
+        folded.append(f'{len(loud) - len(shown)} more loud')
+    if not full and quiet:
+        folded.append(plural(len(quiet), 'quieter wait'))
+    if folded:
+        counted = ' \u00b7 '.join(folded)
+        entries.append((_STALL, f'  +{counted} (--full)', 'obligation'))
+    return entries
+
+
+def obligation_head(loud, quiet, *, floor='') -> str:
+    """``6 loud · awaiting app#1222 conflicts``, or ``0 loud`` when none is loud.
+
+    The one pull request the loud waits share is named here, so the count and the thing
+    holding the scopes up are read together rather than counted apart. ``floor`` marks the
+    count a lower bound where something holding waits was not read at all — a portfolio
+    whose workspaces are not all read — so it is never taken for a total.
+    """
+    parts = [f'{floor}{len(loud)} loud']
+    if quiet:
+        parts.append(plural(len(quiet), 'quieter wait'))
+    if shared := _shared_await(loud):
+        parts.append(f'awaiting {shared}')
+    return ' \u00b7 '.join(parts)
+
+
+def _shared_await(rows) -> str:
+    """The one wait every row of ``rows`` shares, or ``''`` when they do not all share one."""
+    said = {_awaited_text(row) for row in rows}
+    holding = {str(row.get('owning_pr') or '') for row in rows}
+    return said.pop() if len(said) == 1 and len(holding) == 1 and holding.pop() else ''
+
+
+def obligation_line(row, indent='  ') -> str:
+    """One obligation: who holds it, on what, until when, what it holds, and whose it is.
+
+    The optional middle is what gives way first on a long line — the affected scopes, then
+    their count — so a reader keeps the owning scope, the awaited pull request and the due
+    time the wait was first given, whatever the scope is called.
+    """
+    subject = _obligation_subject(row)
+    awaited, due = _awaited_text(row), _obligation_due(row)
+    role = str(row.get('accountable') or '')
+    line = ''
+    for held in (_held_text(row), _held_count(row), ''):
+        line = indent + ' \u00b7 '.join(part for part in (subject, awaited, due, held, role) if part)
+        if len(line) <= WIDTH:
+            return line
+    return _clip(line)
+
+
+def _obligation_subject(row) -> str:
+    """``acme · lane:a adapter``: the workspace it was read in, the scope and the topic."""
+    where = str(row.get('workspace') or '')
+    subject = f'{row.get("scope") or ""} {_obligation_topic(row)}'.strip()
+    return f'{where} \u00b7 {subject}' if where else subject
+
+
+def _obligation_topic(row) -> str:
+    """The topic an obligation's ``run:board:topic`` id names, however many colons follow."""
+    return str(row.get('id') or '').split(':', 2)[-1].strip()
+
+
+def _obligation_due(row) -> str:
+    """``due 29 Dec 18:00Z``, and ``LATE …`` once the first due time has passed."""
+    due = str(row.get('due') or '')
+    return f'{"LATE" if row.get("overdue") else "due"} {_stamp(due)}' if due else ''
+
+
+def _held_count(row) -> str:
+    """``2 scopes``: how many distinct scopes the wait holds up, its own included."""
+    return plural(int(row.get('impact') or 1), 'scope')
+
+
+def _held_text(row) -> str:
+    """``2 scopes (lane:b)``: the count, and the other scopes it affects by name."""
+    others = [str(scope) for scope in row.get('affected_scopes') or () if scope]
+    return f'{_held_count(row)} ({", ".join(others)})' if others else _held_count(row)
+
+
+def _awaited(row):
+    """The dependency ``row`` actually waits on: its ``owning_pr``, else the first read."""
+    deps = list(row.get('dependencies') or ())
+    owning = str(row.get('owning_pr') or '')
+    return next((dep for dep in deps if str(dep.get('id') or '') == owning),
+                deps[0] if deps else None)
+
+
+def _awaited_text(row) -> str:
+    """``app#1222 conflicts``: the pull request the wait is held on, and why it cannot land.
+
+    A wait held on no pull request at all says what it is waiting for instead, so a hold
+    nobody has attached a pull request to is never printed as an empty one.
+    """
+    ref = _qualified_ref(row.get('owning_pr')) if row.get('owning_pr') else ''
+    if not ref:
+        return _short_gap(str(row.get('reason') or '')) or 'nothing attached to land it'
+    dep = _awaited(row)
+    return ' '.join([ref, *_dependency_words(dep)]) if dep is not None else ref
+
+
+def _dependency_words(dep) -> list[str]:
+    """Why one awaited pull request cannot land as it stands, in the words its read carried."""
+    words = [CONFLICT_WORD] if dep.get('merge_state') == 'conflicting' else []
+    if str(dep.get('checks') or '') == 'FAILURE':
+        words.append('checks red')
+    state = str(dep.get('state') or '')
+    if state in DEPENDENCY_STATES:
+        words.append(DEPENDENCY_STATES[state])
+    return words
+
+
+def _obligation_detail(row) -> list[str]:
+    """What ``--full`` adds: every pull request awaited, the reason, the evidence and proof."""
+    lines = []
+    for dep in row.get('dependencies') or ():
+        words = ', '.join(_dependency_words(dep))
+        lines.append(_clip(f'    awaits {_qualified_ref(dep.get("id"))}'
+                           f' \u00b7 state {dep.get("state") or DASH}'
+                           f' \u00b7 merge_state {dep.get("merge_state") or UNKNOWN}'
+                           f' \u00b7 checks {CHECK_WORDS.get(str(dep.get("checks") or ""), "unread")}'
+                           f' \u00b7 scope {dep.get("scope") or DASH}'
+                           + (f' \u00b7 {words}' if words else '')))
+    if row.get('reason'):
+        lines.extend(_wrap_detail(_field('    reason', str(row['reason']))))
+    if row.get('evidence'):
+        lines.append(_clip(f'    evidence {row["evidence"]}'))
+    if row.get('receipt') and row.get('receipt') != row.get('evidence'):
+        lines.append(_clip(f'    receipt {row["receipt"]}'))
+    if row.get('attempt'):
+        lines.append(_clip(f'    attempt {_qualified_ref(row["attempt"])}'))
+    return lines
+
+
 # --- what is being done, and the line budget ----------------------------------------
 
 def _entries(lines, priority=_KEEP, kind='', head=1):
@@ -1252,6 +1448,7 @@ def _workspace_view(doc, *, full, viewer):
     stuck = _bottleneck_entries(doc, _kind(doc), full, actions)
     entries.extend(actions.under(summary, '  '))
     entries.extend(_attention_entries(doc, viewer, full))
+    entries.extend(_obligation_entries(doc, full))
     entries.extend(stuck)
     entries.extend(_rollup_entries(doc, full, actions))
     entries.extend(_blocked_entries(doc, full, actions))
@@ -1312,9 +1509,24 @@ def _summary_block(doc, *, merged=True):
     if faults:
         lines.append(_field('Tool faults', faults))
     if (healthy := doc.get('host_healthy')) is not None:
-        lines.append(_field('Host', 'reachable and running (a host observation, not recovered work)'
-                            if healthy else 'not observed reachable and running'))
+        lines.append(_field('Host', _host_text(doc, healthy)))
     return lines
+
+
+def _host_text(doc, healthy) -> str:
+    """What the read observed about the host: reachability first, its tooling beside it.
+
+    The two are separate answers, so a host that answered one and not the other is
+    never printed as if it had answered both: a host nobody read the tooling of keeps
+    the reachability sentence exactly as it always read, and a host whose tooling
+    *failed* is named as a fault rather than left looking like a working one.
+    """
+    reach = ('reachable and running' if healthy else 'not observed reachable and running')
+    tooling = str(doc.get('host_tooling') or '')
+    if tooling not in HOST_TOOLING_WORDS:
+        return f'{reach} (a host observation, not recovered work)'
+    return _clip(f'{reach} \u00b7 {HOST_TOOLING_WORDS[tooling]} '
+                 '(a host observation, not recovered work)')
 
 
 def _flow_text(flow) -> str:
@@ -1798,11 +2010,14 @@ def _row_detail(doc, row, full, indent):
 
 
 def _jam_lines(doc, row, indent):
-    """``jammed by astrid-agent#993 → release/19/main · +2 more``.
+    """``jammed by astrid-agent#993 → release/19/main · conflicts · +2 more``.
 
     The pull request is named with its repository, so five checkouts of one organisation
     read apart, and with the branch it is landing on, so a drifted base shows as drift.
-    The other pull requests holding the same scope are counted rather than dropped.
+    Why it cannot land as it stands — a conflict the same read proved — is said beside the
+    pull request it belongs to, before any count of the others, so it can never be read as
+    the state of the whole group. The other pull requests holding the same scope are
+    counted rather than dropped.
     """
     jams = _jam_records(doc, row)
     if not jams:
@@ -1811,9 +2026,34 @@ def _jam_lines(doc, row, indent):
     line = f'{indent}  jammed by {_qualified_ref(first["ref"])}'
     if first['base']:
         line += f' \u2192 {first["base"]}'
+    if word := _jam_word(doc, first['ref']):
+        line += f' \u00b7 {word}'
     if rest:
         line += f' \u00b7 +{len(rest)} more'
     return [_clip(line)]
+
+
+def _jam_word(doc, ref) -> str:
+    """Why the pull request jamming a row cannot land as it stands, ``''`` when nothing read it.
+
+    The answer is taken off the document's own rows and never guessed: the open pull
+    request's ``review_state`` first, so a jam reads in the same word as the review line
+    above it, then the ``merge_state`` one of the document's obligations awaited it with —
+    which is how a conflict is known on a read that listed the pull request but never
+    classified its review.
+    """
+    state = str((_pull_row(doc, ref) or {}).get('review_state') or '')
+    if word := JAM_STATES.get(state, ''):
+        return word
+    return CONFLICT_WORD if any(
+        str(dep.get('id') or '') == str(ref or '') and dep.get('merge_state') == 'conflicting'
+        for row in doc.get('obligations') or () for dep in row.get('dependencies') or ()) else ''
+
+
+def _pull_row(doc, ref):
+    """The document's own ``open_prs`` row for ``ref``, or ``None`` when it listed none."""
+    return next((row for row in doc.get('open_prs') or ()
+                 if str(row.get('id') or '') == str(ref or '')), None)
 
 
 def _jam_records(doc, row) -> list[dict]:
@@ -1897,6 +2137,7 @@ def _lane_view(doc, *, full, viewer):
     stuck = _bottleneck_entries(doc, 'lane', full, actions)
     entries.extend(actions.under(summary, '  '))
     entries.extend(_attention_entries(doc, viewer, full))
+    entries.extend(_obligation_entries(doc, full))
     entries.extend(stuck)
     entries.extend(_project_entries(doc, table, full, actions))
     entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
@@ -2161,6 +2402,7 @@ def _project_view(doc, *, full, viewer):
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
     lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
     lines.extend(entry[1] for entry in _attention_entries(doc, viewer, full))
+    lines.extend(entry[1] for entry in _obligation_entries(doc, full))
     lines.extend(_checkpoint_table(doc, shown, actions))
     lines.extend(entry[1] for entry in _stale_entries(doc, actions))
     lines.extend(_landed_lines(doc, full))

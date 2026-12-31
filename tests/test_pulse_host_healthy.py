@@ -27,8 +27,8 @@ TASK = 'task:a/A-1'
 SEEN = END - timedelta(minutes=1)
 
 
-def host(*, reachable=True, running=True, at=SEEN):
-    return HostObservation('fleet-1', at, reachable, running)
+def host(*, reachable=True, running=True, at=SEEN, tool_readiness=None):
+    return HostObservation('fleet-1', at, reachable, running, tool_readiness=tool_readiness)
 
 
 def snapshot(*, observed=None, ttl=timedelta(minutes=5), **kept):
@@ -146,6 +146,19 @@ class AdditiveOnPulseTwo(Case):
         self.assertEqual({key: value for key, value in seen.items() if key != 'host_healthy'},
                          {key: value for key, value in bare.items()
                           if key != 'elapsed_s'} | {'elapsed_s': seen['elapsed_s']})
+
+    def test_a_running_host_with_failed_tooling_is_healthy_and_its_tooling_is_not(self):
+        failed = self.document(host(tool_readiness=ToolReadiness(status='failed')))
+        self.assertIs(failed.host_healthy, True)
+        self.assertEqual(failed.host_tooling, 'failed')
+        self.assertEqual(json.loads(failed.to_json())['host_tooling'], 'failed')
+        # A record that proves nothing is ``unknown``, never promoted to ``ready``.
+        self.assertEqual(self.document(host(tool_readiness=ToolReadiness(status='ready'))).host_tooling,
+                         'unknown')
+        # And a read whose source carried no record at all answers nothing.
+        plain = self.document(host())
+        self.assertIsNone(plain.host_tooling)
+        self.assertNotIn('host_tooling', json.loads(plain.to_json()))
 
     def test_the_rendered_host_line_claims_an_observation_and_no_recovery(self):
         healthy = render_pulse(self.document(host()))

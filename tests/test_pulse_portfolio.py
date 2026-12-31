@@ -19,9 +19,9 @@ from unittest import mock
 from otto import cli, gh, templates
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow,
-                               InterventionRow, ProofRow, PulseV2, UnknownViewer, WindowCounts,
-                               age_text)
+from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow, Dependency,
+                               InterventionRow, Obligation, ProofRow, PulseV2, UnknownViewer,
+                               WindowCounts, age_text)
 from otto import pulse_portfolio as portfolio
 from otto.pulse_render import render_interventions
 
@@ -503,11 +503,12 @@ def child(scope, state, action='', bottleneck_ids=()):
 
 def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
            interventions=lambda name: (), unread=0, state='QUIET', bottlenecks=lambda name: (),
-           bases=lambda name: (), shown=None):
+           bases=lambda name: (), shown=None, obligations=lambda name: (), tooling=lambda name: None):
     """A member reader answering from fixtures, as the workspace named by its checkout.
 
     ``bottlenecks`` is the member's own table; ``shown`` the ids its row names, ``None``
-    for all of them. ``bases`` is its base CI, one ``BranchCheck`` per branch.
+    for all of them. ``bases`` is its base CI, one ``BranchCheck`` per branch, and
+    ``tooling`` its host's tool readiness — ``None`` for a read that never asked.
     """
     def read_member(workspace, *, viewer, windows, end, **_):
         name = workspace.name
@@ -520,9 +521,23 @@ def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
                              last_heard_s=None, bottleneck_ids=named),
             children=tuple(children(name)), asks=tuple(asks(name)), gaps=tuple(gaps(name)),
             interventions=tuple(interventions(name)), boards_unread=unread,
-            bottlenecks=listed, base_checks=tuple(bases(name)),
-            viewer=viewer, workspace=f'workspace:{name}')
+            bottlenecks=listed, base_checks=tuple(bases(name)), obligations=tuple(obligations(name)),
+            host_tooling=tooling(name), viewer=viewer, workspace=f'workspace:{name}')
     return read_member
+
+
+def waiting(scope, subject, **overrides):
+    """One obligation as a member hands it over: a scope held on someone else's pull request."""
+    facts = dict(id=f'r:org/app#10:{subject}', scope=scope, affected_scopes=('lane:other',),
+                 accountable='lead', reason=f'nothing ready with {subject} outstanding',
+                 review_basis='blocked', since='2026-12-29T14:55:00+00:00',
+                 due='2026-12-29T18:00Z', overdue=False, attempt='',
+                 evidence='https://github.com/org/app/issues/10#issuecomment-1', receipt='',
+                 owning_pr='org/app#1222',
+                 dependencies=(Dependency('org/app#1222', 'open', 'conflicting', None, 'lane:b'),),
+                 loud=True, impact=2)
+    facts.update(overrides)
+    return Obligation(**facts)
 
 
 def attempted(scope, *, state='MISSED', **overrides):
@@ -897,6 +912,143 @@ class BottleneckTests(Fixture):
                                         '3 free at once \u00b7 4 in a row'), card)
         self.assertTrue(card.endswith('\u2026'), card)
         self.assertLessEqual(len(card), 100)
+
+
+class CrossScopeTests(Fixture):
+    """What one workspace waits on for another is the reason a Hub reads at all.
+
+    Two members hold the same six topics on the same pull request: each member's own
+    reading is printed under its own name, and neither is folded into the other just
+    because the topic and the pull request happen to read the same.
+    """
+
+    TOPICS = ('adapter', 'pin', 'docs', 'qa', 'ship', 't-2')
+
+    def members(self, *names):
+        for name in names:
+            self.member(name, [(f'acme/{name}', 'deliverable')])
+        self.hub()
+
+    def waits(self, *names, scope='lane:a', **overrides):
+        """A reader whose members each hold the six topics, in their own workspace."""
+        return reader(obligations=lambda name: [waiting(scope, topic, **overrides)
+                                                for topic in self.TOPICS] if name in names else ())
+
+    def section(self, text):
+        lines_ = text.splitlines()
+        start = next(index for index, line in enumerate(lines_) if line.startswith('OBLIGATIONS'))
+        tail = lines_[start + 1:]
+        return lines_[start:start + 1 + min((index for index, line in enumerate(tail)
+                                             if not line.startswith('  ')), default=len(tail))]
+
+    def test_each_workspaces_waits_are_namespaced_and_never_merged_into_one_row(self):
+        self.members('alpha', 'beta')
+        result = self.read(read_member=self.waits('alpha', 'beta'))
+
+        self.assertEqual(len(result.document.obligations), 12)
+        section = self.section(portfolio.render_portfolio(result))
+        self.assertEqual(section[0].split()[:2], ['OBLIGATIONS', '12'])
+        self.assertIn('awaiting app#1222 conflicts', section[0])
+        rows = [line for line in section if line.startswith('  ')]
+        self.assertEqual(len(rows), 7)
+        self.assertEqual([line.split()[0] for line in rows[:6]], ['alpha'] * 6)
+        listed = '\n'.join(section)
+        for topic in self.TOPICS:
+            self.assertIn(f'  alpha \u00b7 lane:a {topic} \u00b7 app#1222 conflicts', listed)
+        self.assertNotIn('beta \u00b7', listed)
+
+        whole = '\n'.join(self.section(portfolio.render_portfolio(result, full=True)))
+        self.assertEqual(len([line for line in self.section(portfolio.render_portfolio(
+            result, full=True)) if line.startswith('  ')]), 12)
+        for name in ('alpha', 'beta'):
+            for topic in self.TOPICS:
+                self.assertIn(f'  {name} \u00b7 lane:a {topic} \u00b7 app#1222 conflicts', whole)
+        # The same wait read by two workspaces is two waits, each with its own receipt.
+        self.assertEqual(len({(row['workspace'], row['id']) for row in result.document.obligations}),
+                         12)
+
+    def test_a_workspace_reading_one_wait_twice_never_counts_it_twice(self):
+        self.members('alpha')
+        twice = reader(obligations=lambda name: [waiting('lane:a', 'adapter')] * 2
+                       if name == 'alpha' else ())
+        result = self.read(read_member=twice)
+
+        self.assertEqual([(row['workspace'], row['id']) for row in result.document.obligations],
+                         [('alpha', 'r:org/app#10:adapter')])
+        self.assertEqual(len(self.section(portfolio.render_portfolio(result))), 2)
+
+    def test_an_unread_workspace_makes_the_wait_count_a_floor_never_a_total(self):
+        self.members('alpha', 'beta')
+        whole = self.waits('alpha', 'beta')
+
+        def down(workspace, **kwargs):
+            if workspace.name == 'beta':
+                raise ValueError('boards are down')
+            return whole(workspace, **kwargs)
+
+        section = self.section(portfolio.render_portfolio(self.read(read_member=down)))
+        self.assertEqual(section[0].split()[:3], ['OBLIGATIONS', '\u22656', 'loud'])
+
+    def test_each_wait_stays_inside_both_bounds_however_many_workspaces_hold_one(self):
+        names = [f'member-{index:02}' for index in range(12)]
+        self.members(*names)
+        result = self.read(read_member=self.waits(*names))
+        text = portfolio.render_portfolio(result).splitlines()
+        self.assertEqual(len(result.document.obligations), 72)
+        self.assertLessEqual(len(text), 45)
+        self.assertLessEqual(max(map(len, text)), 100)
+        self.assertEqual(self.section('\n'.join(text))[-1], '  +66 more (--full)')
+
+    def test_a_faulted_host_is_named_while_a_ready_and_a_silent_one_are_never_suspected(self):
+        self.members('alpha', 'beta', 'gamma', 'delta')
+        result = self.read(read_member=reader(tooling={
+            'alpha': 'ready', 'beta': 'failed', 'gamma': 'unknown'}.get))
+        tooling, = [line for line in portfolio.render_portfolio(result).splitlines()
+                    if line.startswith('Tooling')]
+
+        self.assertEqual(tooling, 'Tooling   FAULT beta \u00b7 unverified gamma')
+        self.assertEqual((result.document.tool_faults, result.document.tooling_unverified),
+                         (('beta',), ('gamma',)))
+
+    def test_a_faulted_host_is_never_read_as_a_workspace_nobody_could_read(self):
+        self.members('alpha')
+        failed = reader(tooling=lambda name: 'failed' if name == 'alpha' else None)
+        result = self.read(read_member=failed)
+        self.assertTrue(result.document.complete)
+        self.assertEqual([row.status for row in result.document.workspaces], ['ok', 'ok'])
+        self.assertEqual((rows(result)['alpha'].status, rows(result)['alpha'].verdict),
+                         ('ok', 'QUIET'))
+        self.assertIn('Tooling   FAULT alpha', portfolio.render_portfolio(result))
+
+    def test_a_run_of_faulted_hosts_stays_one_line_and_counts_the_rest(self):
+        names = [f'member-{index:02}' for index in range(5)]
+        self.members(*names)
+        result = self.read(read_member=reader(tooling=lambda name: 'failed'))
+        # Every workspace read here faulted, the Hub's own row beside its members.
+        self.assertEqual(result.document.tool_faults, (*names, 'hub'))
+        self.assertIn('Tooling   FAULT member-00, member-01, member-02 +3',
+                      portfolio.render_portfolio(result).splitlines())
+
+    def test_a_read_that_never_asked_about_tooling_prints_no_line_and_no_claim(self):
+        self.members('alpha')
+        result = self.read(read_member=reader())
+        self.assertNotIn('Tooling', portfolio.render_portfolio(result))
+        self.assertEqual((result.document.tool_faults, result.document.tooling_unverified),
+                         ((), ()))
+
+    def test_the_emitted_portfolio_carries_the_waits_and_drops_the_tables_it_has_none_of(self):
+        self.members('alpha', 'beta')
+        result = self.read(read_member=self.waits('alpha', 'beta'))
+        emitted = json.loads(portfolio.portfolio_json(result.document))
+        self.assertEqual([(row['workspace'], row['id'], row['loud'])
+                          for row in emitted['obligations'][:2]],
+                         [('alpha', 'r:org/app#10:adapter', True),
+                          ('alpha', 'r:org/app#10:docs', True)])
+        self.assertEqual(len(emitted['obligations']), 12)
+        quiet = json.loads(portfolio.portfolio_json(self.read(read_member=reader()).document))
+        self.assertNotIn('obligations', quiet)
+        self.assertNotIn('tool_faults', quiet)
+        self.assertNotIn('tooling_unverified', quiet)
 
 
 class ChairmanTests(Fixture):

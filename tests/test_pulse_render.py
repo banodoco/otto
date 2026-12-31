@@ -11,17 +11,23 @@ exactly as it did.
 """
 from __future__ import annotations
 
-from dataclasses import fields
+from dataclasses import fields, replace
+from datetime import timedelta
 import json
 from pathlib import Path
 import re
 import unittest
 
+from otto.packs.boards.checkin import parse_pulse
+from otto.pulse import build_pulse
 from otto.pulse import render_pulse as reexported
+from otto.pulse_claims import extract_board_claims
 from otto.pulse_events import (AskItem, BlockerItem, CardCheckpoint, CardRow, ChildRow,
-                               DEFAULT_VIEWER, PulseV2, StaleWait, WindowCounts, change_row)
-from otto.pulse_render import HEIGHT, WIDTH, render_pulse
+                               DEFAULT_VIEWER, PulseEventsBundle, PulseV2, StaleWait, WindowCounts,
+                               _canonical_ref, change_row)
+from otto.pulse_render import HEIGHT, OBLIGATION_LIMIT, WIDTH, render_pulse
 from otto.surfaces import Change, instant
+import test_pulse_hold_review as hold
 
 SAMPLE = json.loads((Path(__file__).parent / 'fixtures/pulse_v2_sample.json').read_text())
 #: The same zooms plus a release, with every additive field filled.
@@ -114,6 +120,53 @@ def typed(document):
                         ('checkpoints', CardCheckpoint)):
         values[table] = tuple(kind(**row) for row in values[table])
     return PulseV2(**values)
+
+
+#: The sibling landing beside the held wait, and the cross-project pull request it awaits.
+SIBLING = Change('org/app#1249', 'live', hold.NOW - timedelta(minutes=110), 'task:widget/T-20')
+SUPPLIER = Change('org/app#1222', 'in-review', hold.NOW - timedelta(days=2), 'lane:b',
+                  pr_number=1222)
+#: The six topics Otto #590 held, in the order the replay's own board posted them.
+TOPICS = hold.TOPICS
+
+
+def replay(scope, *, conflicted=True, **kwargs):
+    """Otto #590's 22:48Z check-in, read at ``scope``: six held waits on ``org/app#1222``.
+
+    The same graph, posts and clock every time, so a render asserted against it cannot
+    drift with a fixture edit somewhere else.
+    """
+    posts = (hold.stalled(1, 5),)
+    claims, _ = extract_board_claims(
+        hold.GRAPH, hold.DECLARED, posts, set(hold.DECLARED.boards), (hold.CARD,), (), hold.NOW,
+        lambda ref, repo: _canonical_ref(ref, repo, ['org/app']),
+        checkin=parse_pulse, parents=hold.PARENTS)
+    events = PulseEventsBundle(cards=(hold.CARD,), board_claims=claims)
+    return build_pulse(hold.GRAPH, end=hold.NOW, events=events, scope=scope,
+                       changes=(SIBLING, replace(SUPPLIER, conflicted=conflicted)), **kwargs)
+
+
+def crowded(count=9, scope='release:one'):
+    """The replay with ``count`` loud waits on it, so the section has to count what it folds."""
+    document = replay(scope).to_dict()
+    rows = document['obligations']
+    document['obligations'] = [{**rows[index % len(rows)], 'id': f'r:org/app#10:w{index:02}'}
+                               for index in range(count)]
+    return document
+
+
+def obligations(text):
+    """The ``OBLIGATIONS`` section and the rows under it, up to the next section."""
+    lines_ = lines(text)
+    start = next(index for index, line in enumerate(lines_) if line.startswith('OBLIGATIONS'))
+    tail = lines_[start + 1:]
+    return lines_[start:start + 1 + min((index for index, line in enumerate(tail)
+                                         if not line.startswith('  ')), default=len(tail))]
+
+
+def rows_of(section):
+    """The rows of a section, never the indented detail lines under them."""
+    return [line for line in section if line.startswith('  ') and not line.startswith('    ')]
 
 
 def report_v1(**overrides):
@@ -1115,6 +1168,227 @@ class Drills(unittest.TestCase):
         self.assertNotIn('waiting on a second host', folded)
         self.assertIn('waiting on a second host  [resolved]',
                       render_pulse(document, full=True))
+
+
+class SupplierWaits(unittest.TestCase):
+    """Otto #590: a MOVING lane still names the scope it is held up by, and on what.
+
+    ``replay`` reads the check-in itself, so these assertions hold the whole path from
+    the board posts to the page: six loud waits on one cross-project pull request that
+    cannot land, whose due time has been carried unchanged since the wait was raised.
+    """
+
+    ZOOMS = ('workspace:w', 'release:one', 'lane:a', 'lane:b')
+
+    def test_the_replay_names_every_loud_wait_at_every_zoom_inside_both_budgets(self):
+        for scope in self.ZOOMS:
+            rendered = render_pulse(replay(scope))
+            section = obligations(rendered)
+            with self.subTest(scope=scope):
+                self.assertLessEqual(max(map(len, lines(rendered))), WIDTH)
+                self.assertLessEqual(len(lines(rendered)), HEIGHT)
+                text = '\n'.join(section)
+                self.assertEqual(len(section), 7)
+                self.assertEqual(section[0].split()[:2], ['OBLIGATIONS', '6'])
+                self.assertIn('awaiting app#1222 conflicts', section[0])
+                for topic in TOPICS:
+                    self.assertIn(topic, text, topic)
+                # Every row names the scope that holds the wait, the pull request it is
+                # held on and why that one cannot land, the due time it was first given,
+                # the scopes it holds up, and the role that answers for it.
+                for row in section[1:]:
+                    self.assertLessEqual(len(row), WIDTH)
+                    self.assertIn('app#1222 conflicts', row)
+                    self.assertIn('due 29 Dec 18:00Z', row)
+                    self.assertIn('2 scopes (lane:b)', row)
+                    self.assertTrue(row.endswith('lead'), row)
+
+    def test_a_lane_that_moved_an_hour_ago_is_moving_and_still_names_what_holds_it(self):
+        document = replay('lane:a')
+        self.assertEqual((document.summary.state, len(document.obligations)), ('MOVING', 6))
+        text = render_pulse(document)
+        self.assertTrue(lines(text)[0].startswith('lane:a · MOVING'), lines(text)[0])
+        self.assertEqual(obligations(text)[0].split()[:2], ['OBLIGATIONS', '6'])
+        self.assertEqual([row.split(' \u00b7 ')[0] for row in obligations(text)[1:]],
+                         ['  lane:a adapter', '  lane:a docs', '  lane:a pin', '  lane:a qa',
+                          '  lane:a ship', '  project:widget t-2'])
+
+    def test_the_project_that_holds_one_wait_shows_that_one_and_no_other_lane(self):
+        section = obligations(render_pulse(replay('project:widget')))
+        self.assertEqual([row.split(' \u00b7 ')[0] for row in section],
+                         ['OBLIGATIONS       1 loud', '  project:widget t-2'])
+        self.assertNotIn('lane:a', '\n'.join(section))
+
+    def test_a_wait_no_longer_awaiting_a_conflicting_pull_request_stops_reading_as_stuck(self):
+        # A mergeable, unread-merge-state supplier is still a wait: it just is not loud
+        # about a conflict, so the word is gone and the pull request is still named.
+        text = render_pulse(replay('release:one', conflicted=False))
+        self.assertIn('awaiting app#1222', text)
+        self.assertNotIn('app#1222 conflicts', text)
+
+    def test_full_lists_every_wait_with_the_dependencies_the_reason_and_the_evidence(self):
+        section = obligations(render_pulse(replay('release:one'), full=True))
+        # Six rows, each of them four lines deep, and the wait the project holds last.
+        self.assertEqual(len(section), 31)
+        self.assertEqual([row.split(' \u00b7 ')[0] for row in rows_of(section)],
+                         ['  lane:a adapter', '  lane:a docs', '  lane:a pin', '  lane:a qa',
+                          '  lane:a ship', '  project:widget t-2'])
+        self.assertEqual([line.split('        ')[0] for line in section
+                          if line.startswith('    reason')], ['    reason'] * 6)
+        # Each wait carries its own dependency, the reason it was raised, and its own
+        # evidence — never the render's clock, and never another row's.
+        self.assertEqual([line for line in section
+                          if line.startswith('    awaits')].count(
+                              '    awaits app#1222 \u00b7 state open \u00b7 merge_state '
+                              'conflicting \u00b7 checks unread \u00b7 scope lane:b \u00b7 '
+                              'conflic\u2026'), 6)
+        self.assertEqual([line for line in section if line.startswith('    evidence')],
+                         ['    evidence https://github.com/org/app/issues/10#issuecomment-1'] * 6)
+
+    def test_a_compact_layout_counts_the_loud_waits_it_cannot_name_and_folds_none_silently(self):
+        document = crowded(9)
+        folded = render_pulse(document)
+        section = obligations(folded)
+        self.assertEqual(len(section), OBLIGATION_LIMIT + 2)
+        self.assertEqual(section[-1], '  +3 more loud (--full)')
+        self.assertEqual(folded.count('app#1222 conflicts'), OBLIGATION_LIMIT + 1)
+        self.assertEqual(len(obligations(render_pulse(document, full=True))), 46)
+
+    def test_a_loud_wait_outlives_a_deep_run_of_routine_parked_waits(self):
+        document = astrid(waits=40)
+        document['obligations'] = crowded(9)['obligations']
+        document['summary'] = {**document['summary'], 'state': 'MOVING'}
+        text = render_pulse(document)
+        self.assertLessEqual(len(lines(text)), HEIGHT)
+        self.assertIn('OBLIGATIONS', text)
+        self.assertIn('app#1222 conflicts', text)
+
+    def test_a_wait_held_on_nothing_says_what_it_is_waiting_for(self):
+        document = copy('workspace')
+        document['obligations'] = [{
+            'id': 'r:org/app#10:adapter', 'scope': 'lane:a', 'affected_scopes': (),
+            'accountable': 'lead', 'reason': 'nothing ready while the adapter is missing',
+            'review_basis': 'idle', 'since': '2026-12-29T14:55:00+00:00', 'due': '',
+            'overdue': False, 'attempt': '', 'evidence': '', 'receipt': '', 'owning_pr': '',
+            'dependencies': (), 'loud': False, 'impact': 1}]
+        self.assertEqual(obligations(render_pulse(document))[0],
+                         'OBLIGATIONS       0 loud \u00b7 1 quieter wait')
+        section = obligations(render_pulse(document, full=True))
+        row, = rows_of(section)
+        self.assertEqual(row, '  lane:a adapter \u00b7 nothing ready while the adapter is missing '
+                              '\u00b7 1 scope \u00b7 lead')
+        # Nothing read its dependency, so it promises no instant and names no pull request.
+        self.assertNotIn('due', row)
+        self.assertNotIn('awaits', '\n'.join(section))
+
+    def test_a_passed_due_time_reads_late_and_keeps_the_instant_it_was_first_given(self):
+        document = copy('workspace')
+        row = crowded(1)['obligations'][0]
+        document['obligations'] = [{**row, 'due': '2026-12-29T08:00Z', 'overdue': True}]
+        self.assertIn('LATE 29 Dec 08:00Z', render_pulse(document))
+        self.assertNotIn('due 29 Dec 08:00Z', render_pulse(document))
+        self.assertEqual(render_pulse(document, full=True).count('LATE'), 1)
+
+    def test_a_document_with_no_wait_prints_no_section_at_all(self):
+        self.assertNotIn('OBLIGATIONS', render('workspace'))
+        self.assertNotIn('OBLIGATIONS', render('workspace', full=True))
+
+    def test_a_long_scope_gives_up_the_scopes_it_affects_before_the_promise(self):
+        document = copy('workspace')
+        row = crowded(1)['obligations'][0]
+        document['obligations'] = [{**row, 'scope': 'lane:runtime-and-allocation',
+                                    'affected_scopes': ('lane:interoperable-packs',),
+                                    'accountable': 'runtime-orchestrator'}]
+        line, = obligations(render_pulse(document))[1:]
+        self.assertLessEqual(len(line), WIDTH)
+        self.assertIn('app#1222 conflicts', line)
+        self.assertIn('due 29 Dec 18:00Z', line)
+        self.assertTrue(line.endswith('runtime-orchestrator'), line)
+
+
+class JamStates(unittest.TestCase):
+    """A pull request named as the jam says why it cannot land as it stands."""
+
+    def jammed(self, ref, **row):
+        """The reported compact layout with ``ref`` jamming ``lane:fixes``.
+
+        ``ref`` is one the sample already lists as an open pull request, so the word
+        printed comes from that row's own ``review_state`` and nothing else.
+        """
+        document = astrid(waits=0)
+        next(child for child in document['children']
+             if child['scope'] == 'lane:fixes').update(jammed_by=ref, overdue_jams=[{'id': ref}])
+        listed, = [line for line in document['open_prs'] if line['id'] == ref]
+        listed.update(row)
+        return [line.strip() for line in lines(render_pulse(document)) if 'jammed by' in line]
+
+    def test_a_conflicting_jam_says_conflicts_beside_the_pull_request_it_belongs_to(self):
+        self.assertEqual(self.jammed('banodoco/otto#711'),
+                         ['jammed by otto#711 \u2192 main \u00b7 conflicts',
+                          'jammed by otto#541'])
+
+    def test_a_draft_or_superseded_jam_reads_in_its_own_word(self):
+        self.assertEqual(self.jammed('banodoco/otto#883')[0],
+                         'jammed by otto#883 \u2192 main \u00b7 draft')
+        self.assertEqual(self.jammed('banodoco/otto#1058')[0],
+                         'jammed by otto#1058 \u2192 main \u00b7 superseded')
+
+    def test_a_jam_nothing_read_about_stays_silent_rather_than_guessing(self):
+        self.assertEqual(self.jammed('banodoco/otto#918'), ['jammed by otto#918 \u2192 main',
+                                                            'jammed by otto#541'])
+
+    def test_a_wait_that_awaits_a_conflicting_pull_request_marks_the_jam_that_names_it(self):
+        document = astrid(waits=0)
+        next(child for child in document['children']
+             if child['scope'] == 'lane:fixes').update(jammed_by='org/app#1222',
+                                                       overdue_jams=[{'id': 'org/app#1222'}])
+        document['obligations'] = crowded(1)['obligations']
+        self.assertIn('jammed by app#1222 \u00b7 conflicts', render_pulse(document))
+
+    def test_a_jam_is_never_marked_by_a_wait_awaiting_something_else(self):
+        document = astrid(waits=0)
+        next(child for child in document['children']
+             if child['scope'] == 'lane:fixes').update(jammed_by='org/app#999',
+                                                       overdue_jams=[{'id': 'org/app#999'}])
+        document['obligations'] = crowded(1)['obligations']
+        self.assertIn('jammed by app#999', render_pulse(document))
+        self.assertNotIn('jammed by app#999 \u00b7 conflicts', render_pulse(document))
+
+
+class HostTooling(unittest.TestCase):
+    """A host is two answers: reachability, and the tooling that runs its work."""
+
+    def host(self, **fields):
+        document = copy('lane')
+        document.update(fields)
+        return render_pulse(document)
+
+    def test_a_host_whose_tooling_failed_is_never_printed_as_a_healthy_one(self):
+        line, = [line for line in lines(self.host(host_healthy=True, host_tooling='failed'))
+                 if line.startswith('Host')]
+        self.assertIn('reachable and running', line)
+        self.assertIn('TOOL FAULT: worker tooling not ready', line)
+        self.assertNotIn('all healthy', line)
+
+    def test_readiness_nobody_proved_reads_unverified_and_never_ready(self):
+        line, = [line for line in lines(self.host(host_healthy=True, host_tooling='unknown'))
+                 if line.startswith('Host')]
+        self.assertIn('tooling unverified', line)
+        self.assertNotIn('tooling ready', line)
+
+    def test_a_ready_host_says_so_and_a_read_that_never_asked_keeps_its_old_line(self):
+        self.assertIn('tooling ready', self.host(host_healthy=True, host_tooling='ready'))
+        asked = self.host(host_healthy=True, host_tooling='ready')
+        silent = self.host(host_healthy=True)
+        self.assertNotIn('tooling', silent)
+        self.assertIn('not recovered work', silent)
+        self.assertNotEqual(asked, silent)
+
+    def test_a_down_host_with_failed_tooling_says_both_and_claims_neither_as_recovered(self):
+        line, = [line for line in lines(self.host(host_healthy=False, host_tooling='failed'))
+                 if line.startswith('Host')]
+        self.assertIn('not observed reachable and running', line)
+        self.assertIn('TOOL FAULT', line)
 
 
 class Documents(unittest.TestCase):

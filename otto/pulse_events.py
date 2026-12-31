@@ -73,8 +73,14 @@ Document rules:
   project the document covers, so its summary's ``cards_started`` is a lower bound or,
   where nothing could observe a start, null; ``omitted`` counts the rows
   :meth:`PulseV2.to_json` dropped, per table.
+* ``host_tooling`` is the *other* answer about the host ``host_healthy`` observes: the
+  tooling on it, ``ready``, ``failed`` or ``unknown``, and absent when the read carried
+  no readiness record. A reachable, running host with failed tooling is still
+  ``host_healthy`` ``True``, so the two are never read as one.
 * An ``otto.pulse.portfolio/1`` document (:class:`PortfolioDocument`) is one row per
-  workspace read, plus the viewer's asks and the stalls across them.
+  workspace read, plus the viewer's asks and the stalls across them. It also folds up
+  each workspace's ``obligations`` rows, namespaced by their workspace, and the
+  workspaces whose host tooling failed or was never proven.
 * ``workspace`` names the workspace on the document and on every signal row, so a
   hub merging documents can tell them apart. An ask's ``id``, else its ``receipt``,
   identifies it across reads. An empty ``workspace`` or ``id`` is omitted.
@@ -201,7 +207,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
                           'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
                           'obligations', 'expected_dispatches', 'expected_dispatch_coverage',
-                          'host_healthy')
+                          'host_healthy', 'host_tooling')
 
 
 @dataclass(frozen=True)
@@ -470,6 +476,19 @@ def bottleneck_order(row) -> tuple:
     then the most held."""
     return (not row['loud'], _KIND_RANK.index(row['kind']), -row['held'],
             row.get('workspace', ''), row['id'])
+
+
+def obligation_order(row) -> tuple:
+    """The sort key of one obligation, mapping or record: loud first, then overdue,
+    then the widest wait, then its original due time.
+
+    The order :func:`otto.pulse._obligations` leaves a document's own list in, so a
+    portfolio of several workspaces reads its rows in the one order a reader sorts by.
+    ``workspace`` and ``id`` break ties, so two workspaces reading one board sort
+    repeatably and no wait is read twice.
+    """
+    return (not row['loud'], not row['overdue'], -int(row['impact'] or 1),
+            row.get('due') or '~', row.get('workspace') or '', row['id'])
 
 
 @dataclass(frozen=True)
@@ -782,6 +801,12 @@ class PulseV2:
     #: ``None`` (and absent from the JSON) when none was observed. A host observation
     #: only: no task, ask or intervention state reads it.
     host_healthy: bool | None = None
+    #: The tooling on that same host, as ``otto.core.tool_readiness.classify`` read it:
+    #: ``ready``, ``failed`` or ``unknown``. ``None`` (and absent from the JSON) when the
+    #: observation carried no readiness record at all, so a read that never asked says
+    #: nothing rather than ``ready``. The *other* question about the host: one that is
+    #: reachable and running with failed tooling is still ``host_healthy`` ``True``.
+    host_tooling: str | None = None
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
@@ -950,6 +975,18 @@ class PortfolioDocument:
     #: Each member's ``bottlenecks`` rows with their ``workspace``, in
     #: :func:`bottleneck_order`; omitted while empty.
     bottlenecks: tuple[dict, ...] = ()
+    #: Each member's ``obligations`` rows with their ``workspace``, in
+    #: :func:`obligation_order`; omitted while empty. One row per wait per workspace:
+    #: the same wait read by two workspaces stays two rows, because each is that
+    #: workspace's own reading, and a wait one workspace reported twice is one row.
+    obligations: tuple[dict, ...] = ()
+    #: The workspaces whose own pulse document reported the dispatcher host's worker
+    #: tooling *failed*, then those whose readiness was never proven; omitted while
+    #: both are empty. Reachability is a separate fact: a host listed here may be
+    #: reachable and running, and a workspace whose host was never observed is in
+    #: neither list.
+    tool_faults: tuple[str, ...] = ()
+    tooling_unverified: tuple[str, ...] = ()
 
     def to_dict(self) -> dict:
         """The JSON object at :data:`PORTFOLIO_SCHEMA`; tuples serialise as arrays.
@@ -968,8 +1005,9 @@ class PortfolioDocument:
         for row in document['bottlenecks']:
             if not row.get('serial_reason'):
                 row.pop('serial_reason', None)
-        if not document['bottlenecks']:
-            del document['bottlenecks']
+        for table in ('bottlenecks', 'obligations', 'tool_faults', 'tooling_unverified'):
+            if not document[table]:
+                del document[table]
         return document
 
     def to_json(self, max_bytes: int = SIZE_LIMIT) -> str:
@@ -1037,16 +1075,19 @@ def _trim_portfolio_lists(document):
 
 
 #: How an emitted portfolio shrinks, in order: quiet bottlenecks and long id lists,
-#: then the less urgent interventions, the viewer's asks, the stalls and the
-#: bottlenecks, each table down to its most urgent few, then away altogether.
+#: then the less urgent interventions, the viewer's asks, the stalls, the
+#: bottlenecks and the obligations, each table down to its most urgent few, then
+#: away altogether. An obligation goes last of the readings a reader acts on,
+#: because it is what says which scope another scope is holding up.
 _PORTFOLIO_SHRINK = (
     _drop_quiet_portfolio_bottlenecks, _trim_portfolio_lists,
     lambda d: _drop_rows(d, 'interventions', 60), lambda d: _drop_rows(d, 'asks', 20),
-    lambda d: _drop_rows(d, 'stalls', 20),
+    lambda d: _drop_rows(d, 'stalls', 20), lambda d: _drop_rows(d, 'obligations', 20),
     lambda d: _fold_portfolio_bottlenecks(d, _BOTTLENECKS_KEPT),
     lambda d: _drop_rows(d, 'interventions', 20), lambda d: _drop_rows(d, 'interventions', 0),
     lambda d: _fold_portfolio_bottlenecks(d, 0),
-    lambda d: _drop_rows(d, 'asks', 0), lambda d: _drop_rows(d, 'stalls', 0))
+    lambda d: _drop_rows(d, 'asks', 0), lambda d: _drop_rows(d, 'stalls', 0),
+    lambda d: _drop_rows(d, 'obligations', 0))
 
 
 def _trim_rows(rows, keys, limit, keep=0):

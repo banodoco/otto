@@ -258,6 +258,22 @@ def tool_ready(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
     return host_state(snapshot, end=end, max_age=max_age).tool_ready
 
 
+def host_tooling(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
+                 max_age: timedelta = TOOL_READINESS_MAX_AGE) -> str | None:
+    """The tooling on the observed host as one word: ``ready``, ``failed`` or
+    ``unknown``, and ``None`` when the observation carried no readiness record.
+
+    ``None`` is not ``unknown``: a host nobody asked about is one no reader may call
+    unready, while an asked-about host with a missing, stale or undated record is
+    ``unknown`` and never ``ready``. Reachability is a different question, answered
+    by :func:`host_healthy`; a ``failed`` word here leaves it ``True``.
+    """
+    host = _observed_host(snapshot, end)
+    if host is None or host.tool_readiness is None:
+        return None
+    return tool_readiness.classify(host.tool_readiness, end=end, max_age=max_age)
+
+
 def host_tooling_fault(snapshot: ExpectedDispatchSnapshot | None, *, end: datetime,
                        max_age: timedelta = TOOL_READINESS_MAX_AGE) -> str | None:
     """The bounded, actionable fault on the host's tooling, or ``None``.
