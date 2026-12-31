@@ -51,8 +51,11 @@ Git uses HTTPS origins. GitHub CLI serves gh issue ..., read-only gh api GET rea
 (nothing that writes: no -X/--method but GET, no -f/-F/--field/--raw-field/--input),
 gh pr view|list|checks|status, and gh pr create — opened by the GitHub App broker
 with a token this host never holds. Every unsupported flag is refused rather than
-guessed at. Every other command exits 4 as an unauthenticated `gh` would, so
-callers fall back to public reads instead of aborting.
+guessed at, and `gh issue comment --edit-last` is refused too: under an
+installation token GitHub cannot resolve the comment's author, so the edit lands
+on an unrelated, already-posted comment (see ``EDIT_LAST_REFUSED``). Every other
+command exits 4 as an unauthenticated `gh` would, so callers fall back to public
+reads instead of aborting.
 Requires AWS_REGION, EC2 permission to invoke the GitHub App broker, and
 ~/.local/bin before /usr/bin on PATH. No cached GitHub token or private key.
 """
@@ -112,6 +115,21 @@ PR_CREATE_REFUSED = ("-f", "--fill", "--fill-verbose", "-w", "--web", "--assigne
                      "--editor", "--recover")
 #: The one URL shape the broker returns for a pull request; anything else is refused.
 PR_URL = re.compile(r"https://github\.com/[^\s]+/pull/\d+")
+
+#: The `gh issue comment` flags that consume the next argument as data (`--flag v`,
+#: and `--flag=v` inline). Anything after them is a body or a file name, never a
+#: flag, so a body that quotes `--edit-last` is delivered as the text it is.
+ISSUE_COMMENT_VALUE_FLAGS = ("-b", "--body", "-F", "--body-file", "-R", "--repo",
+                             "-e", "--editor")
+#: Why `--edit-last` is refused outright, on stderr, before any token is minted.
+#: An installation token cannot resolve the comment's author (`GET /user` is 403),
+#: so the broker-backed `gh` lands the edit on an unrelated, historical comment —
+#: it silently rewrites a receipt somebody posted days ago. A board is append-only
+#: here: post a fresh comment instead.
+EDIT_LAST_REFUSED = (
+    "gh: --edit-last is refused on this host: an installation token cannot resolve the"
+    " comment's author (GET /user is 403), so the edit lands on an unrelated,"
+    " already-posted comment. Post a new append-only CORRECTION comment instead.\n")
 
 #: The broker's one opaque transient: ``omp-astrid-github`` folds an installation
 #: token timeout and every GitHub 5xx into this single string, so a ``gh pr
@@ -338,6 +356,27 @@ def issue_ref(command, project):
     return [*command[:2], number, *command[3:]], resolved
 
 
+def refuses_edit_last(args):
+    """True when a `gh issue comment` invocation asks to edit a comment in place.
+
+    Only real flags count: the value of a value-taking flag (`-b`, `--body-file`,
+    ...) is skipped whole, so a body mentioning ``--edit-last`` is never mistaken
+    for the flag, and everything after ``--`` is positional by definition.
+    """
+    i = 0
+    while i < len(args):
+        flag, sep, _inline = args[i].partition("=")
+        if flag == "--":
+            return False
+        if flag in ISSUE_COMMENT_VALUE_FLAGS:
+            i += 1 if sep else 2
+        elif flag == "--edit-last":
+            return True
+        else:
+            i += 1
+    return False
+
+
 def run(args):
     # Do not let auth, config, aliases, or arbitrary CLI extensions reveal tokens.
     if args in (["--version"], ["version"]):
@@ -361,6 +400,12 @@ def run(args):
         i += 1
     if not command:
         raise ValueError()
+    # Refused first, before a token exists and before `/usr/bin/gh` runs: an
+    # `--edit-last` that reached the wrapper would rewrite a historical comment
+    # (see :data:`EDIT_LAST_REFUSED`).
+    if command[0:2] == ["issue", "comment"] and refuses_edit_last(command[2:]):
+        sys.stderr.write(EDIT_LAST_REFUSED)
+        return AUTH_EXIT
     # `gh pr create` is served by the broker, never by a raw token minted here.
     if command[0:2] == ["pr", "create"]:
         return pr_create(project, command[2:])
