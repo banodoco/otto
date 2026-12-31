@@ -12,9 +12,9 @@
 - A workspace can inherit a pinned template, tune its permitted settings and preview upgrades. Multiple teams can share one template while keeping different local choices. [Independent organisation templates](../independent-organisation-templates/plan.md) covers the proposed later path for a fully local model or a fork.
 - Publishing templates from other repositories remains a longer-term goal. TM-6 is deferred under the [release order](../../releases/README.md#release-order).
 
-**Status:** paused
+**Status:** active
 
-**Owner:** `templates-dispatcher` under `templates-orchestrator` in the [templates lane](../../releases/organisations/briefs/templates.md).
+**Owner:** owner
 
 **Estimate:** not given. Size it at TM-1.
 
