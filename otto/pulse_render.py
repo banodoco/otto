@@ -124,7 +124,7 @@ OBLIGATION_LIMIT = 6
 #: The buckets of a row's :class:`otto.pulse_events.CardFlow`, in the order a reader
 #: acts on them: what is startable first, what merely waits last. ``idle`` is left out
 #: of the line because a card in an unworked project is not work anyone can take.
-FLOW_ORDER = (('ready', 'ready'), ('running', 'running'), ('review', 'review'),
+FLOW_ORDER = (('ready', 'ready'), ('running', 'in progress'), ('review', 'review'),
               ('waiting', 'waiting'), ('to_tick', 'to tick'), ('parked', 'parked'),
               ('check', 'check'))
 #: One plain word per ``quiet_reason``, so a bottleneck held back says why. ``serial``
@@ -1530,9 +1530,11 @@ def _host_text(doc, healthy) -> str:
 
 
 def _flow_text(flow) -> str:
-    """``20 ready · ≥4 running · …``: where a row's open cards stand, one bucket each.
+    """``20 ready · ≥4 in progress · …``: where a row's open cards stand, one bucket each.
 
-    ``running_floor`` marks ``running`` a lower bound. A whole unread read is said in
+    The ``running`` bucket reads ``in progress``: it is a count of cards seen in progress
+    (a claim or a started branch), never of live host subagent processes. ``running_floor``
+    marks it a lower bound. A whole unread read is said in
     the label rather than bucket by bucket, because the marks it would print are wider
     than the buckets they qualify.
     """
@@ -1540,7 +1542,7 @@ def _flow_text(flow) -> str:
     for key, label in FLOW_ORDER:
         count = int(flow.get(key) or 0)
         # ``running_floor`` marks ``running`` a lower bound even at zero: card starts were
-        # not observed, so ``0 running`` is only a floor and never a proven empty bucket.
+        # not observed, so ``0 in progress`` is only a floor and never a proven empty bucket.
         mark = '\u2265' if key == 'running' and flow.get('running_floor') else ''
         parts.append(f'{mark}{count} {label}')
     return ' \u00b7 '.join(parts)

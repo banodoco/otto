@@ -304,7 +304,7 @@ class Holistic(unittest.TestCase):
     def test_the_workspace_names_the_flow_the_direct_landings_and_the_unowned_work(self):
         workspace = holistic('workspace')
         text = render_pulse(workspace)
-        self.assertIn('Cards now         20 ready \u00b7 \u22654 running \u00b7 3 review \u00b7 25 waiting'
+        self.assertIn('Cards now         20 ready \u00b7 \u22654 in progress \u00b7 3 review \u00b7 25 waiting'
                       ' \u00b7 2 to tick \u00b7 1 parked \u00b7 1 check', text)
         self.assertNotIn('Cards now (\u2265 all)', text)
         # ``running_floor`` is a lower bound; the buckets beside it are exact counts.
@@ -321,7 +321,7 @@ class Holistic(unittest.TestCase):
         self.assertTrue(line.startswith('Cards now (\u2265 all)'), line)
         # The label carries the whole floor, so no bucket is pushed past the width.
         self.assertIn('20 ready', line)
-        self.assertIn('\u22654 running', line)
+        self.assertIn('\u22654 in progress', line)
         self.assertIn('25 waiting', line)
         self.assertIn('1 check', line)
 

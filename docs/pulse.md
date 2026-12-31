@@ -791,7 +791,7 @@ wins, and a card that is completed or removed is in none:
 | --- | --- |
 | `to_tick` | it has landed, the record is not ticked, and nothing newer is outstanding — a live deliverable pull request, a later claim, `task:` field or `did-ref: … started`, or a later task-event hold keeps it out of this bucket |
 | `review` | its work is a live, non-draft deliverable pull request |
-| `running` | it is claimed (readiness `HELD`), or otherwise seen in progress |
+| `running` (printed `in progress`) | it is claimed (readiness `HELD`), or otherwise seen in progress |
 | `parked` | a project or card hold names it |
 | `check` | an unresolved dependency or an unknown task state is all the records prove |
 | `waiting` | another open card is ahead of it |
@@ -808,7 +808,7 @@ read the prose too. Prose waits are reported separately, by the wait reader — 
 `STALE WAIT` names one — and are never folded into this count.
 
 `running` carries a `≥`, and `running_floor` says why, when card starts were not
-observed for every project the read covers — at zero too, so `≥0 running` reads as
+observed for every project the read covers — at zero too, so `≥0 in progress` reads as
 a floor and never as a proven empty bucket; when any project's task table could
 not be read the line reads `Cards now (≥ all)`, and `flow.unread_projects` names
 it, so while that list is nonempty every bucket is a lower bound rather than a
