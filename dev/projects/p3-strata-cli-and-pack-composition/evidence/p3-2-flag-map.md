@@ -137,6 +137,9 @@ The mechanical allowlist checks the full current parser.
 | `routing resume` | `billing` | `--json`, `--state` | output, path/state |
 | `routing clear` | `kind`, `key` | `--json`, `--project`, `--routing`, `--state`, `--workspace` | output, path/state |
 | `routing record-outcome` | — | `--billing`, `--for`, `--json`, `--observed`, `--quota-exhausted`, `--reason`, `--requested`, `--state` | output, path/state |
+| `routing preview` | — | `--allocation`, `--candidate`, `--explicit`, `--intent`, `--json`, `--project`, `--routing`, `--state`, `--target`, `--template`, `--workspace` | output, path/state |
+| `routing apply` | — | `--allocation`, `--candidate`, `--explicit`, `--expect`, `--intent`, `--json`, `--project`, `--routing`, `--state`, `--target`, `--template`, `--workspace` | output, path/state |
+| `routing undo` | — | `--json`, `--routing`, `--state`, `--workspace` | output, path/state |
 | `session` | — | — | — |
 | `session history` | — | `--board`, `--json`, `--manifests`, `--run`, `--task`, `--usage` | output |
 | `session tree` | — | `--board`, `--json`, `--manifests`, `--run`, `--summary`, `--task`, `--usage` | output |

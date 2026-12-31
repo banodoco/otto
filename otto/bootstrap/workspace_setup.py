@@ -264,6 +264,30 @@ def _upgrade_bundles(root, template_version, previous_package, text, repo, prote
     return current, proposed
 
 
+def _routing_change_preview(root: Path) -> dict:
+    """What the selected template's next declared default would change, read-only.
+
+    ``otto upgrade`` names the routing change beside its own diff, so one review
+    covers the whole pin move. The *decision* stays ``otto routing preview`` /
+    ``otto routing apply`` — the same preview --> apply contract, one owner — so
+    an upgrade never rewrites a workspace's effective table on its own. A
+    workspace whose template declares no routing default reports why there is
+    nothing to compare rather than refusing the upgrade.
+    """
+    from . import routing as routing_change
+
+    try:
+        change = routing_change.preview_routing_change(workspace=root)
+    except (OSError, ValueError) as exc:
+        return {"state": "unavailable", "detail": str(exc),
+                "preview_command": "otto routing preview"}
+    payload = change.to_dict()
+    payload["state"] = ("blocked" if change.blockers
+                        else "changed" if change.changed else "current")
+    payload["preview_command"] = "otto routing preview"
+    return payload
+
+
 def upgrade_workspace(*, root: Path, repo_root: Path | None, protect_paths, template_version,
                       previous_package, pin_commit, pin_tag, authority, owner, intake,
                       apply_id: str | None, verify_previous=False) -> SetupOutcome:
@@ -331,6 +355,9 @@ def upgrade_workspace(*, root: Path, repo_root: Path | None, protect_paths, temp
                    key: {"value": setting.value,
                          "default_changed": setting.default != before.config.settings[key].default}
                    for key, setting in after.config.settings.items() if setting.overridden},
+               # Read-only: the effective routing table this pin move would
+               # produce, its findings and the token `otto routing apply` takes.
+               "routing": _routing_change_preview(root),
                "proof_after_apply": ["otto settings",
                                      *(["otto skills build"] if obligations["generated_refresh"] else []),
                                      "otto check"],

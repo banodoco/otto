@@ -1401,5 +1401,129 @@ def _until(state_path: Path, billing: str) -> str:
     return entry["until"]
 
 
+class RoutingChangeCliTests(RoutingCliCase):
+    """``otto routing preview`` -> ``apply --expect`` -> ``undo`` end to end."""
+
+    def setUp(self):
+        super().setUp()
+        self.workspace = self.root / "workspace"
+        self.workspace.mkdir()
+        (self.workspace / "otto.toml").write_text(
+            'version = 1\n\n[workspace]\nname = "routing-change-fixture"\n'
+            'skill_namespace = "routing-change-fixture-"\n\n'
+            '[organisation]\nname = "software"\n', encoding="utf-8")
+        self.document = self.workspace / "model-routing.yaml"
+
+    def change_args(self, *extra):
+        return ("--workspace", str(self.workspace), "--template", "software", *extra)
+
+    def preview(self, *extra) -> dict:
+        code, out, err = _invoke("routing", "preview", *self.change_args("--json"), *extra)
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertFalse(payload["applies"])
+        return payload
+
+    def apply(self, token, *extra):
+        return _invoke("routing", "apply", *self.change_args("--json", "--expect", token), *extra)
+
+    def test_the_pin_move_round_trips_through_preview_apply_and_undo(self):
+        first = self.preview()
+        self.assertTrue(first["changed"])
+        self.assertEqual([first["source"]["pack"], first["source"]["template"]],
+                         ["delivery", "software"])
+        self.assertEqual(sorted(first["targets"]), ["ec2", "local"])
+        code, out, err = self.apply(first["preview"])
+        self.assertEqual(code, 0, err)
+        applied = json.loads(out)
+        self.assertTrue(applied["applied"])
+        written = self.document.read_bytes()
+        self.assertIn(b"pack: delivery", written)
+        self.assertIn(b"template: software", written)
+        # The same plan, reviewed again over the bytes it wrote, changes nothing.
+        self.assertFalse(self.preview()["changed"])
+        # A token cannot be replayed once the plan has moved on.
+        code, out, err = self.apply(first["preview"])
+        self.assertEqual(code, 1)
+        self.assertIn("changed since that preview", err)
+        self.assertEqual(self.document.read_bytes(), written)
+        # Undo restores the bytes the apply replaced — here, no document at all.
+        code, out, err = _invoke("routing", "undo", "--workspace", str(self.workspace), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["status"], "restored")
+        self.assertFalse(self.document.exists())
+        code, out, err = _invoke("routing", "undo", "--workspace", str(self.workspace), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["status"], "already-restored")
+
+    def candidate_pack(self) -> Path:
+        """A copy of the delivery pack whose declared ``S`` default moved on."""
+        import shutil
+
+        from otto.core.resources import PACKS_ROOT
+        from otto.runtime import routing as routing_mod
+
+        candidate = self.root / "delivery"
+        shutil.copytree(PACKS_ROOT / "delivery", candidate)
+        declared = candidate / "routing" / "software-model-routing.yaml"
+        table = routing_mod.parse_routing_yaml(declared.read_text(encoding="utf-8"))
+        table["routes"]["S"]["model"] = "sonnet"
+        declared.write_text(routing_mod.render_routing_yaml(table), encoding="utf-8")
+        return candidate
+
+    def test_a_candidate_pack_tree_is_previewed_before_it_is_installed(self):
+        candidate = self.candidate_pack()
+        code, out, err = _invoke("routing", "preview", *self.change_args("--candidate",
+                                                                        str(candidate), "--json"))
+        self.assertEqual(code, 0, err)
+        payload = json.loads(out)
+        self.assertTrue(payload["changed"])
+        local = {row["route"]: row for row in payload["targets"]["local"]}
+        self.assertIsNone(local["S"]["before"])
+        self.assertIn("sonnet", local["S"]["after"]["model"])
+        self.assertEqual(payload["source"]["pack"], "delivery")
+        self.assertFalse(self.document.exists(), "a preview writes nothing")
+        # Applying writes the reviewed bytes, and undo takes them back out again.
+        code, out, err = self.apply(payload["preview"], "--candidate", str(candidate))
+        self.assertEqual(code, 0, err)
+        self.assertIn("sonnet", self.document.read_text(encoding="utf-8"))
+        code, out, err = _invoke("routing", "undo", "--workspace", str(self.workspace), "--json")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(json.loads(out)["status"], "restored")
+        self.assertFalse(self.document.exists())
+
+    def test_a_masked_preference_needs_the_route_named_before_applying(self):
+        self.assertEqual(self.apply(self.preview()["preview"])[0], 0)
+        (self.workspace / "model-allocation.yaml").write_text(
+            "name: local\n\nrails:\n  astra-rail:\n"
+            "    model: gpt-6.3-astra\n    transport: cli\n    executor: codex\n"
+            "    billing: codex-subscription\n\npreferences:\n  S: astra-rail\n",
+            encoding="utf-8")
+        candidate = self.candidate_pack()
+        # The blocked plan is still reported, and the review's own status says so.
+        code, out, err = _invoke("routing", "preview",
+                                 *self.change_args("--candidate", str(candidate), "--json"))
+        self.assertEqual(code, 1, err)
+        review = json.loads(out)
+        self.assertIn("masked-billing-preference", [item["code"] for item in review["findings"]])
+        before = self.document.read_bytes()
+        code, out, err = self.apply(review["preview"], "--candidate", str(candidate))
+        self.assertEqual(code, 1)
+        self.assertIn("--explicit", err)
+        self.assertEqual(self.document.read_bytes(), before)
+        # Naming the route is the choice the mask asks for.
+        code, out, err = _invoke(
+            "routing", "preview", *self.change_args("--candidate", str(candidate), "--json",
+                                                    "--intent", "customize",
+                                                    "--explicit", "routes.S.model=sonnet"))
+        self.assertEqual(code, 0, err)
+        chosen = json.loads(out)
+        self.assertEqual(chosen["blockers"], [])
+        code, out, err = self.apply(chosen["preview"], "--candidate", str(candidate),
+                                    "--intent", "customize", "--explicit", "routes.S.model=sonnet")
+        self.assertEqual(code, 0, err)
+        self.assertTrue(json.loads(out)["applied"])
+
+
 if __name__ == "__main__":
     unittest.main()
