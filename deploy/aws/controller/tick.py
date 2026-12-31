@@ -108,7 +108,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "57984d1eb8ddd47f8fae676176c2e105dbedebebf99588510f934229d20eac35"
+TICK_PRELUDE_SHA256 = "92c6c288881402ca84fa32f94d56d95ba29888511d5cb41765b491012813b0fd"
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
