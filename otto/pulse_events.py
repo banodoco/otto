@@ -70,6 +70,10 @@ Document rules:
   ``last_heard_s`` is silence rather than an unread board.
 * ``dropped`` holds, per ledger author, the open ``LOOP:`` obligations its newer
   ledger left out: a finding for that author, never a gap or an unread count.
+* ``starts_unread`` and ``ticks_unread`` name the projects (``project:<slug>``, sorted, each
+  once) inside the document's scope whose card starts or ticks were not wholly covered, so
+  a count over them is at best a floor; they are absent when the scope is covered. A gap
+  about them names only these, never a project outside the scope.
 * ``started_known`` is ``False`` when card starts were not observed for every
   project the document covers, so its summary's ``cards_started`` is a lower bound or,
   where nothing could observe a start, null; ``omitted`` counts the rows
@@ -95,7 +99,8 @@ Document rules:
 * Every key below is additive to ``otto.pulse/2`` and omitted while empty, so
   absent is "nothing to say or not computed" and never a counted zero: a row's
   ``flow`` (:class:`CardFlow`) and ``bottleneck_ids``; a window's
-  ``merged_direct``, ``cards_started_floor`` and ``cards_ticked_floor``; a change row's
+  ``merged_direct``, ``cards_started_floor``, ``cards_ticked_floor``, ``cards_claimed``
+  and ``cards_claimed_floor``; a change row's
   ``landing``; an open row's :class:`OpenPull`
   keys; and the document's :data:`OPTIONAL_DOCUMENT_KEYS`.
 * ``bottlenecks`` says what a scope's movement hides. It is its own axis and
@@ -209,7 +214,7 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
                           'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
                           'obligations', 'expected_dispatches', 'expected_dispatch_coverage',
-                          'host_healthy', 'host_tooling')
+                          'host_healthy', 'host_tooling', 'starts_unread', 'ticks_unread')
 
 
 @dataclass(frozen=True)
@@ -539,7 +544,10 @@ class WindowCounts:
     checkpoint rows. ``partial`` makes every number a lower bound.
     ``cards_started_floor`` and ``cards_ticked_floor`` mark that one count a lower
     bound because a project in the scope is not wholly covered for it; a ``None``
-    count is one nothing could observe.
+    count is one nothing could observe. Each window is judged on its own evidence, so
+    a narrow window nothing in it could count reads ``None`` where a wider one that
+    found a hit reads a floor. ``cards_claimed`` is custody (a ``claim`` event), apart
+    from ``cards_started`` (observed movement) and ``cards_ticked`` (acceptance).
     """
 
     window: str
@@ -557,6 +565,12 @@ class WindowCounts:
     merged_direct: int = 0
     cards_started_floor: bool = False
     cards_ticked_floor: bool = False
+    #: Distinct cards with an explicit ``claim`` task event in the window, counted before
+    #: the earliest checkpoint of each card is kept: custody, never started work, and
+    #: never added to ``cards_started``. ``None`` where no event log covers the scope, and
+    #: ``cards_claimed_floor`` where only some of its projects' logs were read.
+    cards_claimed: int | None = None
+    cards_claimed_floor: bool = False
 
     def __post_init__(self):
         if not 0 <= self.merged_direct <= self.merged_product:
@@ -610,9 +624,12 @@ def _drop_unsaid(row):
     """A serialised row's windows name ``merged_direct`` only where something was pushed,
     and a card floor only where the count is one."""
     for counts in row.get('windows', ()):
-        for key in ('merged_direct', 'cards_started_floor', 'cards_ticked_floor'):
+        for key in ('merged_direct', 'cards_started_floor', 'cards_ticked_floor',
+                    'cards_claimed_floor'):
             if not counts.get(key):
                 counts.pop(key, None)
+        if counts.get('cards_claimed') is None:
+            counts.pop('cards_claimed', None)
 
 
 @dataclass(frozen=True)
@@ -657,6 +674,9 @@ class PulseEventsBundle:
     landed_by: tuple[tuple[str, str], ...] = ()
     starts_unread: frozenset[str] = frozenset()
     ticks_unread: frozenset[str] = frozenset()
+    #: ``(card, instant)`` of every explicit ``claim`` task event read in the window, before
+    #: any is reduced to a card's earliest checkpoint.
+    claims: tuple[tuple[str, str], ...] = ()
     interventions: tuple[InterventionRow, ...] = ()
     boards_unread: int | None = 0
     reviews: tuple[tuple[str, str], ...] = ()
@@ -776,6 +796,11 @@ class PulseV2:
     #: Whether card starts were observed for every project this document covers, so
     #: the summary's ``cards_started`` reads as a count rather than a lower bound.
     started_known: bool = True
+    #: The projects in this document's scope whose card starts, and whose ticks, were not
+    #: wholly covered: qualified refs, sorted, each once; empty (and absent from the JSON)
+    #: when the scope is covered.
+    starts_unread: tuple[str, ...] = ()
+    ticks_unread: tuple[str, ...] = ()
     #: How many rows each trimming step of :meth:`to_json` dropped, per table.
     omitted: dict[str, int] = field(default_factory=dict)
     dropped: tuple[DroppedRow, ...] = ()
@@ -877,6 +902,7 @@ def _fits(document) -> bool:
 #: lose the oldest; every other table lists what matters most first.
 _LAST_RESORT = (('open_prs', True), ('asks', False), ('blockers', False), ('stale_waits', False),
                 ('dropped', False), ('obligations', False), ('gaps', False),
+                ('starts_unread', False), ('ticks_unread', False),
                 ('children', False), ('expected_dispatches', False))
 
 
@@ -2962,6 +2988,8 @@ class _Points:
         self.custody = defaultdict(list)
         #: ``card -> latest explicit start``, which reopens a landed or reviewed card.
         self.restarts = {}
+        #: ``(card, instant)`` of every explicit claim, however many a card has.
+        self.claims = []
 
     def release(self, card, at, order):
         self.custody[card].append(('released', (at, order)))
@@ -3043,6 +3071,7 @@ def _task_events(logs: TaskLogs, plans, points):
         for order, event in enumerate(logs.events[plan]):
             card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
             if event.kind == 'claim':
+                points.claims.append((card, at))
                 points.add(card, 'started', at, 'task event', reopens=True, order=order)
             elif event.kind == 'release':
                 points.release(card, at, order)
@@ -3366,6 +3395,22 @@ class UnknownViewer(ValueError):
 def _project_names(projects) -> str:
     """``a, b``: the folder names of ``project:`` scopes, as a gap lists them."""
     return ', '.join(sorted(project.partition(':')[2] for project in projects))
+
+
+#: The two gaps that name projects, which a zoomed document rewrites from its own scope.
+STARTS_UNREAD_GAP = re.compile(r'task-event refs not on remote for \d+ projects: ')
+TICKS_UNREAD_GAP = re.compile(r'card ticks unread for \d+ projects: ')
+
+
+def starts_unread_gap(projects) -> str:
+    """The gap naming ``projects`` whose card starts are unread, and no other."""
+    return (f'task-event refs not on remote for {len(projects)} projects: '
+            f'card starts are unread for {_project_names(projects)}')
+
+
+def ticks_unread_gap(projects) -> str:
+    """The gap naming ``projects`` whose card ticks are unread, and no other."""
+    return f'card ticks unread for {len(projects)} projects: {_project_names(projects)}'
 
 
 def resolve_viewer(workspace, graph, records, codec, viewer: str) -> str:
@@ -3897,16 +3942,14 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     event_states, event_projects, holds = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
     if starts_unread:
-        gaps.append(f'task-event refs not on remote for {len(starts_unread)} projects: '
-                    f'card starts are unread for {_project_names(starts_unread)}')
+        gaps.append(starts_unread_gap(starts_unread))
     paths, rows, progress = _task_tables(workspace, graph, records)
     # A ``Progress`` column records ticks even where its project also publishes events.
     committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress)},
                            since, end, points, repository, gaps)
     ticks_unread = carded - committed - (event_projects - progress)
     if ticks_unread:
-        gaps.append(f'card ticks unread for {len(ticks_unread)} projects: '
-                    f'{_project_names(ticks_unread)}')
+        gaps.append(ticks_unread_gap(ticks_unread))
     _change_points(changes, known, pulls, points)
     interventions = []
     if answered and board_codec.intervention:
@@ -3989,6 +4032,8 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         gaps=tuple(gaps), listening=frozenset(listening), notes=tuple(notes.items()),
         awaiting=frozenset(awaiting), landed_by=tuple(dict.fromkeys(landed_by)),
         starts_unread=frozenset(starts_unread), ticks_unread=frozenset(ticks_unread),
+        claims=tuple((card, at.isoformat()) for card, at in sorted(points.claims, key=lambda c: (c[1], c[0]))
+                     if card in known and since <= at < end),
         interventions=tuple(interventions),
         boards_unread=len(declared.boards) - len(whole) if board_codec and declared.boards
         else None,

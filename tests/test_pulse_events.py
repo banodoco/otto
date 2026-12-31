@@ -473,6 +473,148 @@ class Collected(unittest.TestCase):
         self.assertEqual((widest.cards_started, widest.cards_started_floor,
                           widest.cards_ticked, widest.cards_ticked_floor), (1, False, 1, False))
 
+    def windows(self, result):
+        """``{window: counts}`` of the summary the document was read for."""
+        return {counts.window: counts for counts in result.summary.windows}
+
+    def claim(self, task, hours):
+        return TaskEvent(schema_version=1, event_id=f'c-{task}-{hours}', ts=stamp(ago(hours)), plan='a',
+                         task_id=task, kind='claim', actor='worker')
+
+    def test_coverage_names_only_the_projects_inside_the_scope(self):
+        self.commit_table('b', FIVE_COLUMNS)
+        scope_graph, events = self.collect(Reader())          # no event log: every start is unread
+        whole = build_pulse(scope_graph, end=END, events=events)
+        self.assertEqual((whole.starts_unread, whole.ticks_unread),
+                         (('project:a', 'project:b'), ('project:b',)))
+        a = build_pulse(scope_graph, end=END, events=events, scope='lane:alpha')
+        self.assertEqual((a.starts_unread, a.ticks_unread), (('project:a',), ()))
+        b = build_pulse(scope_graph, end=END, events=events, scope='project:b')
+        self.assertEqual((b.starts_unread, b.ticks_unread), (('project:b',), ('project:b',)))
+        # The gaps are written from those sets, so a zoom never names a project it does not hold.
+        self.assertIn('card starts are unread for a', '\n'.join(a.gaps))
+        self.assertNotIn('a, b', '\n'.join(a.gaps))
+        self.assertFalse([gap for gap in a.gaps if gap.startswith('card ticks unread')])
+        self.assertIn('task-event refs not on remote for 1 projects: card starts are unread for b', b.gaps)
+        self.assertIn('card ticks unread for 1 projects: b', b.gaps)
+        self.assertIn('task-event refs not on remote for 2 projects: card starts are unread for a, b',
+                      whole.gaps)
+        # Sorted, unique, and only said when something is unread.
+        emitted = json.loads(whole.to_json())
+        self.assertEqual((emitted['starts_unread'], emitted['ticks_unread']),
+                         (['project:a', 'project:b'], ['project:b']))
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[], b=[]))
+        covered = json.loads(build_pulse(scope_graph, end=END, events=events).to_json())
+        self.assertNotIn('starts_unread', covered)
+        self.assertNotIn('ticks_unread', covered)
+
+    def test_unread_coverage_never_poisons_a_moving_verdict(self):
+        scope_graph, events = self.collect(Reader(), changes=[merged(1, 1)])
+        result = build_pulse(scope_graph, end=END, events=events, changes=[merged(1, 1)])
+        self.assertTrue(result.starts_unread)
+        self.assertEqual(rows(result)['lane:alpha'].state, 'MOVING')
+        self.assertFalse(any(counts.partial for counts in rows(result)['lane:alpha'].windows))
+        self.assertTrue(all(counts.window in ('1h', '3h', '24h') for counts in result.summary.windows))
+
+    def test_each_window_is_judged_on_its_own_evidence(self):
+        # B's starts are unread and its only start is two hours old: the 3h window found it
+        # (a floor), the 1h window could not have, so it reads unread rather than ``≥0``.
+        boards = {20: [post(1, 2, message('beta-orchestrator', 'GO', 'task: B-1'))]}
+        scope_graph, events = self.collect(Reader(boards), task_logs=logs(a=[]))
+        result = build_pulse(scope_graph, end=END, events=events, scope='project:b',
+                             windows=('1h', '3h'))
+        by_window = self.windows(result)
+        self.assertEqual((by_window['1h'].cards_started, by_window['1h'].cards_started_floor), (None, False))
+        self.assertEqual((by_window['3h'].cards_started, by_window['3h'].cards_started_floor), (1, True))
+        line = next(line for line in render_pulse(result).splitlines() if line.startswith('Cards started'))
+        self.assertRegex(line, r'Cards started\s+\u2013\s+\u22651\b')
+
+    def test_an_explicit_claim_hidden_by_an_earlier_go_is_still_claimed(self):
+        boards = {10: [post(1, 5, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
+        scope_graph, events = self.collect(Reader(boards), task_logs=logs(a=[self.claim('A-2', 2)], b=[]))
+        result = build_pulse(scope_graph, end=END, events=events, scope='project:a',
+                             windows=('3h', '24h'))
+        narrow, wide = self.windows(result)['3h'], self.windows(result)['24h']
+        # Started is observed movement, kept at the earliest checkpoint (the GO, five hours old);
+        # claimed is custody, counted from the event before that reduction. Never summed.
+        self.assertEqual((narrow.cards_started, narrow.cards_claimed), (0, 1))
+        self.assertEqual((wide.cards_started, wide.cards_claimed), (1, 1))
+        self.assertEqual((narrow.cards_claimed_floor, wide.cards_claimed_floor), (False, False))
+        line = next(line for line in render_pulse(result).splitlines() if line.startswith('Cards started'))
+        self.assertIn('claimed 1/1', line)
+        self.assertNotIn('ticked 1/', line)
+
+    def test_claims_are_exact_where_every_log_was_read_a_floor_where_some_were_and_unread_otherwise(self):
+        claimed = self.claim('A-2', 2)
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[claimed], b=[]))
+        whole = self.windows(build_pulse(scope_graph, end=END, events=events))['3h']
+        self.assertEqual((whole.cards_claimed, whole.cards_claimed_floor), (1, False))
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[claimed]))
+        mixed = self.windows(build_pulse(scope_graph, end=END, events=events))['3h']
+        self.assertEqual((mixed.cards_claimed, mixed.cards_claimed_floor), (1, True))
+        zero = self.windows(build_pulse(scope_graph, end=END, events=events, scope='lane:beta'))['3h']
+        self.assertEqual(zero.cards_claimed, None)
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[], b=[]))
+        empty = self.windows(build_pulse(scope_graph, end=END, events=events))['3h']
+        self.assertEqual((empty.cards_claimed, empty.cards_claimed_floor), (0, False))
+        # No log read for anything: claims are unread, never zero, and the page says nothing of them.
+        scope_graph, events = self.collect(Reader())
+        unread = build_pulse(scope_graph, end=END, events=events)
+        self.assertEqual({counts.cards_claimed for counts in unread.summary.windows}, {None})
+        self.assertNotIn('claimed', next(line for line in render_pulse(unread).splitlines()
+                                         if line.startswith('Cards started')))
+        self.assertNotIn('cards_claimed', json.dumps(json.loads(unread.to_json())['summary']))
+
+    def test_a_pull_request_opened_and_merged_in_one_window_starts_and_lands_without_accepting(self):
+        opened, landed = review(7, 0.8, scope='task:a/A-2'), merged(7, 0.5, scope='task:a/A-2')
+        scope_graph, events = self.collect(Reader(), changes=[opened, landed],
+                                           task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, end=END, events=events, changes=[opened, landed],
+                             scope='project:a', windows=('1h', '3h'))
+        hour = self.windows(result)['1h']
+        self.assertEqual((hour.cards_started, hour.cards_landed, hour.cards_ticked, hour.cards_claimed),
+                         (1, 1, 0, 0))
+        self.assertEqual({point.state for point in result.checkpoints if point.card == 'A-2'},
+                         {'started', 'landed'})
+        self.assertNotIn('ticked', {point.state for point in result.checkpoints if point.card == 'A-2'})
+
+    def test_an_earlier_go_beats_the_pull_request_open_but_the_merge_is_still_its_own_landing(self):
+        boards = {10: [post(1, 5, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
+        opened, landed = review(7, 0.8, scope='task:a/A-2'), merged(7, 0.5, scope='task:a/A-2')
+        scope_graph, events = self.collect(Reader(boards), changes=[opened, landed],
+                                           task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, end=END, events=events, changes=[opened, landed],
+                             scope='project:a', windows=('1h', '24h'))
+        hour, day = self.windows(result)['1h'], self.windows(result)['24h']
+        self.assertEqual((hour.cards_started, hour.cards_landed, hour.cards_ticked), (0, 1, 0))
+        self.assertEqual((day.cards_started, day.cards_landed), (1, 1))
+        started = [point for point in result.checkpoints if point.card == 'A-2' and point.state == 'started']
+        self.assertEqual([point.at for point in started], [ago(5).isoformat()])
+
+    def test_a_shallow_history_floors_the_ticks_a_full_one_reads_exactly(self):
+        git(self.temp, 'clone', '-q', '--depth', '1', f'file://{self.root}', 'shallow')
+        for root, expect in ((self.root, ()), (self.temp / 'shallow', ('project:a',))):
+            scope_graph, events = self.collect(Reader(), root=root, task_logs=logs(a=[], b=[]))
+            result = build_pulse(scope_graph, end=END, events=events, scope='project:a')
+            self.assertEqual(result.ticks_unread, expect, root)
+            self.assertEqual(result.starts_unread, (), root)
+            # A shallow clone has no tick baseline at all: unread, where the full history counts.
+            self.assertEqual([counts.cards_ticked for counts in result.summary.windows],
+                             [None] * 3 if expect else [0, 1, 1], root)
+
+    def test_the_compact_document_with_coverage_and_claims_stays_inside_the_bound(self):
+        self.commit_table('b', FIVE_COLUMNS)
+        scope_graph, events = self.collect(Reader(), task_logs=logs(a=[self.claim('A-2', 2)]))
+        result = build_pulse(scope_graph, end=END, events=events)
+        text = result.to_json()
+        self.assertLess(len(text.encode()), 100_000)
+        loaded = json.loads(text)
+        self.assertEqual(loaded['starts_unread'], ['project:b'])
+        self.assertEqual([counts['cards_claimed'] for counts in loaded['summary']['windows']], [0, 1, 1])
+        self.assertEqual({counts['cards_claimed_floor'] for counts in loaded['summary']['windows']}, {True})
+        # ``--full`` is the same document, nothing trimmed.
+        self.assertEqual(json.loads(result.to_json(full=True))['starts_unread'], ['project:b'])
+
     def test_a_board_cut_off_by_pagination_is_a_partial_read(self):
         full_page = [post(n, 1, 'CLAIM orchestrator@i-1 lane=alpha;') for n in range(100)]
         scope_graph, events = self.collect(Reader({10: full_page}))

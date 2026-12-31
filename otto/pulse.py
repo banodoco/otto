@@ -65,7 +65,8 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            intervention_state, intervention_urgency, is_comment_url, login,
                            named_pulls, not_worked, open_pull_row, prefetch_boards, project_of,
                            read_task_logs, record_category, resolve_viewer, short,
-                           stalled_bottleneck, status_word)
+                           stalled_bottleneck, starts_unread_gap, status_word, ticks_unread_gap,
+                           STARTS_UNREAD_GAP, TICKS_UNREAD_GAP)
 # Re-exported: the ``otto.pulse.portfolio/1`` reader imports its schema from here too.
 from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocument as PortfolioDocument,
                            PortfolioWorkspaceRow as PortfolioWorkspaceRow)
@@ -1316,7 +1317,17 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         def concerns(gap):
             return _gap_concerns(graph, gap, projects, latest, events)
 
-        event_gaps = tuple(filter(concerns, event_gaps))
+        def scoped(gap):
+            """The two gaps that name projects, naming only this scope's own."""
+            if STARTS_UNREAD_GAP.match(gap):
+                found = projects & events.starts_unread
+                return starts_unread_gap(found) if found else ''
+            if TICKS_UNREAD_GAP.match(gap):
+                found = projects & events.ticks_unread
+                return ticks_unread_gap(found) if found else ''
+            return gap
+
+        event_gaps = tuple(filter(concerns, filter(None, map(scoped, event_gaps))))
         errors_shown = tuple(filter(concerns, errors))
         gaps = tuple(filter(concerns, gaps))
         if events.boards:
@@ -1399,21 +1410,29 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         unread_starts = spec.projects & events.starts_unread
         unread_ticks = spec.projects & events.ticks_unread
 
-        def observable(state, unread):
-            """Whether anything could have counted ``state``: every project covered, one
-            of them covered, or a hit from a source that covers none of them whole."""
+        def observable(state, unread, points):
+            """Whether anything could have counted ``state`` in one window: every project
+            covered, one of them covered, or a hit *in that window* from a source that
+            covers none of them whole. A hit in a wider window proves nothing of a narrower."""
             return bool(spec.projects) and (
                 not unread or not (spec.projects & tabled) <= unread
-                or any(point.state == state for _, point in seen))
+                or any(point.state == state for point in points))
 
-        starts_seen = observable('started', unread_starts)
-        ticks_seen = observable('ticked', unread_ticks)
+        # Custody is read only from the task event logs, so it is observable where one of the
+        # scope's projects has its log, and exact only where every one has.
+        claims_seen = bool(spec.projects) and (
+            not unread_starts or bool(spec.projects - events.starts_unread))
+        claimed_at = [(key, instant(at)) for key, at in events.claims
+                      if (card := cards.get(key)) and card.project in spec.projects
+                      and (spec.only is None or key in spec.only)]
 
         counts = []
         for name, start in spans:
             inside = [c for c in matched if c.at >= start]
             product = [c for c in inside if c.role == 'deliverable']
             points = [point for at, point in seen if at >= start]
+            starts_seen = observable('started', unread_starts, points)
+            ticks_seen = observable('ticked', unread_ticks, points)
             moved_cards = {state: len({(p.project, p.card) for p in points if p.state == state})
                            for state in ('started', 'landed', 'ticked')}
             counts.append(WindowCounts(
@@ -1426,6 +1445,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 cards_landed=moved_cards['landed'],
                 cards_ticked=moved_cards['ticked'] if ticks_seen else None,
                 cards_ticked_floor=ticks_seen and bool(unread_ticks),
+                cards_claimed=len({key for key, at in claimed_at if at >= start}) if claims_seen else None,
+                cards_claimed_floor=claims_seen and bool(unread_starts),
                 verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
                 verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
                 wakes=None if woke is None else sum(at >= start for at in woke),
@@ -1651,6 +1672,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     # The summary's own coverage: without it ``cards_started`` is a floor, or unread.
     started_known = bool(rows_summary.projects) and not (
         rows_summary.projects & events.starts_unread)
+    scoped_starts = tuple(sorted(rows_summary.projects & events.starts_unread))
+    scoped_ticks = tuple(sorted(rows_summary.projects & events.ticks_unread))
 
     unowned = ()
     if inventory:
@@ -1716,7 +1739,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                           for _, _, point in listed_points),
         gaps=tuple(dict.fromkeys((*errors_shown, *event_gaps, *gaps))), elapsed_s=elapsed_s,
         viewer=viewer, workspace=graph.workspace, interventions=tuple(judged),
-        boards_unread=boards_unread, started_known=started_known, dropped=events.dropped)
+        boards_unread=boards_unread, started_known=started_known, dropped=events.dropped,
+        starts_unread=scoped_starts, ticks_unread=scoped_ticks)
     return document
 
 

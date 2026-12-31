@@ -487,6 +487,25 @@ class PulseV2Contract(unittest.TestCase):
                          ['r:org/app#10:first', 'r:org/app#10:elsewhere', 'r:org/app#10:late',
                           'r:org/app#10:small', 'r:org/app#10:overdue', 'r:org/app#10:quiet'])
 
+    def test_scoped_coverage_and_claimed_custody_are_additive_and_said_only_when_they_say_something(self):
+        self.assertLessEqual({'starts_unread', 'ticks_unread'}, set(OPTIONAL_DOCUMENT_KEYS))
+        document = pulse().to_dict()
+        for key in ('starts_unread', 'ticks_unread'):
+            self.assertNotIn(key, document)
+        for counts in document['summary']['windows']:
+            self.assertFalse({'cards_claimed', 'cards_claimed_floor'} & set(counts))
+        said = pulse(starts_unread=('project:a', 'project:b'), ticks_unread=('project:b',)).to_dict()
+        self.assertEqual((list(said['starts_unread']), list(said['ticks_unread'])),
+                         (['project:a', 'project:b'], ['project:b']))
+        row = replace(pulse().summary, windows=tuple(
+            replace(counts, cards_claimed=n, cards_claimed_floor=bool(n)) for n, counts in
+            zip((0, 1, 2), pulse().summary.windows)))
+        written = pulse(summary=row).to_dict()['summary']['windows']
+        self.assertEqual([(w['cards_claimed'], w.get('cards_claimed_floor')) for w in written],
+                         [(0, None), (1, True), (2, True)])
+        # An older reader's document, with neither key, still reads and reads as unobserved.
+        self.assertEqual({w.cards_claimed for w in parse(HOLISTIC['workspace']).summary.windows}, {None})
+
     def test_the_hosts_tooling_is_a_second_answer_about_a_host_that_may_be_running(self):
         self.assertIn('host_tooling', OPTIONAL_DOCUMENT_KEYS)
         ready = pulse(host_healthy=True, host_tooling='ready').to_dict()

@@ -35,6 +35,7 @@ Read the table by five rules:
 - **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.
 - **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.
 - **Never substitute activity for work.** **NEVER** put board comments, wakes, pulses or check-in posts into `Tasks started`, `Tasks completed` or `PRs merged`. Report actual card starts, actual card acceptances, and pull requests actually opened and merged, each read from the task events and the repository; when that source was not read, print `UNKNOWN` in the cell, never a count of messages.
+- **Started, claimed and accepted are three counts.** `Tasks started` is observed movement (the earliest start evidence in the window); a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.
 - **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.
 
 ## Inputs
