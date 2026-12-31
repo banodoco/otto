@@ -2461,6 +2461,32 @@ test("only one well-formed policy_sha in the machine header counts", () => {
   }
 });
 
+test("a newer valid verdict that arrives during the approval is the one receipt, naming its own run and evidence", async () => {
+  const A = verdictRun();
+  const B = verdictRun({ id: 9100, html_url: "https://github.com/example-org/product/runs/9100" });
+  const refreshed = await landing({ checkRuns: [A], rereadVerdictRuns: [A, B] });
+  assert.equal(refreshed.response.statusCode, 200, refreshed.response.body);
+  assert.equal(merged(refreshed.stores), true);
+  const results = [...refreshed.objects.entries()].filter(([key]) => key.endsWith(".result.json"));
+  assert.equal(results.length, 1, "one receipt");
+  const receipt = results[0][1].landing_verdict;
+  assert.equal(receipt.run_id, 9100);
+  assert.equal(receipt.evidence_url, "https://github.com/example-org/product/runs/9100");
+  assert.equal(receipt.tree_sha, TREE_SHA);
+  // Nothing newer: the first run is still the receipt.
+  const steady = await landing({ checkRuns: [A], rereadVerdictRuns: [A] });
+  const first = [...steady.objects.entries()].find(([key]) => key.endsWith(".result.json"))[1].landing_verdict;
+  assert.equal(first.run_id, 9001);
+  assert.equal(first.evidence_url, "https://github.com/example-org/product/runs/9001");
+  // A newer run that is red, or one judged under a policy withdrawn meanwhile, refuses the merge.
+  const red = await landing({ checkRuns: [A], rereadVerdictRuns: [A, verdictRun({ id: 9100, conclusion: "failure", output: { summary: "verdict_reason=new_failure" } })] });
+  assert.equal(red.payload.error, "automerge_failed");
+  assert.equal(merged(red.stores), false);
+  const revoked = await landing({ checkRuns: [A], rereadVerdictRuns: [A, B], rereadPolicy: REVISED_POLICY });
+  assert.equal(revoked.payload.error, "automerge_failed");
+  assert.equal(merged(revoked.stores), false);
+});
+
 test("a verdict that evaluated the live protected policy merges, and the policy is read at both boundaries", async () => {
   const { response, payload, stores } = await landing({});
   assert.equal(response.statusCode, 200, response.body);

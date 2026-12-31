@@ -1070,6 +1070,51 @@ class WorstSupplier(unittest.TestCase):
         self.assertEqual(holder_of(mild, worst), 'holder beta')
         self.assertEqual(holder_of(worst, mild), 'holder beta')
 
+    def test_scope_and_holder_travel_with_the_most_overdue_ask_in_either_order(self):
+        def line_of(first, second):
+            document = jammed_workspace(asks=0)
+            document['asks'] = [first, second]
+            return next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+
+        mild = pending('mild', ref=JAM, lead='alpha', owners=['alpha'], scope='lane:alpha',
+                       deadline=at(timedelta(hours=30)))
+        worst = pending('worst', ref=JAM, lead='beta', owners=['beta'], scope='lane:beta',
+                        deadline=at(timedelta(hours=40)))
+        for first, second in ((mild, worst), (worst, mild)):
+            line = line_of(first, second)
+            self.assertIn('holder beta', line)
+            self.assertTrue(line.endswith('beta'), line)
+            self.assertNotIn('alpha', line)
+
+    def test_a_winning_ask_with_no_holder_never_borrows_a_milder_asks(self):
+        def line_of(first, second):
+            document = jammed_workspace(asks=0)
+            document['asks'] = [first, second]
+            return next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+
+        mild = pending('mild', ref=JAM, lead='alpha', owners=['alpha'], scope='lane:alpha',
+                       deadline=at(timedelta(hours=30)))
+        nameless = pending('worst', ref=JAM, lead='', owners=[], scope='lane:beta',
+                           deadline=at(timedelta(hours=40)))
+        for first, second in ((mild, nameless), (nameless, mild)):
+            line = line_of(first, second)
+            # The pull request's own owner stands in; the milder ask's lead is not the holder.
+            self.assertIn('holder github-identity-orchestrator', line)
+            self.assertNotIn('alpha', line)
+            self.assertTrue(line.endswith('beta'), line)
+
+    def test_equal_lateness_reads_the_same_in_either_order(self):
+        def line_of(first, second):
+            document = jammed_workspace(asks=0)
+            document['asks'] = [first, second]
+            return next(line for line in lines(render_pulse(document)) if line.startswith('OVERDUE'))
+
+        deadline = at(timedelta(hours=40))
+        named = pending('named', ref=JAM, lead='alpha', owners=['alpha'], scope='lane:alpha', deadline=deadline)
+        bare = pending('bare', ref=JAM, lead='', owners=[], scope='lane:beta', deadline=deadline)
+        self.assertEqual(line_of(named, bare), line_of(bare, named))
+        self.assertIn('holder alpha', line_of(bare, named))
+
     def test_nothing_overdue_adds_no_line(self):
         document = copy('workspace')
         for row in (document['summary'], *document['children']):

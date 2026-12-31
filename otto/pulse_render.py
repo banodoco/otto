@@ -575,17 +575,24 @@ def worst_supplier(doc) -> dict | None:
 
     def note(ref, scope, late_s, aged, holder, jammed):
         key, pull = pull_of(ref)
-        entry = found.setdefault(key, {'ref': str((pull or {}).get('id') or ref), 'scope': scope,
-                                       'jammed': False, 'late_s': None, 'aged_s': None,
+        entry = found.setdefault(key, {'ref': str((pull or {}).get('id') or ref), 'scope': '',
+                                       'jam_scope': '', 'jammed': False, 'late_s': None, 'aged_s': None,
                                        'holder': '', 'owner': '', 'checks': (pull or {}).get('checks') or ''})
         entry['jammed'] = entry['jammed'] or jammed
-        # The holder moves the ask that makes the pull request latest, so it travels with that ask.
-        latest = late_s is not None and (entry['late_s'] is None or late_s > entry['late_s'])
+        if jammed:
+            entry['jam_scope'] = entry['jam_scope'] or scope
+        # The ask that makes the pull request latest decides its scope and holder together, whatever
+        # order the asks arrive in; equal lateness prefers a named holder, then the lower scope and holder.
+        rank = (not holder, scope, holder)
+        latest = late_s is not None and (
+            entry['late_s'] is None or late_s > entry['late_s']
+            or late_s == entry['late_s'] and rank < (not entry['holder'], entry['scope'], entry['holder']))
+        if latest:
+            entry['scope'], entry['holder'] = scope, holder
         for field, value in (('late_s', late_s), ('aged_s', aged)):
             if value is not None and (entry[field] is None or value > entry[field]):
                 entry[field] = value
-        # A pull request's own owner stands in only without one.
-        entry['holder'] = holder if latest else entry['holder'] or holder
+        # A pull request's own owner stands in only when the winning ask names no holder.
         entry['owner'] = str((pull or {}).get('owner') or '')
 
     for row in (doc.get('summary') or {}, *(doc.get('children') or ())):
@@ -610,7 +617,8 @@ def worst_supplier(doc) -> dict | None:
         return (item['aged_s'] or 0) - day
 
     ranked = sorted(found.values(), key=lambda item: (-past(item), item['ref']))
-    return {**ranked[0], 'more': len(ranked) - 1}
+    top = ranked[0]
+    return {**top, 'scope': top['scope'] or top['jam_scope'], 'more': len(ranked) - 1}
 
 
 def _supplier_entries(doc, full):
