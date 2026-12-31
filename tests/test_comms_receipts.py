@@ -15,7 +15,9 @@ import json
 import os
 import tempfile
 import unittest
+from dataclasses import replace
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from otto import effects
@@ -1225,6 +1227,193 @@ class GateFactsTests(unittest.TestCase):
         definers = sorted(path.name for path in package.rglob("*.py")
                           if "def outstanding(" in path.read_text(encoding="utf-8"))
         self.assertEqual(definers, ["correspondence.py"])
+
+
+class CommsSenderEffectTests(unittest.TestCase):
+    """The comms write path posts a fresh id, reconciles an identical one, and
+    resolves a provisioned host sender profile with no environment pair.
+
+    ``reconcile`` must reach the board effect as ``False`` on a fresh write: both
+    verbs already return on ``reconciliation.found``, so the ``board_post.post``
+    call is only ever reached for a *new* id, where the effect is a ``post`` and
+    never a ``change``. A provisioned host must find its
+    ``~/.config/otto/board-senders/<role>.toml`` without
+    ``OTTO_BOARD_POSTER``/``OTTO_BOARD_SEND_STORE``."""
+
+    REPO = "banodoco/otto"
+    ISSUE = 174
+    DEEP = ("window: 2026-12-22\npattern: p\nevidence: e\n"
+            "change made: c\nescalation: none")
+    LINES = '''
+[[role.orchestrator.lines]]
+name = "report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "status reports to the lead"
+'''
+
+    def setUp(self):
+        from otto.bootstrap import comms as comms_dispatch
+        from otto.cli import emitter
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        (self.root / "otto.toml").write_text(BASE + ROLES + self.LINES, encoding="utf-8")
+        (self.root / "body.txt").write_text("blocked: x\ntried: y", encoding="utf-8")
+        self.config = load_workspace(self.root, validate_registrations=False).config.comms
+        self.dispatch = comms_dispatch
+        comms_dispatch.wire(emitter)
+
+    # -- the send path ------------------------------------------------------ #
+
+    def _send_args(self, **overrides):
+        fields = dict(
+            comms_command="send", root=self.root, line_name="report", kind="DECISION",
+            body_file=self.root / "body.txt", repo=self.REPO, issue=self.ISSUE,
+            run="run-1", actor="orchestrator", actor_session="sess-orch",
+            message_id="orch-1", reply_to=None, for_ask=None, json=False)
+        fields.update(overrides)
+        return SimpleNamespace(**fields)
+
+    def _send_record(self, args):
+        from otto.packs.boards.comms import plan_send
+
+        binding = binding_for_session(self.config, args.actor_session)
+        plan = plan_send(
+            args.line_name, kind=args.kind,
+            body=args.body_file.read_text(encoding="utf-8"), config=self.config,
+            role=binding.role, binding=binding,
+            scope=self.dispatch._comms_scope(self.config, binding),
+            message_id=args.message_id)
+        message = BoardMessage(
+            run=args.run, message_id=plan.message_id, from_role=args.actor,
+            to_role=plan.recipient, message_type=plan.kind, reply_to=None,
+            body=plan.body, from_session=args.actor_session, to_session=None)
+        return (message, "2026-12-22T01:00:00Z")
+
+    def test_a_fresh_send_posts_and_never_reconciles(self):
+        with patch.object(self.dispatch.board_post, "post",
+                          return_value=(None, {"url": "https://example.test/1"})) as post:
+            self.assertEqual(
+                self.dispatch.run(self._send_args(), records=lambda probe: ()), 0)
+        self.assertEqual(post.call_count, 1)
+        self.assertIs(post.call_args.kwargs["reconcile"], False)
+
+    def test_an_identical_send_reconciles_without_posting(self):
+        args = self._send_args()
+        record = self._send_record(args)
+        with patch.object(self.dispatch.board_post, "post") as post:
+            self.assertEqual(
+                self.dispatch.run(args, records=lambda probe: (record,)), 0)
+        post.assert_not_called()
+
+    def test_a_conflicting_send_is_refused_before_any_post(self):
+        args = self._send_args()
+        record = self._send_record(args)
+        conflict = (replace(record[0], body=record[0].body + "\nchanged"), record[1])
+        with patch.object(self.dispatch.board_post, "post") as post:
+            with self.assertRaises(ValueError):
+                self.dispatch.run(args, records=lambda probe: (conflict,))
+        post.assert_not_called()
+
+    # -- the dive-record path ----------------------------------------------- #
+
+    def _dive_args(self, **overrides):
+        path = self.root / "deep.txt"
+        path.write_text(self.DEEP, encoding="utf-8")
+        fields = dict(root=self.root, slot="d@2026-12-22T18:00Z", role="orchestrator",
+                      body_file=path, run="run-1", actor="orchestrator",
+                      actor_session="sess-orch", to="self", to_session=None, json=False)
+        fields.update(overrides)
+        return SimpleNamespace(**fields)
+
+    def _dive_workspace(self):
+        return SimpleNamespace(config=SimpleNamespace(
+            name="sample", deep_dive_log="banodoco/otto#839",
+            board_type_extensions=None))
+
+    def _dive_record(self, args):
+        from otto.packs.boards.comms import plan_dive_record
+
+        plan = plan_dive_record(self.DEEP, workspace="sample", role=args.role,
+                                slot=args.slot, log="banodoco/otto#839")
+        message = BoardMessage(
+            run=args.run, message_id=plan.message_id, from_role=args.actor,
+            to_role=args.to, message_type="DEEP", reply_to=None, body=plan.body,
+            from_session=args.actor_session, to_session=args.actor_session)
+        return (message, "2026-12-22T18:00:00Z")
+
+    def test_a_fresh_dive_record_posts_and_never_reconciles(self):
+        with patch.object(self.dispatch.board_post, "post",
+                          return_value=(None, {"url": "https://example.test/1"})) as post:
+            self.assertEqual(
+                self.dispatch._comms_dive_record(
+                    self._dive_args(), self._dive_workspace(), self.config,
+                    records=lambda probe: ()), 0)
+        self.assertEqual(post.call_count, 1)
+        self.assertIs(post.call_args.kwargs["reconcile"], False)
+
+    def test_an_identical_dive_record_reconciles_without_posting(self):
+        args = self._dive_args()
+        record = self._dive_record(args)
+        with patch.object(self.dispatch.board_post, "post") as post:
+            self.assertEqual(
+                self.dispatch._comms_dive_record(
+                    args, self._dive_workspace(), self.config,
+                    records=lambda probe: (record,)), 0)
+        post.assert_not_called()
+
+    # -- a provisioned host resolves its profile with no environment -------- #
+
+    def _provision(self, name, *, session, repo, poster, store):
+        from otto.send import SQLiteStore
+
+        home = self.root / "home"
+        directory = home / ".config" / "otto" / "board-senders"
+        directory.mkdir(parents=True, exist_ok=True)
+        SQLiteStore(store).initialize()
+        profile = directory / f"{name}.toml"
+        profile.write_text(
+            f'version = 1\nsession = "{session}"\nrepo = "{repo}"\n'
+            f'poster = "{poster}"\nstore = "{store}"\n', encoding="utf-8")
+        profile.chmod(0o600)
+        return home, Path(store)
+
+    def test_a_provisioned_host_resolves_the_sender_without_env(self):
+        store = self.root / "shared-send.sqlite3"
+        home, expected = self._provision(
+            "orch", session="sess-orch", repo=self.REPO,
+            poster="fixture-poster", store=store)
+        env = {key: value for key, value in os.environ.items() if key not in (
+            "OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE", "OTTO_LANE_ROLE")}
+        env["HOME"] = str(home)
+        args = self._send_args()
+        with patch.dict(os.environ, env, clear=True):
+            with self.dispatch._comms_sender(self.config, args):
+                binding = effects.board_binding(self.REPO)
+        self.assertEqual(binding, (expected.resolve(), "fixture-poster"))
+
+    def test_the_send_path_resolves_the_profile_without_env(self):
+        store = self.root / "shared-send.sqlite3"
+        home, expected = self._provision(
+            "orch", session="sess-orch", repo=self.REPO,
+            poster="fixture-poster", store=store)
+        env = {key: value for key, value in os.environ.items() if key not in (
+            "OTTO_BOARD_POSTER", "OTTO_BOARD_SEND_STORE", "OTTO_LANE_ROLE")}
+        env["HOME"] = str(home)
+        seen = {}
+
+        def fake_post(message, **kwargs):
+            seen["binding"] = effects.board_binding(self.REPO)
+            return None, {"url": "https://example.test/1"}
+
+        with patch.dict(os.environ, env, clear=True):
+            with patch.object(self.dispatch.board_post, "post", side_effect=fake_post):
+                self.assertEqual(
+                    self.dispatch.run(self._send_args(), records=lambda probe: ()), 0)
+        self.assertEqual(seen["binding"], (expected.resolve(), "fixture-poster"))
 
 
 if __name__ == "__main__":
