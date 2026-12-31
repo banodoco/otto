@@ -24,4 +24,4 @@ Assigned row, allowed files, branch and base, connector capabilities and expecte
 
 ## Completion
 
-The receiver can recover the change and distinguish inspected evidence from pending proof. The worker leaves integration and closure to the assigned holder.
+The receiver can recover the change and distinguish inspected evidence from pending proof. The worker leaves integration and closure to the assigned holder, and returns evidence only ([one recorder per card](../../shared/workstreams/close-task.md#one-recorder-per-card)).

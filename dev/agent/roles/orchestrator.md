@@ -26,6 +26,7 @@ Sequence accepted work within the grant. Refer changes of scope, release joins o
 ## Responsibilities
 
 - [Run the lane](orchestrator/lane-orchestrator.md) from its canonical task tables and [prepare each project](orchestrator/start-project.md).
+- Record one custody claim for each card you start directly, and leave a dispatcher-driven lane's cards to its dispatcher: [one recorder per card](../shared/workstreams/close-task.md#one-recorder-per-card).
 - Follow the brief's [manager](orchestrator/supervise-check-in.md) or [dispatcher](orchestrator/orchestrate-dispatcher-lane.md) path. For Fleet Operations use the [lane procedure](../../releases/managed-workers/orchestrator.md).
 - [Resolve questions](orchestrator/advise.md) and [route declared reviews](orchestrator/deploy-a-plan-review.md). Verify completed project heads before releasing dependencies.
 

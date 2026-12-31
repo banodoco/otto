@@ -38,6 +38,10 @@ Inspect the full diff including renames, author permissions, holds, reviews and 
 
 [Triage](triage.md) untrusted text separately from decisions in project records. Identify whether the request concerns scope, implementation or completion and route it to the recorded reviewer. A label, acknowledgement or read-only eligibility result cannot confer approval or merge rights.
 
+## The merge is the receipt, not a tick
+
+Verifying the durable acceptance is yours; recording it is the [one recorder per card](close-task.md#one-recorder-per-card)'s. The authorized integrator writes **one** tick on the plan's task event ref — the terminal receipt, the integrated commit and the evidence link — and the merge you landed supplies the receipt the tick names. Never record a second tick for the same card and never complete one whose acceptance is not yet durable. A worker or chat returns evidence only: custody and closure stay with the route's one recorder.
+
 ## Land your own change
 
 Use the [landing procedure](land.md) for a bounded change. Respect holds, pending owner decisions and actual review gates. Do not activate automation or bypass the configured review path. Hand each unresolved PR to a named receiver with the exact next step.

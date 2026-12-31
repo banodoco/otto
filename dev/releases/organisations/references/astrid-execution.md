@@ -67,7 +67,7 @@ Read astrid-dev's [run contract](https://github.com/banodoco/astrid-dev/blob/161
 
 ## Instead of astrid-dev's commands
 
-Every command or script the bound pages name, and what to do here instead. A command not in this table is not used here. If a page needs one, a manager posts it to its lane orchestrator, and a lane orchestrator to the Lead on the Lead's board, so the Lead adds it here.
+Every command or script the bound pages name, and what to do here instead. A command not in this table is not used here. **This table overrides the bound pages, and [card events](#card-events-one-recorder-per-card) overrides every one of its rows that records a card's progress by editing `tasks.md`.** If a page needs one, a manager posts it to its lane orchestrator, and a lane orchestrator to the Lead on the Lead's board, so the Lead adds it here.
 
 | astrid-dev names | Where you meet it | Here |
 | --- | --- | --- |
@@ -76,7 +76,7 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `task accept` (and `--approved`, `--forward-merge`, `--dry-run`) | Run a plan's ChatGPT chats; the deployer's ticks | The dispatcher proves the READY-PROOF on its own checkout and merges it, then posts MERGED, as the `task close` row says. A claims-left or red-run ruling comes from the lane orchestrator as a post on the project board. |
 | `task release` | Run a plan's ChatGPT chats; the deployer's ticks | Post `RELEASE <task>` with `reason:`, and `branch:` and `head:` for each repository (`head: none` when nothing was pushed). The card can be given a new `GO`. |
 | `task pulse`, `task flow`, `IDLE SLOTS` and `CHECK` lines | Lead and orchestrator check-ins; orchestrate a deployer lane | Not used. Count as the `scripts/boards.py health` row says. Otto's version is TD-4. |
-| The deployer's progress PR per tick | The deployer's ticks; pipeline | A `tasks.md`-only PR per closed task, as the `task close` row says. |
+| The deployer's progress PR per tick | The deployer's ticks; pipeline | Not used: no paperwork tick PR. One recorder per card writes the plan's task event ref, as [card events](#card-events-one-recorder-per-card) says. |
 | `scripts/ember_runner.py`, `muse exec` | Deploy Muse Ember workers | The dispatcher runs the `N` worker itself, as [the dispatcher option](#the-dispatcher-option) says. |
 | `release contributions <N>`, `scripts/gh_read.py` | Leader; release | Not used. Read the boards with `otto gh read`. |
 | `astrid_dev.py skills install`, the `astrid-dev-*` skills | The manager's Start step 1 | Skip it. Read the pages on GitHub at the pinned revision. Clone banodoco/otto instead. |
@@ -85,10 +85,10 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `run prepare`, `run check-start`, `plan ready`, `plan claim` | Start a session | Not used. Each project's Run start already points to its lane brief on main. A manager's checks are the [launch preflight](#launch-preflight), and the lane orchestrator's are [lane launch](#lane-launch). |
 | `task claim` | The manager's Start step 7; start a session step 8 | Post `RESERVE <task> holder <chat name>` on the manager board before the chat's start message. |
 | `submit ready-proof`, `submit status` | Worker; check-in | Post the board document directly, headed with the run's board fields. |
-| `task close` | Close a task; Every hour step 3 | Post MERGED with the project head, the merged-head proof commands and their exits, and the `closed:` line. Then tick the row in a `tasks.md`-only pull request to Otto main, for example `[x] [MERGED](https://github.com/banodoco/otto/issues/<board>#issuecomment-<id>) a1b2c3d`. `otto check` fails a ticked cell without a link. The manager merges it once its checks pass. |
-| `review start`, `review verdict` | Review; Every hour step 5 | Post `REVIEW <row> round <k> of <n>` with the base, head and reviewer chat's name, then send the [review start message](#review-start-message). The manager merges the report into the project branch, records the verdict and dispositions in `inputs.md`, and adds kept findings as rows (`RS1.1`, `R1.1`). The review row's Progress is `[ ] rounds used: <k> of <n>` while open and `[x]` followed by a link whose text is ACCEPT (or HOLD) and whose target is the report, then `rounds used: <k> of <n>` when done; a HOLD closes on its finding rows. The tick, the finding rows and the `inputs.md` verdict go to main in one pull request touching only `tasks.md` and `inputs.md`. It links the report by its absolute blob URL at the merged project SHA, because the report is not on main yet. |
+| `task close` | Close a task; Every hour step 3 | Post MERGED with the project head, the merged-head proof commands and their exits, and the `closed:` line. The authorized integrator then records the card's **one** tick on the plan's task event ref — `[x] [MERGED](<the MERGED comment's URL>) <short head of the integrated commit>` — as [card events](#card-events-one-recorder-per-card) says. No `tasks.md` pull request: the ref is the one home for execution state, and the merge itself is the receipt, never a second tick. |
+| `review start`, `review verdict` | Review; Every hour step 5 | Post `REVIEW <row> round <k> of <n>` with the base, head and reviewer chat's name, then send the [review start message](#review-start-message). The manager merges the report into the project branch, records the verdict and dispositions in `inputs.md`, and adds kept findings as rows (`RS1.1`, `R1.1`). The review row's Progress is `[ ] rounds used: <k> of <n>` while open and `[x]` followed by a link whose text is ACCEPT (or HOLD) and whose target is the report, then `rounds used: <k> of <n>` when done; a HOLD closes on its finding rows. The row's tick and verdict go on the plan's task event ref as [card events](#card-events-one-recorder-per-card) says; the kept finding rows and the `inputs.md` dispositions go to main in one pull request touching only `tasks.md` and `inputs.md`. It links the report by its absolute blob URL at the merged project SHA, because the report is not on main yet. |
 | `plan move`, `plan complete` | Leader | No moves between releases without the owner. A project completes when the Lead merges its project PR to main; that PR sets the plan's Status to done. |
-| `scripts/boards.py health` | Lanes, divided with the owner; zoom out | Read every board since your cursor. Count quiet sessions (no post for 3 hours), unanswered asks and cards ticked in the window (from `tasks.md` history), and put the counts in your STATUS. |
+| `scripts/boards.py health` | Lanes, divided with the owner; zoom out | Read every board since your cursor. Count quiet sessions (no post for 3 hours), unanswered asks and cards ticked in the window (from the plan's task event ref), and put the counts in your STATUS. |
 | `release_branches.py`, `release status`, `release_issues.py`, `release_gate.py`, `release_record.py`, installer scripts | Leader; release | Not used: there is no release branch. Read each project's `tasks.md` and run `otto check`. Publication follows the release page's Package milestones, on the owner's go. |
 | `env/baseline-diff.py` and the hosted-run baseline | Lanes, divided with the owner | A PR to main lands with all nine checks green. A red check that also fails on main, or is a known flake, is named with its run id and the issue that tracks it; never merge past it silently. |
 | `Proof:` trailer and the focused-proof workflow | Do one task in a ChatGPT chat; close a task | None in Otto: its workflows do not run on task pushes. The manager runs the card's commands in its own checkout and records them in MERGED. |
@@ -106,6 +106,35 @@ Every command or script the bound pages name, and what to do here instead. A com
 | `scripts/model_usage.py`, `docs/speed.md` | Run contract; lanes | Not used. |
 | `releases/<N>.md`, `release/<N>/main`, `plans/<PP>-<slug>/`, `task/<PP>/<id>`, `board: lane <lane> plan <PP>` | Everywhere | The [bindings](#bindings) above. A manager board is titled `Otto organisations — <lane> lane — <project> manager board`. |
 
+## Card events: one recorder per card
+
+A card's execution state — custody, completion, holds, the route override and the board link — lives on its plan's task event ref `refs/otto/tasks/<plan>`, never in a `tasks.md` edit. `dev/projects/<slug>/tasks.md` keeps the plan alone and is read as a card's starting value until an event overrides it. **This section overrides every bound page above that records progress by editing `tasks.md`.** No path here opens a pull request, and neither `otto pulse` nor brief generation writes an event.
+
+**One recorder per card.** Exactly one role writes the ref for a card, and no card gets a second closure record.
+
+| Route | The one recorder | What it records |
+| --- | --- | --- |
+| A direct lane, whose orchestrator hands out the `GO` (#590 `runtime-and-allocation`, and the organisations lanes) | The orchestrator that gave the `GO` | One `claim` for the confirmed pickup, naming the holder and the base it started from — recorded after it has observed the process and model, never before |
+| A dispatcher-driven lane (#175 `transitions-and-dispatch`, and the dispatch mechanism's lanes) | The provisioned dispatcher, never the GO-giving orchestrator | The same one `claim`, plus that card's one tick |
+| A worker or a chat on any route | — | Nothing. It returns evidence (READY-PROOF) on its board and writes neither custody nor a closure |
+| The authorized integrator | The integrator, once | One `tick` after it has verified the durable acceptance itself: the integrated head, the MERGED comment and its proof commands and exits. The Lead's merge of `#174` supplies the merge receipt — **not** a second, duplicate tick |
+| A review row | Its one recorder, as above | `evidence` with the verdict, and the row's one tick when it is done; the kept finding rows and the `inputs.md` dispositions stay planning records in one pull request |
+
+**The commands, exactly.** Run them in the workspace root; the workspace's authoritative remote is `origin` unless it declares `[task_events]` otherwise.
+
+```sh
+otto --root dev task-events emit --plan "$plan" --task "$card" --kind claim --actor "$holder" --commit "$base_sha"
+otto --root dev task-events emit --plan "$plan" --task "$card" --kind tick --actor "$integrator" --commit "$integrated_sha" --meta '{"status":"[x] [MERGED](<the MERGED comment URL>)"}'
+otto --root dev task-events emit --plan "$plan" --task "$card" --kind release --actor "$holder" --reason "<why the custody ends>"
+otto --root dev task-events emit --plan "$plan" --task "$card" --kind evidence --actor "$holder" --meta '{"status":"[ ] [PR](<the candidate URL>)"}'
+otto --root dev task-events show --plan "$plan"
+otto --root dev task-events sync --plan "$plan"
+```
+
+Read the states before you write and after any uncertain write: `show` prints one line per card, `show --json` the events and folded states, and `sync` reconciles this checkout's ref with the authoritative remote (events the remote has moved past are kept under `refs/otto/superseded/`). Release custody a lane abandons — a dead worker, a stopped session — with `--kind release` and its `reason:`; that release is the only alternative to a claim, and a claim over another holder is refused (`claimed by <x>, not <y>`). A tick carries a terminal receipt (`MERGED`, `ACCEPTED`, `ACCEPT`, `AMENDED`, `TRIAL RELEASE` or `LANDED` with its reference) and nothing else completes a card: no command may tick a card whose acceptance is not yet durable, and a second tick for one card is never recorded.
+
+**Prohibited here, whatever a bound page says:** no new `[records]` bindings, no generic merge hook, no historical backfill, no paperwork tick PRs, and zero writes from `otto pulse` or brief generation.
+
 ## The ChatGPT option
 
 **In the [dispatch mechanism](../../dispatch-mechanism.md) release** (owner, 8 December 2026):
@@ -119,7 +148,7 @@ Both lanes run on the ChatGPT option (owner, 5 December 2026), as workspace-deli
 | Who | Host | Does |
 | --- | --- | --- |
 | Lane orchestrator | A Claude cloud session; no Chrome | Gives the owner its manager list, new or reused, then opens each new manager's board and posts its `LAUNCH`, or gives the owner a reused thread's redirect. Gives each `GO <task>`. Answers what is above a manager. Proves each project at its joins and prepares its PRs to main for the Lead. |
-| Manager, one per project | A Codex-app thread the owner opens, on Codex Luna or Terra at normal or extra-high effort, with Chrome signed in to the owner's ChatGPT account | Opens one fresh ChatGPT chat per task it has a `GO` for; relays, resumes and replaces chats; proves each READY-PROOF on its own Otto checkout, merges it into the project branch and ticks it; runs the project's declared reviews |
+| Manager, one per project | A Codex-app thread the owner opens, on Codex Luna or Terra at normal or extra-high effort, with Chrome signed in to the owner's ChatGPT account | Opens one fresh ChatGPT chat per task it has a `GO` for; relays, resumes and replaces chats; is the one recorder for its cards: proves each READY-PROOF on its own Otto checkout, merges it into the project branch and records that card's one tick on the plan's task event ref; runs the project's declared reviews |
 | Chat | ChatGPT on the web, in the owner's account; mode by route (N High, X Extra High, S Pro) | Does one task and posts on its manager's board |
 
 **Otto bindings for the ChatGPT workstream.**
@@ -180,7 +209,7 @@ Each manager's first STATUS records items 1, 3 and 4 and asks its lane orchestra
 Workspace-delivery's managers met these. Each has its answer.
 - **Installing astrid-dev's skills anyway.** Don't: read the pages at the pinned revision.
 - **Sending a start message before RESERVE.** Post RESERVE first, every time.
-- **Ticking a row by mistake.** Tick only after MERGED, in a `tasks.md`-only pull request.
+- **Ticking a row by mistake.** Tick only after MERGED and after you have verified the durable acceptance yourself. The tick goes on the plan's task event ref, once per card — never in a `tasks.md` pull request, and never twice for one card.
 - **A missed check-in window (12 hours on #58).** Each STATUS names the automation's next run, and the manager checks it fired.
 - **Chrome control failing to bind a tab.** One retry, then BLOCKED naming the missing capability. Never open a second Chrome.
 - **Pro not offered.** Extra High, as above.
@@ -235,7 +264,7 @@ Run every card and review through the [native dispatcher procedure](../../../age
 | Who | Host | Does |
 | --- | --- | --- |
 | Lane orchestrator | An OMP session with banodoco/otto push; no browser | As in the ChatGPT option, with one dispatcher instead of a manager list. It checks each card's route against the [route rule](../../../../guidance/workstreams/plan.md) and `dev/model-routing.yaml` before its `GO`. |
-| Dispatcher, one per lane | An OMP session with banodoco/otto push; no browser relay and no ChatGPT Pro web tabs | For each `GO`, runs the card natively on EC2 by its route — `N` Modal DeepSeek, `X` Bedrock Sonnet 5.5, `S` and reviews AWS Bedrock `aws/us.openai.gpt-6.3-astra` — proving every READY-PROOF on its own Otto checkout, merging it into the project branch and ticking it |
+| Dispatcher, one per lane | An OMP session with banodoco/otto push; no browser relay and no ChatGPT Pro web tabs | For each `GO`, runs the card natively on EC2 by its route — `N` Modal DeepSeek, `X` Bedrock Sonnet 5.5, `S` and reviews AWS Bedrock `aws/us.openai.gpt-6.3-astra` — proving every READY-PROOF on its own Otto checkout, merging it into the project branch and recording that card's one tick on the plan's task event ref |
 | `N` worker | Modal DeepSeek (`modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216`) headless in a fresh worktree | Does one `N` task, commits on its task branch, runs Otto there, and exits |
 | `X`, `S` and review session | A native session on EC2 via AWS Bedrock (`aws/us.anthropic.claude-sonnet-5-5` for `X`; `aws/us.openai.gpt-6.3-astra` for `S` and reviews), per `dev/model-routing.yaml` | Does one `X` or `S` task, or one review |
 
