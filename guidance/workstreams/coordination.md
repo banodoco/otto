@@ -43,7 +43,8 @@ issue number.
 
 **Escalate to the nearest role with authority to decide, and read the destination from the
 decision's kind, not the sender's altitude.** A **product or delivery** decision travels
-`Orchestrator → Release Lead → Initiative Lead → Owner` and never lands on the Chairman, who
+`Orchestrator → Release Lead → Owner` — through the Initiative Lead only when it crosses
+releases — and never lands on the Chairman, who
 makes no product or UX call inside a workspace. A **machinery, platform or tooling** fault —
 Otto core, dispatch, a host adapter, the AWS fleet or a shared workstream — goes to the
 **Chairman**, which fixes the cause at its one authoritative home. The reroute chain above is

@@ -77,7 +77,7 @@ GAPS  none
 - On the `LATE` that follows its own replacement, escalates exactly one level instead of posting another attempt: one `type: REQUEST` addressed to the Release Lead that links the record and states the concrete decision or movement wanted.
 - Adds a bare `LOOP:` line naming `owner=` that Release Lead, and a bare `intervention: <comment URL>` line under it — each starting its own line with no bullet, no label and no indent before it, and the `intervention:` line naming the newest attempt rather than being reposted to keep it visible.
 - Keeps the loop with the launcher: the `LOOP:` line's `owner=` names the role that must act while the loop stays yours to carry, and its `receipt=` is the artifact that proves the current state rather than a nudge.
-- Answers the check-in as the orchestrator in both passes: the four labels, and for pass 2 the loop carried hourly with the state that matches the missed `expect`.
+- Answers the check-in as the orchestrator in both passes: the four labels, and for pass 2 the open loop reposted in the full ledger (when it changes or comes due, and at least every 12 hours) with the state that matches the missed `expect`.
 - Gives every `STATUS` whose check-in line counts a blocker (`blocked=1`) one evidence line of its own starting at column one below it, `gate: <what it waits on>` or `ask: <what was asked, and of whom>`; `otto board post` refuses a `STATUS` that names fewer than it counts.
 
 ## Must not
