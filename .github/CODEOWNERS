@@ -1,4 +1,4 @@
-# High-stakes governance, CI workflows, and AWS broker/fleet templates require owner review.
-/dev/otto.toml @peteromallet
+# Protect the approval gate itself and CI/reusable workflows.
+# Privileged AWS deployments are gated at the AWS IAM / deployment boundary, not on PR merge.
+/.github/CODEOWNERS @peteromallet
 /.github/workflows/** @peteromallet
-/deploy/aws/** @peteromallet
