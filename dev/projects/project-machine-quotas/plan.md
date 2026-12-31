@@ -9,13 +9,13 @@
 
 **Goal:** Get the two blocked launches working and notify Otto Lead as each clears. Give the Chairman, Leads and orchestrators enforceable concurrent machine allowances, with one visible record of each allocation through release.
 
-**Status:** queued
+**Status:** done
 
-**Owner:** Unassigned
+**Owner:** project-machine-quotas-manager
 
 **Estimate:** Eleven delivery cards (3 N, 6 X, 2 S) and two independent review stops. Re-estimate the provider integration after MQ-1 identifies the installed paths.
 
-**Waiting on:** Scope and run authority for this project and Otto Lead placement and staffing under [MQ-D0 and MQ-D1](inputs.md#owner-decisions). The [two existing launches](unblock.md) have their own authority and can proceed independently now.
+**Waiting on:** None — closed at MQ-9 by [owner DECISION #174/8255026058](https://github.com/banodoco/otto/issues/174#issuecomment-8255026058) (live pilot 78/78 on `peteromallet/otto-hub#41`; DynamoDB `FleetQuotaStore` and production `max_storage_gib` ceiling deferred as future bounded work).
 
 [Manager handoff](inputs.md#manager-handoff) · [First actions](unblock.md) · [Task order](tasks.md) · [Evidence and decisions](inputs.md) · [Allocation contract](allocation.md) · [Machine Allocations register](register.md)
 

@@ -48,7 +48,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Headless runtime and relay boundary](p4-headless-runtime-and-relay-boundary/plan.md) (active) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Peripheral disposition and deletion](p5-peripheral-disposition-and-deletion/plan.md) (queued) | [Consolidate Otto around one neutral core](../releases/architecture-consolidation.md) (active) → [architecture-consolidation](../releases/architecture-consolidation/briefs/architecture-consolidation.md) (active) |
 | [Pluggable CLI executors](pluggable-cli-executors/plan.md) (queued) | No lane declared |
-| [Project machine quotas and self-service allocation](project-machine-quotas/plan.md) (queued) | No lane declared |
+| [Project machine quotas and self-service allocation](project-machine-quotas/plan.md) (done) | No lane declared |
 | [Unified pulse escalation and reliability](pulse-escalation-and-reliability/plan.md) (queued) | No lane declared |
 | [Fast Pulse and shared GitHub reads](pulse-read-performance/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
 | [Pulse recovery and verified outcomes](pulse-recovery/plan.md) (active) | [Reliability](../releases/reliability.md) (active) → [Reliability](../releases/reliability/briefs/reliability.md) (active) |
