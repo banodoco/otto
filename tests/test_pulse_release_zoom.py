@@ -117,6 +117,53 @@ class NarrowedReads(unittest.TestCase):
             self.assertEqual(zoom(narrowed, scope)['output'], zoom(everything, scope)['output'],
                              f'{scope} reads a different answer when narrowed')
 
+    def test_narrowed_read_bounds_unplaced_compares_prioritizes_placed_and_reports_gap(self):
+        from unittest import mock
+
+        branches = [
+            ('task/32/A', 'p1'),
+            ('work/u1', 'u1'),
+            ('work/u2', 'u2'),
+            ('work/u3', 'u3'),
+        ]
+        stamps = {
+            'p1': '2026-12-10T09:10:00Z',
+            'u1': '2026-12-10T09:30:00Z',
+            'u2': '2026-12-10T10:00:00Z',
+            'u3': '2026-12-10T11:30:00Z',
+        }
+        spent = []
+        base_read = read_pages(branches=branches, ahead={'p1', 'u1', 'u2', 'u3'})
+
+        def recording_read(path):
+            spent.append(path)
+            return base_read(path)
+
+        with mock.patch('otto.surfaces.NARROWED_UNPLACED_COMPARE_CAP', 1):
+            changes, errors = repository_changes(
+                Repository('org/app'), recording_read,
+                dates=lambda _repo, shas: {sha: stamps[sha] for sha in shas},
+                since=WINDOW.start, end=WINDOW.end,
+                graph=GRAPH, proofs={}, policies=POLICIES, scope='project:32')
+        compared = [path.rsplit('...', 1)[1] for path in spent if '/compare/' in path]
+        self.assertEqual(compared, ['p1', 'u3'])
+        self.assertEqual([c.branch for c in changes], ['task/32/A', 'work/u3'])
+        self.assertEqual(
+            errors,
+            ['org/app: 2 of 3 unplaced branches pushed since the window opened '
+             'were not compared on narrowed read'])
+        # Unnarrowed reads keep existing COMPARE_CAP behavior without triggering the narrowed cap.
+        spent_all = []
+        with mock.patch('otto.surfaces.NARROWED_UNPLACED_COMPARE_CAP', 1):
+            changes_all, errors_all = repository_changes(
+                Repository('org/app'), lambda path: (spent_all.append(path), base_read(path))[1],
+                dates=lambda _repo, shas: {sha: stamps[sha] for sha in shas},
+                since=WINDOW.start, end=WINDOW.end,
+                graph=GRAPH, proofs={}, policies=POLICIES, scope=None)
+        self.assertEqual(errors_all, [])
+        self.assertEqual(sorted(c.branch for c in changes_all),
+                         ['task/32/A', 'work/u1', 'work/u2', 'work/u3'])
+
 
 class MaintenanceJoins(unittest.TestCase):
     """An integration branch merged onward moves its release and counts as nothing new."""

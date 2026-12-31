@@ -167,6 +167,8 @@ BRANCH_PAGE_CAP = 100
 COMPARE_FILE_CAP = 300
 #: Branches compared per repository: each costs reads from a shared hourly quota.
 COMPARE_CAP = 200
+#: Unplaced branches compared on a narrowed read (placed branches always come first).
+NARROWED_UNPLACED_COMPARE_CAP = 25
 #: Why one pull request's or branch's read can fail without failing the repository.
 _READ_ERRORS = (IndexError, KeyError, TypeError, OSError, RuntimeError, ValueError)
 #: A changed-path read nobody answered for, as against a source's verified ``[]``.
@@ -1185,6 +1187,29 @@ def repository_changes(repository, read, *, dates, since, end, graph, proofs, po
             pushed.append((at, branch, head))
     # In-window tips first, newest first; later ones only tell a historical read what moved.
     pushed.sort(key=lambda row: (row[0] < end, row[0]), reverse=True)
+    if reading is not None:
+        _, reading_releases = reading
+
+        def _narrowed_placed(branch, head):
+            placed = placed_of.get((branch, head))
+            if placed is None:
+                return False
+            if placed[0] is not None or placed[2]:
+                return True
+            rel = release_of('', branch)
+            return rel is not None and rel in reading_releases
+
+        placed_pushed = [row for row in pushed if _narrowed_placed(row[1], row[2])]
+        unplaced_pushed = [row for row in pushed
+                           if placed_of.get((row[1], row[2])) is not None
+                           and not _narrowed_placed(row[1], row[2])]
+        if len(unplaced_pushed) > NARROWED_UNPLACED_COMPARE_CAP:
+            skipped = len(unplaced_pushed) - NARROWED_UNPLACED_COMPARE_CAP
+            errors.append(
+                f'{repo}: {skipped} of {len(unplaced_pushed)} unplaced branches pushed '
+                'since the window opened were not compared on narrowed read')
+            unplaced_pushed = unplaced_pushed[:NARROWED_UNPLACED_COMPARE_CAP]
+        pushed = placed_pushed + unplaced_pushed
     if len(pushed) > COMPARE_CAP:
         errors.append(f'{repo}: {len(pushed) - COMPARE_CAP} of {len(pushed)} branches pushed '
                       'since the window opened were not compared')

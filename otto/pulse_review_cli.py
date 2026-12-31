@@ -876,42 +876,62 @@ def _receipt(binding, document, view):
                 complete=complete, items=items, comparison=comparison)
 
 
-def _confirm_claim(route, observations, slot):
-    """The pilot is restricted to the current holder on an existing claimed wake."""
-    if not route.host_bound:
-        return
-    board = f"{route.repo}#{route.issue}"
-    prefix = f"CLAIM {route.role}@"
-    eligible = [post for post in observations.posts if post.board == board and not post.edited
-                and post.body.startswith(prefix) and post.bot
-                and login(post.author) in {login(author) for author in route.trusted}]
-    claim = max(eligible, key=lambda p: (p.at, p.comment_id), default=None)
-    if (board not in observations.whole or not claim
-            or claim.body.split()[1] != f"{route.role}@{route.session}"
-            or claim.at < instant(slot.partition("@")[2]) - timedelta(minutes=5)
-            or ("slot=" in claim.body and f"slot={slot};" not in claim.body)):
-        raise ValueError(f"No current, trusted {route.role} claim for this check-in on {board}")
-    return claim.comment_id
+def _claim_sort_key(comment):
+    try:
+        return (instant(comment.get("created_at")), comment.get("id") or 0)
+    except (TypeError, ValueError):
+        return (datetime.min.replace(tzinfo=timezone.utc), comment.get("id") or 0)
 
 
-def _recheck_claim(route, slot, expected):
-    """Revalidate the same provider claim immediately before reserving a send."""
+def _live_claims(route, slot, read_source=None):
+    """Read recent trusted bot CLAIM comments directly from the route's own board."""
     from functools import partial
     from . import gh
     from .pulse_events import _board_comments
     board = f"{route.repo}#{route.issue}"
     since = instant(slot.partition("@")[2]) - timedelta(minutes=6)
-    comments, gap = _board_comments(partial(gh.read, operation="pulse"), board,
-                                    since.strftime("%Y-%m-%dT%H:%M:%SZ"))
-    claims = [c for c in comments if (c.get("body") or "").startswith(f"CLAIM {route.role}@")
+    reader = read_source if read_source is not None else partial(gh.read, operation="pulse")
+    comments, gap = _board_comments(reader, board, since.strftime("%Y-%m-%dT%H:%M:%SZ"))
+    trusted = {login(author) for author in route.trusted}
+    prefix = f"CLAIM {route.role}@"
+    claims = [c for c in comments if (c.get("body") or "").startswith(prefix)
               and (c.get("user") or {}).get("type") == "Bot"
-              and login(c["user"].get("login")) in {login(author) for author in route.trusted}]
-    claim = max(claims, key=lambda c: (c.get("created_at"), c.get("id")), default=None)
+              and login((c.get("user") or {}).get("login")) in trusted]
+    return board, claims, gap
+
+
+def _confirm_claim(route, observations, slot, *, read_source=None):
+    """The pilot is restricted to the current holder on an existing claimed wake."""
+    if not route.host_bound:
+        return
+    board, claims, gap = _live_claims(route, slot, read_source=read_source)
+    claim = max(claims, key=_claim_sort_key, default=None)
+    body = (claim.get("body") or "") if claim else ""
+    parts = body.split()
+    try:
+        created_at = instant(claim["created_at"]) if claim else None
+    except (KeyError, TypeError, ValueError):
+        created_at = None
+    if (gap or not claim or not created_at
+            or claim.get("updated_at") != claim.get("created_at")
+            or len(parts) < 2 or parts[1] != f"{route.role}@{route.session}"
+            or created_at < instant(slot.partition("@")[2]) - timedelta(minutes=5)
+            or ("slot=" in body and f"slot={slot};" not in body)):
+        raise ValueError(f"No current, trusted {route.role} claim for this check-in on {board}")
+    return claim.get("id")
+
+
+def _recheck_claim(route, slot, expected, *, read_source=None):
+    """Revalidate the same provider claim immediately before reserving a send."""
+    _, claims, gap = _live_claims(route, slot, read_source=read_source)
+    claim = max(claims, key=_claim_sort_key, default=None)
+    body = (claim.get("body") or "") if claim else ""
+    parts = body.split()
     if (gap or not expected or not claim or expected != claim.get("id")
             or claim.get("updated_at") != claim.get("created_at")
-            or claim["body"].split()[1] != f"{route.role}@{route.session}"):
+            or len(parts) < 2 or parts[1] != f"{route.role}@{route.session}"
+            or ("slot=" in body and f"slot={slot};" not in body)):
         raise ValueError("The managed claim has expired, changed or cannot be verified")
-
 
 def review_command(args, workspace, *, read, progress, branch_checks, emit, read_source=None,
                    read_dispatch=None, read_publication=None):
@@ -996,7 +1016,7 @@ def review_command(args, workspace, *, read, progress, branch_checks, emit, read
             observed.history_gaps.append("Dispatch observations unavailable")
         else:
             observed.dispatch_rows = rows
-    claim = _confirm_claim(route, observed, args.managed) if args.managed else None
+    claim = _confirm_claim(route, observed, args.managed, read_source=read_source) if args.managed else None
     if not external:
         hub = hub_parent(workspace, routes, route, None if args.managed else read_source)
     view = _view(args, workspace, document, route, routes, observed, read_source, parent=hub)
