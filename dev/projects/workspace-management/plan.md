@@ -11,7 +11,7 @@
 
 **Status:** active
 
-**Owner:** POM. No standing manager assigned.
+**Owner:** owner. No standing manager assigned.
 
 **Estimate:** TBD
 
