@@ -74,6 +74,9 @@ class DeclarationTests(unittest.TestCase):
                     self.assertEqual(dict(entry.copies), body.get("copies", {}))
                     self.assertEqual(dict(entry.seeds), body.get("seeds", {}))
                     self.assertEqual(dict(entry.appends), body.get("appends", {}))
+                    # One optional routing default (MA-8), declared here and read
+                    # through this same loader.
+                    self.assertEqual(entry.routing, body.get("routing", ""))
                     self.assertEqual(
                         [asdict(setting) for setting in entry.settings],
                         [{"anchor": setting["anchor"], "default": setting["default"],

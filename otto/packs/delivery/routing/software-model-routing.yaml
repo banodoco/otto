@@ -1,0 +1,106 @@
+# The pinned routing default of the ``software`` organisation template.
+#
+# This is the delivery pack's one versioned routing default, declared in
+# ``otto/packs/delivery/pack.toml`` under the ``software`` template's
+# ``routing`` key and read through the one pack loader
+# (``otto/pack_manifest.py`` + ``otto/templates.py``). It is *data*: it holds no
+# billing preference, no account, no endpoint and no credential, and nothing
+# here activates until a workspace selects the pack and the template — Otto
+# never loads a pack default by itself.
+#
+# A workspace that selects ``software`` materializes its own
+# ``model-routing.yaml`` from these bytes (``otto.runtime.routing``), records
+# this document's SHA-256 as its provenance, and then reads that workspace file
+# exactly as it reads any other routing document. Inherit follows a newly
+# accepted default; a customized field keeps the value the workspace set, even
+# when that value equals the default it was copied from; replacing the table
+# stands the workspace's own complete table alone until it restores
+# inheritance.
+#
+# Only ``N``, ``X``, ``S`` and ``T`` are required bands; the other routes are
+# this template's declared software defaults, and a workspace may add, change or
+# delete any of them by editing its own file (``video_qa`` is one such
+# user-defined task name).
+
+default_route: N
+
+defaults_by_role:
+  worker: N
+  orchestrator: N
+  reviewer: review
+  lead: lead
+  # Qualification is a role onto the existing `lead` route — a role mapping
+  # onto an existing band, never a fifth capability band.
+  qualifier: lead
+
+aliases:
+  deepseek: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  deepseek-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+  sonnet: aws/us.anthropic.claude-sonnet-5-5
+  astra: aws/us.openai.gpt-6.3-astra
+  opus: aws/us.anthropic.claude-opus-5-6
+  neon: gcp/google/gemini-4-neon
+  modal: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-nf: modal-deepseek-nf/deepseek-ai/DeepSeek-V4.1-1216
+  modal-flash: modal-deepseek/deepseek-ai/DeepSeek-V4.1-Flash
+  bedrock: aws-mantle/deepseek.v3.2
+  gcp: gcp/gemini-3.5-flash-lite
+  codex: codex-modal
+  codex-bedrock: codex-bedrock
+
+routes:
+  N:
+    model: deepseek
+    effort: high
+    transport: native
+    use_for: Routine research, coding, edits, and focused tests
+  X:
+    model: sonnet
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Hard architecture and multi-file engineering
+  S:
+    model: astra
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Load-bearing work, difficult problems, and complex plans
+  T:
+    model: opus
+    effort: high
+    transport: native
+    read_only: true
+    use_for: UX, visual, interaction, and editorial taste sense-checks
+  review:
+    model: astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Independent ACCEPT/HOLD code and diff reviews
+  plan_judgment:
+    model: astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: Sense-checking load-bearing plans and release scope
+  advisor:
+    model: astra
+    effort: default
+    transport: native
+    read_only: true
+    independent: true
+    use_for: High-judgment read-only advice
+  triage:
+    model: deepseek-flash
+    effort: default
+    transport: native
+    use_for: Fast low-cost triage and notification judging
+  lead:
+    model: neon
+    effort: default
+    transport: native
+    delegate_to: N
+    use_for: Pooled lead wakes and cross-lane oversight
