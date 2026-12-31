@@ -18,14 +18,19 @@ caller around machinery Otto already owns:
     ``--inputs`` names a collected observation file, from
     :func:`otto.runtime.lead_digest.build_lead_digest`. The text is handed to
     :mod:`deploy.aws.controller.notify` under one operation id per three-hour
-    slot, so a re-run in the same slot cannot post twice.
+    slot, so a re-run in the same slot cannot post twice. The receipt carries a
+    ``delivery_receipt`` naming that operation, the digest's own hash and what
+    the destination confirmed, and the command **fails closed**: an undelivered
+    digest exits non-zero, so the controller never records the slot as complete
+    while the operator's alert is still in the outbox.
 ``fleet``
     The half-hourly fleet check. It runs ``ec2_cli list`` — **list only**: this
     module has no stop, terminate, reap or idle-stop path — and projects the
     answer into the owners/lease document Otto's host-ops function reads.
 
-Every command prints one redacted JSON receipt on stdout and exits ``0`` on
-success, ``1`` when it could not complete.
+Every command prints one redacted JSON receipt on stdout, including the
+``delivery_receipt`` of a ``digest``, and exits ``0`` on success, ``1`` when it
+could not complete.
 """
 
 from __future__ import annotations
@@ -71,6 +76,11 @@ PUT_TIMEOUT_SECONDS = 8.0
 LIST_TIMEOUT_SECONDS = 60.0
 PULSE_TIMEOUT_SECONDS = 120.0
 DIGEST_SLOT_SECONDS = 3 * 3600
+#: The digest's alert identity, and the schema of the receipt that records what
+#: the one configured destination confirmed for it.
+DIGEST_KIND = "lead-digest"
+DIGEST_SOURCE = "otto-3h-lead-digest"
+DIGEST_RECEIPT_SCHEMA = "otto.observe.delivery_receipt/1"
 MAX_ERRORS = 20
 #: A launch in one of these states is a role that is awake right now.
 IN_FLIGHT = frozenset({"reserved", "dispatched", "running", "inflight"})
@@ -500,6 +510,15 @@ def _digest_from_pulse(workspace: str, runner: Callable[..., Any] | None) -> str
 def run_digest(*, workspace: str | None = None, inputs: str | None = None,
                directory: str | os.PathLike[str] | None = None, runner: Callable[..., Any] | None = None,
                now: datetime | None = None, deliver: bool = True, env: Mapping[str, str] | None = None) -> dict:
+    """Digest one slot and report, in ``delivery_receipt``, exactly what was confirmed.
+
+    ``queued`` means the alert is durably in the outbox and this run never
+    claimed a delivery; ``delivered`` means the destination confirmed *this*
+    operation id; ``undelivered`` means delivery was attempted and the
+    operation is still outstanding, which the caller must never read as success.
+    ``pending_count`` is the outbox's own count of alerts it still holds
+    undelivered — the destination-side debt, this digest included.
+    """
     env = os.environ if env is None else env
     moment = now or _now()
     if inputs:
@@ -509,13 +528,30 @@ def run_digest(*, workspace: str | None = None, inputs: str | None = None,
             raise ObserveRefused("a workspace (--workspace) or observation file (--inputs) is required")
         text = _digest_from_pulse(workspace, runner)
     operation_id = digest_operation_id(moment, env.get("OTTO_SLOT_OB") or None)
-    notify.enqueue(operation_id, "lead-digest", "otto-3h-lead-digest",
+    notify.enqueue(operation_id, DIGEST_KIND, DIGEST_SOURCE,
                    title="Otto Lead digest (3h)", body=text, severity="info", state_dir=directory)
     result: dict[str, Any] = {"operation_id": operation_id, "enqueued": True, "bytes": len(text)}
     if deliver:
         report = notify.drain([], directory=directory)
         result["delivered"] = any(d["id"] == operation_id for d in report["delivered"])
         result["destination_health"] = report["health"]["state"]
+        status = "delivered" if result["delivered"] else "undelivered"
+        pending = int(report["health"]["undelivered"])
+    else:
+        status = "queued"
+        pending = len(notify.Outbox(notify.resolve_state_dir(directory)).undelivered())
+    result["delivery_receipt"] = {
+        "schema": DIGEST_RECEIPT_SCHEMA,
+        "operation_id": operation_id,
+        "kind": DIGEST_KIND,
+        "source": DIGEST_SOURCE,
+        "digest_sha256": hashlib.sha256(text.encode("utf-8")).hexdigest(),
+        "status": status,
+        "delivered": bool(result.get("delivered", False)),
+        "pending_count": pending,
+        "destination_health": result.get("destination_health", "skipped"),
+        "recorded_at": _iso(moment),
+    }
     return result
 
 
@@ -548,7 +584,18 @@ def main(argv: Sequence[str] | None = None) -> int:
     except (ObserveRefused, notify.NotifyRefused) as exc:
         print(json.dumps({"ok": False, "command": args.command, "error": notify.redact(str(exc))}))
         return 1
-    print(json.dumps({"ok": True, "command": args.command, **receipt}, sort_keys=True))
+    undelivered = args.command == "digest" and receipt.get("delivered") is False
+    payload = {"ok": not undelivered, "command": args.command, **receipt}
+    if undelivered:
+        # Fail closed. The runner records the slot from this exit code, so a
+        # digest the destination never confirmed must not look complete.
+        payload["error"] = (f"{receipt['operation_id']} was not delivered "
+                            f"({receipt['delivery_receipt']['status']}); the outbox keeps it "
+                            "for a later drain")
+    print(json.dumps(payload, sort_keys=True))
+    if undelivered:
+        print(f"observe digest: {payload['error']}", file=sys.stderr)
+        return 1
     return 0
 
 

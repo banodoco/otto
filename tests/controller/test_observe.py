@@ -6,6 +6,7 @@ S3 and fake ``gh``/``aws`` runners. No network, no account, no sleep.
 
 from __future__ import annotations
 
+import hashlib
 import io
 import json
 import sqlite3
@@ -13,7 +14,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest import mock
@@ -606,6 +607,99 @@ class DigestTests(NotifyCase):
         result = observe.run_digest(inputs=str(inputs), directory=self.dir, now=NOW, deliver=False, env={})
         self.assertGreater(result["bytes"], 0)
         self.assertIn("Lead digest", notify.Outbox(self.dir).get(result["operation_id"])["body"])
+
+
+class DigestDeliveryReceiptTests(NotifyCase):
+    """A digest is complete only when the destination confirms *this* operation.
+
+    The receipt says exactly what happened, and the command fails closed: an
+    undelivered digest exits non-zero, so the controller never records the slot
+    complete while the operator's alert is still in the outbox.
+    """
+
+    def inputs(self) -> Path:
+        path = self.dir / "inputs.json"
+        path.write_text(json.dumps({"workspaces": [{"name": "ws", "repo": "o/r", "boards": []}]}),
+                        encoding="utf-8")
+        return path
+
+    def digest(self, transport) -> tuple[int, dict, str]:
+        """``main(["digest", ...])`` at ``NOW`` with ``transport`` as the destination."""
+        stdout, stderr = io.StringIO(), io.StringIO()
+        argv = ["digest", "--state-dir", str(self.dir), "--inputs", str(self.inputs())]
+        with mock.patch.object(observe, "_now", lambda: NOW), \
+                mock.patch.object(notify, "build_transport", lambda *args, **kwargs: transport):
+            with redirect_stdout(stdout), redirect_stderr(stderr):
+                code = observe.main(argv)
+        return code, json.loads(stdout.getvalue()), stderr.getvalue()
+
+    def body(self, operation_id: str) -> str:
+        return notify.Outbox(self.dir).get(operation_id)["body"]
+
+    def test_a_confirmed_digest_is_delivered_and_exits_zero(self):
+        transport = Scripted([notify.SendResult(notify.CONFIRMED, "msg-9")])
+        code, payload, stderr = self.digest(transport)
+        self.assertEqual(0, code, stderr)
+        self.assertEqual("", stderr)
+        self.assertTrue(payload["ok"])
+        self.assertEqual([payload["operation_id"]], transport.sent)
+        receipt = payload["delivery_receipt"]
+        self.assertEqual("otto.observe.delivery_receipt/1", receipt["schema"])
+        self.assertEqual(payload["operation_id"], receipt["operation_id"])
+        self.assertEqual("lead-digest", receipt["kind"])
+        self.assertEqual("otto-3h-lead-digest", receipt["source"])
+        self.assertEqual("delivered", receipt["status"])
+        self.assertTrue(receipt["delivered"])
+        self.assertEqual(0, receipt["pending_count"])
+        self.assertEqual("ok", receipt["destination_health"])
+        self.assertEqual(iso(NOW), receipt["recorded_at"])
+        self.assertEqual(hashlib.sha256(self.body(receipt["operation_id"]).encode()).hexdigest(),
+                         receipt["digest_sha256"])
+        self.assertEqual("delivered", notify.status(receipt["operation_id"], state_dir=self.dir))
+
+    def test_a_rejected_digest_prints_its_receipt_and_exits_non_zero(self):
+        transport = Scripted([notify.SendResult(notify.REJECTED, detail="403 denied")])
+        code, payload, stderr = self.digest(transport)
+        self.assertEqual(1, code)
+        self.assertFalse(payload["ok"])
+        receipt = payload["delivery_receipt"]
+        self.assertEqual("undelivered", receipt["status"])
+        self.assertFalse(receipt["delivered"])
+        self.assertEqual(payload["operation_id"], receipt["operation_id"])
+        self.assertEqual(1, receipt["pending_count"])
+        self.assertEqual("degraded", receipt["destination_health"])
+        self.assertEqual(iso(NOW), receipt["recorded_at"])
+        self.assertIn(receipt["operation_id"], stderr)
+        self.assertIn("not delivered", stderr)
+        # The alert is only deferred, never spent: the outbox still holds it.
+        self.assertEqual("queued", notify.status(receipt["operation_id"], state_dir=self.dir))
+        self.assertEqual(1, len(notify.Outbox(self.dir).undelivered()))
+        self.assertIn(hashlib.sha256(self.body(receipt["operation_id"]).encode()).hexdigest(),
+                      payload["delivery_receipt"]["digest_sha256"])
+
+    def test_an_unconfigured_destination_never_completes_the_slot(self):
+        code, payload, stderr = self.digest(None)
+        self.assertEqual(1, code)
+        receipt = payload["delivery_receipt"]
+        self.assertEqual("undelivered", receipt["status"])
+        self.assertFalse(receipt["delivered"])
+        self.assertEqual("unconfigured", receipt["destination_health"])
+        self.assertEqual(1, receipt["pending_count"])
+        self.assertIn("not delivered", stderr)
+
+    def test_a_digest_left_queued_claims_no_delivery(self):
+        result = observe.run_digest(inputs=str(self.inputs()), directory=self.dir, now=NOW,
+                                    deliver=False, env={})
+        receipt = result["delivery_receipt"]
+        self.assertEqual("queued", receipt["status"])
+        self.assertFalse(receipt["delivered"])
+        self.assertEqual("skipped", receipt["destination_health"])
+        self.assertEqual(1, receipt["pending_count"])
+        self.assertEqual(iso(NOW), receipt["recorded_at"])
+        self.assertEqual(result["operation_id"], receipt["operation_id"])
+        self.assertNotIn("delivered", result)
+        self.assertEqual(hashlib.sha256(self.body(result["operation_id"]).encode()).hexdigest(),
+                         receipt["digest_sha256"])
 
 
 # --------------------------------------------------------------------------- #
