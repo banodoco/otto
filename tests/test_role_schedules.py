@@ -316,6 +316,10 @@ cadence = "1h"
                 ("5 0 32 * *", "day of month field '32' names a value outside 1..31"),
                 ("*/0 * * * *",
                  "minute field '*/0' has a step '0' that is not a positive number"),
+                ("*/ * * * *",
+                 "minute field '*/' has a step '' that is not a positive number"),
+                ("1-5/ * * * *",
+                 "minute field '1-5/' has a step '' that is not a positive number"),
                 ("5-1 * * * *", "minute field '5-1' runs backwards from '5' to '1'"),
                 ("5 * * * mon", "day of week field 'mon' names 'mon', which is not a number")):
             with self.subTest(expression=expression):

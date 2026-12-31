@@ -350,8 +350,8 @@ _CRON_FIELDS = (("minute", 0, 59), ("hour", 0, 23), ("day of month", 1, 31),
 
 def _cron_term_error(term: str, low: int, high: int) -> str | None:
     """Why one comma-separated cron term is unreadable, or ``None`` when it is."""
-    body, _, step = term.partition("/")
-    if step and (not step.isdigit() or int(step) < 1):
+    body, sep, step = term.partition("/")
+    if sep and (not step.isdigit() or int(step) < 1):
         return f"has a step {step!r} that is not a positive number"
     if body == "*":
         return None
