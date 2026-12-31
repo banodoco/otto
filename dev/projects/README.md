@@ -29,7 +29,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Guided organisation design](guided-organisation-design/plan.md) (queued) | No lane declared |
 | [Independent organisation templates](independent-organisation-templates/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Interoperable packs and Semantic PRs](interoperable-packs/plan.md) (active) | [Extend an organisation with packs](../releases/extensions.md) (active) → [Pack integration](../releases/extensions/briefs/pack-integration.md) (active) |
-| [Lead work supply](lead-work-supply/plan.md) (done) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Lead work supply](lead-work-supply/plan.md) (done) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Live improvement loop](live-improvement-loop/plan.md) (active) | No lane declared |
 | [Managed worker retirement](managed-worker-retirement/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Managed worker startup](managed-worker-startup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
@@ -38,7 +38,7 @@ The directory uses the project status and every declared release and lane, inclu
 | [Momentum and stall visibility](momentum-and-stall-visibility/plan.md) (queued) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
 | [Multi-repo delivery](multi-repo-delivery/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Multi-repo delivery](../releases/organisations/briefs/multi-repo-delivery.md) (closed) |
 | [Operational issues](operational-issues/plan.md) (queued) | No lane declared |
-| [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Organisation templates](organisation-templates/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Organisational communication](organisational-communication/plan.md) (done) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Otto Controller](otto-controller/plan.md) (queued) | No lane declared |
 | [Otto Hub Chat](otto-hub-chat/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Runtime and allocation](../releases/organisations/briefs/runtime-and-allocation.md) (running) |
@@ -58,12 +58,12 @@ The directory uses the project status and every declared release and lane, inclu
 | [Session history and recovery](session-history-and-recovery/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Main and subagent log backup](session-log-backup/plan.md) (queued) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
 | [Shared GitHub reads](shared-github-reads/plan.md) (active) | [Managed workers](../releases/managed-workers.md) (active) → [Fleet operations](../releases/managed-workers/briefs/fleet-operations.md) (active) |
-| [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Software development template](software-development-template/plan.md) (active) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Standing permissions](standing-permissions/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Boards and hosts](../releases/dispatch-mechanism/briefs/boards-and-hosts.md) (active) |
 | [Stateless role jobs](stateless-role-jobs/plan.md) (queued) | No lane declared |
-| [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (active) |
+| [Structured sense-checks](structured-sense-checks/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Templates](../releases/organisations/briefs/templates.md) (paused) |
 | [Task dispatch and flow](task-dispatch-and-flow/plan.md) (active) | [Dispatch mechanism](../releases/dispatch-mechanism.md) (active) → [Transitions and dispatch](../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (active) |
-| [Unified pulse and task events](unified-pulse-and-task-events/plan.md) (active) | No lane declared |
+| [Unified pulse and task events](unified-pulse-and-task-events/plan.md) (queued) | No lane declared |
 | [Workspace environments](workspace-environments/plan.md) (queued) | [Run a workspace independently](../releases/workspace-independence.md) (draft) → [Workspace portability](../releases/workspace-independence/briefs/workspace-portability.md) (draft) |
 | [Workspace management](workspace-management/plan.md) (active) | No lane declared |
 | [Workspace operating practices and the software template](workspace-operating-practices/plan.md) (queued) | [Organisations from Otto](../releases/organisations.md) (active) → [Workspace practices](../releases/organisations/briefs/workspace-practices.md) (queued) |
