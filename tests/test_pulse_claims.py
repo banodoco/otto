@@ -133,3 +133,34 @@ class BoardClaimsTests(unittest.TestCase):
         self.assertFalse(idle(first, post(2, line)))
         self.assertFalse(idle(first, second._replace(body=second.body + '\ngate: venue')))
         self.assertFalse(idle(first, second._replace(body=second.body.replace('did=0', 'did=1'))))
+
+    def test_a_sibling_boards_resolved_line_neither_reopens_nor_masks_a_loop(self):
+        mirror = 'org/app#11'
+        loop = 'LOOP: org/app#10:oc | PENDING | owner=a | expect=decide'
+        early = post(1, 'resolved: org/app#10:oc', hours=3)._replace(board=mirror)
+        self.assertEqual(extract([early, post(2, loop)], whole=(BOARD, mirror))[0], ())
+        # A sibling's retirement after the fact cannot hide this board's own wait either.
+        waiting = loop.replace('expect=decide', 'expect=OC-1-OC-2-owner-scheduling@2026-12-10T13:00Z')
+        late = post(3, 'resolved: org/app#10:oc', hours=0.5)._replace(board=mirror)
+        claims, _ = extract([post(2, waiting), late], whole=(BOARD, mirror))
+        self.assertEqual([(c.kind, c.task) for c in claims], [('task_wait', 'task:a/OC-1-OC-2')])
+        own = post(3, 'resolved: org/app#10:oc', hours=0.5)
+        self.assertEqual(extract([post(2, waiting), own])[0], ())
+
+    def test_another_run_settles_a_loop_only_as_its_holder_with_a_receipt(self):
+        loop = 'LOOP: org/app#10:oc | PENDING | owner=a | expect=decide'
+        receipt = ' https://github.com/org/app/pull/9'
+        held = post(1, loop, hours=5)._replace(run='r1', session='s1', generation='2')
+
+        def reopened(line, **custody):
+            closer = post(2, line, hours=3)._replace(**{'run': 'r1', 'session': 's1', 'generation': '2', **custody})
+            current = post(3, loop)._replace(run='r2', session='s2', generation='3')
+            return [c.kind for c in extract([held, closer, current])[0]]
+
+        self.assertEqual(reopened('resolved: org/app#10:oc' + receipt), ['resurfaced_loop'])
+        self.assertEqual(reopened('resolved: org/app#10:oc'), [])
+        self.assertEqual(reopened('resolved: org/app#10:oc' + receipt, session='s9'), [])
+        self.assertEqual(reopened('resolved: org/app#10:oc' + receipt, generation=''), [])
+        # The same run needs no proof of custody.
+        same = post(2, 'resolved: org/app#10:oc', hours=3)
+        self.assertEqual([c.kind for c in extract([same, post(3, loop)])[0]], ['resurfaced_loop'])

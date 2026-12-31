@@ -103,3 +103,23 @@ class ConcernIntegration(unittest.TestCase):
         self.assertEqual(doc.concerns[0].state, 'contradicted')
         self.assertFalse(doc.asks)
         self.assertFalse(read('task:aux/T2', events=events).concerns)
+
+    def test_blocked_hold_is_one_loud_obligation_for_its_owner_however_often_it_is_carried(self):
+        def claim(role, **kwargs):
+            return BoardClaim('hold-review', '', role, 'https://github.com/acme/app/issues/1#issuecomment-1',
+                              '2026-12-29T01:00:00+00:00', 'nothing ready with blocked=2', 'project:widget',
+                              'r:acme/app#1:t1', review_basis='blocked', **kwargs)
+        mirrored = (claim('ops-orchestrator', awaiting=('acme/app#9',)), claim('ops-orchestrator'))
+        doc = read('project:widget', events=PulseEventsBundle(board_claims=mirrored))
+        concern, = [c for c in doc.concerns if c.id.startswith('hold-review:')]
+        self.assertEqual((concern.id, concern.owner, concern.state, concern.review_basis),
+                         ('hold-review:r:acme/app#1:t1', 'ops-orchestrator', 'open', 'blocked'))
+        self.assertIn('Name who unblocks', concern.action)
+        # A planned pause of the owning project is not an alarm.
+        parked = {**RECORDS, 'project:widget': AccountabilityRecord(
+            'active', 'active', {'Owner': 'ops-orchestrator', 'Hold': 'Until pilot'}, 'w.md')}
+        paused = build_pulse(GRAPH, end=END, scope='project:widget', records=parked,
+                             events=PulseEventsBundle(board_claims=mirrored),
+                             tasks={k: TaskState(k, readiness='READY') for k in GRAPH.tasks_for(GRAPH.workspace)},
+                             observed=frozenset(GRAPH.project_tasks))
+        self.assertFalse([c for c in paused.concerns if c.id.startswith('hold-review:')])
