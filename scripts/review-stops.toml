@@ -376,3 +376,19 @@
 # Pulse resolutions uses the standard pair under #1215. The records follow
 # separately so the guard can read this declaration from its trusted base.
 "pulse-resolutions" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+
+# Action-first role check-ins uses the standard pair under #1215: one
+# independent `RS1` contract checkpoint on the cards and the check-in wire
+# rules -- before the composer is built -- and one closing `R` on the combined
+# head, both on route `review`, neither counted. No plan-judgment stop is
+# declared: the pack's own `plan_judgment` read is its registration read, not a
+# round against this allowance, and the advisory `T` taste read consumes none.
+#
+# Placement is **proposed, not recorded**: this pack's lane is the
+# boards-and-hosts brief's `includes-project` relation, which is the only
+# membership record, and the owner has not ruled it yet -- `AF-D1` in its
+# inputs.md is that open decision, and the lane is paused meanwhile. This entry
+# declares the pack so it cannot drop silently out of the guard's coverage
+# while its records are still in a pull request; it grants no run, no reviewer
+# and no spend.
+"action-first-role-checkins" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
