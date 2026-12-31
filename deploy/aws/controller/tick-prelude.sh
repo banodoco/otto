@@ -762,6 +762,55 @@ otto_resolve_pin() {  # <checkout>
     return 0
 }
 
+# Move `<checkout>`'s `main` onto the `origin/main` its pin was just read from.
+#
+# ``repo`` mode resolves the pin from ``FETCH_HEAD``, installs **that** commit, and
+# then probes the workspace **as it stands on disk**. `banodoco/otto` moves
+# ``[otto].commit`` and the ``dev/`` workspace files in the *same* push, so a
+# checkout left one commit behind is judged by the new otto against the old
+# workspace: the probe fails ``WORKSPACE_REJECTED`` while the declared pin is
+# already installed — the fleet-wide ``PIN_DRIFT,WORKSPACE_REJECTED`` a wake then
+# reports for a host that is only behind. So fast-forward the checkout onto the pin
+# *before* it is converged and probed, exactly as ``astrid_checkout`` does for the
+# astrid checkout.
+#
+# Only a checkout that is really safe to move is moved: a ``.git`` directory, the
+# ``main`` branch, and a clean tracked tree and index. A dirty, diverged or
+# other-branch checkout — a wake's own worktree, a host mid-edit — is left exactly
+# as it is and said so, never forced. The fetch is the one ``otto_resolve_pin``
+# already made for this checkout — ``otto_fetch_main`` remembers it — so a
+# pin-declaring directory pays nothing here beyond the move itself.
+otto_fast_forward_main() {  # <checkout>
+    local checkout="$1" branch before after
+    # `.git` first, and `-e` rather than `-d`: `git -C` in a plain directory would
+    # move a parent repository, while a linked worktree's `.git` is a file that
+    # `git -C` handles — the same test `otto_fetch_main` uses, so exactly the
+    # checkouts whose pin was read from `origin/main` are the ones moved.
+    [ -e "$checkout/.git" ] || return 0
+    branch="$(git -C "$checkout" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+    if [ "$branch" != main ]; then
+        say "left $checkout as it is (it is on ${branch:-a detached HEAD}, not main)"
+        return 0
+    fi
+    if ! git -C "$checkout" diff --quiet 2>/dev/null ||
+       ! git -C "$checkout" diff --cached --quiet 2>/dev/null; then
+        say "left $checkout as it is (its tracked tree or index has uncommitted changes)"
+        return 0
+    fi
+    otto_fetch_main "$checkout" || return 0
+    before="$(git -C "$checkout" rev-parse HEAD 2>/dev/null || true)"
+    if bounded 60 git -C "$checkout" pull --ff-only origin main >&2; then
+        after="$(git -C "$checkout" rev-parse HEAD 2>/dev/null || true)"
+        if [ "$before" = "$after" ]; then
+            say "$checkout is already at origin/main (${after:0:12})"
+        else
+            say "fast-forwarded $checkout to origin/main (${after:0:12})"
+        fi
+    else
+        say "left $checkout as it is (it cannot fast-forward to origin/main)"
+    fi
+}
+
 # A declaration that cannot be used is a fault of its own, never "no pin".
 otto_pin_unusable() {  # <checkout>
     case "$PIN_STATE" in
@@ -1369,6 +1418,11 @@ else
         otto_resolve_pin "$otto_root_dir"
         otto_pin="$PIN" otto_pin_state="$PIN_STATE"
         if [ "$otto_pin_state" = ok ]; then
+            # Onto the pin `origin/main` just declared, before it is converged and
+            # the workspace on disk is probed against it: a checkout left behind by
+            # the push that moved both the pin and the workspace files would
+            # otherwise be rejected as a stale workspace.
+            otto_fast_forward_main "$otto_root_dir"
             if otto_converge "$otto_root_dir" "$otto_pin"; then
                 otto_bin_dir="$otto_root_dir.env/otto-active/bin"
             else

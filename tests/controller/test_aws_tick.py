@@ -1796,6 +1796,174 @@ class ToolReadinessShellTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# `repo` mode moves its own checkout onto the pin before it converges and probes.
+# A `banodoco/otto` push carries ``[otto].commit`` and the ``dev/`` workspace files
+# in the *same* commit, so a host that is merely *behind* resolves the new pin,
+# installs it, and is then judged against the old workspace still on its disk: the
+# gate reports ``PIN_DRIFT,WORKSPACE_REJECTED`` for a host that is only one commit
+# back. Proved over a real bare origin and a real clone of it, with the same fake
+# installer the gate tests above use.
+# --------------------------------------------------------------------------- #
+GIT_ENV = {**os.environ, "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull,
+           "GIT_AUTHOR_NAME": "otto test", "GIT_AUTHOR_EMAIL": "test@example.invalid",
+           "GIT_COMMITTER_NAME": "otto test", "GIT_COMMITTER_EMAIL": "test@example.invalid"}
+
+
+def git_do(*args: str) -> None:
+    """`git <args>` as the test author: a fixed identity, no user or system config."""
+    subprocess.run(["git", *args], env=GIT_ENV, capture_output=True, text=True,
+                   check=True, timeout=60)
+
+
+def git_run(repo: Path, *args: str) -> str:
+    """`git -C <repo> <args>`, stdout stripped."""
+    done = subprocess.run(["git", "-C", str(repo), *args], env=GIT_ENV, capture_output=True,
+                          text=True, check=True, timeout=60)
+    return done.stdout.strip()
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git") and hasattr(os, "geteuid")
+                     and os.geteuid() != 0, "needs bash, git and an unprivileged user")
+class RepoModeFastForwardShellTests(unittest.TestCase):
+    """The gate fast-forwards a clean `main` checkout onto the pin, and moves nothing else."""
+
+    PIN_A = "a" * 40
+    PIN_B = "b" * 40
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        self.fake_bin = self.tmp / "fake-bin"
+        self.fake_bin.mkdir()
+        (self.fake_bin / "uv").write_text(FAKE_UV)
+        (self.fake_bin / "uv").chmod(0o755)
+        self.uv_log = self.tmp / "uv.log"
+        self.store = self.tmp / "store"
+        self.store.mkdir()
+        # A host whose GitHub wrapper already works, over a bundle whose overlay is
+        # never run: the gate faults on nothing but the checkout under test.
+        self.bundle = self.tmp / "bundle"
+        shutil.copytree(BUNDLE, self.bundle, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.bundle / "gh-overlay.sh").write_text("#!/bin/sh\nexit 1\n")
+        self.gh = self.home / ".local" / "bin" / "gh"
+        self.gh.parent.mkdir(parents=True)
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            (self.gh.parent / name).write_text("#!/bin/sh\n# omp-astrid-github previous working wrapper\nexit 0\n")
+            (self.gh.parent / name).chmod(0o700)
+        self.env = {
+            "PATH": f"{self.fake_bin}:{os.environ['PATH']}", "HOME": str(self.home), "LANG": "C.UTF-8",
+            "TICK_PRELUDE_SCRATCH_ROOT": str(self.scratch), "TICK_PRELUDE_MIN_FREE_KIB": "0",
+            "AWS_REGION": "us-east-1", "GIT_TERMINAL_PROMPT": "0",
+            "AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": os.devnull,
+            "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+            "FAKE_UV_LOG": str(self.uv_log), "FAKE_PY": os.path.realpath(sys.executable),
+            "OTTO_BOARD_SEND_STORE": str(self.store / "send.sqlite3"),
+        }
+        # An `otto`-shaped origin: `dev/otto.toml` is the workspace's own pin file, and
+        # the `workspace = "ok"` line is what the *new* otto accepts and the old
+        # workspace does not — the fixture's model of the gate's own `settings` probe.
+        self.origin = self.tmp / "origin.git"
+        git_do("init", "--quiet", "--bare", "--initial-branch", "main", str(self.origin))
+        self.seed = self.tmp / "seed"
+        git_do("clone", "--quiet", str(self.origin), str(self.seed))
+        self.write_workspace(self.seed, self.PIN_A, accepted=False)
+        git_run(self.seed, "add", "-A")
+        git_run(self.seed, "commit", "--quiet", "-m", "otto: pin A")
+        git_run(self.seed, "push", "--quiet", "origin", "main")
+        # The host's own checkout, one commit behind the origin it will be judged against.
+        self.checkout = self.home / "otto"
+        git_do("clone", "--quiet", str(self.origin), str(self.checkout))
+        self.behind = git_run(self.checkout, "rev-parse", "HEAD")
+        # The push that moves the pin and the workspace files together.
+        self.write_workspace(self.seed, self.PIN_B, accepted=True)
+        git_run(self.seed, "add", "-A")
+        git_run(self.seed, "commit", "--quiet", "-m", "otto: pin B")
+        git_run(self.seed, "push", "--quiet", "origin", "main")
+        self.ahead = git_run(self.seed, "rev-parse", "HEAD")
+        self.assertNotEqual(self.behind, self.ahead)
+
+    @staticmethod
+    def write_workspace(repo: Path, pin: str, *, accepted: bool) -> None:
+        """One `dev/` workspace state, whose pin file names ``pin``."""
+        (repo / "dev" / "agent").mkdir(parents=True, exist_ok=True)
+        (repo / "dev" / "otto.toml").write_text(
+            ('workspace = "ok"\n' if accepted else "") + f'[otto]\ncommit = "{pin}"\n')
+        (repo / "dev" / "agent" / "start.md").write_text(f"the workspace of pin {pin}\n")
+
+    def prelude(self, **extra: str) -> subprocess.CompletedProcess:
+        env = {**self.env, **extra}
+        env = {key: value for key, value in env.items() if value is not None}
+        return subprocess.run(["bash", str(self.bundle / "tick-prelude.sh"), "repo", "otto"],
+                              cwd=self.home, env=env, capture_output=True, text=True, timeout=120)
+
+    @staticmethod
+    def readiness(done: subprocess.CompletedProcess) -> dict:
+        found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", evaluated(done))
+        assert found, done.stdout
+        return json.loads(found[-1])
+
+    def installs(self) -> int:
+        lines = self.uv_log.read_text().splitlines() if self.uv_log.exists() else []
+        return sum(1 for line in lines if line.startswith("pip "))
+
+    def test_a_clean_main_checkout_behind_origin_is_fast_forwarded_onto_the_pin(self):
+        done = self.prelude()
+        # It really moved, and it moved onto the commit `origin/main` declares.
+        self.assertIn(f"fast-forwarded {self.checkout} to origin/main", done.stderr)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.ahead)
+        self.assertEqual(git_run(self.checkout, "symbolic-ref", "--short", "HEAD"), "main")
+        # The workspace files came with the pin, so the probe judges what origin/main carries.
+        self.assertIn('workspace = "ok"', (self.checkout / "dev" / "otto.toml").read_text())
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"]), ("ready", None), done.stderr)
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_B, self.PIN_B))
+        self.assertEqual(ready["workspace_root"], str(self.checkout / "dev"))
+        for code in ("PIN_DRIFT", "WORKSPACE_REJECTED"):
+            self.assertNotIn(code, done.stdout + done.stderr)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        # A settled host is already at the pin: the next wake moves nothing, installs nothing.
+        again = self.prelude()
+        self.assertIn(f"{self.checkout} is already at origin/main", again.stderr)
+        self.assertNotIn("fast-forwarded", again.stderr)
+        self.assertEqual(self.readiness(again)["status"], "ready")
+        self.assertEqual(self.installs(), 1)
+
+    def test_a_dirty_checkout_is_left_as_it_is_and_its_work_survives(self):
+        # The fast-forward must never be bought with a host's uncommitted work.
+        (self.checkout / "dev" / "agent" / "start.md").write_text("wip the worker must keep\n")
+        done = self.prelude()
+        self.assertIn(f"left {self.checkout} as it is", done.stderr)
+        self.assertNotIn("fast-forwarded", done.stderr)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.behind)
+        self.assertEqual((self.checkout / "dev" / "agent" / "start.md").read_text(),
+                         "wip the worker must keep\n")
+        # ...and the stale workspace it kept is exactly what the probe rejects, which is
+        # the fleet's `PIN_DRIFT,WORKSPACE_REJECTED` — here because nothing was moved.
+        fault = self.readiness(done)["fault"]
+        self.assertIn("PIN_DRIFT", fault)
+        self.assertIn("WORKSPACE_REJECTED", fault)
+        self.assertEqual(done.returncode, 1)
+
+    def test_a_checkout_on_another_branch_is_left_as_it_is(self):
+        # A checkout on any branch but `main` — a wake's own feature branch — is never moved.
+        git_run(self.checkout, "checkout", "--quiet", "-b", "wip")
+        done = self.prelude()
+        self.assertIn(f"left {self.checkout} as it is (it is on wip, not main)", done.stderr)
+        self.assertNotIn("fast-forwarded", done.stderr)
+        self.assertEqual(git_run(self.checkout, "symbolic-ref", "--short", "HEAD"), "wip")
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.behind)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "main"), self.behind,
+                         "and the branch it is not on is untouched too")
+        self.assertEqual(self.readiness(done)["status"], "failed")
+        self.assertEqual(done.returncode, 1)
+
+
+# --------------------------------------------------------------------------- #
 # The release's `github-worker.py`, lifted out of the `gh-overlay.sh` heredoc that
 # installs it, so every refusal below is proved against the bytes a host runs.
 # --------------------------------------------------------------------------- #
