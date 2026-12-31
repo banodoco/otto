@@ -70,8 +70,9 @@ Document rules:
 * ``dropped`` holds, per ledger author, the open ``LOOP:`` obligations its newer
   ledger left out: a finding for that author, never a gap or an unread count.
 * ``started_known`` is ``False`` when card starts were not observed for every
-  project the document covers, so its summary's ``cards_started`` is a lower bound;
-  ``omitted`` counts the rows :meth:`PulseV2.to_json` dropped, per table.
+  project the document covers, so its summary's ``cards_started`` is a lower bound or,
+  where nothing could observe a start, null; ``omitted`` counts the rows
+  :meth:`PulseV2.to_json` dropped, per table.
 * An ``otto.pulse.portfolio/1`` document (:class:`PortfolioDocument`) is one row per
   workspace read, plus the viewer's asks and the stalls across them.
 * ``workspace`` names the workspace on the document and on every signal row, so a
@@ -87,7 +88,8 @@ Document rules:
 * Every key below is additive to ``otto.pulse/2`` and omitted while empty, so
   absent is "nothing to say or not computed" and never a counted zero: a row's
   ``flow`` (:class:`CardFlow`) and ``bottleneck_ids``; a window's
-  ``merged_direct``; a change row's ``landing``; an open row's :class:`OpenPull`
+  ``merged_direct``, ``cards_started_floor`` and ``cards_ticked_floor``; a change row's
+  ``landing``; an open row's :class:`OpenPull`
   keys; and the document's :data:`OPTIONAL_DOCUMENT_KEYS`.
 * ``bottlenecks`` says what a scope's movement hides. It is its own axis and
   changes no row's ``state``. Each is stored once, in :func:`bottleneck_order`,
@@ -113,9 +115,11 @@ from typing import NamedTuple
 
 from .core.observations import (CHECK_KINDS, CHECK_STATES, ActivityRecord, ActivitySnapshot,
                                 BranchCheck, BranchChecksPort, CheckContext, JoinRecord)
+from .core.board_codec import BoardFormatError, parse_message
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import resolve_project_lane
+from .pulse_expected import ExpectedDispatchFinding
 from .pulse_claims import BoardClaim, Explanation, extract_board_claims, resolved_ref as _resolved_ref
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
@@ -186,6 +190,8 @@ WORKED_SHOWN = timedelta(hours=3)
 STALLED_STATES = ('JAMMED', 'SILENT', 'DARK', 'SPINNING')
 NO_ACTION = 'NO RECORDED ACTION'
 ACTION_UNKNOWN = 'acting: unknown'
+#: What a claim reads when it names no claimant.
+CLAIMANT_UNKNOWN = 'UNKNOWN'
 #: A serialised :class:`Change` (every field a reader shows) plus its ``owner``. A
 #: row carries ``landing`` beside them only when the change has one.
 CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'owner', 'role',
@@ -193,7 +199,9 @@ CHANGE_ROW_KEYS = ('id', 'pr_number', 'title', 'url', 'step', 'at', 'scope', 'ow
                    'attribution_basis')
 #: Document keys emitted only when they say something.
 OPTIONAL_DOCUMENT_KEYS = ('dropped', 'bottlenecks', 'base_checks', 'joins', 'unowned',
-                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns')
+                          'tool_faults_24h', 'accountability', 'accountability_evidence', 'concerns',
+                          'obligations', 'expected_dispatches', 'expected_dispatch_coverage',
+                          'host_healthy')
 
 
 @dataclass(frozen=True)
@@ -225,6 +233,11 @@ class AskItem:
     watchers: tuple[str, ...] = ()
     #: The receipt of every copy merged into this ask; empty when it has one.
     sources: tuple[str, ...] = ()
+    #: Who the ledger names as holding the claim, ``UNKNOWN`` when it names none; empty
+    #: for an ask no ledger line made. ``deadline`` of a ``LOOP:`` ask is its original
+    #: due time, locked when first stated, and ``attempt_deadline`` the later attempt's own.
+    claimant: str = ''
+    attempt_deadline: str | None = None
 
     def __post_init__(self):
         """Read ``lead`` and ``watchers`` off ``owners`` for whoever left them out."""
@@ -267,7 +280,9 @@ class CardCheckpoint:
 
 @dataclass(frozen=True)
 class BlockerItem:
-    """A posted block; resolved once answered or its author reports itself unblocked."""
+    """A posted block, or the aggregate a check-in reports; resolved only once recovery is
+    stated: a ``resolved:`` line naming it, or its reporter's own ``blocked=0``. An answer
+    leaves it open."""
 
     ref: str
     scope: str | None
@@ -303,7 +318,10 @@ class InterventionRow:
     the loop. ``lineage_unknown`` means a link could not be verified, so
     ``attempt`` is only a lower bound. ``still`` names the stall that still holds,
     empty when it cleared or is unknown; ``fixed_ago_s`` ages the last proof once
-    all of them are met. ``due_in_s`` is negative past the deadline. An ``edited``
+    all of them are met. ``deadline`` is the first attempt's, locked when the loop was
+    first recorded, and ``due_in_s`` is negative past it: a replacement cannot read
+    on time what already missed. Where the first attempt cannot be verified the latest
+    attempt's own deadline stands. An ``edited``
     record is ``UNKNOWN``, so a deadline cannot be moved unseen, and it joins no
     loop by what it claims.
     """
@@ -332,6 +350,11 @@ class InterventionRow:
     fixed_ago_s: int | None = None
     still: str = ''
     lineage_unknown: bool = False
+    #: Who the record names as holding the claim, ``UNKNOWN`` when it names none.
+    claimant: str = ''
+    #: The latest attempt's own deadline, when it is not ``deadline``: a replacement's
+    #: new deadline stands beside the loop's original one and never in its place.
+    attempt_deadline: str | None = None
 
 
 @dataclass(frozen=True)
@@ -493,6 +516,9 @@ class WindowCounts:
     reached the trunk, and ``merged_direct`` is the part of it pushed without a
     pull request. Cards count distinct checkpoint cards; verdicts count
     checkpoint rows. ``partial`` makes every number a lower bound.
+    ``cards_started_floor`` and ``cards_ticked_floor`` mark that one count a lower
+    bound because a project in the scope is not wholly covered for it; a ``None``
+    count is one nothing could observe.
     """
 
     window: str
@@ -508,6 +534,8 @@ class WindowCounts:
     wakes: int | None
     partial: bool = False
     merged_direct: int = 0
+    cards_started_floor: bool = False
+    cards_ticked_floor: bool = False
 
     def __post_init__(self):
         if not 0 <= self.merged_direct <= self.merged_product:
@@ -546,18 +574,24 @@ class ChildRow:
     flow: CardFlow | None = None
     #: The ``bottlenecks`` this row shows, its own and those it inherits.
     bottleneck_ids: tuple[str, ...] = ()
+    #: The ``obligations`` this row holds: those it owns and those that name it among their
+    #: ``affected_scopes``. A row's own ``state`` never reads them, so a lane that merged
+    #: lately stays ``MOVING`` while an unresolved dependency still shows here.
+    obligation_ids: tuple[str, ...] = ()
 
 
 #: Row and ask keys emitted only when they say something.
 _OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read', 'flow',
-                      'bottleneck_ids')
+                      'bottleneck_ids', 'obligation_ids')
 
 
-def _drop_zero_direct(row):
-    """A serialised row's windows name ``merged_direct`` only where something was pushed."""
+def _drop_unsaid(row):
+    """A serialised row's windows name ``merged_direct`` only where something was pushed,
+    and a card floor only where the count is one."""
     for counts in row.get('windows', ()):
-        if not counts.get('merged_direct'):
-            counts.pop('merged_direct', None)
+        for key in ('merged_direct', 'cards_started_floor', 'cards_ticked_floor'):
+            if not counts.get(key):
+                counts.pop(key, None)
 
 
 @dataclass(frozen=True)
@@ -577,7 +611,8 @@ class PulseEventsBundle:
     closed or queued lanes. ``boards`` is ``(board, its scopes, read)`` for every
     declared board. ``owner_logins`` are the logins that read as ``owner``.
     ``starts_unread`` and ``ticks_unread`` are the projects whose
-    card starts or ticks no source covers. ``interventions`` are judged without
+    card starts or ticks are not wholly covered, so a count over them is at best a
+    floor. ``interventions`` are judged without
     the scopes' states, which the document adds, and ``boards_unread`` counts the
     whole workspace's. ``absent`` is ``(lane, role)`` for each declared
     orchestrator of a lane nothing read shows waking or posting. ``gates_read`` is
@@ -642,6 +677,59 @@ class Concern:
 
 
 @dataclass(frozen=True)
+class Dependency:
+    """One pull request an :class:`Obligation` waits on, as this read finds it.
+
+    ``state`` is ``open``, ``draft``, ``superseded``, ``merged``, ``closed`` (without
+    merging) or ``unread`` (not in this read). ``merge_state`` is a word of
+    :data:`otto.core.observations.MERGE_STATES`: ``unknown`` whenever nothing read it,
+    never ``mergeable``. ``checks`` is its head's CI and ``scope`` the scope owning it.
+    """
+
+    id: str
+    state: str
+    merge_state: str = 'unknown'
+    checks: str | None = None
+    scope: str | None = None
+
+
+@dataclass(frozen=True)
+class Obligation:
+    """One consumer's obligation on a supplier: a held wait carried by a board report.
+
+    ``id`` is the canonical, board-scoped identity of the wait, so the same wait is
+    one row however many reports repeat it and a mirror on another board is another.
+    ``scope`` owns it; ``affected_scopes`` are the other scopes it touches and
+    ``accountable`` the role that answers for it. ``due`` is the time it was *first*
+    due (an ETA slide never moves it) and ``overdue`` whether that has passed.
+    ``attempt`` is the newest direct pull request of the latest report and
+    ``evidence`` the report that still carries it. ``owning_pr`` is the one pull
+    request holding it up: the first of its ``dependencies`` not merged, else
+    ``attempt``. ``loud`` is set when the wait is blocked at once (``review_basis``
+    ``blocked``), overdue, or a dependency cannot land as it stands (conflicting,
+    failing, closed, superseded or draft); ``impact`` is the number of distinct scopes
+    it holds up, ``scope`` included, so it counts each consumer once.
+    """
+
+    id: str
+    scope: str
+    affected_scopes: tuple[str, ...] = ()
+    accountable: str = ''
+    reason: str = ''
+    review_basis: str = ''
+    since: str = ''
+    due: str = ''
+    overdue: bool = False
+    attempt: str = ''
+    evidence: str = ''
+    receipt: str = ''
+    owning_pr: str = ''
+    dependencies: tuple[Dependency, ...] = ()
+    loud: bool = False
+    impact: int = 1
+
+
+@dataclass(frozen=True)
 class PulseV2:
     """One ``otto.pulse/2`` document, read for ``viewer``. ``elapsed_s`` is what
     the read cost."""
@@ -685,10 +773,22 @@ class PulseV2:
     accountability: dict[str, str] = field(default_factory=dict)
     accountability_evidence: dict[str, dict] = field(default_factory=dict)
     concerns: tuple[Concern, ...] = ()
+    #: Every unresolved consumer-to-supplier wait the scope touches, loudest and widest
+    #: first: each is stored once and every row's ``obligation_ids`` names it.
+    obligations: tuple[Obligation, ...] = ()
+    expected_dispatches: tuple[ExpectedDispatchFinding, ...] = ()
+    expected_dispatch_coverage: str | None = None
+    #: Whether the dispatcher's host was observed reachable and running at ``generated_at``;
+    #: ``None`` (and absent from the JSON) when none was observed. A host observation
+    #: only: no task, ask or intervention state reads it.
+    host_healthy: bool | None = None
 
     def to_dict(self) -> dict:
         """The JSON object; tuples serialise as arrays."""
         document = dict(schema=PULSE_SCHEMA_V2, **asdict(self))
+        for row in document['expected_dispatches']:
+            for key in ('issued_at', 'due_at', 'missed_at', 'progress_at', 'hold_until'):
+                row[key] = row[key].isoformat() if row[key] is not None else None
         for row in document['concerns']:
             if not row['review_basis']:
                 del row['review_basis']
@@ -696,11 +796,18 @@ class PulseV2:
                     *document['interventions'], *document['bottlenecks']):
             if not row['workspace']:
                 del row['workspace']
+        for row in document['interventions']:
+            for key in ('claimant', 'attempt_deadline'):
+                if not row[key]:
+                    del row[key]
         for row in document['asks']:
             if not row['id']:
                 del row['id']
             if not row['sources']:
                 del row['sources']
+            for key in ('claimant', 'attempt_deadline'):
+                if not row[key]:
+                    del row[key]
         for row in document['bottlenecks']:
             if not row['serial_reason']:
                 del row['serial_reason']
@@ -708,9 +815,10 @@ class PulseV2:
             for key in _OPTIONAL_ROW_KEYS:
                 if not row[key]:
                     del row[key]
-            _drop_zero_direct(row)
+            _drop_unsaid(row)
         for key in OPTIONAL_DOCUMENT_KEYS:
-            if not document[key]:
+            # An observed ``False`` says something: the host was seen down.
+            if not document[key] and document[key] is not False:
                 del document[key]
         return document
 
@@ -741,7 +849,8 @@ def _fits(document) -> bool:
 #: in order: ``(table, oldest first)``. Open pull requests list oldest first and
 #: lose the oldest; every other table lists what matters most first.
 _LAST_RESORT = (('open_prs', True), ('asks', False), ('blockers', False), ('stale_waits', False),
-                ('dropped', False), ('gaps', False), ('children', False))
+                ('dropped', False), ('obligations', False), ('gaps', False),
+                ('children', False), ('expected_dispatches', False))
 
 
 def _last_resort(document):
@@ -855,7 +964,7 @@ class PortfolioDocument:
             if named := row.pop('bottleneck_ids', ()):
                 if kept := [i for i in named if (row['workspace'], i) in listed]:
                     row['bottleneck_ids'] = kept
-            _drop_zero_direct(row)
+            _drop_unsaid(row)
         for row in document['bottlenecks']:
             if not row.get('serial_reason'):
                 row.pop('serial_reason', None)
@@ -1302,7 +1411,7 @@ _SHRINK = (_compact_records, _compact_inactive, _drop_resolved_blockers, _compac
            lambda d: _drop_rows(d, 'joins', 0), lambda d: _drop_rows(d, 'unowned', 0),
            lambda d: _drop_rows(d, 'base_checks', 0), lambda d: _fold_bottlenecks(d, 0),
            lambda d: _drop_rows(d, 'concerns', 0), lambda d: _fold_interventions(d, 0),
-           _drop_summary_flow)
+           lambda d: _drop_rows(d, 'expected_dispatches', 20), _drop_summary_flow)
 
 
 @dataclass(frozen=True)
@@ -1519,7 +1628,9 @@ _PAST_MERGE = re.compile(r'deploy|publish|qualif|\bprov(?:e[ns]?|ing)\b|\bproofs
                          r'|install|\bbump|\bpin(?:s|ned)?\b|\btag(?:s|ged)?\b', re.IGNORECASE)
 _BLOCK_LINE = re.compile(r'^\W{0,4}block', re.IGNORECASE)
 _BLOCKED_COUNT = re.compile(r'\bblocked=(\d+)')
-_BLOCKED_CHECK_IN = re.compile(r'^check-in:\s*blocked\b', re.MULTILINE)
+#: A ``check-in:`` line, read loosely where the strict parser refuses it: a malformed
+#: report is still seen rather than silently ignored.
+_CHECK_IN_LINE = re.compile(r'^check-in:[ \t]*(?:(ok|idle|blocked|failed)\b)?.*$', re.MULTILINE)
 _VERDICT = re.compile(r'\b(ACCEPT|HOLD)\b')
 #: A verdict a post states: a verdict, re-check or return naming ``ACCEPT`` or ``HOLD``.
 _STATED_VERDICT = re.compile(r'(?i:verdict|re-check|returned|returns)\b[^A-Z\n]{0,12}(ACCEPT|HOLD)\b'
@@ -1772,6 +1883,13 @@ class _Post(NamedTuple):
     run: str = ''
     #: Posted by a bot account, which many sessions share: its ``from:`` is a claim.
     bot: bool = False
+    #: The envelope's ``from_session``, ``to_session``, ``generation`` and ``seen_through``:
+    #: routing labels a post states about itself, read only against custody the board shows.
+    session: str = ''
+    to_session: str = ''
+    generation: str = ''
+    seen_through: str = ''
+    author_id: int | None = None
 
 
 def _installed_app(comment) -> bool:
@@ -1809,11 +1927,16 @@ def _board_comments(read, board: str, stamp: str) -> tuple[list, str | None]:
             comments.extend(fetch(1))
             if len(comments) < COMMENT_PAGE:
                 return comments, None
-        # A busy board runs to several pages: ask for the next few at once.
+        # A busy board runs to several pages: ask for the next few at once. Every page of
+        # a batch is requested, so the pages read (and their cost) never depend on thread
+        # timing, but they are consumed in order: rows already read survive a later
+        # page that fails or that a short page made unnecessary.
         with ThreadPoolExecutor(max_workers=BOARD_PAGE_BATCH) as pool:
             for first in range(2, COMMENT_PAGE_CAP + 1, BOARD_PAGE_BATCH):
-                for rows in pool.map(fetch, range(first, min(first + BOARD_PAGE_BATCH,
-                                                             COMMENT_PAGE_CAP + 1))):
+                batch = [pool.submit(fetch, page) for page in
+                         range(first, min(first + BOARD_PAGE_BATCH, COMMENT_PAGE_CAP + 1))]
+                for pending in batch:
+                    rows = pending.result()
                     comments.extend(rows)
                     if len(rows) < COMMENT_PAGE:
                         return comments, None
@@ -1838,7 +1961,8 @@ def _post(comment, board: str, end: datetime, trusted, owners,
             return None, None
         codec.authenticate(comment, board)
     header = codec.fields(body) if entry['structured'] else {}
-    bot = (comment.get('user') or {}).get('type') == 'Bot'
+    user = comment.get('user') or {}
+    bot = user.get('type') == 'Bot'
     if entry['structured']:
         role = (entry['from'].split() or [''])[0].strip('`').lstrip('@')
         role = 'owner' if login(role) in owners else role
@@ -1847,12 +1971,20 @@ def _post(comment, board: str, end: datetime, trusted, owners,
     else:
         role = 'owner' if author in owners else ''
     posted = instant(entry['posted_at'])
-    updated = comment.get('updated_at')
-    post = _Post(board, entry['comment_id'], entry['url'] or '', posted, role,
+    updated = instant(comment['updated_at']) if comment.get('updated_at') else None
+    url, native_url = entry['url'] or '', comment.get('html_url')
+    author_id = user.get('id')
+    if not (author and updated and updated >= posted and user.get('type') in ('User', 'Bot')
+            and type(author_id) is int and author_id > 0 and url and isinstance(native_url, str)
+            and url.casefold() == native_url.casefold()):
+        author_id = None
+    post = _Post(board, entry['comment_id'], url, posted, role,
                  entry['to'], entry['type'], header.get('reply_to', ''),
                  header.get('message_id', ''), entry['summary'], body, author,
-                 bool(updated) and instant(updated) > posted, header.get('run', ''), bot)
-    return post, codec.successor(body, 'successor')
+                 bool(updated and updated > posted), header.get('run', ''), bot,
+                 header.get('from_session', ''), header.get('to_session', ''),
+                 header.get('generation', ''), header.get('seen_through', ''), author_id)
+    return post, None if _void_intervention_body(post, codec) else codec.successor(body, 'successor')
 
 
 def _board_tail(read, board: str) -> list:
@@ -1979,53 +2111,106 @@ def _post_scope(graph, declared, post) -> str | None:
     return declared.scope_of(graph, post.role) or (next(iter(scopes)) if len(scopes) == 1 else None)
 
 
-def _blockers(graph, declared, posts, resolutions, owners, workspace: str,
-              floor: datetime | None = None) -> list[BlockerItem]:
-    """Posted blocks, resolved by a lead or owner answer or by their author unblocking.
+def _check_in_report(body: str, checkin) -> tuple[str, int | None] | None:
+    """``(state, blocked)`` the ``check-in:`` line of ``body`` reports, ``None`` without one.
 
-    A block addressed to the owner closes on no bot post: on a shared account
-    neither a ruling nor the author's own ``from:`` is verified. Of the blocks
-    older than ``floor`` only those resolved since it, and each author's latest
-    unresolved one, are kept.
+    The workspace's own check-in parser reads a well-formed line; one it refuses is read
+    loosely so a malformed report is still seen. ``blocked`` is ``None`` when the line
+    states no count.
+    """
+    if checkin and (line := checkin(body)):
+        return line['state'], line['blocked']
+    if not (head := _CHECK_IN_LINE.search(body)):
+        return None
+    count = _BLOCKED_COUNT.search(head[0])
+    return head[1] or '', int(count[1]) if count else None
+
+
+def _is_stale_holder(post: _Post, item: dict) -> bool:
+    """Whether ``post`` speaks for ``item``'s role from a session its holder has moved past:
+    an older generation, or another session of the same generation."""
+    held, claimed = item['generation'], post.generation
+    if held.isdigit() and claimed.isdigit() and int(claimed) != int(held):
+        return int(claimed) < int(held)
+    return bool(item['session'] and post.session and item['session'] != post.session)
+
+
+def _resolves(post: _Post, item: dict) -> bool:
+    """Whether ``post`` carries an affirmative ``resolved:`` line naming ``item``.
+
+    An answer, a ruling or an acknowledgement settles nothing: recovery is stated, by the
+    block's own author or by a lead or the owner, on the block's own board and never by a
+    post that was edited after it was read.
+    """
+    if post.edited or post.board != item['board'] or not (_rules(post.role) or post.role == item['author']):
+        return False
+    refs = {ref for ref in (item['comment_id'], item['message_id'], item['url']) if ref}
+    return any((match := _RESOLVED.match(line.replace('`', ''))) and _resolved_ref(match[1]) in refs
+               for line in post.body.splitlines())
+
+
+def _blockers(graph, declared, posts, owners, workspace: str,
+              floor: datetime | None = None, checkin=None) -> list[BlockerItem]:
+    """Posted blocks, kept open until recovery is stated.
+
+    A block is a ``BLOCKED`` post, or the aggregate a role's check-in reports: the
+    ``blocked`` state, or a positive ``blocked=N`` whatever the state says. An answer
+    (a ruling, an acknowledgement, "stay parked") does not close one. A block closes on a
+    ``resolved:`` line naming it (:func:`_resolves`); an aggregate also closes when its
+    reporter's own newer check-in, of the same run and board, reports ``blocked=0``, which
+    never touches that reporter's explicit ``BLOCKED`` posts. A session its holder has moved
+    past (:func:`_is_stale_holder`) neither refreshes nor closes the aggregate.
+
+    A block addressed to the owner closes on no bot post: on a shared account neither a
+    ruling nor the author's own ``from:`` is verified. Of the blocks older than ``floor``
+    only those resolved since it, and each author's latest unresolved one, are kept.
     """
     items: list[dict] = []
     for post in posts:
         open_items = [item for item in items
                       if not item['resolved_at'] and not (post.bot and item['for_owner'])]
-        if _rules(post.role) and (post.type in resolutions or post.type == 'PROSE-OWNER'):
-            for item in open_items:
-                refs = [ref for ref in (item['comment_id'], item['message_id']) if ref]
-                if any(ref in post.reply_to or ref in post.body for ref in refs):
-                    item.update(resolved_by=post.role, resolved_at=post.at)
-        count = _BLOCKED_COUNT.search(post.body)
-        unblocked = post.type in ('STATUS', 'ACK') and bool(count) and int(count[1]) == 0
-        if unblocked:
-            for item in open_items:
-                if item['author'] == post.role:
-                    item.update(resolved_by=post.role, resolved_at=post.at)
+        for item in open_items:
+            if _resolves(post, item):
+                item.update(resolved_by=post.role, resolved_at=post.at)
+        report = _check_in_report(post.body, checkin) if post.type in ('STATUS', 'ACK') else None
+        state, count = report or ('', None)
+        aggregate = next((item for item in open_items if item['kind'] == 'aggregate'
+                          and (item['board'], item['author'], item['run'])
+                          == (post.board, post.role, post.run)
+                          and not item['resolved_at']), None)
+        if report and count == 0 and state != 'blocked':
+            if aggregate and not post.edited and not _is_stale_holder(post, aggregate):
+                aggregate.update(resolved_by=post.role, resolved_at=post.at)
             continue
-        check_in = _BLOCKED_CHECK_IN.search(post.body)
+        raised = report and (state == 'blocked' or bool(count))
         if post.type == 'BLOCKED':
             if any(post.message_id and item['message_id'] == post.message_id for item in items):
                 continue  # a corrected repost of the same block
-            summary = post.summary
-        elif check_in and not any(item['author'] == post.role and item['board'] == post.board
-                                  and not item['resolved_at'] for item in items):
+            summary, kind = post.summary, 'explicit'
+        elif raised:
+            label = f'check-in: {state}' + (f' | blocked={count}' if count else '')
             summary = next((line.strip(' *-') for line in post.body.splitlines()
-                            if _BLOCK_LINE.match(line)), 'check-in: blocked')
+                            if _BLOCK_LINE.match(line)), label)
+            if aggregate:
+                if not _is_stale_holder(post, aggregate):
+                    aggregate.update(summary=short(summary, SUMMARY_LIMIT),
+                                     session=post.session, generation=post.generation)
+                continue
+            kind = 'aggregate'
         else:
             continue
         items.append(dict(board=post.board, author=post.role, message_id=post.message_id,
                           comment_id=str(post.comment_id), summary=short(summary, SUMMARY_LIMIT),
-                          scope=_post_scope(graph, declared, post),
+                          scope=_post_scope(graph, declared, post), kind=kind, run=post.run,
+                          session=post.session, generation=post.generation,
                           opened_at=post.at, resolved_by=None, resolved_at=None, url=post.url,
                           for_owner='owner' in _addressees(post.to, owners)))
     if floor:
-        latest = {(item['board'], item['author']): item for item in items
+        latest = {(item['board'], item['author'], item['kind']): item for item in items
                   if item['opened_at'] < floor and not item['resolved_at']}
         items = [item for item in items if item['opened_at'] >= floor
                  or item['resolved_at'] and item['resolved_at'] >= floor
-                 or latest.get((item['board'], item['author'])) is item]
+                 or latest.get((item['board'], item['author'], item['kind'])) is item]
     return [BlockerItem(ref=item['board'], scope=item['scope'], summary=item['summary'],
                         author=item['author'], opened_at=item['opened_at'].isoformat(),
                         resolved=bool(item['resolved_at']), resolved_by=item['resolved_by'],
@@ -2279,20 +2464,117 @@ def _canonical_ref(ref: str, repository: str, repositories) -> str:
     return ref
 
 
-def _loops(posts, repositories):
+def _stated_due(fields: dict) -> str:
+    """The due time one ledger entry states for its loop: its ``original_due=``, else
+    the time its ``expect=`` names; empty when neither reads as an instant."""
+    stated = fields.get('original_due', '').strip()
+    try:
+        instant(stated.rstrip('.'))
+        return stated
+    except ValueError:
+        return _deadline(fields.get('expect', ''))[1] or ''
+
+
+def _custody_of(post: _Post) -> tuple:
+    """The ``(role, session, generation)`` a post's envelope states for its sender."""
+    return post.role, post.session, int(post.generation) if post.generation.isdigit() else None
+
+
+def _handover_verdict(post: _Post, ref: str, entries, by_id, custody, carriers) -> bool | None:
+    """Whether ``post`` is the successor's acknowledgement that takes loop ``ref`` over.
+
+    Custody has moved only once both sides say so on the board. The former holder
+    addressed a handover that names ``ref`` to this role and session; this post
+    answers it from that session at a later generation, has read through it and
+    carries the loop with itself as an owner. The former holder is the one the board
+    already shows carrying the loop, or the holder of record the last transfer made.
+    The labels are never authority, so this decides only what no longer settles the
+    loop: a transfer nobody confirms leaves the loop as it was.
+
+    ``None`` is an acknowledgement the read cannot judge: it answers a handover the
+    window does not show (it read through a comment the window lacks), or the window
+    shows the handover but not the former holder carrying the loop. The transfer may
+    well have happened before the window; that is not the same as no transfer.
+    """
+    if not (post.session and post.generation.isdigit() and post.seen_through.isdigit()):
+        return False
+    owners = {name.strip().lstrip('@') for _, fields in entries
+              for name in re.split(r'[;+]', fields.get('owner', ''))}
+    if post.role not in owners:
+        return False
+    held = custody.get(ref)
+    handover = by_id.get((post.board, post.reply_to.strip()))
+    if handover is None:
+        return (None if held is None and int(post.generation) > 1
+                and post.reply_to.strip().casefold() not in ('', 'none', '-')
+                and (post.board, post.seen_through) not in by_id else False)
+    if (handover.at >= post.at or not handover.comment_id
+            or not handover.generation.isdigit() or not handover.to_session
+            or (handover.role, handover.session) == (post.role, post.session)):
+        return False
+    if (post.role not in _addressees(handover.to, ()) or handover.to_session != post.session
+            or int(post.generation) <= int(handover.generation)
+            or int(post.seen_through) < int(handover.comment_id)
+            or '#' + ref.partition('#')[2].casefold() not in handover.body.casefold()):
+        return False
+    if held is None:
+        return handover.role in carriers[ref] if carriers[ref] else None
+    return held == (handover.role, handover.session, int(handover.generation))
+
+
+def _displaced(post: _Post, ref: str, custody) -> bool:
+    """Whether ``post`` speaks for ``ref`` under the role of its holder of record, but not
+    as the holder: a stale session or generation of the same role is no one's ledger."""
+    held = custody.get(ref)
+    return held is not None and held[0] == post.role and held != _custody_of(post)
+
+
+def _loops(posts, repositories, floor: datetime | None = None):
     """``(obligations, named, dropped)`` of the ``LOOP:`` ledgers in ``posts``, oldest first.
 
     ``obligations`` maps ``(sender, run, ref)`` to the post that last named it and
     its ``(state, fields)`` entries; the sender is the role, else the board. A
     ``STATUS`` carrying ``LOOP:`` lines is its sender's whole ledger for that run,
     so an open loop it omits is ``dropped``, mapped to the ledger that omitted it.
-    A ``resolved:`` line closes a ref for every sender. ``named`` is the refs of
-    each role's latest ledger on each board.
+    ``named`` is the refs of each role's latest ledger on each board.
+
+    Two things are read from every post, however old, and only ledgers at or after
+    ``floor`` are carried:
+
+    * A loop's due time is fixed when it is first stated (``original_due=``, else the
+      time its ``expect=`` names), and every later ledger for the ref carries that
+      value as ``original_due``: a re-post can neither move nor drop it. Resolving the
+      loop frees the ref, so a later loop on it starts afresh.
+    * Custody moves only through a handover the successor acknowledges
+      (:func:`_handover_verdict`). A ``resolved:`` line then closes its ref for every
+      ledger only when its sender's role, session and generation are the holder of
+      record; before any confirmed transfer, a line closes the ref only for the ledgers
+      of its own board and run (a sibling board retiring its own mirror closes nothing
+      here), whichever its sender. A refused line is a request to verify, never a closure. A ledger of the
+      holder's own role from another session or generation (:func:`_displaced`) neither
+      replaces the holder's entry nor drops it by leaving it out, whole-ledger
+      ``STATUS`` or not.
+    * An acknowledgement the window cannot verify (its handover or the former holder's
+      ledger lies before the window) still names the loop's holder, but nothing is
+      known to have been closed by whoever it was: the loop stays open, never closed
+      by the line of a role whose standing the window cannot show.
     """
     carried, named, dropped = {}, {}, {}
+    # Due times, custody and carriers are each one board's: a mirror of a loop on another
+    # board neither locks its due time, holds it nor settles it.
+    boards_locked, boards_custody = defaultdict(dict), defaultdict(dict)
+    boards_carriers = defaultdict(lambda: defaultdict(set))
+    boards_unverified: defaultdict[str, set[str]] = defaultdict(set)
+    by_id = {}
     for post in posts:
+        for ident in (post.message_id, str(post.comment_id or ''), post.url):
+            if ident:
+                by_id[post.board, ident] = post
         if 'LOOP:' not in post.body and 'resolved:' not in post.body.casefold():
             continue
+        locked, custody, carriers = (boards_locked[post.board], boards_custody[post.board],
+                                     boards_carriers[post.board])
+        unverified = boards_unverified[post.board]
         repository = post.board.partition('#')[0]
         mentioned, resolved = defaultdict(list), set()
         for line in post.body.splitlines():
@@ -2305,18 +2587,47 @@ def _loops(posts, repositories):
                     (state, dict(part.partition('=')[::2] for part in parts[1:])))
             elif match := _RESOLVED.match(line):
                 resolved.add(_canonical_ref(_resolved_ref(match[1]), repository, repositories))
-        if resolved:
+        for ref, entries in mentioned.items():
+            verdict = _handover_verdict(post, ref, entries, by_id, custody, carriers)
+            if verdict is not False:
+                custody[ref] = _custody_of(post)
+                if verdict is None:
+                    unverified.add(ref)
+            carriers[ref].add(post.role)
+            for index, (state, fields) in enumerate(entries):
+                if ref not in locked and (due := _stated_due(fields)):
+                    locked[ref] = due
+                if ref in locked:
+                    entries[index] = state, {**fields, 'original_due': locked[ref]}
+        settled = {ref for ref in resolved
+                   if ref not in custody or ref not in unverified and custody[ref] == _custody_of(post)}
+        held_by_post = {ref for ref in settled if ref in custody}
+        for ref in settled:
+            for table in (locked, custody, carriers):
+                table.pop(ref, None)
+        # A same-role post that is not the holder never speaks for a held loop.
+        ledger = bool(mentioned)
+        stale = {ref for ref in custody if _displaced(post, ref, custody)}
+        for ref in stale.intersection(mentioned):
+            del mentioned[ref]
+        if floor is not None and post.at < floor:
+            continue
+        if settled:
+            # A line settles what its own run carries on its own board; only the holder of
+            # record settles the ledgers of every run, as a transfer confirmed on the board.
             for table in (carried, dropped):
-                for key in [key for key in table if key[2] in resolved]:
+                for key in [key for key, (ledger, _) in table.items()
+                            if key[2] in settled and ledger.board == post.board
+                            and (key[1] == post.run or key[2] in held_by_post)]:
                     del table[key]
-        if 'LOOP:' in post.body and (mentioned or resolved):
-            named[post.board, post.run, post.role] = tuple({*mentioned, *resolved})
-        if not mentioned:
+        if 'LOOP:' in post.body and (mentioned or settled):
+            named[post.board, post.run, post.role] = tuple({*mentioned, *settled})
+        if not ledger:
             continue
         sender = post.role or post.board
         if post.type == 'STATUS':
             for key in [key for key in carried if key[:2] == (sender, post.run)
-                        and key[2] not in mentioned]:
+                        and key[2] not in mentioned and key[2] not in stale]:
                 entries = carried.pop(key)[1]
                 if any(state in _OPEN_LOOPS for state, _ in entries):
                     dropped[key] = (post, entries)
@@ -2381,6 +2692,8 @@ class _Obligation(NamedTuple):
     actions: dict
     deadlines: list
     sources: dict
+    attempts: list
+    claimants: dict
 
 
 def _obligation_keys(ref: str, lead: str, cited) -> list[tuple]:
@@ -2397,9 +2710,11 @@ def _obligation_keys(ref: str, lead: str, cited) -> list[tuple]:
 def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, end,
                workspace) -> list[AskItem]:
     """One ask per distinct loop obligation that is open, or verified moving past
-    its deadline. Copies across ledgers merge, keeping every action and watcher
-    and the earliest deadline. A ``superseded`` pull request closes its loops; a
-    ``merged`` one only those that waited for nothing past it."""
+    its original due time. Copies across ledgers merge, keeping every action and
+    watcher and the earliest original due time; a later attempt's own ``expect``
+    time is kept apart as ``attempt_deadline``, never in its place. A ``superseded``
+    pull request closes its loops; a ``merged`` one only those that waited for
+    nothing past it."""
     found: list[_Obligation] = []
     by_key: dict[tuple, _Obligation] = {}
     newest_first = sorted(obligations.items(), key=lambda item: item[1][0].at, reverse=True)
@@ -2408,7 +2723,9 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
         if target in superseded:
             continue
         for state, fields in entries:
-            action, deadline = _deadline(fields.get('expect', ''))
+            action, attempt = _deadline(fields.get('expect', ''))
+            # A loop is judged against the due time it first stated, not the latest re-post's.
+            deadline = _deadline('@' + _stated_due(fields))[1] or attempt
             # Verified moving stands only until what it expected falls due.
             overdue = state == 'VERIFIED_MOVING' and deadline and end - instant(deadline) > LATE_GRACE
             if not (state in _OPEN_LOOPS or overdue) or target in merged and _settled_by_merge(
@@ -2427,7 +2744,7 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             receipt = receipt if receipt.startswith('https://') else post.url
             held = next((by_key[key] for key in keys if key in by_key), None)
             if held is None:
-                held = _Obligation(sender, run, ref, receipt, roles, {}, {}, [], {})
+                held = _Obligation(sender, run, ref, receipt, roles, {}, {}, [], {}, [], {})
                 found.append(held)
             for key in keys:
                 by_key.setdefault(key, held)
@@ -2436,6 +2753,10 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
                 held.actions.setdefault(action.casefold(), action)
             if deadline:
                 held.deadlines.append(deadline)
+            if attempt:
+                held.attempts.append(attempt)
+            if claimant := fields.get('claimant', '').strip().lstrip('@'):
+                held.claimants.setdefault(claimant)
             held.sources[receipt] = None
 
     asks, ids = [], set()
@@ -2452,6 +2773,8 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             scope = next(iter(lanes)) if len(lanes) == 1 else None
         since = pull['since'] if pull else None
         lead = held.roles[0]
+        original = min(held.deadlines, key=instant, default=None)
+        latest = max(held.attempts, key=instant, default=None)
         ident = held.ref
         for suffix in (f' ({held.sender} {held.run})', f' ({held.sender} {held.run} {lead})'):
             if ident in ids:
@@ -2462,9 +2785,12 @@ def _loop_asks(graph, declared, obligations, owners, pulls, merged, superseded, 
             subject=short(topic.strip() or (pull and pull['title']) or target, TITLE_LIMIT),
             action=short(' \u00b7 '.join(held.actions.values()), SUMMARY_LIMIT),
             since=since and since.isoformat(),
-            deadline=min(held.deadlines, key=instant, default=None), receipt=held.receipt,
+            deadline=original, receipt=held.receipt,
             ref=target, age_s=since and int((end - since).total_seconds()), workspace=workspace,
-            id=ident, sources=tuple(held.sources) if len(held.sources) > 1 else ()))
+            id=ident, sources=tuple(held.sources) if len(held.sources) > 1 else (),
+            claimant=next(iter(held.claimants), CLAIMANT_UNKNOWN),
+            attempt_deadline=latest if latest and original and instant(latest) > instant(original)
+            else None))
     return asks
 
 
@@ -2995,6 +3321,11 @@ class UnknownViewer(ValueError):
     """``--for`` named no role this workspace could address."""
 
 
+def _project_names(projects) -> str:
+    """``a, b``: the folder names of ``project:`` scopes, as a gap lists them."""
+    return ', '.join(sorted(project.partition(':')[2] for project in projects))
+
+
 def resolve_viewer(workspace, graph, records, codec, viewer: str) -> str:
     """The role ``viewer`` reads as: a lane id means its orchestrator, a code
     owner's handle means ``owner``; anything no post could address is refused."""
@@ -3166,13 +3497,64 @@ def _names_subject(ruling: _Post, record) -> bool:
                if kind == 'card' else target in named for kind, target in record['proofs'])
 
 
+def _void_intervention_body(post: _Post, codec) -> str:
+    """Identify a standalone retirement so it cannot act as an ordinary decision."""
+    if post.type == 'DECISION' and (header := codec.header(post.body)):
+        body = header['body']
+        if body.lstrip().startswith('void-intervention:'):
+            return body
+    return ''
+
+
+_VOID_INTERVENTION = re.compile(r'void-intervention: (\S+)\r?\n'
+                                r'on: (\S[^\r\n]*)\r?\nreason: (\S[^\r\n]*)')
+
+
+def _intervention_retirements(posts, codec):
+    """Read expressly scoped retirements with authenticated human authors."""
+    retired = defaultdict(list)
+    for post in posts:
+        body = _void_intervention_body(post, codec)
+        if not body or post.edited or post.bot or not post.author_id:
+            continue
+        try:
+            message = parse_message(post.body)
+        except BoardFormatError:
+            continue
+        if (message.to_role != 'all' or message.reply_to is not None
+                or message.from_role != post.role):
+            continue
+        match = _VOID_INTERVENTION.fullmatch(body.rstrip('\r\n'))
+        if not match or not is_comment_url(match[1]):
+            continue
+        scopes = tuple(re.split(r'[,\s]+', match[2].rstrip()))
+        if len(set(scopes)) == len(scopes):
+            retired[match[1]].append((post, frozenset(scopes)))
+    return retired
+
+
+def _intervention_retired(post, scopes, retirements, declared_owners) -> bool:
+    """Only the verified author or a workspace-declared owner can retire this record."""
+    if post.edited or not post.author_id:
+        return False
+    return any(marker.board == post.board and marker.run == post.run and marker.at > post.at
+               and named_scopes == frozenset(scopes)
+               and (not post.bot and (marker.author_id, marker.role) == (post.author_id, post.role)
+                    or marker.role == 'owner' and marker.author in declared_owners)
+               for marker, named_scopes in retirements.get(post.url, ()))
+
+
 def _interventions(graph, posts, older, boards, read, since, end, trusted, owners, codec, merged,
-                   pulls, points, known, starts_unread, gaps, workspace) -> list[InterventionRow]:
+                   pulls, points, known, starts_unread, gaps, workspace, *,
+                   declared_owners) -> list[InterventionRow]:
     """One row per stall loop. ``points`` holds only what repositories and task
     events show, so no board post proves itself. ``pulls`` are open at ``end``."""
     reads = _Reads(read)
     posts = [*posts, *_carried_posts(posts, older, boards, reads, end, trusted, owners, codec, gaps)]
     by_url = {post.url: post for post in (*older, *posts)}
+    retirements = _intervention_retirements(by_url.values(), codec)
+    # A retirement is record-specific. Its text cannot be a ruling about other work.
+    posts = [post for post in posts if not _void_intervention_body(post, codec)]
     loops: dict = defaultdict(dict)
     unverified = set()
     malformed: list = []
@@ -3282,6 +3664,8 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
     rows = []
     for (run, origin), attempts in loops.items():
         post, record = max(attempts.values(), key=lambda item: (item[0].at, item[0].comment_id or 0))
+        if _intervention_retired(post, record['on'], retirements, declared_owners):
+            continue
         first = by_url.get(origin)
         # A first attempt that was not counted above still happened.
         uncounted = all(p.url != origin for p, _ in attempts.values()) and (
@@ -3302,7 +3686,9 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
         launcher = post.role or post.author
         owner = record['owner']
         owner = 'owner' if owner and login(owner) in owners else owner or launcher
-        due = int((record['deadline'] - end).total_seconds())
+        first_record = next((held for seen, held in attempts.values() if seen.url == origin), None)
+        original = first_record['deadline'] if lineage_known and first_record else record['deadline']
+        due = int((original - end).total_seconds())
         fixed = (max(instant(p.at) for p in proofs)
                  if all(p.met for p in proofs) else None)
         rows.append(InterventionRow(
@@ -3310,12 +3696,14 @@ def _interventions(graph, posts, older, boards, read, since, end, trusted, owner
             stall=_short_stall(record['stall'], SUMMARY_LIMIT), do=short(record['do'], SUMMARY_LIMIT),
             launcher=launcher, owner=owner, posted_at=post.at.isoformat(),
             acted_ago_s=max(0, int((end - post.at).total_seconds())),
-            deadline=record['deadline'].isoformat(), due_in_s=due,
+            deadline=original.isoformat(), due_in_s=due,
             state=intervention_state(proofs, due, None, post.edited), kind_label=label,
             proofs=proofs, attempt=len(attempts) + uncounted, ref=record['ref'], receipt=post.url,
             request_receipt=request, workspace=workspace, edited=post.edited,
             fixed_ago_s=None if fixed is None else max(0, int((end - fixed).total_seconds())),
-            lineage_unknown=(run, origin) in unverified))
+            lineage_unknown=(run, origin) in unverified,
+            claimant=record.get('claimant') or CLAIMANT_UNKNOWN,
+            attempt_deadline=record['deadline'].isoformat() if record['deadline'] != original else None))
     rows.sort(key=lambda row: (row.posted_at, row.id))
     return rows
 
@@ -3381,7 +3769,9 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         stale_waits = stale.result()
     gaps.extend(comment_gaps)
     # A person's own account posting ``from: owner`` is the owner's, under either name.
-    if spoken := {post.author for post in (*older, *posts) if post.role == 'owner' and not post.bot} - owners:
+    if spoken := {post.author for post in (*older, *posts)
+                  if post.role == 'owner' and not post.bot
+                  and not _void_intervention_body(post, board_codec)} - owners:
         owners |= spoken
 
         def voiced(post):
@@ -3392,8 +3782,10 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         older, posts = list(map(voiced, older)), list(map(voiced, posts))
     # What someone says they are doing about a stall is not the stalled scope
     # speaking, starting a card or keeping a ledger.
-    signals = [post for post in posts if post.type != INTERVENTION_TYPE]
-    history = [post for post in older if post.type != INTERVENTION_TYPE] + signals
+    signals = [post for post in posts if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)]
+    history = [post for post in older if post.type != INTERVENTION_TYPE
+               and not _void_intervention_body(post, board_codec)] + signals
     if board_codec and board_codec.review_reader:
         board_codec.review_reader(history, whole)
     wakes, heard = _wakes(graph, declared, signals)
@@ -3407,11 +3799,13 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     if historical:
         gaps.append('review state (checks, requested reviewers) is not readable at a past instant')
 
-    obligations, named, dropped = _loops([post for post in signals if post.at >= end - LEDGER_AGE],
-                                         [repo.ref for repo in entries])
+    # Older posts seed only what a loop fixes once: its due time and who holds it.
+    obligations, named, dropped = _loops(history, [repo.ref for repo in entries],
+                                         floor=end - LEDGER_AGE)
     asks = _loop_asks(graph, declared, obligations, owners, pulls, merged.keys(), superseded, end, name)
     resolutions = board_codec.resolutions if board_codec else ()
-    blockers = _blockers(graph, declared, history, resolutions, owners, name, floor=since)
+    blockers = _blockers(graph, declared, history, owners, name, floor=since,
+                         checkin=board_codec.checkin if board_codec else None)
     posted = _post_asks(graph, declared, history, blockers, resolutions, owners, board_codec, pulls,
                         since, end, name, {receipt for ask in asks
                                            for receipt in (ask.receipt, *ask.sources)}) \
@@ -3449,22 +3843,23 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     gaps.extend(logs.gaps)
     event_states, event_projects, holds = _task_events(logs, plans, points)
     starts_unread = carded - event_projects
-    if starts_unread and not event_projects:
-        gaps.append('task-event refs not on remote: card starts are unread')
-    elif starts_unread:
-        have = ', '.join(sorted(p.partition(':')[2] for p in event_projects)[:5])
+    if starts_unread:
         gaps.append(f'task-event refs not on remote for {len(starts_unread)} projects: '
-                    f'card starts are read for {have} only')
+                    f'card starts are unread for {_project_names(starts_unread)}')
     paths, rows, progress = _task_tables(workspace, graph, records)
-    committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress - event_projects)},
+    # A ``Progress`` column records ticks even where its project also publishes events.
+    committed = _git_ticks(workspace, {p: paths[p] for p in sorted(progress)},
                            since, end, points, repository, gaps)
-    ticks_unread = carded - event_projects - committed
+    ticks_unread = carded - committed - (event_projects - progress)
+    if ticks_unread:
+        gaps.append(f'card ticks unread for {len(ticks_unread)} projects: '
+                    f'{_project_names(ticks_unread)}')
     _change_points(changes, known, pulls, points)
     interventions = []
     if answered and board_codec.intervention:
         interventions = _interventions(graph, posts, older, declared.boards, evidence, since, end,
                                        trusted, owners, board_codec, merged, pulls, points, known,
-                                       starts_unread, gaps, name)
+                                       starts_unread, gaps, name, declared_owners=declared_owners)
     _board_points(graph, declared, signals, index, known, points)
     read_evidence = board_codec and board_codec.evidence
     said = [(post, read_evidence(post.body)) for post in history
@@ -3552,3 +3947,291 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
         reheld=frozenset(card for card, at in holds.items()
                          if card in landings and at > landings[card]),
         tool_faults_24h=len(tool_faults))
+
+
+# PRP-5 is an explicitly constructed, in-process read-only candidate. It is
+# deliberately not connected to the CLI, delivery, approval or write paths.
+class IncrementalBoardReader:
+    """Bounded board projection backed by a verified AuthorizedPages broker.
+
+    A read still executes the ordinary continuation and classification walk.
+    The projection only replaces comment pages in that walk. Each caller must
+    provide the broker's current per-endpoint grants; a CLI credential label is
+    never an access decision. Restart simply loses the projection.
+    """
+
+    def __init__(self, pages, *, clock=None, overlap=60, reconcile_after=900,
+                 max_bytes=4 * 1024 * 1024):
+        import math
+        import threading
+        import time
+
+        if (type(overlap) not in (int, float) or not math.isfinite(overlap)
+                or overlap <= 0 or overlap > 900
+                or type(reconcile_after) not in (int, float)
+                or not math.isfinite(reconcile_after) or not 0 < reconcile_after <= 900
+                or type(max_bytes) is not int or not 0 < max_bytes <= 4 * 1024 * 1024):
+            raise ValueError("invalid incremental reader bounds")
+        self.pages = pages
+        self.clock = clock or time.time
+        self.overlap = overlap
+        self.reconcile_after = reconcile_after
+        self.max_bytes = max_bytes
+        self._snapshot = None
+        self._force_sweep = False
+        self._timer = None
+        self._lock = threading.RLock()
+
+    def clear(self):
+        """Discard the rebuildable projection."""
+        with self._lock:
+            self._snapshot = None
+            self._force_sweep = True
+            if self._timer is not None:
+                self._timer.cancel()
+                self._timer = None
+
+    def consume(self, envelope, *, secret, trusted_senders=None):
+        """Apply a verified broker invalidation; replays conservatively rescan.
+
+        The signed account is the broker's verified partition, never a caller
+        supplied credential label. A hint is not itself a board observation.
+        """
+        from .core.board_reader import BoardReadError
+        from .shared_reads import verify_event
+        with self._lock:
+            event = verify_event(envelope, secret=secret, trusted_senders=trusted_senders)
+            snapshot = self._snapshot
+            if snapshot is None:
+                return event  # duplicate or late hint cannot revive a projection
+            repository = snapshot["identity"][0]
+            if (not event.endpoint.startswith(f"/repos/{repository}/issues/")
+                    or event.representation != _board_representation()):
+                raise BoardReadError("event is outside the projected board repository")
+            grant = self.pages.grant(event.endpoint, event.representation)
+            if grant.partition() != snapshot["partition"] or event.account != grant.partition():
+                raise BoardReadError("event access partition does not match board")
+            self.pages.coordinator.invalidate(event.account, event.endpoint, event.representation)
+            self.clear()
+            return event
+
+    def _install(self, snapshot, grants):
+        import threading
+        from .core.board_reader import BoardReadError
+        now = self.clock()
+        remaining = min([snapshot["swept_at"] + self.reconcile_after - now]
+                        + [grant.expires_at - now for grant in grants.values()])
+        if remaining <= 0:
+            raise BoardReadError("incremental authority expired")
+        if self._timer is not None:
+            self._timer.cancel()
+        self._snapshot = snapshot
+        self._force_sweep = False
+
+        def expire():
+            with self._lock:
+                if self._snapshot is snapshot:
+                    self._snapshot = None
+                    self._force_sweep = True
+                    self._timer = None
+        self._timer = threading.Timer(remaining, expire)
+        self._timer.daemon = True
+        self._timer.start()
+
+    def read(self, *, repository, root_issue, run, recipient_role, **kwargs):
+        """Return a BoardRead, or raise if complete authorized coverage is unknown.
+
+        The result is observation evidence only. It cannot authorize effects.
+        A failed read does not advance the committed source cutoff.
+        """
+        from .core.board_reader import BoardReadError, read_board
+
+        identity = (repository, root_issue, run, kwargs.get("logical_board"))
+        with self._lock:
+            previous = self._snapshot
+            now = self.clock()
+            if previous and (previous["identity"] != identity
+                             or not 0 <= now - previous["swept_at"] < self.reconcile_after
+                             or not 0 <= now - previous["cutoff"] < self.reconcile_after):
+                previous = None
+                self._force_sweep = True
+            try:
+                if previous:
+                    try:
+                        walk = _IncrementalBoardWalk(self, repository, previous)
+                        walk.check_saved()
+                        result = read_board(walk, repository=repository, root_issue=root_issue,
+                                            run=run, recipient_role=recipient_role, **kwargs)
+                        walk.finish()
+                    except _ProjectionHole:
+                        previous = None
+                        self._force_sweep = True
+                if not previous:
+                    # Invalidate all cached pages in this verified partition before
+                    # the complete walk, including the issue and the tail pages.
+                    issue = f"/repos/{repository}/issues/{root_issue}"
+                    grant = self.pages.grant(issue, _board_representation())
+                    if self._force_sweep:
+                        self.pages.coordinator.reconcile(grant.partition())
+                    walk = _IncrementalBoardWalk(self, repository, None)
+                    result = read_board(walk, repository=repository, root_issue=root_issue,
+                                        run=run, recipient_role=recipient_role, **kwargs)
+                    walk.finish()
+                snapshot = walk.snapshot(identity, previous)
+                self._install(snapshot, walk.grants)
+                return result
+            except Exception:
+                # The last committed cutoff is not advanced; do not serve its
+                # now-uncertain bodies on a later read without reconciliation.
+                self.clear()
+                raise
+
+
+class _ProjectionHole(Exception):
+    """A projection cannot establish complete coverage; rebuild it."""
+
+
+def _board_representation():
+    from .shared_reads import REPRESENTATION
+    return REPRESENTATION
+
+
+class _IncrementalBoardWalk:
+    """Adapter for the existing board walk; no recipient state is stored."""
+
+    def __init__(self, owner, repository, previous):
+        self.owner, self.repository, self.previous = owner, repository, previous
+        self.rows = {}
+        self.issue_counts = {}
+        self.stamps = dict(previous["stamps"]) if previous else {}
+        self.grants = {}
+        self.partition = previous["partition"] if previous else None
+        self.observed = []
+        self._stats = {"requests": 0, "cache_hits": 0, "cache_misses": 0}
+
+    @property
+    def stats(self):
+        return dict(self._stats)
+
+    def _grant(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self.owner.pages.grant(endpoint, _board_representation())
+        partition = grant.partition()
+        if self.partition is None:
+            self.partition = partition
+        if partition != self.partition:
+            raise BoardReadError("board page access partition changed")
+        self.grants[endpoint] = grant
+        return grant
+
+    def _stamp(self, endpoint):
+        coordinator = self.owner.pages.coordinator
+        return (coordinator.generation(self.partition, endpoint, _board_representation()),
+                coordinator.epoch(self.partition))
+
+    def check_saved(self):
+        for endpoint, stamp in self.stamps.items():
+            self._grant(endpoint)
+            if self._stamp(endpoint) != stamp:
+                raise _ProjectionHole()
+
+    def get_json(self, endpoint):
+        from .core.board_reader import BoardReadError
+        grant = self._grant(endpoint)
+        stamp = self._stamp(endpoint)
+        observation = self.owner.pages.observe(endpoint, representation=_board_representation())
+        if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+            raise BoardReadError("board access changed during observation")
+        if self._stamp(endpoint) != stamp:
+            raise BoardReadError("board page invalidated during observation")
+        self.stamps[endpoint] = stamp
+        self.observed.append(observation.observed_at)
+        self._stats["requests"] += 1
+        return observation.value
+
+    def get_issue(self, repository, number):
+        from .core.board_reader import ConditionalBoardReader
+        issue = ConditionalBoardReader.get_issue(self, repository, number)
+        self.issue_counts[number] = issue.get("comments")
+        return issue
+
+    def get_comments_page(self, repository, number, page):
+        from .core.board_reader import ConditionalBoardReader
+        if not self.previous:
+            rows = ConditionalBoardReader.get_comments_page(self, repository, number, page)
+            self.rows.setdefault(number, []).extend(rows)
+            return rows
+        if number not in self.rows:
+            if number not in self.previous["rows"]:
+                raise _ProjectionHole()
+            self.rows[number] = self._delta(number)
+            if len(self.rows[number]) != self.issue_counts.get(number):
+                raise _ProjectionHole()
+        rows = self.rows[number]
+        return rows[(page - 1) * 100:page * 100]
+
+    def _delta(self, number):
+        from datetime import datetime, timezone
+        from urllib.parse import quote
+        from .core.board_reader import BoardReadError, COMMENTS_CAP, _comment_fields, _provider_time
+        since = max(0, self.previous["cutoff"] - self.owner.overlap)
+        instant = datetime.fromtimestamp(since, timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        base = f"/repos/{self.repository}/issues/{number}/comments"
+        merged = {row["id"]: row for row in self.previous["rows"][number]}
+        last = 0
+        for page in range(1, COMMENTS_CAP // 100 + 2):
+            endpoint = (f"{base}?per_page=100&page={page}&since="
+                        + quote(instant, safe=""))
+            rows = self.get_json(endpoint)
+            if not isinstance(rows, list) or len(rows) > 100:
+                raise BoardReadError("incremental comment page is malformed")
+            for row in rows:
+                fields = _comment_fields(row, endpoint)
+                if fields[0] <= last or _provider_time(fields[5]) is None:
+                    raise _ProjectionHole()
+                last = fields[0]
+                merged[fields[0]] = row
+                if len(merged) > COMMENTS_CAP:
+                    raise BoardReadError("incremental comment cap exceeded")
+            if len(rows) < 100:
+                return [merged[key] for key in sorted(merged)]
+        raise BoardReadError("incremental pagination incomplete")
+
+    def finish(self):
+        from .core.board_reader import BoardReadError, _comment_fields, _provider_time
+        # A missing timestamp disables incremental reuse; it must not become a
+        # watermark that skips a later edit.
+        for rows in self.rows.values():
+            for row in rows:
+                fields = _comment_fields(row, "incremental board")
+                if _provider_time(fields[5]) is None:
+                    raise BoardReadError("incremental observation lacks update time")
+        if len(self.stamps) > 128:
+            if self.previous:
+                raise _ProjectionHole()
+            raise BoardReadError("incremental snapshot exceeds page limit")
+        for endpoint, grant in self.grants.items():
+            if self.owner.pages.grant(endpoint, _board_representation()) != grant:
+                raise BoardReadError("board access changed before delivery")
+            if self._stamp(endpoint) != self.stamps[endpoint]:
+                raise BoardReadError("board page invalidated before delivery")
+        if not self.observed:
+            raise BoardReadError("board observation has no source cutoff")
+        age = self.owner.clock() - min(self.observed)
+        if not 0 <= age < self.owner.pages.max_age:
+            raise BoardReadError("board observation is stale")
+
+    def snapshot(self, identity, previous):
+        from .core.board_reader import BoardReadError
+        # Round-trip both isolates the returned rows from caller mutation and
+        # enforces one finite, bounded, versioned in-memory snapshot.
+        data = {"version": 1, "identity": identity, "partition": self.partition,
+                "rows": self.rows, "stamps": self.stamps,
+                "cutoff": min(self.observed),
+                "swept_at": previous["swept_at"] if previous else min(self.observed)}
+        encoded = json.dumps(data, allow_nan=False, separators=(",", ":"))
+        if len(encoded.encode("utf-8")) > self.owner.max_bytes:
+            raise BoardReadError("incremental snapshot exceeds size limit")
+        # json changes integer keys and tuples; copy rows only.
+        data["rows"] = {n: json.loads(json.dumps(rows)) for n, rows in self.rows.items()}
+        return data

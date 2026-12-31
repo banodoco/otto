@@ -6,9 +6,11 @@ import sys
 import tempfile
 import unittest
 import venv
+from dataclasses import replace
 from datetime import datetime, timezone
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
+from unittest import mock
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +19,9 @@ bump = module_from_spec(SPEC)
 # Its ``@dataclass`` resolves annotations through ``sys.modules``.
 sys.modules[SPEC.name] = bump
 SPEC.loader.exec_module(bump)
+
+from otto import config as otto_config
+from otto import templates
 
 REPO = "someone/hub"
 HEAD = "a" * 40
@@ -615,6 +620,238 @@ class GuidanceTests(PinBumpCase):
         self.assertEqual(self.prepare(commit_input=self.new)["status"], "bump")
         self.assertIn("guidance changes are unknown", self.body())
 
+
+
+def pack_effect(pack="delivery", items=(), refusals=(), all_selection=False):
+    return {"effects": [{"pack": pack, "items": list(items), "refusals": list(refusals),
+                         "all_selection": all_selection}]}
+
+
+class EffectiveComparisonTests(PinBumpCase):
+    """PK-25: the effective comparison the rolling pin PR carries."""
+
+    def declaration_with_pack(self, pin):
+        return declaration(pin) + ('\n[[packs]]\nid = "delivery"\norigin = "wheel"\n'
+                                   'select = ["software"]\n')
+
+    def setup_pack_workspace(self, extra=None):
+        self.commit_workspace(self.declaration_with_pack(self.old), extra)
+        return sh(self.workspace, "rev-parse", "HEAD")
+
+    def run_prepare(self, github, before, after, *, commit_input="", prove="true"):
+        """One ``prepare`` with the two pins' effective selections faked."""
+        request = bump.Request(
+            workspace=self.workspace, workspace_root=".", otto=self.otto, repository=REPO,
+            default_branch="main", commit=commit_input, prove=prove, checks=CHECKS,
+            out=self.tmp / "out", actor="peter")
+        calls = iter((before, after))
+        return bump.prepare(request, github, install=lambda otto, target, scratch: scratch / "venv",
+                            effective=lambda venv, root: next(calls))
+
+    def declaration_with_catalogue(self, pin, selection):
+        """A pin selecting ``software`` behind a pack, so the comparison runs."""
+        return ('version = 1\n\n[otto]\ncommit = "%s"\n'
+                '\n[organisation]\nname = "software"\nversion = "%s"\nsha256 = "%s"\n'
+                '\n[workspace]\nname = "hub"\nskill_namespace = "hub-"\n'
+                '\n[[packs]]\nid = "boards"\norigin = "wheel"\nselect = ["board-reader"]\n'
+                % (pin, selection.version, selection.sha256))
+
+    def test_the_target_pin_reads_the_declaration_the_bump_writes(self):
+        # astrid-dev#6663: a target Otto that moved the ``software`` catalogue
+        # digest must be read against the *updated* declaration, not the stale
+        # pin still on disk. The comparison reads the old pin first, the bump
+        # writes ``otto.toml``, and only then may the target pin read it.
+        installed = templates.organisation_bundle("software").selection
+        landed = replace(templates.organisation_templates()["software"], version="2")
+        target_catalogue = {**templates.ORGANISATION_CATALOGUE, "software": landed}
+        with mock.patch.object(templates, "ORGANISATION_CATALOGUE", target_catalogue):
+            proposed = templates.organisation_bundle("software").selection
+        self.assertNotEqual(installed.sha256, proposed.sha256)
+        self.commit_workspace(self.declaration_with_catalogue(self.old, installed))
+
+        reads = []
+
+        def effective(venv, root):
+            # One venv stands for one catalogue generation: validate the real
+            # declaration on disk with the real loader, exactly as the pin's own
+            # subprocess does, and refuse a stale pin the way it does.
+            catalogue = (target_catalogue if venv.name == "target"
+                         else dict(templates.ORGANISATION_CATALOGUE))
+            try:
+                with mock.patch.object(templates, "ORGANISATION_CATALOGUE", catalogue):
+                    otto_config.load_workspace(root, validate_registrations=False)
+            except Exception as exc:
+                raise bump.PinBumpError(f"cannot read the effective selection: {exc}") from exc
+            reads.append((venv.name, (root / "otto.toml").read_text(encoding="utf-8")))
+            return pack_effect(items=["profiles:x"])
+
+        request = bump.Request(
+            workspace=self.workspace, workspace_root=".", otto=self.otto, repository=REPO,
+            default_branch="main", commit="", prove="true", checks=CHECKS,
+            out=self.tmp / "out", actor="peter")
+        plan = bump.prepare(
+            request, FakeGitHub({self.new: green()}),
+            install=lambda otto, target, scratch: scratch / (
+                "target" if target == self.new else "current"),
+            organisation=lambda venv, name, root: (
+                (proposed.version, proposed.sha256) if venv.name == "target"
+                else (installed.version, installed.sha256)),
+            effective=effective)
+
+        # The old pin read the pre-bump declaration; the target pin read the
+        # one this run wrote. Ordering is the whole fix.
+        self.assertEqual([name for name, _ in reads], ["current", "target"])
+        self.assertIn(f'sha256 = "{installed.sha256}"', reads[0][1])
+        self.assertIn(f'sha256 = "{proposed.sha256}"', reads[1][1])
+        self.assertEqual(plan["status"], "bump")
+        self.assertEqual((self.workspace / "otto.toml").read_text(encoding="utf-8"), reads[1][1])
+        self.assertIn(f'sha256 = "{proposed.sha256}"',
+                      (self.patched() / "otto.toml").read_text(encoding="utf-8"))
+
+    def test_the_effective_selection_probe_enters_the_composition_root(self):
+        # banodoco/astrid-dev#6663: the probe runs in a fresh interpreter of the
+        # target pin and calls ``load_workspace``, whose engine seams are filled
+        # only by ``otto.bootstrap``. Run the probe itself, as the pin would.
+        self.commit_workspace(self.declaration_with_pack(self.old).replace(
+            'name = "hub"', 'name = "hub"\nskill_namespace = "hub-"'))
+        result = subprocess.run(
+            [sys.executable, "-c", bump._EFFECTIVE_CODE, str(self.workspace)],
+            capture_output=True, text=True, cwd=ROOT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual([entry["pack"] for entry in json.loads(result.stdout)["effects"]],
+                         ["delivery"])
+
+    def test_a_new_duty_blocks_even_when_prove_passes(self):
+        self.setup_pack_workspace()
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:accountant"]),
+                        pack_effect(items=["roles:accountant", "checks:freshness"]))
+        self.assertEqual(plan["status"], "blocked")
+        self.assertEqual(plan["title"], f"Blocked: Otto {self.new[:8]} needs review")
+        self.assertIn("newly activate", self.body())
+        self.assertIn("delivery/checks:freshness", self.body())
+
+    def test_a_legacy_all_selection_blocks_and_names_its_own_migration(self):
+        self.setup_pack_workspace()
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:accountant"], all_selection=True),
+                        pack_effect(items=["roles:accountant"]))
+        self.assertEqual(plan["status"], "blocked")
+        self.assertIn("own migration at the old pin", self.body())
+
+    def test_an_unresolved_requirement_blocks(self):
+        self.setup_pin = self.setup_pack_workspace()
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:x"]),
+                        pack_effect(items=["roles:x"],
+                                    refusals=["requires: unmet requires.packs: delivery"]))
+        self.assertEqual(plan["status"], "blocked")
+        self.assertIn("cannot satisfy a declared requirement", self.body())
+
+    def test_a_routine_safe_update_stays_automatic(self):
+        self.setup_pack_workspace()
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:x"]), pack_effect(items=["roles:x"]))
+        self.assertEqual(plan["status"], "bump")
+        self.assertIn("no contribution is newly activated", self.body())
+        self.assertIn("### Effective comparison (advisory)", self.body())
+
+    def test_a_hidden_fix_behind_an_unchanged_local_copy_blocks(self):
+        # ``guidance/a.md`` changes between the two pins; the local replacement
+        # still equals the old source, so the fix is hidden behind it.
+        mixed = self.declaration_with_pack(self.old) + (
+            '\n[guidance.replacements]\n"otto:a" = "workspace:hub:a"\n')
+        self.commit_workspace(mixed, {"a.md": "a\n"})
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:x"]), pack_effect(items=["roles:x"]))
+        self.assertEqual(plan["status"], "blocked")
+        self.assertIn("fixed upstream behind a local replacement", self.body())
+
+    def test_both_sides_changing_the_same_instruction_is_conflicting_intent(self):
+        mixed = self.declaration_with_pack(self.old) + (
+            '\n[guidance.replacements]\n"otto:a" = "workspace:hub:a"\n')
+        self.commit_workspace(mixed, {"a.md": "mine\n"})
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:x"]), pack_effect(items=["roles:x"]))
+        self.assertEqual(plan["status"], "blocked")
+        self.assertIn("local replacement and its upstream source both changed", self.body())
+
+    def test_a_skipped_release_and_an_explicit_hold_still_carry_the_comparison(self):
+        self.setup_pack_workspace()
+        for commit_input, status in (("", "bump"), (self.new, "bump")):
+            with self.subTest(commit_input=commit_input):
+                self.reset_workspace()
+                plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                                pack_effect(items=["roles:x"]), pack_effect(items=["roles:x"]),
+                                commit_input=commit_input)
+                self.assertEqual((plan["status"], plan["target"]), (status, self.new))
+                self.assertIn("### Effective comparison (advisory)", self.body())
+
+    def test_a_rollback_still_carries_the_comparison(self):
+        self.commit_workspace(self.declaration_with_pack(self.new))
+        plan = self.run_prepare(FakeGitHub({}), pack_effect(items=["roles:x"]),
+                        pack_effect(items=["roles:x"]), commit_input=self.old)
+        self.assertEqual((plan["status"], plan["target"]), ("bump", self.old))
+        self.assertIn("### Effective comparison (advisory)", self.body())
+
+    def test_a_no_op_pin_never_compares(self):
+        self.commit_workspace(self.declaration_with_pack(self.new))
+        plan = self.run_prepare(FakeGitHub({self.new: green()}), pack_effect(), pack_effect())
+        self.assertEqual(plan["status"], "current")
+        self.assertEqual(plan["comparison"], "")
+
+    def test_a_changed_base_head_or_target_invalidates_a_prior_approval(self):
+        self.setup_pack_workspace()
+        plan = self.run_prepare(FakeGitHub({self.new: green()}),
+                        pack_effect(items=["roles:x"]), pack_effect(items=["roles:x"]))
+        self.reset_workspace()
+        head = self.branch({"view.md": "v\n"})
+
+        def github(comparison):
+            state = json.dumps({"target": plan["target"], "base": plan["base_sha"],
+                                "checks_failed": True, "hold": False,
+                                "comparison": comparison})
+            return FakeGitHub({self.new: green()}, [run("otto-check", "failure")],
+                              [self.pull(head, f"<!-- otto-pin-bump {state} -->")])
+
+        same = self.run_prepare(github(plan["comparison"]), pack_effect(items=["roles:x"]),
+                        pack_effect(items=["roles:x"]))
+        self.assertEqual(same["status"], "unchanged_blocked")
+        self.reset_workspace()
+        moved = self.run_prepare(github("f" * 64), pack_effect(items=["roles:x"]),
+                         pack_effect(items=["roles:x"]))
+        self.assertEqual(moved["status"], "bump")
+
+
+class CompareEffectsTests(unittest.TestCase):
+    """The pure comparison: order-independent, digest-tied and blocking."""
+
+    def test_blocks_name_every_finding(self):
+        before = (bump.Effect("delivery", ("roles:accountant",), all_selection=True),)
+        after = (bump.Effect("delivery", ("roles:accountant", "checks:freshness"),
+                             refusals=("requires: unmet",)),)
+        report = bump.compare_effects(before, after, hidden=["otto:a"], conflicts=["otto:b"])
+        self.assertEqual([block["code"] for block in report["blocks"]],
+                         list(bump.COMPARISON_BLOCKS))
+        self.assertEqual(report["added"], ["delivery/checks:freshness"])
+        self.assertEqual(report["legacy"], ["delivery"])
+
+    def test_an_unsupported_pin_holds_the_move(self):
+        report = bump.compare_effects((), (), unsupported="ImportError: no effective_items")
+        self.assertEqual([block["code"] for block in report["blocks"]], ["unresolved-requirement"])
+
+    def test_order_does_not_change_the_digest(self):
+        one = bump.compare_effects((bump.Effect("a", ("roles:x",)), bump.Effect("b", ("roles:y",))),
+                                   (bump.Effect("b", ("roles:y",)), bump.Effect("a", ("roles:x",))))
+        two = bump.compare_effects((bump.Effect("b", ("roles:y",)), bump.Effect("a", ("roles:x",))),
+                                   (bump.Effect("a", ("roles:x",)), bump.Effect("b", ("roles:y",))))
+        self.assertEqual(one["digest"], two["digest"])
+        self.assertEqual(one["blocks"], [])
+
+    def test_a_changed_effect_changes_the_digest(self):
+        same = bump.compare_effects((bump.Effect("a", ("roles:x",)),), ())
+        moved = bump.compare_effects((bump.Effect("a", ("roles:x", "roles:z")),), ())
+        self.assertNotEqual(same["digest"], moved["digest"])
 
 if __name__ == "__main__":
     unittest.main()

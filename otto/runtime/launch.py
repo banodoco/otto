@@ -77,7 +77,9 @@ from .context import (
     ProjectContext,
     ReleaseContext,
     WorkspaceContext,
+    authors_card,
     canonical_role,
+    read_only_role,
     resolve_check_in_policy,
 )
 from .lanes import flock
@@ -640,6 +642,11 @@ def load_host_profile(path: Path | str | None = None) -> HostProfile:
         if not isinstance(config, dict):
             raise ValueError(f"{resolved}: [backends.{name}] must be a table")
         backends[str(name)] = dict(config)
+    if (backends.get("local") or {}).get("executors"):
+        info = resolved.stat()
+        if (not resolved.is_absolute() or resolved.is_symlink()
+                or info.st_uid != os.getuid() or info.st_mode & 0o077):
+            raise ValueError("executor host profile must be an absolute private file owned by the operator")
     raw_readiness = document.get("readiness") or {}
     if not isinstance(raw_readiness, dict):
         raise ValueError(f"{resolved}: 'readiness' must be a table")
@@ -748,6 +755,7 @@ class LaunchRequest:
     effort: str = "default"
     read_only: bool = False
     allocation: dict[str, Any] | None = None
+    authorize: Callable[[], bool] | None = field(default=None, repr=False, compare=False)
 
     @property
     def payload_bytes(self) -> int:
@@ -1057,7 +1065,7 @@ LOCAL_CLI_ADAPTERS: Mapping[str, Callable[[LaunchRequest], tuple[str, ...]]] = {
 }
 
 
-def supported_local_executors(*, which=None) -> frozenset[str]:
+def supported_local_executors(*, which=None, profile=None) -> frozenset[str]:
     """The executors ``local`` can actually deliver to on this host.
 
     The native harness is always available; a registry entry counts only when
@@ -1068,6 +1076,14 @@ def supported_local_executors(*, which=None) -> frozenset[str]:
     which = shutil.which if which is None else which
     names = {DEFAULT_LOCAL_EXECUTOR}
     names.update(name for name in LOCAL_CLI_ADAPTERS if which(name))
+    if profile is not None:
+        from ..executor_host import load_profile
+        specs = profile.backend_config("local").get("executors", {})
+        if not isinstance(specs, Mapping):
+            raise ValueError("[backends.local.executors] must be a table")
+        for pack_id, spec in specs.items():
+            load_profile(pack_id, spec)
+            names.add(pack_id)
     return frozenset(names)
 
 
@@ -1246,6 +1262,33 @@ class LocalBackend(ExecBackend):
         return classify_executor_output(request.executor or "", completed.stdout or "")
 
     def deliver(self, request: LaunchRequest) -> DeliveryOutcome:
+        specs = self.config.get("executors", {})
+        if request.transport == "cli" and isinstance(specs, Mapping) and request.executor in specs:
+            from ..executor_host import deliver
+            try:
+                result = deliver(request, specs[request.executor])
+            except (ValueError, OSError) as exc:
+                # The runner may have started before raising; never replay an
+                # execution whose outcome is not known.
+                return DeliveryOutcome(self.name, UNCERTAIN_AFTER_START,
+                                       detail=f"executor could not complete: {exc}")
+            if request.dry_run:
+                return DeliveryOutcome(self.name, "dry-run", detail="would run pinned CLI executor",
+                                       payload_bytes=request.payload_bytes)
+            status = result.receipt.classification
+            identity = {"executor_receipt": result.receipt.to_dict(),
+                        "cleanup_complete": result.cleanup_complete, "adopted": result.adopted}
+            classification = ExecutorClassification(
+                quota_exhausted=status == "quota",
+                observed_model=result.receipt.observed_model, source=request.executor)
+            if status == "success":
+                return DeliveryOutcome(self.name, "delivered", detail="pinned CLI executor completed",
+                                       payload_bytes=request.payload_bytes, identity=identity,
+                                       classification=classification)
+            return DeliveryOutcome(self.name, UNCERTAIN_AFTER_START,
+                                   detail=f"CLI executor ended {status}",
+                                   payload_bytes=request.payload_bytes, identity=identity,
+                                   classification=classification)
         argv, refusal = self._resolve_local(request)
         if refusal:
             return DeliveryOutcome(self.name, "refused", detail=refusal,
@@ -1624,6 +1667,72 @@ def render_claim_summary(record: Appointment, claimant: str,
 # --------------------------------------------------------------------------- #
 # scope resolution
 # --------------------------------------------------------------------------- #
+#: The conventional workspace directories a project pack lives under, tried in
+#: order when the workspace declares no ``project`` record-kind folder of its own.
+PROJECT_DIRS: tuple[str, ...] = ("dev/projects", "projects")
+
+
+def _card_scoped_role(role: str) -> bool:
+    """Whether ``role`` works one card of one project (a ``worker``/``reviewer``).
+
+    Read from the declared ladder (``authors``/``read_only``) rather than a Core
+    role literal, so a workspace that renames or drops one of these roles keeps
+    the same card-scoped behaviour.
+    """
+    return authors_card(role) or read_only_role(role)
+
+
+def _card_project(role: str, project: str | None, projects: Sequence[str],
+                  task: str | None) -> tuple[str | None, str | None]:
+    """``(project, refusal_reason)`` for a card-scoped launch's single project.
+
+    A card-scoped role works exactly one card (``task``) of exactly one project,
+    so ``task`` needs exactly one ``project``: none is an incomplete scope and
+    several is ambiguous, and each refuses rather than silently guessing. Naming
+    a project for such a role without its card refuses too, rather than
+    rendering a scope that quietly drops the project. A role that coordinates a
+    lane is returned unchanged.
+    """
+    if not _card_scoped_role(role):
+        return project, None
+    named = list(dict.fromkeys(
+        str(p) for p in (*((project,) if project else ()), *projects) if p))
+    if task is None:
+        if named:
+            return None, (f"a card-scoped role needs --task: --project {named[0]!r} "
+                          "names a scope with no card to work")
+        return project, None
+    if not named:
+        return None, "card scope needs exactly one --project naming the card's project"
+    if len(named) > 1:
+        return None, ("card scope is ambiguous: " + ", ".join(repr(p) for p in named)
+                      + " name several projects for one card")
+    return named[0], None
+
+
+def _projects_root(root: Path) -> Path:
+    """The workspace directory project packs live under.
+
+    A workspace declares the folder its ``project`` record kind lives in; a
+    workspace that declares none falls back to the two conventional layouts
+    (``dev/projects``, then ``projects``), returning the first that exists and
+    the last as the not-found path the brief renderer refuses against.
+    """
+    if (root / "otto.toml").is_file():
+        try:
+            from ..config import load_workspace
+            declared = load_workspace(root, validate_registrations=False)
+        except (OSError, ValueError):
+            declared = None
+        if declared is not None and declared.paths.get("kinds.project") is not None:
+            return Path(declared.paths["kinds.project"])
+    for relative in PROJECT_DIRS:
+        candidate = root / relative
+        if candidate.is_dir():
+            return candidate
+    return root / PROJECT_DIRS[-1]
+
+
 def _primary_scope(role: str, target: str, release: str | None,
                    lane: str | None) -> tuple[str | None, str | None]:
     """Map ``--target`` onto the right scope for the role, honouring overrides.
@@ -1781,7 +1890,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
                          allocation_path: Path | str | None,
                          state_path: Path | str | None,
                          project: str | None = None,
-                         supported_executors: Sequence[str] | None = None) -> dict | None:
+                         supported_executors: Sequence[str] | None = None,
+                         capabilities=None) -> dict | None:
     """Freeze one allocation decision before the brief is rendered, or ``None``.
 
     A routing document is never invented here: with none discoverable and no
@@ -1799,7 +1909,8 @@ def _allocation_decision(*, role: str, route: str | None, model: str | None,
         route, role=role, model=model, routing=table,
         routing_path=(table or {}).get("path"), workspace=root,
         allocation_path=allocation_path, state_path=state_path, target=target,
-        project=project, supported_executors=supported_executors)
+        project=project, supported_executors=supported_executors,
+        capabilities=capabilities)
 
 
 def _frozen_allocation_refusal(appointment: Appointment, backend: str,
@@ -1927,7 +2038,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                 allocation_path: Path | str | None = None,
                 state_path: Path | str | None = None, release: str | None = None,
                 lane: str | None = None, projects: Sequence[str] = (),
-                project: str | None = None,
+                project: str | None = None, task: str | None = None,
                 project_modes: Sequence[str] = (), lane_mode: str = "manual",
                 dispatcher_command: str | None = None, assignment: str | None = None,
                 cadence: str | None = None, claimant: str | None = None,
@@ -1950,6 +2061,12 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     retry by hand. Delivery falls back along
     ``profile.default_backend`` → ``local`` → ``manual`` unless the profile sets
     ``fallback = "deny"``.
+
+    A card-scoped role (``worker``/``reviewer``) works one card: ``task`` names
+    it and its single project is resolved from ``project``/``projects``, so the
+    brief renders the card's scope rather than a bare reference list. An
+    incomplete (no project named) or ambiguous (several named) card scope
+    refuses rather than guessing.
     """
     root = Path(workspace).expanduser().resolve()
     name = workspace_name or root.name
@@ -1965,12 +2082,20 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
 
     primary_backend = resolve_backend_name(backend or profile.default_backend)
     try:
+        local_profile = profile if primary_backend == "local" else None
+        supported = supported_local_executors(profile=local_profile)
+        specs = local_profile.backend_config("local").get("executors", {}) if local_profile else {}
+        # Explicit profiles have already validated the absolute artifact. Legacy
+        # adapters in supported have already been checked with which().
+        capabilities = (allocation_runtime.TargetCapabilities(
+            "local", supported, frozenset(allocation_runtime.TRANSPORTS))
+            if specs else None)
         decision = _allocation_decision(
             role=role, route=route, model=model, root=root,
             target=_allocation_target(primary_backend),
             allocation_path=allocation_path, state_path=state_path, project=project,
-            supported_executors=supported_local_executors())
-    except allocation_runtime.AllocationError as exc:
+            supported_executors=supported, capabilities=capabilities)
+    except (allocation_runtime.AllocationError, ValueError, OSError) as exc:
         return _refused_launch(role, target, [str(exc)])
     effective_model = decision["binding"]["model"] if decision is not None else model
     allocation_selection = decision["selection"] if decision is not None else None
@@ -1987,6 +2112,14 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                                    [f"cannot freeze the admission permit: {exc}"])
 
     resolved_release, resolved_lane = _primary_scope(role, target, release, lane)
+    # A card-scoped role works exactly one card of one project: resolve that one
+    # project here, refusing an incomplete or ambiguous scope rather than
+    # silently guessing. The brief renderer then reads the card fail-closed.
+    card_project, scope_reason = _card_project(role, project, projects, task)
+    if scope_reason is not None:
+        return _refused_launch(role, target, [scope_reason])
+    projects_root = (_projects_root(root)
+                     if task is not None and card_project is not None else None)
     modes = _parse_mode_pairs(project_modes, flag="--project-mode")
     context = build_context(
         role=role, workspace_name=name, release=resolved_release, lane=resolved_lane,
@@ -2016,6 +2149,7 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         role=role, lane=resolved_lane, release=resolved_release, role_text=role_text,
         posture_text=posture_text, customization_files=tuple(customization_files),
         projects=tuple(projects), focus=tuple(focus), owner_holds=tuple(owner_holds),
+        project=card_project, task=task, projects_root=projects_root,
         role_guidance=tuple(role_guidance), context=context,
         reference_docs=docs, worktree=root, board=board, lead_board=lead_board,
         repo=repo, test_cmd=test_cmd, run_id=run_id, route=brief_route,
@@ -2048,8 +2182,13 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
                          if allocation_path is not None else None),
         state_path=(str(Path(state_path).expanduser().resolve())
                     if state_path is not None else None))
+    # A pinned executor has a private HOME and does not inherit OTTO_HOME.
+    selected_profile = specs.get((allocation_selection or {}).get("executor"))
+    child_default = (Path(selected_profile["home"]) / ".otto" / LAUNCH_STATE_SUBDIR
+                     if selected_profile else None)
     launch_text = render_launch_text(
         appointment, rendered["brief"], state_dir=_state_directory(state_dir),
+        default_state_dir_path=child_default,
         board=board, release=resolved_release, lane=resolved_lane,
         rubric=rendered.get("lead_rubric"))
     # Invariant 4: nothing credential-shaped reaches a store, a prompt or a diff.
@@ -2071,10 +2210,12 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
         transport=binding["transport"] if binding else "native",
         effort=binding["effort"] if binding else "default",
         read_only=bool(binding["read_only"]) if binding else False,
-        allocation=allocation_selection)
+        allocation=allocation_selection,
+        authorize=_launch_authority(appointment, _state_directory(state_dir)))
     attempts = _backend_attempts(appointment.backend, profile, fallback_policy)
     delivery, fallbacks = _deliver(request, attempts, profile, stream=stream)
-    next_command = claim_command(appointment, state_dir=_state_directory(state_dir))
+    next_command = claim_command(appointment, state_dir=_state_directory(state_dir),
+                                 default_state_dir_path=child_default)
     return {
         "ok": delivery.ok,
         "refused": not delivery.ok,
@@ -2109,6 +2250,38 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
 def _state_directory(state_dir: Path | str | None) -> Path:
     return Path(state_dir).expanduser().resolve() if state_dir is not None \
         else default_state_dir().resolve()
+
+
+def _launch_authority(appointment: Appointment, state: Path) -> Callable[[], bool]:
+    """Recheck the original appointment, custody fence and allocation permit."""
+    def authorize() -> bool:
+        try:
+            appointments = AppointmentStore(state)
+            bindings = BindingStore(state / "custody")
+            with appointments.locked() as data:
+                raw = data["appointments"].get(appointment.appointment_id)
+                if not isinstance(raw, Mapping):
+                    return False
+                current = Appointment.from_dict(raw)
+                # Compare immutable fields, allowing only the redemption fields to change.
+                baseline = replace(current, state=appointment.state, redeemed_at=appointment.redeemed_at,
+                                   redeemed_by=appointment.redeemed_by,
+                                   claim_receipt_id=appointment.claim_receipt_id)
+                if baseline != appointment or current.expired(_utc(None)):
+                    return False
+                if _frozen_allocation_refusal(current, current.backend) is not None:
+                    return False
+                epoch = custody_epoch(bindings, current.slot)
+                if current.state == STATE_PENDING:
+                    return epoch == current.expected_epoch
+                holder = active_holder(bindings, current.slot)
+                return (current.state == STATE_REDEEMED and holder is not None
+                        and holder.get("appointment_id") == current.appointment_id
+                        and holder.get("receipt_id") == current.claim_receipt_id
+                        and epoch == current.expected_epoch + 1)
+        except (ValueError, OSError, TypeError, KeyError):
+            return False
+    return authorize
 
 
 def _backend_attempts(primary: str, profile: HostProfile, fallback_policy: str) -> list[str]:

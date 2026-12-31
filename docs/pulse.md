@@ -132,6 +132,11 @@ gate: acme/app#10:t-2 — live adapter needed for integration
 LOOP: acme/app#10:t-2 | PENDING | owner=supplier;lead | receipt=https://github.com/acme/app/issues/12 | expect=adapter@2027-01-05T18:00Z | depends_on=acme/app#12:adapter
 ```
 
+When a continuing hold switches from one direct pull request link to another,
+the next qualifying review shows both. Check what each PR prevents. The first
+may already have supplied the dependency while the second reserves only
+specific files. The comparison leaves the deadline and review unchanged.
+
 Changing the estimate or repeating a status keeps the same review. The waiting
 role owns it unless the named owners include its configured direct supervisor.
 Check the decision and the actual start separately. If a new ruling allows a
@@ -163,6 +168,40 @@ For an ordinary hold review, cite an independent, unedited decision, ruling
 or block on the waiting board naming the exact topic and the continued hold.
 A later ruling or an expired check calls for another look. An ordinary
 `EXPLAINED` line never substitutes for a managed response or proves delivery.
+
+### Obligations on a supplier
+
+A consumer that holds a wait on another scope's pull request is one **obligation**,
+however many reports repeat it, listed once in the optional `obligations` field of
+`otto.pulse/2` and named by every row that holds it in `obligation_ids`: the row
+that owns it and each row in its `affected_scopes`. It carries the board-scoped
+`id`, the owning `scope`, the `accountable` role, the original `due` (an ETA slide
+never moves it) and whether it is `overdue`, the newest direct `attempt`, the
+`evidence` report still carrying it, the `owning_pr` holding it up, its
+`dependencies` (each pull request's `state`, `merge_state`, `checks` and owning
+scope) and its `impact`, the number of distinct scopes it holds up. It is `loud`
+when the report says nothing is ready while work is blocked (`review_basis:
+blocked`), when it is overdue, or when a dependency cannot land as it stands
+(conflicting, red, drafted, superseded or closed). It is resolved only when every
+pull request it awaits merged. It never changes a row's `state`: a lane that
+merged an hour ago stays `MOVING` and still names what it waits on. A
+dependency's `merge_state` is `unknown` until the read asks GitHub for it, never
+`mergeable`, and asks on a pull request others wait on sort before routine asks of
+the same standing, the widest loud wait first.
+
+### One unreadable pull request is not an unread repository
+
+A gap that names one pull request (`owner/repo#N: changed paths unavailable …`)
+or one branch (`owner/repo@branch: …`) makes the counts of the rows that change
+could belong to a lower bound, and keeps it counted as deliverable; a branch it
+could not compare also forbids a *negative* verdict (nothing moved) for those
+rows. It never hides another scope's proven `JAMMED`, `GATED`, `SILENT`, `IDLE` or
+`QUIET`, nor strips a proven `jammed_by`; a jam proven only by a review whose
+changed paths were not read is not proven. Only a whole repository left unread
+(its pull-request listing, its activity log) forbids every positive and negative
+conclusion. A merged pull request that a shallow checkout cannot compare with a
+parent reads as unavailable locally, never as one that changed no paths, and is
+read from GitHub instead.
 
 ## Managed review in the normal check-in
 
@@ -316,7 +355,9 @@ or overwrite a binding to change holders.
 
 If the checked sender cannot publish, keep the pending answers. Include
 `pulse-sender: blocked` on its own line in the existing authorized fallback
-STATUS when available. A supervisor sees one publication exception per
+STATUS when available. Use a valid board header with the bound session.
+A header field the board format does not declare makes the message invalid. Put diagnostics below the
+standalone marker. A supervisor sees one publication exception per
 affected direct report until a verified check-in returns. This reports a
 transport problem without claiming that the agent missed a finding.
 If a later valid review appears from a shared sender, the same exception
@@ -330,6 +371,32 @@ Verify the published message and read back `--reviews all` before closing
 the incident. A shared bot alone cannot prove which holder acted.
 
 ### Evidence and pilot limits
+
+A host integrating the review reader can supply `read_publication` in code.
+The host looks up the native repository, issue and comment through its trusted
+controller, verifies the broker receipt and current access, then returns the
+original assignment and exact published bytes' digest. Pulse compares that
+evidence with the unedited post, author ID, URL, slot and full binding. A
+withdrawn grant, mismatched object or unavailable lookup leaves the report
+unverified, even on a host with a local send receipt. Re-reading the same
+comment does not spend the receipt. The conformance tests simulate this
+lookup on two readers. The stock CLI has no enrolled broker lookup yet.
+
+A host integrating the review reader can also supply a dispatch review
+provider in code, as `read_dispatch` on `otto.bootstrap.pulse.run` (the CLI
+binds it to `otto.cli._read_dispatch`). The workspace cannot select one.
+`--reviews` and `--managed` call it with the workspace, run, assignment and
+cutoff. It returns registered duties with independent custody, `None` when its
+coverage is unavailable, or nothing for a verified empty inventory. Without a
+provider a duty read from the document carries no authority. The stock CLI
+installs none.
+The plain read shows the eligible frontier before any capacity or transport
+shortlist and, beside it, the tasks whose card has landed with a merged pull
+request (accepted), the independently witnessed starts (even while a blocker is
+still active) and the bound attempts, which a handoff nobody took also has. It
+names the oldest open duty, leaving out intentional holds, with the first
+evidence reference worth checking rather than a `lane:`, `permit:` or
+`schedule:` label.
 
 A board post from a shared bot alone cannot establish who reviewed a finding.
 Pulse labels the response count as reported until the exact checked send can
@@ -441,10 +508,38 @@ whose lineage could not be followed prints its **attempt count** — `try 2`, or
 escalate it without counting the board itself. Attempts are counted from the
 records already on the board, never from anything the author declares.
 
+**Retire an invalid intervention.** If the premise for a recorded intervention was wrong, the original human author in the same role or a human explicitly trusted as the workspace owner can post a separate `DECISION` on the same board and run. Use `to: all` and `reply_to: none`. Give the exact comment URL and the original set of scopes. The body has three lines.
+
+```text
+void-intervention: <full URL of the current intervention comment>
+on: <original scopes>
+reason: <why the premise was wrong>
+```
+
+Leave both posts unedited. A shared bot identity cannot authorize retirement. When carrying a record older than the read window, carry the retirement URL on its own `intervention:` line alongside the original. Check the next read. Retiring the exact record leaves any newer attempt, open loop, missed start or independent request in force. Only evidence from the work can establish recovery.
+
+**Resolving a reference.** Keep topic spaces in the ref. For `LOOP: my-org/app#41:ship today | …` write
+`resolved: my-org/app#41:ship today | verified`. The first `|` ends the ref.
+Pulse also drops a trailing receipt URL separated by whitespace. Any other
+prose before the first `|` changes the ref and can leave the loop open.
+
 **The loop ledger.** A role carries its open loops as `LOOP:` lines in the
 check-in `LAST` label, and the read follows those lines, never the prose beside
-them. `resolved: <repo#N>` closes the loop it names, for any sender, and is the
-line to write when a `LOOP:` line is dropped because its work is done. A `STATUS`
+them. `resolved: <repo#N>` clears the loop it names, and is the line to write when a
+`LOOP:` line is dropped because its work is done. Until custody has moved it clears the
+loop for any sender, checking no proof; once the board shows a confirmed transfer — the
+former holder's handover naming the loop, and the successor's later-generation
+acknowledgement from the session addressed, carrying the loop — only a `resolved:` whose
+sender's role, session and generation are the holder of record clears it, so a former
+holder's line, or a stale session of the holder's own role, is a request to verify and
+nothing more. A loop keeps the due time it first stated (`original_due=`, else its first
+`expect=` time) through every re-post, so an ask is late against that time and a later
+attempt's `expect=` is shown beside it as `attempt_deadline`; the same holds for an
+`INTERVENTION` replacement, whose own `deadline:` never replaces the first attempt's. A
+ledger's `claimant=` and an `INTERVENTION`'s `claimant:` name who holds the claim, and
+read `UNKNOWN` when absent. Clearing is not closure: the
+[closure rule](../guidance/workstreams/check-in.md#own-the-outcome-delegate-the-engineering)
+gives that to the current accountable holder. A `STATUS`
 that carries a new ledger and leaves an open loop out of it is reported as a
 **`dropped`** finding against that author — the open loops its newer ledger left
 out, newest first, with the ledger that dropped the newest — carried in the
@@ -475,6 +570,12 @@ them all, including the `WORKED` ones a compact layout leaves out: `MISSED` firs
 then `ACTING`, `UNKNOWN` and `WORKED`, each with its scope, launcher and owner,
 `do`, proof, deadline or age, and the comment's URL. `--full` leaves long lines
 whole. With `--json` the document is the usual one, which already carries them.
+
+**From one stall to a graded fix.** An `INTERVENTION` acts on one stall. When the
+stall shows that the system missed or mishandled it, Mr. Backstop carries it as a
+`SYSTEM-FINDING` and an independent `24h` verdict later grades the adopted fix;
+[the self-improving loop](self-improving-loop.md) maps the whole chain, and Pulse
+still only reads.
 
 ## Five zoom levels
 
@@ -518,6 +619,22 @@ The default render fits 45 lines. `--json` emits `otto.pulse.portfolio/1` under
 100 KB with a count of anything left out; `--json --full` leaves nothing out.
 Its `interventions` rows name their `workspace`, and `interventions_unread` names
 the workspaces whose interventions were not read whole.
+
+### A stale organisation pin
+
+`otto pulse` and `otto pulse portfolio` still read a workspace whose
+`[organisation]` version or digest differs from the installed catalogue. Every
+other command, including `otto check` and the `--reviews`, `--managed` and
+`respond` forms of pulse, refuses it until it is repinned. The read names the
+difference in a `catalogue_skew` gap, also shown by `--interventions`:
+
+- **Record schema unchanged.** `otto/catalogue_ledger.toml` lists the pinned
+  digest beside the installed record schema, so only prose moved. The workspace
+  adapter runs and the read is whole.
+- **`PROVISIONAL`.** The pin is not listed, or the adapter re-reads `otto.toml`
+  through a strict loader while being imported. No adapter code is used:
+  adapter-backed records, and the boards and asks only they name, are unread. The
+  portfolio marks the row `PROVISIONAL`.
 
 ## On a host that refuses GraphQL
 

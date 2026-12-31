@@ -53,7 +53,17 @@ Measure first. Introduce a non-authoritative selection report and establish exac
 
 Proposed targets: planning-only merge gate at most 45 seconds; a representative affected-code gate at most 90 seconds where runner capacity permits. Count from first required job start to last required result; report queue time, cold/warm runs and total runner minutes separately. The actual targets and review budget require agreement before dispatch. Planning does not authorize implementation, a release or publication.
 
+## Portable check inputs
+
+Use the [effective requirements](../workspace-operating-practices/checks.md#declare-the-requirement-once) to explain why each check applies. Take the union of affected consumers on both sides of the change, including deleted sources, renamed roots, reverse users and previously active obligations. Account for the declaration, its provider, effective replacements, approved tool bytes and inputs, workflow and trusted policy. A change to a source reaches unchanged dependants. A change to the validator, pack selection, required gate or its routing triggers full applicable proof. The candidate cannot exclude itself.
+
+Use ordinary full structural validation first. Preserve existing status identities and the trusted focused product test path. Supply a verified base and event where history is required. If history is unavailable, run full current-state checks and withhold the required comparison. Never infer a pass from missing proof. Keep advice out of pass decisions and test selection. When comparing execution plans, map each applicable check to its inputs, reason and actual result on that candidate. An explicit, justified non-applicable result differs from a skipped or missing required result.
+
+WOP-2d owns present-day CI correctness and its [negative controls](../workspace-operating-practices/checks.md#run-the-same-checks-everywhere). Keep the [additional comparison cases](tasks.md#representative-proof-matrix) with CI-5S and CI-5T for the next authorised rehearsal. Compare the same verified candidate against full execution before any savings are enabled. No routing switch or closed-release change here.
+
 ## Interfaces and handoff
+
+**Navigation and project templates.** [Workspace operating practices](../workspace-operating-practices/plan.md) owns the [new findings and trigger rules](../workspace-operating-practices/checks.md#trigger-rules) and the publisher's ordinary CI wiring. Feed the resolved inputs and reverse dependencies into the existing impact analysis. Use the [additional cases](tasks.md#representative-proof-matrix) in the next authorised routing rehearsal. Keep the full required control. CI-5S and CI-5T remain separate, unlaunched prerequisites for any switch. This handoff changes neither the closed release nor its accepted evidence.
 
 Consumes Otto's check registry and workspace configuration, agent-case `covers` and `after` metadata, declared view sources, and the exact verified base/candidate tree pair. Produces a deterministic selection receipt with selected and not-applicable groups, reasons, dependencies, input identities and actual test results. A missing or ambiguous receipt is not a pass. The full command remains available locally and in CI. Dev's local entry point and the common entry point must agree where they govern the same checks; the proposed CLI spelling is not an accepted API.
 

@@ -151,6 +151,40 @@ class BoundedRetryTests(unittest.TestCase):
 
 
 class ResetTests(unittest.TestCase):
+    def test_only_one_probe_and_late_reply_cannot_replenish_a_window(self):
+        now = [1000]
+        budget = GitHubBudget(clock=lambda: now[0], max_attempts=1)
+        def metered(left, reset):
+            return Reply(200, {"x-ratelimit-remaining": str(left),
+                               "x-ratelimit-reset": str(reset)})
+        budget.read(CORE, lambda: metered(0, 1050))
+        denied = lambda: self.fail("unexpected request")
+        self.assertFalse(budget.read(CORE, denied).known)
+        now[0] = 1050
+        self.assertFalse(budget.read(CORE, denied, pages=2).known)
+        def probe():
+            self.assertFalse(budget.read(CORE, denied).known)
+            return metered(4900, 2050)
+        self.assertTrue(budget.read(CORE, probe).known)
+        self.assertEqual(budget.snapshot()[CORE]["remaining"], 4900)
+        budget.read(CORE, lambda: metered(4999, 2050))
+        budget.read(CORE, lambda: metered(0, 1050))
+        self.assertEqual(budget.snapshot()[CORE],
+                         {"remaining": 4900, "reset_at": 2050, "inflight": 0})
+
+    def test_failed_probe_is_throttled_and_other_buckets_stay_open(self):
+        now = [1000]
+        budget = GitHubBudget(clock=lambda: now[0])
+        budget.read(CORE, lambda: Reply(200, {"x-ratelimit-remaining": "0",
+                                              "x-ratelimit-reset": "1005"}))
+        now[0] = 1005
+        self.assertEqual(budget.read(CORE, lambda: Reply(503)).attempts, 1)
+        self.assertFalse(budget.read(CORE, lambda: self.fail("second probe")).known)
+        self.assertTrue(budget.read(SEARCH, lambda: ok(25)).known)
+        now[0] += 60
+        self.assertTrue(budget.read(CORE, lambda: ok(4500)).known)
+        self.assertTrue(budget.read(CORE, lambda: ok(4499)).known)
+
     def test_an_exhausted_primary_limit_waits_for_the_reported_reset(self):
         clock, sleep, slept = clocked(1000.0)
         exhausted = Reply(403, {"x-ratelimit-remaining": "0", "x-ratelimit-reset": "1005"})
@@ -331,6 +365,67 @@ class SharedTests(unittest.TestCase):
         self.assertIs(first, gb.shared())
         self.assertIsInstance(first, GitHubBudget)
         self.assertEqual(set(first.snapshot()), set(gb.BUDGETS))
+
+
+class BrokerReserveTests(unittest.TestCase):
+    def test_routine_and_control_have_independent_concurrency_bounds(self):
+        entered = threading.Semaphore(0)
+        release = threading.Event()
+        ledger = GitHubBudget(broker=True, remaining={CORE: 1000}, max_attempts=1)
+
+        def transport():
+            entered.release()
+            if not release.wait(5):
+                raise AssertionError("fixture did not release its request")
+            return ok(999)
+
+        def should_not_run():
+            self.fail("another request reached a full lane")
+
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            jobs = [pool.submit(ledger.read, CORE, transport) for _ in range(7)]
+            try:
+                for _ in jobs:
+                    self.assertTrue(entered.acquire(timeout=5))
+                self.assertEqual(ledger.read(CORE, should_not_run).reason, "routine-busy")
+                jobs.append(pool.submit(ledger.read, CORE, transport, control=True))
+                self.assertTrue(entered.acquire(timeout=5))
+                self.assertEqual(ledger.read(CORE, should_not_run, control=True).reason,
+                                 "control-busy")
+            finally:
+                release.set()
+            self.assertTrue(all(job.result(timeout=5).known for job in jobs))
+
+    def test_an_active_reset_probe_also_excludes_control_traffic(self):
+        now = [101]
+        ledger = GitHubBudget(broker=True, clock=lambda: now[0], max_attempts=1)
+        ledger.read(CORE, Scripted(Reply(200, {"x-ratelimit-remaining": "100",
+                                             "x-ratelimit-reset": "102"})))
+        ledger.read(CORE, Scripted(Reply(200, {"x-ratelimit-remaining": "4999",
+                                             "x-ratelimit-reset": "3702"})), control=True)
+        self.assertEqual(ledger.snapshot()[CORE]["reset_at"], 102)
+        now[0] = 102
+
+        def probe():
+            def should_not_run():
+                self.fail("interleaved request during reset probe")
+
+            self.assertEqual(ledger.read(CORE, should_not_run, control=True).reason,
+                             gb.EXHAUSTED)
+            return Reply(200, {"x-ratelimit-remaining": "4900",
+                               "x-ratelimit-reset": "3702"})
+
+        self.assertTrue(ledger.read(CORE, probe).known)
+        self.assertEqual(ledger.snapshot()[CORE]["remaining"], 4900)
+
+    def test_missing_metering_cannot_extend_the_routine_allowance(self):
+        ledger = GitHubBudget(broker=True, remaining={CORE: 102})
+        transport = Scripted(ok())
+        self.assertTrue(ledger.read(CORE, transport).known)
+        self.assertTrue(ledger.read(CORE, transport).known)
+        self.assertEqual(ledger.read(CORE, transport).reason, "reserve")
+        self.assertTrue(ledger.read(CORE, transport, control=True).known)
+        self.assertEqual(ledger.snapshot()[CORE]["remaining"], 99)
 
 
 if __name__ == "__main__":

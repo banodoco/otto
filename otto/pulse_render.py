@@ -54,6 +54,7 @@ from collections import Counter, OrderedDict
 from collections.abc import Mapping
 from datetime import datetime, timezone
 
+from .config import CATALOGUE_SKEW
 from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION,
                            PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
                            WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
@@ -232,11 +233,16 @@ def _bound(value, known):
     return f'\u2265{value}' if not known else str(value)
 
 
-def _started(row, known):
-    """One ``cards_started`` figure per window, ``–`` whenever starts were unread."""
-    if not known:
-        return tuple(DASH for _ in row.get('windows') or ())
-    return _series(row, 'cards_started')
+def _card_value(counts, key, floor=False):
+    """A card count: ``≥N`` where ``floor``, its window or the count's own mark makes it
+    a lower bound, ``–`` where nothing could observe it."""
+    return _value(counts.get(key),
+                  floor or bool(counts.get('partial') or counts.get(f'{key}_floor')))
+
+
+def _card_series(row, key, floor=False):
+    """One card figure per window, in the document's order."""
+    return tuple(_card_value(counts, key, floor) for counts in row.get('windows') or ())
 
 
 def _series(row, key):
@@ -581,7 +587,18 @@ def _ask_text(ask, as_of=None):
     subject = ask.get('subject') or ''
     action = ask.get('action') or ''
     return _clip(f'{_short_ref(ask.get("ref"))}  {subject} \u00b7 {_ask_when(ask, as_of)}'
-                 f'  \u2192  {action}', WIDTH - 2)
+                 f'{_ask_claim(ask, as_of)}  \u2192  {action}', WIDTH - 2)
+
+
+def _ask_claim(ask, as_of) -> str:
+    """Who holds a ledger's claim, ``UNKNOWN`` when it names none, and how long past its
+    original due time it stands where the ask's age would otherwise hide that."""
+    claimant = _named(ask, 'claimant')
+    if not claimant:
+        return ''
+    late = _elapsed(as_of, _named(ask, 'deadline'))
+    past = f' \u00b7 LATE {age_text(late)}' if late and late > 0 and _named(ask, 'age_s') is not None else ''
+    return f' \u00b7 claimant {claimant}{past}'
 
 
 def _ask_when(ask, as_of) -> str:
@@ -765,6 +782,81 @@ def _concern_lines(row, full):
     return [part for line in lines for part in _wrap_detail(line)]
 
 
+#: Source labels that say where a row came from, not what to check.
+_SCOPE_LABELS = ('lane:', 'permit:', 'schedule:')
+
+
+def _checkable(refs):
+    return next((ref for ref in refs or () if not ref.startswith(_SCOPE_LABELS)), '')
+
+
+def _dispatch_frontier_lines(doc, rows):
+    """The eligible frontier and what became of it, joined from the same document.
+
+    Every row is eligible work before any capacity or transport shortlist. A verified start
+    is an independently witnessed one, even while a blocker is still active. An acceptance is
+    a task whose card has a landed, merged checkpoint; a bound attempt is shown apart, since
+    a handoff nobody took is bound too. The oldest actionable row is the open one that has
+    waited longest, leaving out intentional holds, with the first evidence worth checking.
+    """
+    if not rows:
+        return []
+    started = sum(row['state'] in ('running', 'recovered') or bool(row.get('start_ref')) for row in rows)
+    # A checkpoint names ``project:<project>`` and the bare card; a task scope joins them as
+    # ``task:<project>/<card>`` (a card that already carries its project stands alone).
+    landed = {(point['card'] if '/' in point['card'] else
+               f"{point['project'].partition(':')[2]}/{point['card']}").casefold()
+              for point in doc.get('checkpoints') or ()
+              if point.get('state') == 'landed' and point.get('pr')}
+    accepted = sum(row['scope'].removeprefix('task:').casefold() in landed for row in rows)
+    bound = sum(bool(row.get('binding')) for row in rows)
+    lines = [_field('  frontier', f'{len(rows)} eligible · {accepted} accepted · {started} verified starts'
+                                 f' · {bound} bound')]
+    actionable = [row for row in rows if row['open'] and row['state'] != 'held']
+    if actionable:
+        oldest = min(actionable, key=lambda row: (_instant(row['due_at']) or datetime.max.replace(
+            tzinfo=timezone.utc), row['scope']))
+        proof = _checkable(oldest.get('refs')) or 'none yet'
+        lines.extend(_wrap_detail(_field(
+            '  oldest', f"{oldest['scope'].removeprefix('task:')} · expected by "
+            f"{_stamp(oldest['due_at'])} · proof {proof}")))
+    return lines
+
+
+def _expected_dispatch_lines(doc, full):
+    coverage = doc.get('expected_dispatch_coverage')
+    rows = doc.get('expected_dispatches') or ()
+    omitted = (doc.get('omitted') or {}).get('expected_dispatches', 0)
+    if not (coverage or rows or omitted):
+        return []
+    opened = sum(row['open'] for row in rows)
+    recovered = sum(row['state'] == 'recovered' and bool(row.get('missed_at')) for row in rows)
+    label = 'observed outstanding' if coverage == 'unknown' else 'outstanding'
+    counts = [f'{opened} {label}', f'{recovered} recovered after a miss']
+    if coverage == 'unknown':
+        counts.append('coverage unknown')
+    if omitted:
+        counts.append(f'{omitted} omitted from read')
+    relevant = [row for row in rows if row['open'] or row.get('missed_at') or row['state'] == 'unknown']
+    shown = rows if full else relevant[:CONCERN_LIMIT]
+    if len(relevant) > len(shown):
+        counts.append(f'{len(relevant) - len(shown)} more with --full')
+    lines = [_field('EXPECTED DISPATCH', ' · '.join(counts))]
+    lines.extend(_dispatch_frontier_lines(doc, rows))
+    for row in shown:
+        scope = row['scope'].removeprefix('task:')
+        lines.extend(_wrap_detail(f"  {scope} · {row['state']} · {row['reason']}"))
+        if row['open']:
+            who = row.get('dispatcher')
+            action = f"{who} → {row['action']}" if who else row['action']
+            lines.extend(_wrap_detail(_field('    next', action)))
+        if full:
+            lines.append(_field('    expected by', _stamp(row['due_at'])))
+            for ref in row.get('refs') or ():
+                lines.extend(_wrap_detail(_field('    evidence', ref)))
+    return lines
+
+
 def _attention_entries(doc, viewer, full):
     """Keep obligations first. Advisories never change an ask or a delivery verdict."""
     asks = _ask_lines(doc, viewer, full)
@@ -805,6 +897,7 @@ def _attention_entries(doc, viewer, full):
         if full:
             for row in explained:
                 entries.extend(_entries(_concern_lines(row, full)))
+    entries.extend(_entries(_expected_dispatch_lines(doc, full), _STALL, 'expected dispatch'))
     entries.extend(_entries(_dropped_lines(doc, viewer, full), _URGENT, 'dropped'))
     entries.extend(_entries(_accountability_lines(doc, full), _ROW, 'accountability'))
     return entries
@@ -820,7 +913,10 @@ def _review_compact(row):
     action = str(row.get('action') or '')
     handle = f"{row['handle']}  " if row.get('handle') else ''
     target = str(spec.get('target') or spec.get('scope') or '')
-    if target.startswith('resurfaced_loop:'):
+    if target.startswith('expected-dispatch:'):
+        target = str(spec.get('scope') or '').removeprefix('task:')
+        proof = str(row.get('reason') or proof)
+    elif target.startswith('resurfaced_loop:'):
         target = 'reopened ' + target.split(':', 1)[1]
     elif target.startswith('hold-review:'):
         target = 'hold ' + target.rpartition(':')[2]
@@ -878,6 +974,8 @@ def _review_entries(reviews, full):
                 entries.append((_KEEP, _clip(f"  PUBLICATION UNVERIFIED · {fault['owner']} · check receipt"), ''))
     for row in rows:
         entries.append((_KEEP, _review_compact(row), 'review'))
+        if not full and row.get('hold_context'):
+            entries.extend((_KEEP, part, 'review') for part in _wrap_detail('    ' + row['hold_context']))
         if full:
             entries.extend(_entries(_review_detail(row), _DETAIL, 'review', head=0))
     folded = int(reviews.get('folded') or 0)
@@ -901,6 +999,7 @@ def _review_detail(row):
     spec = row.get('spec') or {}
     response = row.get('response') or {}
     fields = [('scope', spec.get('scope')), ('outcome', spec.get('outcome')),
+              ('hold', row.get('hold_context')),
               ('reason', row.get('reason')), ('action', row.get('action')),
               ('proof', row.get('proof')), ('actor', row.get('actor')),
               ('due', _stamp(row.get('due')) if row.get('due') else ''),
@@ -1190,9 +1289,9 @@ def _summary_block(doc, *, merged=True):
     else:
         landed = (f'in progress {_bound(summary.get("in_progress_cards"), known)}'
                   f' · landed {_value(widest.get("cards_landed"), partial)}')
-    lines.append(_field('Cards started', _cells(_started(summary, known))
+    lines.append(_field('Cards started', _cells(_card_series(summary, 'cards_started', not known))
                         + f'   {landed}'
-                          f' · ticked {_value(widest.get("cards_ticked"), partial)}'))
+                          f' · ticked {_card_value(widest, "cards_ticked")}'))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
@@ -1212,6 +1311,9 @@ def _summary_block(doc, *, merged=True):
     faults = _faults_text(doc)
     if faults:
         lines.append(_field('Tool faults', faults))
+    if (healthy := doc.get('host_healthy')) is not None:
+        lines.append(_field('Host', 'reachable and running (a host observation, not recovered work)'
+                            if healthy else 'not observed reachable and running'))
     return lines
 
 
@@ -1836,7 +1938,7 @@ def _project_detail(doc, row):
     """What the columns cannot carry: cards started and the verdicts the window returned."""
     widest = row.get('windows')[-1] if row.get('windows') else {}
     partial = bool(widest.get('partial'))
-    return _clip(f'      started {_compact(_started(row, bool(doc.get("started_known", True))))}'
+    return _clip(f'      started {_compact(_card_series(row, "cards_started"))}'
                  f'   ACCEPT {_value(widest.get("verdicts_accept"), partial)}'
                  f' · HOLD {_value(widest.get("verdicts_hold"), partial)}')
 
@@ -2007,14 +2109,20 @@ def _intervention_lines(row, portfolio):
     elif row['state'] == 'WORKED':
         when.append(f"fix landed {age_text(row['fixed_ago_s'])} ago")
     elif due is not None:
-        when.append(f'due in {age_text(due)}' if due >= 0 else f'deadline {age_text(-due)} past')
+        renewed = row.get('attempt_deadline')
+        original = 'original ' if renewed else ''
+        when.append(f'{original}due in {age_text(due)}' if due >= 0
+                    else f'{original}deadline {age_text(-due)} past')
+        if renewed:
+            when.append(f'this attempt due {_stamp(renewed)}')
     proofs = [f"{proof['kind']}:{proof['target']} "
               + {True: 'met', False: 'not met', None: 'unread'}[proof['met']]
               for proof in row['proofs']]
     if row['still']:
         proofs.append(f"still {row['still']}")
     dot = ' \u00b7 '
-    lines = [f"{row['state']:<9}{where}{dot}{row['launcher']} \u2192 {row['owner']}",
+    lines = [f"{row['state']:<9}{where}{dot}{row['launcher']} \u2192 {row['owner']}"
+             f"{dot}claimant {row.get('claimant') or 'UNKNOWN'}",
              f"  when   {dot.join(when)}",
              f"  do     {row['do']}",
              f"  proof  {dot.join(proofs)}",
@@ -2026,8 +2134,10 @@ def _intervention_lines(row, portfolio):
 
 def _about_interventions(gap: str) -> bool:
     """Whether a gap, bare or under a workspace's name, can hide an intervention."""
-    return any(text.startswith(('board ', 'no board declared', 'intervention'))
-               for text in (gap, gap.partition(': ')[2]))
+    # A stale pin can leave boards unread altogether, so it is always one of them.
+    return CATALOGUE_SKEW in gap or any(
+        text.startswith(('board ', 'no board declared', 'intervention'))
+        for text in (gap, gap.partition(': ')[2]))
 
 
 # --- project / task ------------------------------------------------------------------

@@ -171,6 +171,43 @@ Lens 0 runs all nine at design time, naming the exact future check and its basel
 
 ---
 
+## 4A. Operational Accountability: The Golden Path (Custody, Verification & Escalation)
+
+**Standing:** an owner-approved **target amendment** (30 December 2026). A rule binds a surface when the seam that enforces it lands; until then no change may widen a named gap. This section states the architecture only. Permission is decided by [authority and permission](../guidance/operating-contract.md#authority-and-permission), proof by [exact proof](../guidance/operating-contract.md#exact-proof), and what a role does about a stall by [Check in](../guidance/workstreams/check-in.md#own-the-outcome-delegate-the-engineering).
+
+**Governing rule.** *Unify identity, authority and evidence, not observation, custody, execution or verification. No stage implies the next.*
+
+```text
+observe honestly ─► hold single custody ─► act through bounded ─► verify independently ─► escalate and
+(read-only: facts,  (one outcome, one      capabilities           (fresh proof on the     surface durably
+ coverage, UNKNOWN)  holder, one            (grant checked at      exact revision, and     (persist before the
+                     generation)            the effect)            condition cleared)      cursor advances)
+
+authoritative records + independent evidence ─► shared checks ─┬─► Pulse view (never writes)
+                                                               └─► authorized evaluation
+                                                                   ─► application.apply(authority, expected revision)
+                                                                   ─► effect ─► reconciliation ─► new evidence
+                                                                   ─► verified transition, or stays open
+```
+
+An obligation needs no new noun: it is a **Record**, its holder and dependencies are **Relations**, its outcome is a **Check**, Pulse is a **View**, and assignment, transfer and settlement are **Transitions**. Mechanism stays in the §2 strata; roles, cadences and the reporting graph are workspace and pack data; credentials, grants and ceilings stay with the host or operator, outside any agent-writable tree.
+
+**The loop that closes it.** Detection is not enough: a fix to the machinery that missed a stall is itself a claim, and it follows the same chain — a `SYSTEM-FINDING`, an **adopted** `REMEDY` and an **independently graded** `VERDICT` ([the loop](../docs/self-improving-loop.md)). Only the Chairman deploys shared machinery; Mr. Backstop observes, diagnoses and audits across five horizons and never grades its own fix. A quiet window is observation, not proof; coverage that is missing reads `UNKNOWN` in the evidence and can never close a finding — the board reads `INCONCLUSIVE-EXTEND` once, then reopens (`OA-6`). The loop may not grow without bound: no fifth standalone workstream, at most one recommendation a week, at most eight active thresholds, and a signal that changed no decision in four Mondays is retired ([the rules](../guidance/workstreams/backstop-system-fix.md#anti-bloat)).
+
+A change that touches custody, authority, effects, closure, escalation or supervision answers these seven. `plan_judgment` tries each falsifier against the design; `architecture_taste` rejects a second authority, a second commit path or ceremony no invariant needs.
+
+| Invariant | Falsifier | Today → target |
+| --- | --- | --- |
+| **`OA-1` Observation confers no authority** | A read changes a record, launches work or settles an obligation | [Pulse contract](../docs/pulse.md) → a test that reads hold no write port |
+| **`OA-2` One outcome, one identity, one accountable holder** per generation; transfer fences the predecessor | Two holders can act, or one record bundles outcomes that settle separately | Generation-fenced leases (`otto/coordination.py`) → an obligation record |
+| **`OA-3` Authority, capability and reachability are distinct**; a vacant seat receives nothing | A role, declaration or shared login causes an effect with no enforced grant | `application.apply` separates permission from custody → grants checked at every effect |
+| **`OA-4` Commitments cannot be laundered**; original due time and miss count stand | A re-post or replacement makes overdue work read on time | Managed reviews keep the original deadline; carried loop lines do not → one clock |
+| **`OA-5` Every external effect is durable and reconcilable** | A crash or lost reply loses, duplicates or forgets an effect | The checked send journal (`otto/send.py`) → every effect |
+| **`OA-6` Closure needs the right proof and the condition to clear**; unreadable is `UNKNOWN` | Prose, a stale revision or the holder's own word closes it | `WORKED` needs proof and a cleared stall → typed proof per obligation |
+| **`OA-7` No subsystem is its own sole witness** | A component that stopped working reads healthy from its own receipt or silence | Not enforced by Otto → detection outside the failure domain |
+
+---
+
 ## 5. Six owner-only philosophical forks
 
 These are not pre-decided. Every default below is **proposal-only — it is not self-ratifying.** A non-default choice must name the exact cards it changes and trigger a mandatory replan/review gate before `Go`. Each fork names its options, the project it blocks, and nothing else; the rationale for each recommendation lives in the [release master](releases/architecture-consolidation.md#rulings-and-readiness).

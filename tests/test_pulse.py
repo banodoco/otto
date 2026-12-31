@@ -24,15 +24,19 @@ from otto.packs.delivery.dispatch_types import (BoardCoverage, Card, Finding, Sc
 from otto.packs.delivery.dispatch_views import Window
 from otto.idle_detection import assess_session_activity
 from otto.policies import BranchPolicy, BranchPolicySet
-from otto.pulse import build_pulse, duration, pulse_slots, read_pulse, render_pulse
+from otto.pulse import (_live_dependencies, _local_files, _read_merge_states, _with_conflicts,
+                        build_pulse, duration, pulse_slots, read_pulse, render_pulse)
 from otto.runtime.lanes import CONTROL_ENV
 from otto.runtime.lead_digest import classify_open_pr_queue, scope_pull_requests
 from otto.core.observations import ActivitySnapshot
-from otto.surfaces import Change, RestSource
+from otto.pulse_events import AskItem, DEFAULT_VIEWER, PulseEventsBundle
+from otto.pulse_claims import extract_board_claims
+from otto.surfaces import Change, RestSource, instant
 from tests.dev_candidate import load_candidate_dev
 from test_config import MINIMAL
 from test_dispatch_events import BOARD, World
 from test_dispatch_views import WINDOW, WORKER, HEALTHY, snapshot, v01_snapshot, at, event
+import test_pulse_hold_review as hold
 from test_idle_detection_experiments import HealthState, hourly_samples, live_health, NOW
 from test_runtime_extract import _open_pr, NOW as PR_NOW
 
@@ -499,3 +503,238 @@ class ReaderRegressions(unittest.TestCase):
         self.assertIn(third, graph.descendants('lane:transitions-and-dispatch'))
         self.assertTrue(graph.tasks_for(third))
         self.assertFalse(any(third in actor.scopes for actor in module._dispatch_actors(workspace)))
+
+
+def _git(root, *args):
+    return subprocess.run(['git', '-c', 'user.name=F', '-c', 'user.email=f@example.invalid', *args],
+                          cwd=root, check=True, capture_output=True, text=True).stdout.strip()
+
+
+class ShallowCheckout(unittest.TestCase):
+    """A checkout that cannot compare a commit with a parent says nothing, never ``[]``."""
+
+    def test_a_commit_a_shallow_clone_was_cut_at_is_unanswerable_not_empty(self):
+        with TemporaryDirectory() as directory:
+            origin, shallow = Path(directory, 'origin'), Path(directory, 'shallow')
+            origin.mkdir()
+            _git(origin, 'init', '-q', '-b', 'main')
+            (origin / 'one').write_text('1')
+            _git(origin, 'add', '-A')
+            _git(origin, 'commit', '-qm', 'first')
+            (origin / 'two').write_text('2')
+            _git(origin, 'add', '-A')
+            _git(origin, 'commit', '-qm', 'second')
+            (origin / 'three').write_text('3')
+            _git(origin, 'add', '-A')
+            _git(origin, 'commit', '-qm', 'third')
+            second, third = _git(origin, 'rev-parse', 'HEAD~1'), _git(origin, 'rev-parse', 'HEAD')
+            subprocess.run(['git', 'clone', '-q', '--depth', '1', f'file://{origin}', str(shallow)],
+                           check=True, capture_output=True)
+            for root in (origin, shallow):
+                _git(root, 'config', 'remote.origin.url', 'https://github.com/org/app.git')
+            full, cut = _local_files(origin, 'org/app'), _local_files(shallow, 'org/app')
+            self.assertEqual((full(second), full(third)), (['two'], ['three']))
+            # The depth-1 checkout holds the tip but not its parent: git prints no paths at all.
+            self.assertIsNone(cut(third))
+            self.assertEqual(cut.many([third, 'f' * 40]), {})
+            self.assertEqual(full.many([second, third]), {second: ['two'], third: ['three']})
+
+
+GRAPH = ScopeGraph('workspace:w', {'release:one': ('lane:a', 'lane:b', 'lane:c')},
+                   {'lane:a': ('project:alpha',), 'lane:b': ('project:beta',),
+                    'lane:c': ('project:gamma',)},
+                   {'project:alpha': ('task:alpha/A',), 'project:beta': ('task:beta/B',),
+                    'project:gamma': ('task:gamma/C',)})
+END = instant('2026-12-29T15:00Z')
+
+
+def review(number, scope, hours, **kwargs):
+    return Change(f'org/app#{number}', 'in-review', END - timedelta(hours=hours), scope,
+                  pr_number=number, **kwargs)
+
+
+def lanes(*, changes=(), errors=(), scope='release:one'):
+    document = build_pulse(GRAPH, end=END, scope=scope, changes=changes, errors=errors)
+    return document, {row.scope: row for row in (document.summary, *document.children)}
+
+
+class ScopedGapsKeepVerdicts(unittest.TestCase):
+    """One unreadable diff or branch never unreads the rest of the workspace."""
+
+    JAM = review(10, 'project:alpha', 30)
+    UNKNOWN_DIFF = ('org/app#1313: changed paths unavailable at the files stage (no answer); '
+                    'counted as deliverable, scope=project:beta basis=branch-name')
+    UNREAD_BRANCH = ('org/app@beta/work: comparison unread: boom; '
+                     'scope=project:beta basis=branch-name')
+
+    def test_an_unknown_diff_or_branch_leaves_another_scopes_proven_jam_and_quiet(self):
+        beta = review(1313, 'project:beta', 1)
+        baseline, rows = lanes(changes=[self.JAM, beta])
+        self.assertEqual((rows['lane:a'].state, rows['lane:c'].state), ('JAMMED', 'QUIET'))
+        for errors in ([self.UNKNOWN_DIFF], [self.UNREAD_BRANCH], [self.UNKNOWN_DIFF, self.UNREAD_BRANCH]):
+            with self.subTest(errors=errors):
+                document, rows = lanes(changes=[self.JAM, beta], errors=errors)
+                self.assertEqual((rows['lane:a'].state, rows['lane:a'].jammed_by),
+                                 ('JAMMED', 'org/app#10'))
+                self.assertEqual(rows['lane:c'].state, 'QUIET')
+                self.assertEqual((rows['release:one'].state, rows['release:one'].jammed_by),
+                                 ('JAMMED', 'org/app#10'))
+                self.assertFalse(any(c.partial for c in rows['lane:a'].windows + rows['lane:c'].windows))
+                # The scope the diagnostic names reads it as a floor, and says nothing negative.
+                self.assertTrue(all(c.partial for c in rows['lane:b'].windows))
+                self.assertEqual(document.summary.jammed_by, 'org/app#10')
+
+    def test_a_jam_proven_only_by_an_unread_diff_is_not_a_jam(self):
+        stale = review(1313, 'project:beta', 30)
+        _, rows = lanes(changes=[stale], errors=[self.UNKNOWN_DIFF])
+        self.assertEqual((rows['lane:b'].state, rows['lane:b'].jammed_by), ('UNKNOWN', None))
+        # With the diff read, the same review is a jam.
+        self.assertEqual(lanes(changes=[stale])[1]['lane:b'].state, 'JAMMED')
+
+    def test_a_branch_nothing_can_place_floors_only_the_workspace_total(self):
+        _, rows = lanes(errors=['org/app@who: tip commit date unavailable'], scope='workspace:w')
+        self.assertEqual(rows['release:one'].state, 'QUIET')
+        self.assertEqual(rows['workspace:w'].state, 'UNKNOWN')
+
+    def test_a_repository_that_could_not_be_read_still_forbids_every_negative_and_every_jam(self):
+        for error in ('org/app: pulls?state=all truncated at 5 pages, still inside the window',
+                      'org/app: offline'):
+            with self.subTest(error=error):
+                _, rows = lanes(changes=[self.JAM], errors=[error])
+                self.assertEqual({r.state for r in rows.values()}, {'UNKNOWN'})
+                self.assertTrue(all(c.partial for r in rows.values() for c in r.windows))
+
+
+class DependencyObligations(unittest.TestCase):
+    """Otto #590: a lane that merged lately is MOVING and still says what it is held up on."""
+
+    SIBLING = Change('org/app#1249', 'live', hold.NOW - timedelta(minutes=110), 'task:widget/T-20')
+
+    def supplier(self, **kwargs):
+        return Change('org/app#1222', 'in-review', hold.NOW - timedelta(days=2), 'lane:b',
+                      pr_number=1222, **kwargs)
+
+    def read(self, *changes, asks=(), scope=None, **kwargs):
+        posts = (hold.stalled(1, 5),)
+        claims, _ = extract_board_claims(
+            hold.GRAPH, hold.DECLARED, posts, set(hold.DECLARED.boards), (hold.CARD,), (), hold.NOW,
+            lambda ref, repo: hold._canonical_ref(ref, repo, ['org/app']),
+            checkin=hold.parse_pulse, parents=hold.PARENTS)
+        events = PulseEventsBundle(cards=(hold.CARD,), board_claims=claims, asks=tuple(asks))
+        return build_pulse(hold.GRAPH, end=hold.NOW, events=events, scope=scope,
+                           changes=changes, **kwargs)
+
+    def test_a_conflicting_supplier_is_one_loud_obligation_per_block_on_a_moving_lane(self):
+        document = self.read(self.SIBLING, self.supplier(conflicted=True), scope='release:one')
+        rows = {row.scope: row for row in (document.summary, *document.children)}
+        self.assertEqual(rows['lane:a'].state, 'MOVING')
+        self.assertEqual(sorted(o.id.rpartition(':')[2] for o in document.obligations),
+                         sorted(hold.TOPICS))
+        for item in document.obligations:
+            self.assertEqual((item.loud, item.review_basis, item.owning_pr, item.accountable),
+                             (True, 'blocked', 'org/app#1222', 'lead'))
+            self.assertEqual(item.affected_scopes, ('lane:b',))
+            self.assertEqual(item.impact, 2)
+            self.assertEqual(item.due, '2026-12-29T18:00Z')
+            self.assertFalse(item.overdue)
+            self.assertEqual([(d.id, d.state, d.merge_state, d.scope) for d in item.dependencies],
+                             [('org/app#1222', 'open', 'conflicting', 'lane:b')])
+            self.assertTrue(item.evidence.startswith('https://github.com/org/app/'))
+        everything = tuple(o.id for o in document.obligations)
+        # Each consumer lists the one obligation, owner and affected alike, and none twice.
+        self.assertEqual(len(everything), len(set(everything)))
+        for scope in ('release:one', 'lane:a'):
+            self.assertEqual(sorted(rows[scope].obligation_ids), sorted(everything), scope)
+        supplier = self.read(self.SIBLING, self.supplier(conflicted=True), scope='lane:b')
+        self.assertEqual(sorted(supplier.summary.obligation_ids), sorted(everything))
+        self.assertEqual({o.id for o in supplier.obligations}, set(everything))
+
+    def test_a_conflict_nothing_read_is_unknown_never_clean_and_a_merge_resolves_it(self):
+        unread = self.read(self.SIBLING, self.supplier())
+        self.assertEqual({d.merge_state for o in unread.obligations for d in o.dependencies}, {'unknown'})
+        self.assertEqual(len(unread.obligations), 6)
+        read = self.read(self.SIBLING, self.supplier(), merge_states={'ORG/app#1222': 'conflicting'})
+        self.assertEqual({d.merge_state for o in read.obligations for d in o.dependencies},
+                         {'conflicting'})
+        # A listing's own answer wins over a later read of the same pull request.
+        clean = self.read(self.SIBLING, self.supplier(conflicted=False),
+                          merge_states={'org/app#1222': 'conflicting'})
+        self.assertEqual({d.merge_state for o in clean.obligations for d in o.dependencies},
+                         {'mergeable'})
+        merged = replace(self.supplier(), step='live', at=hold.NOW - timedelta(minutes=1))
+        self.assertEqual(self.read(self.SIBLING, merged).obligations, ())
+
+    def test_a_dependency_that_cannot_land_is_loud_even_when_the_hold_is_young(self):
+        closed = self.supplier(closed_at=hold.NOW - timedelta(hours=1))
+        document = self.read(closed)
+        self.assertEqual({d.state for o in document.obligations for d in o.dependencies}, {'closed'})
+        self.assertTrue(all(o.loud for o in document.obligations))
+
+    def test_what_blocks_the_widest_loud_wait_outranks_a_routine_ask(self):
+        routine = AskItem((DEFAULT_VIEWER,), 'lane:b', 'a routine merge', 'merge', ref='org/app#1100')
+        blocking = AskItem((DEFAULT_VIEWER,), 'lane:b', 'the supplier', 'rebase', ref='org/app#1222')
+        document = self.read(self.supplier(conflicted=True), asks=(routine, blocking))
+        self.assertEqual([ask.ref for ask in document.asks], ['org/app#1222', 'org/app#1100'])
+        # Once the supplier merged nothing waits on it, and the order is the old one.
+        merged = replace(self.supplier(), step='live', at=hold.NOW - timedelta(minutes=1))
+        quiet = self.read(merged, asks=(routine, blocking))
+        self.assertEqual([ask.ref for ask in quiet.asks][0], 'org/app#1100')
+
+
+class MergeStateReads(unittest.TestCase):
+    """Conflict state comes from the bounded merge-state read, only for declared repositories."""
+
+    class Source:
+        def __init__(self, found):
+            self.found, self.asked = found, []
+
+        def merge_states(self, numbers):
+            self.asked.append(list(numbers))
+            return self.found
+
+    def workspace(self, *refs):
+        return SimpleNamespace(repositories=SimpleNamespace(
+            entries=[SimpleNamespace(ref=ref) for ref in refs]))
+
+    def test_only_a_declared_repository_is_asked_and_unknown_is_kept_unknown(self):
+        source = self.Source({7: {'merge_state': 'conflicting'}, 8: {'merge_state': 'unknown'},
+                              9: {'merge_state': 'garbage'}})
+        with mock.patch('otto.pulse.repository_source', return_value=source) as made:
+            words, gaps = _read_merge_states(
+                self.workspace('org/app'), None,
+                ['org/app#7', 'org/app#8', 'org/app#9', 'org/elsewhere#1', 'org/app#x'])
+        self.assertEqual((words, gaps), ({'org/app#7': 'conflicting', 'org/app#8': 'unknown'}, []))
+        self.assertEqual(source.asked, [[7, 8, 9]])
+        made.assert_called_once()
+
+    def test_a_failed_or_incapable_source_leaves_every_pull_request_unknown(self):
+        class Refusing:
+            def merge_states(self, numbers):
+                raise OSError('rate limited')
+
+        for source in (Refusing(), object()):
+            with mock.patch('otto.pulse.repository_source', return_value=source):
+                words, gaps = _read_merge_states(self.workspace('org/app'), None, ['org/app#7'])
+            self.assertEqual(words, {})
+            self.assertEqual(len(gaps), isinstance(source, Refusing))
+        changes = [review(7, 'project:alpha', 30)]
+        self.assertEqual(_with_conflicts(changes, {}), changes)
+
+    def test_a_read_word_marks_only_an_open_review_whose_listing_was_silent(self):
+        silent, known, merged = review(7, 'project:alpha', 30), review(8, 'project:alpha', 30,
+                                                                         conflicted=False), \
+            replace(review(9, 'project:alpha', 30), step='live')
+        words = {c.id: 'conflicting' for c in (silent, known, merged)}
+        self.assertEqual([c.conflicted for c in _with_conflicts([silent, known, merged], words)],
+                         [True, False, None])
+        self.assertEqual(_with_conflicts([silent], {silent.id: 'mergeable'})[0].conflicted, False)
+        self.assertIsNone(_with_conflicts([silent], {silent.id: 'unknown'})[0].conflicted)
+
+    def test_only_an_unresolved_dependency_nothing_has_said_is_asked(self):
+        changes = [replace(review(1, 'lane:b', 30), step='live'), review(2, 'lane:b', 30, draft=True),
+                   review(3, 'lane:b', 30, conflicted=True), review(4, 'lane:b', 30),
+                   review(5, 'lane:b', 30)]
+        events = PulseEventsBundle(reviews=(('org/app#5', 'superseded'),))
+        refs = [f'org/app#{n}' for n in (1, 2, 3, 4, 5, 6)] + ['ORG/app#4']
+        # Merged, drafted, already told and superseded are left; an unread one is still asked.
+        self.assertEqual(_live_dependencies(refs, changes, events), ['org/app#4', 'org/app#6'])

@@ -38,6 +38,10 @@ PACKAGE_DOCUMENTS = {
     "roles/chairman", "roles/initiative-lead", "roles/leader", "roles/manager",
     "roles/mr-backstop", "roles/orchestrator", "roles/qualifier", "roles/worker",
     "workstreams/programme-triage", "workstreams/sync-guidance",
+    "workstreams/reliability-audit",
+    "workstreams/backstop-report",
+    "workstreams/backstop-system-fix",
+    "workstreams/backstop-throughput",
     "workstreams/boards", "workstreams/building-on-otto", "workstreams/find-workstream",
     "workstreams/manage-packs", "workstreams/author-pack",
     "workstreams/adapt-pack", "workstreams/rebase-pack", "workstreams/reconcile-workspace",
@@ -85,6 +89,10 @@ PACKAGE_SKILLS = {
     "otto-chairman", "otto-initiative-lead", "otto-leader", "otto-manager",
     "otto-live-loop",
     "otto-mr-backstop", "otto-orchestrator", "otto-qualifier", "otto-worker",
+    "otto-reliability-audit",
+    "otto-backstop-report",
+    "otto-backstop-system-fix",
+    "otto-backstop-throughput",
     "otto-stand-up", "otto-find-workstream", "otto-improve", "otto-iterate",
     "otto-merge", "otto-plan", "otto-amend-plan", "otto-dated-work", "otto-queue-sweep",
     "otto-battle-test",
@@ -520,7 +528,7 @@ class InheritedWheelTests(unittest.TestCase):
             source.mkdir()
             for filename in ("pyproject.toml", "README.md", "LICENSE"):
                 shutil.copyfile(SOURCE / filename, source / filename)
-            for folder in ("otto", "templates", "guidance", "docs"):
+            for folder in ("otto", "templates", "guidance", "docs", "packs"):
                 shutil.copytree(SOURCE / folder, source / folder,
                                 ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
             env = dict(os.environ)
@@ -552,6 +560,12 @@ class InheritedWheelTests(unittest.TestCase):
             installed_root = Path(run(python, "-I", "-c",
                 "from otto.templates import PACKAGE_ROOT; print(PACKAGE_ROOT)").strip()).resolve()
             self.assertTrue(installed_root.is_relative_to(venv_dir.resolve()))
+            if sys.platform == "linux":
+                cli = (python, "-I", "-m", "otto.executor_conformance")
+                self.assertIn("Add a CLI executor", run(*cli, "guide"))
+                self.assertIn("A read-only route for Claude Code", run(*cli, "guide", "--host"))
+                run(*cli, "init", "sample-claude", "--from", "claude-code")
+                self.assertIn("PASS sample-claude offline", run(*cli, "check", "sample-claude"))
             rows = json.loads(run(otto, "guidance", "list", "--json", cwd=workspace))
             self.assertEqual({row["id"] for row in rows if row["origin"] == "otto"},
                              {"otto:" + name for name in PACKAGE_DOCUMENTS})

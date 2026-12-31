@@ -27,7 +27,7 @@ state                   may this ``(schedule_id, slot)`` run again?
 ``reserved``            no — the slot is spent, dispatch may yet happen
 ``dispatched``          no
 ``completed``           no
-``failed``              no — a known non-zero exit; the next cadence is a new slot
+``failed``              no — terminal failure; the next cadence is a new slot
 ``deferred_no_launch``  only with ``no_launch_evidence``
 ``ambiguous``           no — fail closed pending reconciliation
 ======================  =============================================
@@ -79,11 +79,8 @@ __all__ = [
 RESERVED = "reserved"
 DISPATCHED = "dispatched"
 COMPLETED = "completed"
-#: A run that finished with a non-zero exit. It is a *known* outcome — the
-#: launcher's own receipt says the attempt ran and failed — so it is terminal
-#: and spent, and it is never ``dispatched`` (which means "may not have run")
-#: and never ``ambiguous`` (which means "we do not know"). A later cadence is a
-#: new slot; retrying *this* one would be the duplicate launch the fence forbids.
+#: Terminal failure, including an interrupted local observation whose effects
+#: may already have landed. A later cadence is a new slot; never retry this one.
 FAILED = "failed"
 DEFERRED_NO_LAUNCH = "deferred_no_launch"
 AMBIGUOUS = "ambiguous"
@@ -365,7 +362,8 @@ class GitCasScheduleFence:
         """This slot's row, or ``None`` if the slot was never touched."""
         if not isinstance(key, ScheduleSlotKey):
             key = ScheduleSlotKey(str(key), str(slot))
-        return self._slots_of(self.read()).get(key.name)
+        row = self.read()["slots"].get(key.name)
+        return SlotReservation.from_dict(row) if row is not None else None
 
     # -- ownership ------------------------------------------------------- #
     def claim_ownership(self, holder: str, expected_generation: int | None = None,
@@ -469,7 +467,7 @@ class GitCasScheduleFence:
     # -- slots ----------------------------------------------------------- #
     def reserve_slot(self, key: ScheduleSlotKey, holder: str, generation: int,
                      intent_id: str, *, no_launch_evidence: Mapping[str, Any] | None = None,
-                     ) -> SlotReservation:
+                     lease_seconds: float | None = None) -> SlotReservation:
         """Atomically validate owner/generation and reserve the slot.
 
         The owner/vintage check and the spent-slot check happen inside one CAS
@@ -498,10 +496,10 @@ class GitCasScheduleFence:
                         slot=key.name, state=existing.state, holder=existing.holder,
                         generation=existing.generation)
                 # deferred_no_launch: only proof that nothing ran reopens the slot.
-                if no_launch_evidence is None:
+                if not no_launch_evidence or no_launch_evidence != existing.no_launch_evidence:
                     raise ReservationRefused(
                         f"slot {key.name} was deferred ({existing.holder} @ "
-                        f"{existing.generation}) and no no_launch_evidence was supplied",
+                        f"{existing.generation}) and needs its recorded no_launch_evidence",
                         slot=key.name, state=existing.state, holder=existing.holder,
                         generation=existing.generation)
             now = self._now()
@@ -512,8 +510,14 @@ class GitCasScheduleFence:
                 no_launch_evidence=dict(no_launch_evidence) if no_launch_evidence else None,
                 updated_at=_iso(now))
             slots[key.name] = row
-            return self._render(document, ownership=self._ownership_of(document), slots=slots,
-                                updated_at=_iso(now))
+            ownership = self._ownership_of(document)
+            if lease_seconds is not None and ownership is not None:
+                # Renewal is atomic with admission. Never bump the generation
+                # or shorten an existing lease while preparing a launch.
+                until = _iso(now + timedelta(seconds=lease_seconds))
+                if until > ownership.lease_until_utc:
+                    ownership = replace(ownership, lease_until_utc=until)
+            return self._render(document, ownership=ownership, slots=slots, updated_at=_iso(now))
 
         return SlotReservation.from_dict(self._write(mutate)["slots"][key.name])
 
@@ -586,6 +590,48 @@ class GitCasScheduleFence:
         return self._advance(key, holder, generation, state, receipt=receipt,
                              no_launch_evidence=no_launch_evidence, require_intent=intent_id)
 
+    def reconcile_board_deferral(self, reservation: SlotReservation, holder: str, generation: int,
+                                  receipt: Mapping[str, Any]) -> None:
+        """Attach the journal's non-launch proof, even after the original lease expired.
+
+        Validate the current writer and the exact older reservation in one CAS.
+        Never treat a takeover, a missing receipt or a failed poll as evidence.
+        """
+        if (reservation.state not in (RESERVED, AMBIGUOUS)
+                or receipt.get("outcome") != DEFERRED_NO_LAUNCH
+                or receipt.get("intent_id") != reservation.intent_id
+                or receipt.get("returncode") != 75 or receipt.get("woke") is not False
+                or receipt.get("adopted") is not False):
+            raise ReservationRefused("missing board non-launch proof")
+        self._reconcile(reservation, holder, generation, DEFERRED_NO_LAUNCH, receipt)
+
+    def interrupt_observation(self, reservation: SlotReservation, holder: str, generation: int,
+                              receipt: Mapping[str, Any]) -> None:
+        """Spend an orphaned local observation without claiming its effect failed or succeeded."""
+        if (reservation.state not in (RESERVED, AMBIGUOUS)
+                or receipt.get("intent_id") != reservation.intent_id
+                or receipt.get("outcome") != "interrupted"):
+            raise ReservationRefused("not an interrupted observation")
+        self._reconcile(reservation, holder, generation, FAILED, receipt)
+
+    def _reconcile(self, reservation, holder, generation, state, receipt):
+        def mutate(sha, document):
+            self._validate_holder(document, holder, generation)
+            slots = self._slots_of(document)
+            name = reservation.key.name
+            if slots.get(name) != reservation:
+                raise ReservationRefused("reservation changed during recovery")
+            now = _iso(self._now())
+            evidence = None
+            if state == DEFERRED_NO_LAUNCH:
+                evidence = {"intent_id": reservation.intent_id, "returncode": 75, "at": now}
+            slots[name] = replace(reservation, state=state, receipt=dict(receipt),
+                                  no_launch_evidence=evidence, updated_at=now)
+            return self._render(document, ownership=self._ownership_of(document),
+                                slots=slots, updated_at=now)
+
+        self._write(mutate)
+
     def mark_ambiguous(self, key: ScheduleSlotKey, holder: str, generation: int,
                        receipt: Mapping[str, Any] | None = None) -> SlotReservation:
         """Record an unknown launch outcome. The slot is spent and needs a human."""
@@ -631,7 +677,7 @@ class ScheduleStore:
     """
 
     def __init__(self, remote: str | None, schedule_ids: Iterable[Any], *,
-                 ref_root: str = REF_ROOT) -> None:
+                 ref_root: str = REF_ROOT, clock=None) -> None:
         if not remote:
             raise ControllerRefused(
                 "a schedule store needs a git remote; an unfenced dispatch path is refused")
@@ -650,7 +696,7 @@ class ScheduleStore:
         self._ids = tuple(ids)
         self._assert_ref_namespace_free()
         self._fences: dict[str, GitCasScheduleFence] = {
-            schedule_id: GitCasScheduleFence(self.remote, schedule_id,
+            schedule_id: GitCasScheduleFence(self.remote, schedule_id, clock=clock,
                                              ref=f"{self.ref_root}/{schedule_id}")
             for schedule_id in self._ids}
         self._current: GitCasScheduleFence | None = None

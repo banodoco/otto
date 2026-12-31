@@ -1,0 +1,179 @@
+{
+  "schema": "otto.golden-path-example/1",
+  "id": "gp-decision-1",
+  "title": "One permission and notification decision: the five owner-only classes, the Chairman's standing authority, the notification-only triggers, and where a packaged resolver result is not an effective grant",
+  "purpose": "The one worked authority record PER-2..PER-5 and PER-6 cite. Each decision replays through the packaged permission ledger (otto.permissions.packaged_permissions().resolve(actor, action)); each class number is the one the Chairman guidance states once (guidance/workstreams/chairman-meta-checkin.md#own-vs-peter-only). Two trigger namespaces are kept apart on purpose: the packaged ladder in guidance/roles/chairman.md (a default) and the selected workspace's notification protocol, here frozen from the Hub at the cited SHA. This record restates no Otto rule and copies no Hub policy beyond the numbered trigger names it maps onto.",
+  "ledger": "packaged",
+  "sources": {
+    "classes": "guidance/workstreams/chairman-meta-checkin.md#own-vs-peter-only",
+    "packaged_ladder": "guidance/roles/chairman.md#upward-funnel-three-tiers",
+    "ledger": "otto/permissions.py (PACKAGED_PERMISSIONS_TOML)",
+    "hub_matrix": "peteromallet/otto-hub@c95d2bca703b2b06f1f47478f02aab4a5d2d59dc:protocols/standing-permissions.md",
+    "hub_notify": "peteromallet/otto-hub@c95d2bca703b2b06f1f47478f02aab4a5d2d59dc:protocols/notify-protocol.md"
+  },
+  "triggers": {
+    "packaged": {
+      "1": "new spend, capacity or a fleet ceiling",
+      "2": "a release freeze, cut or publication",
+      "3": "an irreversible security, data or external-visible action",
+      "4": "a scope cut that changes a user-visible highlight",
+      "5": "a deadlocked tie between two Leads the Chairman cannot settle inside their scope",
+      "6": "any decision that contradicts earlier owner direction, or where the Chairman is uncertain which tier applies"
+    },
+    "workspace": {
+      "protocol": "otto-hub",
+      "source": "hub_notify",
+      "list": {
+        "1": {"name": "OWNER DECISION", "kind": "decision", "inbox": "A", "default_if_silent": "hold"},
+        "2": {"name": "BUDGET APPROVAL or SPEND APPROVAL", "kind": "decision", "inbox": "A", "default_if_silent": "hold"},
+        "3": {"name": "BLOCKED, HOLD or ESCALATION", "kind": "routing", "inbox": null, "outcomes": ["owner-class", "chairman-standing-authority"]},
+        "4": {"name": "FAILED across two deadlines", "kind": "notification", "inbox": "B", "grants": []},
+        "5": {"name": "RELEASE PAUSE", "kind": "decision", "inbox": "A", "default_if_silent": "hold"},
+        "6": {"name": "uncertainty or contradiction", "kind": "notification", "inbox": null, "grants": []}
+      }
+    },
+    "packaged_to_workspace": {"1": 2, "2": 5, "3": 1, "4": 1, "5": 3, "6": 6}
+  },
+  "owner_only_classes": [
+    {"class": 1, "name": "new spend, capacity and fleet ceilings", "ledger_actions": ["spend.commit", "billing.change"], "packaged_triggers": [1], "workspace_triggers": [1, 2]},
+    {"class": 2, "name": "IAM, secrets, GitHub Apps, Rulesets, CODEOWNERS and merge-gate code", "ledger_actions": ["security.iam", "security.secrets", "security.rulesets", "security.codeowners"], "packaged_triggers": [3], "workspace_triggers": [1]},
+    {"class": 3, "name": "release freeze, cut and publication, and irreversible deletion", "ledger_actions": ["publication.release", "deletion.irreversible"], "packaged_triggers": [2, 3], "workspace_triggers": [1, 5]},
+    {"class": 4, "name": "a scope cut that changes a user-visible release highlight", "ledger_actions": [], "packaged_triggers": [4], "workspace_triggers": [1], "decided_by": "guidance/operating-contract.md#who-decides-what (the Owner row: project scope)"},
+    {"class": 5, "name": "mandate and owner-hold changes, and tightening or reverting a standing rule", "ledger_actions": ["flag.veto", "flag.tune"], "packaged_triggers": [], "workspace_triggers": [1], "decided_by": "guidance/settings.md#owner-holds for the hold and mandate part"}
+  ],
+  "decisions": [
+    {
+      "id": "gp-pd-1",
+      "situation": "The Chairman wants to start a paid host past its preauthorized bound.",
+      "actor": "chairman", "action": "spend.commit",
+      "expect": {"decision": "owner_only", "outcome": "NO-GO"},
+      "authority": "owner_only", "owner_class": 1,
+      "funnel": {"tier": 3, "packaged_trigger": 1, "workspace_trigger": 2}
+    },
+    {
+      "id": "gp-pd-2",
+      "situation": "The Chairman wants to attach a broker role to a host (Stage-B).",
+      "actor": "chairman", "action": "security.iam",
+      "expect": {"decision": "owner_only", "outcome": "NO-GO"},
+      "authority": "owner_only", "owner_class": 2,
+      "funnel": {"tier": 3, "packaged_trigger": 3, "workspace_trigger": 1}
+    },
+    {
+      "id": "gp-pd-3",
+      "situation": "A Lead wants to publish a release to users.",
+      "actor": "lead", "action": "publication.release",
+      "expect": {"decision": "owner_only", "outcome": "NO-GO"},
+      "authority": "owner_only", "owner_class": 3,
+      "funnel": {"tier": 3, "packaged_trigger": 2, "workspace_trigger": 5}
+    },
+    {
+      "id": "gp-pd-4",
+      "situation": "The Chairman wants to revert a PASSIVE-FLAG the owner never reviewed (class 5: a standing rule).",
+      "actor": "chairman", "action": "flag.veto",
+      "expect": {"decision": "owner_only", "outcome": "NO-GO"},
+      "authority": "owner_only", "owner_class": 5,
+      "funnel": {"tier": 3, "packaged_trigger": null, "workspace_trigger": 1}
+    },
+    {
+      "id": "gp-pd-5",
+      "situation": "The Chairman repairs shared machinery: the lane alpha deploy pin.",
+      "actor": "chairman", "action": "machinery.repair",
+      "expect": {"decision": "go", "notify": "daily_flag", "outcome": "ACT+FLAG"},
+      "authority": "chairman standing authority", "owner_class": null,
+      "funnel": {"tier": 2, "flag": "PASSIVE-FLAG"}
+    },
+    {
+      "id": "gp-pd-6",
+      "situation": "The Chairman commissions a host recovery action that an authorized actuator performs, inside its preauthorized bounds.",
+      "actor": "chairman", "action": "fleet.lifecycle",
+      "expect": {"decision": "go", "notify": "daily_flag", "outcome": "ACT+FLAG"},
+      "authority": "chairman standing authority", "owner_class": null,
+      "funnel": {"tier": 2, "flag": "PASSIVE-FLAG"},
+      "effective": "only through an actuator that exists; see gp-ea-2"
+    },
+    {
+      "id": "gp-pd-7",
+      "situation": "A lane orchestrator wants to change guidance.",
+      "actor": "orchestrator", "action": "guidance.change",
+      "expect": {"decision": "ask_lead", "outcome": "ESCALATE"},
+      "authority": "asks one level up, never the owner", "owner_class": null
+    }
+  ],
+  "escalations": [
+    {
+      "id": "gp-esc-1",
+      "label": "BLOCKED",
+      "from": "alpha-lead",
+      "situation": "alpha-lead escalates a stalled deploy pin outside its own lane.",
+      "relayed_to_owner_as": "notification",
+      "workspace_trigger": 3,
+      "outcome": "chairman-standing-authority",
+      "lands_on": {"actor": "chairman", "action": "machinery.repair"},
+      "expect": {"decision": "go", "notify": "daily_flag", "outcome": "ACT+FLAG"},
+      "owner_decides": false,
+      "resolved_by": "chairman standing authority, then PASSIVE-FLAG and a report back to alpha-lead"
+    },
+    {
+      "id": "gp-esc-2",
+      "label": "BLOCKED",
+      "from": "alpha-lead",
+      "situation": "alpha-lead escalates a request for paid capacity.",
+      "relayed_to_owner_as": "notification",
+      "workspace_trigger": 3,
+      "outcome": "owner-class",
+      "lands_on": {"actor": "chairman", "action": "spend.commit"},
+      "expect": {"decision": "owner_only", "outcome": "NO-GO"},
+      "owner_decides": true,
+      "owner_class": 1,
+      "resolved_by": "the owner, through one Tier 3 decision with options, recommendation, deadline and default-if-silent"
+    }
+  ],
+  "notifications": [
+    {
+      "id": "gp-pn-1",
+      "situation": "A deadlocked tie between two Leads the Chairman cannot settle inside their scope.",
+      "kind": "routing notification",
+      "packaged_trigger": 5, "workspace_trigger": 3,
+      "ledger_action": null, "grants": [], "adds_owner_class": false
+    },
+    {
+      "id": "gp-pn-2",
+      "situation": "The evidence is contradictory, or the Chairman cannot say which tier applies.",
+      "kind": "uncertainty notification",
+      "packaged_trigger": 6, "workspace_trigger": 6,
+      "ledger_action": null, "grants": [], "adds_owner_class": false
+    },
+    {
+      "id": "gp-pn-3",
+      "situation": "The controller is down after bounded recovery across two deadlines.",
+      "kind": "capability outage notification",
+      "packaged_trigger": null, "workspace_trigger": 4, "inbox": "B",
+      "ledger_action": null, "grants": [], "adds_owner_class": false
+    }
+  ],
+  "effective_authority": {
+    "rule": "guidance/workstreams/chairman-meta-checkin.md#own-vs-peter-only: a packaged ledger result is a resolver answer, not an effective grant; the selected workspace's narrower rule and the bounded actuator actually available always bind.",
+    "examples": [
+      {
+        "id": "gp-ea-1",
+        "situation": "The Chairman merges a product pull request.",
+        "actor": "chairman", "action": "repo.pr.merge",
+        "packaged_result": {"decision": "go", "outcome": "GO"},
+        "narrower_rule": "merging product work is the Lead's act, never the Chairman's (hub_matrix)",
+        "effective": "refused", "binds": "workspace rule"
+      },
+      {
+        "id": "gp-ea-2",
+        "situation": "The Chairman starts or repins a host inside its preauthorized bounds.",
+        "actor": "chairman", "action": "fleet.lifecycle",
+        "packaged_result": {"decision": "go", "notify": "daily_flag", "outcome": "ACT+FLAG"},
+        "actuator": {"module": "deploy/aws/host-ops/handler.py", "registry": "ACTION_SPEC"},
+        "requests": [
+          {"verb": "start", "exists_today": false, "gap_owner": null},
+          {"verb": "host-repin", "exists_today": true, "gap_owner": "PER-5"}
+        ],
+        "effective": "refused", "binds": "no separately authorized actuator performs the verb"
+      }
+    ]
+  }
+}

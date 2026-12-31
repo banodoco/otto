@@ -8,8 +8,9 @@ the **current** import graph, and starts green on a frozen debt baseline:
 
 1. **Allowlist (§2 tables).**  ``RULES`` encodes the two §2 tables as
    ``(may_import, may_not_import)`` per stratum.  Every module-level import
-   edge between two ``otto`` modules must be legal, or sit in
-   ``BASELINE_EDGES``.
+   edge between two ``otto`` modules must be legal, or be a **P4-deferred**
+   residual edge named — with the P4 task that owns its dissolution — in
+   ``P4_DEFERRED_RUNTIME_HOST_EDGES``.  **P3-owned illegal edges are zero.**
 2. **Zero non-trivial SCCs in ``core`` / ``workspace`` / ``engine``.**  Tarjan
    over the full resolved graph; an SCC that contains a `core`, `workspace` or `engine` member is a
    violation, frozen in ``BASELINE_CORE_PATH_SCC_MEMBERS``.
@@ -17,17 +18,24 @@ the **current** import graph, and starts green on a frozen debt baseline:
 4. **No lazy import may hide an upward edge.**  The graph is built with ``ast``
    (nothing is imported), walking module-level *and* function-body imports; a
    violating edge that only exists inside a function body is frozen in
-   ``BASELINE_LAZY_EDGES``.  Hiding a baselined module-level edge in a function
-   body moves it from one baseline to the other and fails both.  Dynamic
+   ``P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES``.  Hiding a named module-level edge in
+   a function body moves it from one table to the other and fails both.  Dynamic
    ``importlib.import_module`` / ``__import__`` call sites are allowlisted by
    ``DYNAMIC_IMPORT_SITES`` and their targets are edges of ``DYNAMIC_EDGES``.
 
-**The baseline only ratchets down.**  A violation that is not baselined fails
-(regression).  A baselined violation that no longer exists *also* fails (stale
-baseline) — delete it from the block at the bottom of this file in the same
-change that fixed it.  ``python3 tests/test_strata_dag.py --print-baseline``
-prints the current violations in the baseline's format.  The P3 join ratchets
-every baseline to zero, except the SCCs listed in ``DEFERRED_SCCS``.
+**The residual only ratchets down.**  A violation that is not named as P4 debt
+fails (regression).  A named P4 edge the graph no longer has *also* fails (stale
+entry) — delete it from the table at the bottom of this file in the same change
+that fixed it.  ``python3 tests/test_strata_dag.py --print-baseline`` prints the
+current violations in the table's format.  P3-R1.2b (release-lead ruling
+``#175/8220437405`` item 4) partitioned the residual: **P3 owns zero illegal
+eager or lazy edges**; what remains is the runtime/host substrate (``plan.md``
+Limit 5 — "the runtime/host substrate stays where it is until P4"), frozen
+pair-by-pair under the P4 task that owns it, plus the side SCCs in
+``DEFERRED_SCCS``.  The named buckets are the ruling's: **Bucket B** (``hosts``
+↔ ``runtime``/``session_logs``/``wake``/``idle_detection``/``coordination``/
+``packs.boards``/``packs.delivery.dispatch_ports``) and **Bucket C**
+(``runtime.quick_chat``/``wake``/``shared_reads`` → ``packs.boards.*``).
 
 **Tree shape.**  Today the core path is partly flat (``otto/core/``,
 ``otto/workspace/`` and 78 top-level ``otto/*.py``), and ``runtime/``,
@@ -40,8 +48,17 @@ by its path.  An unclassified module fails the test.
 **Edge model.**  ``import a.b.c`` / ``from a.b import c`` resolve to the longest
 existing module (a submodule when ``c`` is one).  Importing a submodule also
 executes its ancestor packages' ``__init__``, so those edges are added too, for
-SCC detection only (not for the allowlist).  Edges to the bare ``otto`` root
-(``__version__`` only) and to anything outside ``otto`` are ignored.
+SCC detection only (not for the allowlist).  The graph is **complete**: the bare
+``otto`` root is a node (classified ``core``, a leaf holding ``__version__``) and
+a one-component target such as ``import otto`` or ``from otto import
+__version__`` is an edge, function-body imports included.  The implicit
+ancestor edges stop below the root — importing ``otto.a.b`` always runs
+``otto/__init__``, but crediting that edge would close a cycle with every module
+the root imports and fabricate SCCs — so a root-mediated cycle is found only
+through the root's own explicit imports.  The root has none: ``otto/__init__.py``
+is **not** a second composition root, ``bootstrap`` is the only one
+(``root_imports`` below must stay empty).  Edges to anything outside ``otto``
+are ignored.
 """
 from __future__ import annotations
 
@@ -145,13 +162,17 @@ LEGACY_PACKAGES = {
 #: A legacy-package member that belongs elsewhere than its package.
 MODULE_OVERRIDES = {
     "otto.calibration.cli": "cli",  # the ``otto calibrate`` command surface
+    # The bare package root: ``__version__`` only.  It is a leaf every stratum may
+    # read; ``root_imports`` rejects any import it makes, so it cannot become a
+    # second wiring root.
+    "otto": "core",
 }
 
 #: The top-level ``otto/*.py`` modules, by the stratum each is destined for.
 #: ``packs:<id>`` names the first-party pack (``guidance``, ``boards``,
 #: ``delivery``, ``runtime``; ``marketing`` has no module yet).
 FLAT_MODULES = {
-    "core": "ids markdown outcomes exits",
+    "core": "ids markdown outcomes exits executor_process",
     # ``policies`` reads ``.otto/branch-policy.toml`` — workspace-authored config,
     # exactly like ``permissions`` (``.otto/permissions.toml``) beside it — and
     # imports only ``core``.  It was mis-filed under ``packs:delivery``; the tool
@@ -161,12 +182,12 @@ FLAT_MODULES = {
     # The pulse command composes delivery and runtime readers with the GitHub adapter;
     # its event reader does the same, and its renderer reads their shared contract.
     # ``pulse_flow`` is the pure flow and bottleneck reduction beside them.
-    "bootstrap": "pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_sources",
+    "bootstrap": "executor_conformance pulse pulse_accountability pulse_claims pulse_concerns pulse_events pulse_expected_source dispatch_expectations pulse_flow pulse_hub_parent pulse_portfolio pulse_render pulse_reviews pulse_review_cli pulse_review_dispatch pulse_review_sources",
     "engine": ("checks views transitions declarations builtins effects conformance "
-               "runs impact send templates shrinkage executor_manifest pack_manifest inventory "
+               "runs impact send templates shrinkage executor_manifest executor_runner pack_manifest inventory "
                "adaptations dated_calendar dated_edit dated_insert dated_portfolio dated_source dated_work "
                "plan plan_dates plan_changes "
-               "task_events cadence"),
+               "task_events pulse_expected cadence"),
     "adapters": "gh git git_mirror github_budget shared_reads",
     # P3-4 co-located ``guidance``, ``boards`` and ``delivery`` (with
     # ``dispatch_*``) under ``otto/packs/<id>/``.  ``classify`` places the real
@@ -186,7 +207,7 @@ FLAT_MODULES = {
                        "milestones release_graph release_train snapshot software_lifecycle "
                        "time_snapshot work_supply"),
     "packs:guidance": "agent_tests workstreams",
-    "packs:runtime": ("wake idle_detection dedication host_profile managed_models "
+    "packs:runtime": ("executor_host wake idle_detection dedication host_profile managed_models "
                       "adherence worker_brief usage ready coordination"),
     # ``pack_cli`` is the ``otto packs`` command surface (PK-3).  It drives the
     # ``pack_manifest`` engine layer, so it sits in ``application``: ``cli``
@@ -258,7 +279,7 @@ class Edge(NamedTuple):
 
 
 def discover_modules(root: Path = REPO_ROOT) -> dict[str, Path]:
-    """Dotted name -> source file for every module under ``otto/`` except the bare root."""
+    """Dotted name -> source file for every module under ``otto/``, the bare root included."""
     found = {}
     for path in sorted((root / PACKAGE).rglob("*.py")):
         if "__pycache__" in path.parts:
@@ -266,8 +287,7 @@ def discover_modules(root: Path = REPO_ROOT) -> dict[str, Path]:
         parts = list(path.relative_to(root).with_suffix("").parts)
         if parts[-1] == "__init__":
             parts.pop()
-        if len(parts) > 1:
-            found[".".join(parts)] = path
+        found[".".join(parts)] = path
     return found
 
 
@@ -290,7 +310,7 @@ def _ancestors(module: str) -> Iterable[str]:
 
 def _longest_module(name: str, modules: dict) -> str | None:
     parts = name.split(".")
-    while len(parts) > 1:
+    while parts:
         candidate = ".".join(parts)
         if candidate in modules:
             return candidate
@@ -439,6 +459,7 @@ class Analysis(NamedTuple):
     core_path_scc_members: frozenset
     side_sccs: frozenset   # frozenset of frozensets: non-trivial SCCs outside the core path
     where: dict            # (src, dst) -> "path:line" of the first occurrence
+    root_imports: set = frozenset()  # (otto, dst): the bare root importing anything
 
 
 def analyse(root: Path = REPO_ROOT) -> Analysis:
@@ -471,8 +492,9 @@ def analyse(root: Path = REPO_ROOT) -> Analysis:
             members |= scc
         else:
             side.add(scc)
+    root_imports = {(edge.src, edge.dst) for edge in edges if edge.src == PACKAGE and not edge.implicit}
     return Analysis(unclassified, module_edges, lazy_edges, cli_imports,
-                    frozenset(members), frozenset(side), where)
+                    frozenset(members), frozenset(side), where, root_imports)
 
 
 # --------------------------------------------------------------------------- #
@@ -553,10 +575,22 @@ class StrataDagTests(unittest.TestCase):
     # -- SCCs --------------------------------------------------------------- #
 
     def test_no_non_trivial_scc_in_core_workspace_engine(self):
-        found = set(self.analysis.core_path_scc_members)
-        baseline = set(BASELINE_CORE_PATH_SCC_MEMBERS)
-        problems = _ratchet_problems("module in a non-trivial core/workspace/engine SCC", found, baseline)
-        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+        # §2 is zero, not "equal to a frozen count": there is no baseline to match.
+        self.assertEqual(BASELINE_CORE_PATH_SCC_MEMBERS, frozenset())
+        self.assertEqual(sorted(self.analysis.core_path_scc_members), [],
+                         "a non-trivial core/workspace/engine SCC (complete graph, root included)")
+
+    def test_the_graph_is_complete_and_the_package_root_is_not_a_wiring_root(self):
+        modules = discover_modules()
+        self.assertIn(PACKAGE, modules)
+        self.assertEqual(classify(PACKAGE), Place(CORE))
+        # Complete graph: the root is a node and function-body ``import otto`` /
+        # ``from otto import __version__`` are edges to it.
+        into_root = {(e.src, e.lazy) for e in collect_edges() if e.dst == PACKAGE}
+        self.assertIn(("otto.skills.documents", True), into_root)
+        # ``otto/__init__.py`` is not a second composition root: it imports nothing.
+        self.assertEqual(sorted(self.analysis.root_imports), [],
+                         "otto/__init__.py wires modules: move the import to otto.bootstrap")
 
     def test_runtime_and_host_sccs_are_deferred_to_p4_and_cannot_grow(self):
         found = {tuple(sorted(scc)) for scc in self.analysis.side_sccs}
@@ -574,6 +608,36 @@ class StrataDagTests(unittest.TestCase):
         self.assertLessEqual(BASELINE_CLI_IMPORTS, BASELINE_EDGES | BASELINE_LAZY_EDGES)
         for member in BASELINE_CORE_PATH_SCC_MEMBERS:
             self.assertIn(member, modules)
+
+    # -- P3-R1.2b: the residual is P4's, and it is named -------------------- #
+
+    def test_p3_owned_illegal_edges_are_zero(self):
+        """Every illegal pair the graph has is P4-frozen — and nothing is stale.
+
+        The two frozen tables *are* ``P4_DEFERRED_RUNTIME_HOST_EDGES``; comparing
+        them to the graph both ways is the ratchet: a new illegal edge fails here
+        and in the two ratchet tests above, and an entry the graph no longer has
+        (a fixed edge left behind) fails too.  P3 owns zero.
+        """
+        found = self.analysis.module_edges | self.analysis.lazy_edges
+        named = BASELINE_EDGES | BASELINE_LAZY_EDGES
+        problems = [f"NEW P3-owned illegal edge: {self._describe_edge(pair)}"
+                    for pair in sorted(found - named)]
+        problems += [f"STALE P4 entry — fixed, delete it from the table: {pair[0]} -> {pair[1]}"
+                     for pair in sorted(named - found)]
+        self.assertEqual(problems, [], "\n" + "\n".join(problems))
+
+    def test_every_deferred_edge_carries_its_p4_owner(self):
+        """No anonymous debt: each frozen pair names the P4 task that dissolves it."""
+        deferred = {**P4_DEFERRED_RUNTIME_HOST_EDGES, **P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES}
+        self.assertEqual(set(deferred), set(BASELINE_EDGES | BASELINE_LAZY_EDGES))
+        self.assertEqual([pair for pair, owner in deferred.items() if not owner.startswith("P4-")],
+                         [], "every deferred edge names its P4 owner")
+        # ... and the owners are the real P4 cards, not prose: P4-2a carries the
+        # coordination adapter, P4-2b the headless ports, P4-3 the runtime/hosts
+        # residuals, P4-5b the schedule merge.
+        tasks = {owner.split(" ", 1)[0].split("/")[0] for owner in deferred.values()}
+        self.assertTrue({"P4-2a", "P4-2b", "P4-3", "P4-5b"} <= tasks, tasks)
 
 
 class MechanismTests(unittest.TestCase):
@@ -623,6 +687,47 @@ class MechanismTests(unittest.TestCase):
         })
         self.assertEqual(analyse(root).core_path_scc_members, {"otto.workspace.a", "otto.workspace.b"})
 
+    def test_the_root_counts_without_fabricating_implicit_parent_cycles(self):
+        root = self._tree({
+            "otto/core/__init__.py": "",
+            "otto/core/a.py": "from otto import __version__\n",
+            "otto/core/b.py": "def f():\n    import otto\n    from . import a\n",
+        })
+        edges = {(e.src, e.dst, e.lazy, e.implicit) for e in collect_edges(root)}
+        # One-component targets are edges, lazy or not ...
+        self.assertIn(("otto.core.a", "otto", False, False), edges)
+        self.assertIn(("otto.core.b", "otto", True, False), edges)
+        # ... the root is never the target of an implicit ancestor edge ...
+        self.assertFalse([e for e in edges if e[1] == "otto" and e[3]])
+        # ... so a leaf root closes no cycle and imports nothing.
+        result = analyse(root)
+        self.assertEqual(result.core_path_scc_members, frozenset())
+        self.assertEqual(result.root_imports, set())
+
+    def test_a_second_wiring_root_and_a_lazy_root_mediated_cycle_are_rejected(self):
+        root = self._tree({
+            "otto/__init__.py": "def _compose():\n    from .core import ids\n",
+            "otto/core/__init__.py": "",
+            "otto/core/ids.py": "import otto\n",
+            "otto/packs/__init__.py": "",
+            "otto/packs/guidance/__init__.py": "",
+            "otto/packs/guidance/w.py": "x = 1\n",
+        })
+        result = analyse(root)
+        # The root's function-body import is a root import and closes ids -> otto -> ids.
+        self.assertEqual(result.root_imports, {("otto", "otto.core.ids")})
+        self.assertEqual(result.core_path_scc_members, {"otto", "otto.core.ids"})
+        # Importing a pack from the root is also an upward core -> packs edge.
+        wired = self._tree({
+            "otto/__init__.py": "def _compose():\n    from .packs.guidance import w\n",
+            "otto/packs/__init__.py": "",
+            "otto/packs/guidance/__init__.py": "",
+            "otto/packs/guidance/w.py": "x = 1\n",
+        })
+        found = analyse(wired)
+        self.assertEqual(found.root_imports, {("otto", "otto.packs.guidance.w")})
+        self.assertEqual(found.lazy_edges, {("otto", "otto.packs.guidance.w")})
+
     def test_sibling_packs_need_a_declared_capability(self):
         root = self._tree({
             "otto/packs/__init__.py": "",
@@ -649,11 +754,103 @@ class MechanismTests(unittest.TestCase):
         self.assertTrue(ok(BOOTSTRAP, ADAPTERS) and ok(PACKS, ENGINE) and ok(ADAPTERS, CORE))
         self.assertFalse(ok(PACKS, ADAPTERS) or ok(PACKS, APPLICATION))
 
+    # -- the four negative controls (r-round-1.md Finding 2) --------------- #
+    # Finding 2: "Negative controls must reject a second privileged module,
+    # private pack reach, undeclared sibling access and lazy backedges."
+
+    def test_a_second_privileged_module_cannot_cross_onto_both_side_strata(self):
+        """Only the composition root wires ``adapters`` and ``packs`` together."""
+        privileged = {"otto/bootstrap/__init__.py": "",
+                      "otto/bootstrap/wiring.py": ("from otto.hosts.base import b\n"
+                                                   "from otto.packs.guidance.w import w\n"),
+                      "otto/hosts/__init__.py": "", "otto/hosts/base.py": "x = 1\n",
+                      "otto/packs/__init__.py": "", "otto/packs/guidance/__init__.py": "",
+                      "otto/packs/guidance/w.py": "x = 1\n"}
+        self.assertEqual(analyse(self._tree(privileged)).module_edges, set(),
+                         "the composition root reaches both side strata")
+        # The very same reach from a module that is not the composition root is a
+        # violation: a second module may not hold bootstrap's cross-strata reach.
+        second = self._tree({**privileged, "otto/engine/__init__.py": "",
+                             "otto/engine/checks.py": ("from otto.hosts.base import b\n"
+                                                       "from otto.packs.guidance.w import w\n")})
+        self.assertEqual(analyse(second).module_edges,
+                         {("otto.engine.checks", "otto.hosts.base"),
+                          ("otto.engine.checks", "otto.packs.guidance.w")})
+
+    def test_private_pack_reach_is_rejected(self):
+        """A private module of one pack is as unreachable as a public one."""
+        root = self._tree({
+            "otto/core/__init__.py": "", "otto/core/ids.py": "x = 1\n",
+            "otto/packs/__init__.py": "", "otto/packs/boards/__init__.py": "",
+            "otto/packs/boards/_internal.py": "def helper():\n    return 1\n",
+            "otto/packs/delivery/__init__.py": "",
+            "otto/packs/delivery/y.py": "from otto.packs.boards._internal import helper\n",
+            "otto/engine/__init__.py": "",
+            "otto/engine/checks.py": "from otto.packs.boards._internal import helper\n",
+        })
+        result = analyse(root)
+        # The private submodule is a module like any other: it cannot hide the reach.
+        self.assertIn("otto.packs.boards._internal", discover_modules(root))
+        self.assertEqual(result.module_edges,
+                         {("otto.packs.delivery.y", "otto.packs.boards._internal"),
+                          ("otto.engine.checks", "otto.packs.boards._internal")})
+
+    def test_undeclared_sibling_pack_access_is_rejected(self):
+        """No sibling pack, no declared capability: the only escape is empty."""
+        root = self._tree({
+            "otto/packs/__init__.py": "", "otto/packs/boards/__init__.py": "",
+            "otto/packs/boards/boards.py": "x = 1\n",
+            "otto/packs/delivery/__init__.py": "",
+            "otto/packs/delivery/y.py": "from otto.packs.boards import boards\n",
+        })
+        result = analyse(root)
+        self.assertEqual(result.module_edges,
+                         {("otto.packs.delivery.y", "otto.packs.boards.boards")})
+        # ... and it stays refused: nothing declares the capability that legalises it.
+        self.assertEqual(DECLARED_CAPABILITY_EDGES, frozenset(),
+                         "add no bypass: §2 stays intact (ruling #175/8220437405 item 1)")
+        self.assertFalse(legal("otto.packs.delivery.y", "otto.packs.boards.boards",
+                               Place(PACKS, "delivery"), Place(PACKS, "boards")))
+
+    def test_lazy_backedges_are_rejected(self):
+        """A backedge inside a function body is an edge, not a hiding place."""
+        root = self._tree({
+            "otto/packs/__init__.py": "", "otto/packs/boards/__init__.py": "",
+            "otto/packs/boards/boards.py": "def read():\n    from otto.hosts.base import b\n",
+            "otto/hosts/__init__.py": "", "otto/hosts/base.py": "x = 1\n",
+        })
+        result = analyse(root)
+        # The pack reaches a side stratum from inside a function: a lazy violation,
+        # and *not* a module-level one (so it cannot hide in ``module_edges``).
+        self.assertEqual(result.module_edges, set())
+        self.assertEqual(result.lazy_edges,
+                         {("otto.packs.boards.boards", "otto.hosts.base")})
+        # A lazy backedge to a sibling pack is caught too, and closes no blind spot.
+        sibling = self._tree({
+            "otto/packs/__init__.py": "", "otto/packs/boards/__init__.py": "",
+            "otto/packs/boards/boards.py": "def read():\n    from otto.packs.delivery import y\n",
+            "otto/packs/delivery/__init__.py": "", "otto/packs/delivery/y.py": "x = 1\n",
+        })
+        self.assertEqual(analyse(sibling).lazy_edges,
+                         {("otto.packs.boards.boards", "otto.packs.delivery.y")})
+
 
 # --------------------------------------------------------------------------- #
-# Frozen debt baseline (generated; edit only by DELETING what a change fixed).
+# The frozen P4 residual (generated; edit only by DELETING what a change fixed).
 # Format: ``src -> dst dst ...`` with the ``otto.`` prefix omitted.
 # Regenerate for review: python3 tests/test_strata_dag.py --print-baseline
+#
+# P3-R1.2b (ruling ``#175/8220437405`` item 4) partitioned the residual so that
+# **P3-owned illegal edges are zero**: every illegal pair the graph has is one of
+# the P4-deferred edges below, annotated with the P4 task that owns its
+# dissolution.  P3 closed its own: Bucket A (``cli`` -> ``config``/``exits``/
+# ``templates``/``transitions`` eager, 40 lazy ``cli`` -> … and 9 lazy
+# ``calibration.cli`` -> ``calibration.*`` — routed through ``otto.bootstrap``),
+# Bucket D (``impact`` -> ``packs.guidance.agent_tests`` — the case grammar moved
+# to ``otto.core.agent_cases``), Bucket E (``skills.documents`` ->
+# ``runtime.context`` — the ``[when]`` scoped context moved to
+# ``otto.core.scoped_context``).  What is left is the runtime/host substrate, and
+# ``plan.md`` Limit 5 keeps it where it is until P4.
 # --------------------------------------------------------------------------- #
 
 def _pairs(text: str) -> frozenset:
@@ -671,81 +868,134 @@ def _names(text: str) -> frozenset:
 
 
 # BEGIN GENERATED BASELINE
-BASELINE_EDGES = _pairs("""
-cli -> checks config exits packs.guidance.agent_tests packs.guidance.workstreams pipelines
-    skills.builder skills.installer templates transitions views
-config -> checks skills
-coordination -> hosts.issue_handoff
-gh -> effects
-hosts.fleet_observer -> wake
-hosts.session_index -> usage
-hosts.worker_helpers -> worker_brief
-hosts.worker_start -> worker_brief
-idle_detection -> hosts.worker_health
-impact -> packs.guidance.agent_tests
-records -> checks
-runtime.brief -> packs.boards.comms_inbox
-runtime.launch -> hosts.base
-runtime.lead_digest -> git
-runtime.quick_chat -> packs.boards.boards packs.boards.comms
-session_logs.archive -> hosts.worker_checkpoint
-session_logs.capture -> hosts.omp_controller
-session_logs.inventory -> hosts hosts.omp_controller
-session_logs.restore -> hosts.session_index hosts.worker_checkpoint
-shared_reads -> packs.boards.boards
-templates -> git
-wake -> hosts.worker_checkpoint hosts.worker_health packs.boards.boards shared_reads
-""")
-BASELINE_LAZY_EDGES = _pairs("""
-calibration.card -> packs.guidance.agent_tests
-calibration.cli -> calibration.capture calibration.card calibration.controller
-    calibration.corpus calibration.ec2 calibration.judge calibration.ledger calibration.models
-    calibration.providers
-calibration.controller -> runtime.allocation
-calibration.models -> runtime.allocation
-checks -> runtime.allocation runtime.routing skills.builder
-cli -> adherence declarations gh host_profile hosts.base hosts.linux_scheduler
-    hosts.session_index impact
-    packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-    packs.boards.health packs.boards.provisioning packs.delivery.broker
-    packs.delivery.consumer_contract packs.delivery.dispatch_types
-    packs.delivery.dispatch_views packs.delivery.release_graph permissions runs
-    runtime.allocation runtime.directory runtime.github_authority runtime.lanes runtime.launch
-    runtime.lead_digest runtime.quick_chat runtime.routing runtime.schedules skills.documents
-    usage wake
-config -> declarations packs.boards.correspondence runtime.schedules templates
-effects -> packs.boards.boards
-gh -> packs.boards.boards
-hosts.worker_start -> session_logs.inventory
-packs.boards.boards -> hosts
-packs.boards.correspondence -> hosts.session_index
-packs.delivery.dispatch_ports -> hosts.schedule
-packs.delivery.dispatch_types -> packs.boards.health
-runtime.admission -> hosts.worker_limits
-skills.documents -> runtime.context
-templates -> packs.delivery.delivery_navigation skills.documents
-views -> packs.delivery.delivery_navigation packs.guidance.workstreams skills.documents
-wake -> packs.boards.comms
-""")
+
+#: The P4-deferred runtime/host residual, one entry per illegal **module-level**
+#: edge, keyed by ``(src, dst)``; the value is the P4 task that owns dissolving it
+#: (``plan.md`` Limit 5: "the runtime/host substrate stays where it is until P4").
+#: Nothing here is P3's: ``test_p3_owned_illegal_edges_are_zero`` holds the two
+#: tables equal to the graph's, so a new illegal edge fails and a stale entry
+#: fails.  Bucket B is the ruling's ``hosts`` ↔ ``runtime``/``session_logs``/
+#: ``wake``/``idle_detection``/``coordination``/``packs.boards``/
+#: ``packs.delivery.dispatch_ports`` set; Bucket C is ``runtime.quick_chat``/
+#: ``wake``/``shared_reads`` → ``packs.boards.*``.
+P4_DEFERRED_RUNTIME_HOST_EDGES = {
+    # -- Bucket B: the host substrate ↔ every runtime-side authority --------- #
+    ("otto.coordination", "otto.hosts.issue_handoff"):
+        "P4-2a — the one Git CAS coordination adapter over refs/otto/coordination",
+    ("otto.hosts.fleet_observer", "otto.wake"):
+        "P4-2b — the wake lease becomes a headless port",
+    ("otto.hosts.session_index", "otto.usage"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.hosts.worker_helpers", "otto.worker_brief"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.hosts.worker_start", "otto.worker_brief"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.idle_detection", "otto.hosts.worker_health"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.runtime.launch", "otto.hosts.base"):
+        "P4-3 — the runtime leaf reads the host binding store (P4-4 cuts its backend reach)",
+    ("otto.session_logs.archive", "otto.hosts.worker_checkpoint"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.session_logs.capture", "otto.hosts.omp_controller"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.session_logs.inventory", "otto.hosts"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.session_logs.inventory", "otto.hosts.omp_controller"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.session_logs.restore", "otto.hosts.session_index"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.session_logs.restore", "otto.hosts.worker_checkpoint"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.wake", "otto.hosts.worker_checkpoint"):
+        "P4-2b — the wake lease becomes a headless port",
+    ("otto.wake", "otto.hosts.worker_health"):
+        "P4-2b — the wake lease becomes a headless port",
+    # -- Bucket C: the runtime chat/wake substrate → the boards pack --------- #
+    ("otto.runtime.quick_chat", "otto.packs.boards.boards"):
+        "P4-2b — the chat wiring moves onto the Git CAS authority",
+    ("otto.runtime.quick_chat", "otto.packs.boards.comms"):
+        "P4-2b — the chat wiring moves onto the Git CAS authority",
+    ("otto.wake", "otto.packs.boards.boards"):
+        "P4-2b — the wake lease becomes a headless port",
+    ("otto.shared_reads", "otto.packs.boards.boards"):
+        "P4-3 — the shared GitHub read loses its boards reach",
+    # -- the runtime substrate's remaining side-strata reach ----------------- #
+    # Not in the ruling's B/C enumeration (`wake` reads the GitHub adapter's
+    # shared-read cache rather than a board), but the same substrate and the same
+    # owner; recorded here rather than left in a bucket of one.
+    ("otto.wake", "otto.shared_reads"):
+        "P4-2b — the wake lease becomes a headless port",
+}
+
+#: The same partition for the pairs that occur **only** inside function bodies
+#: (``BASELINE_LAZY_EDGES``): a backedge may not hide in a call site.
+P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES = {
+    # -- Bucket B ----------------------------------------------------------- #
+    ("otto.hosts.worker_start", "otto.session_logs.inventory"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.packs.boards.boards", "otto.hosts"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.packs.boards.correspondence", "otto.hosts.session_index"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    ("otto.packs.delivery.dispatch_ports", "otto.hosts.schedule"):
+        "P4-5b — the dispatch runner reads the host's durable schedules",
+    ("otto.runtime.admission", "otto.hosts.worker_limits"):
+        "P4-3 — clear the measured runtime/hosts residuals",
+    # -- Bucket C ----------------------------------------------------------- #
+    ("otto.wake", "otto.packs.boards.comms"):
+        "P4-2b — the wake lease becomes a headless port",
+    # -- checked, not closed: transfers with Bucket C (ruling item 4) -------- #
+    # ``dispatch_types.Finding.to_dict`` projects through the one P1-3 home.  The
+    # delegation *is* pinned: ``tests/test_read_model_neutrality.py:137-149``
+    # requires `project_finding`'s only top-level definition to be
+    # ``otto/packs/boards/health.py`` **and** requires this module to carry
+    # ``from ..boards.health import project_finding`` (level 2) literally, so any
+    # P3 port that removed the import would make that assertion untrue.  The P3
+    # disposition is therefore the ruling's second branch: document the transfer.
+    ("otto.packs.delivery.dispatch_types", "otto.packs.boards.health"):
+        "P4-2b/P5 — pinned by tests/test_read_model_neutrality.py:137-149 "
+        "(one-home projection); transfers with Bucket C",
+}
+
+BASELINE_EDGES = frozenset(P4_DEFERRED_RUNTIME_HOST_EDGES)
+BASELINE_LAZY_EDGES = frozenset(P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES)
 BASELINE_CLI_IMPORTS = _pairs("""
 """)
 BASELINE_CORE_PATH_SCC_MEMBERS = _names("""
-adherence builtins checks config conformance declarations effects managed_models
-packs.boards.boards packs.boards.comms packs.boards.comms_inbox packs.boards.correspondence
-packs.boards.health packs.delivery.delivery_navigation packs.guidance.agent_tests
-packs.guidance.workstreams pipelines records relationships runtime runtime.allocation
-runtime.brief runtime.lanes runtime.launch runtime.supervisor skills.builder skills.documents
-templates transitions views
 """)
 #: The non-trivial SCCs outside the core path.  Philosophy §2 requires zero only
 #: in ``core``/``workspace``/``engine``; these are frozen so they cannot grow.
+#: Peeling a pack *out* of the core path needs no entry here when what is left
+#: is acyclic: P3-F1l removed every core-path import of ``otto.packs.boards.*``
+#: (``config``/``effects``/``runtime.brief``), and the boards pack that remained
+#: (``boards`` ← ``comms``/``comms_inbox``/``correspondence``/``health``) has no
+#: cycle at all, so it is several singletons and not an SCC.  P3-F1m peeled the
+#: ``runtime`` pack out the same way — ``config`` read ``WAKE_OWNERS`` from
+#: ``runtime.schedules`` and ``checks`` read the routing and allocation readers
+#: directly — and both now reach a moved home in ``core`` or the engine's
+#: registration seam; unlike the boards pack, what is left of the runtime pack is
+#: still cyclic (its members reach ``config``/``views`` lazily), so it is frozen
+#: below instead of dissolving.  P3-F1n peeled the four remaining ``workspace``
+#: modules — ``config``, ``records``, ``pipelines``, ``relationships`` — off the
+#: core path the same way: the declared-table grammar moved to its one home in
+#: ``core.declared_table``, the ``otto.toml`` grammar and its walker to
+#: ``core.declaration_grammar``, and the engine callables ``config`` composes
+#: (``CheckPolicy``, ``_DeclaredBatchProvider``, ``rule_factory`` and the
+#: organisation trio) over the engine's declared seam in ``core.engine_seams``.
+#: Nothing new is deferred — with ``records``/``config`` no longer reaching
+#: ``checks``, the four are acyclic.  P3-F1o then dissolved the last core-path
+#: SCC, the eight ``engine`` modules (``builtins``, ``checks``, ``conformance``,
+#: ``declarations``, ``effects``, ``templates``, ``transitions``, ``views``), by
+#: handing their upward callables over the same declared seam in
+#: ``core.engine_seams``, so ``BASELINE_CORE_PATH_SCC_MEMBERS`` above is empty.
 #: ``hosts`` is the host substrate — **DEFERRED to P4** (the headless-runtime
 #: project owns it; P3 "may not move the runtime") — and exists only through
 #: function-body imports.  ``session_logs`` is outside both §2's SCC rule and
 #: P4's stated scope; it is frozen so it is visible and cannot grow.  The
 #: runtime-substrate SCC frozen here at ``18f71ae0`` fused into the core-path
-#: SCC at ``17ef7d4d`` (its members now sit in ``BASELINE_CORE_PATH_SCC_MEMBERS``
-#: above); the T1 delta inventory §8 records why.  Nothing else is deferred.
+#: SCC at ``17ef7d4d``; P3-F1n re-classified it back out, and it is frozen
+#: below under "runtime substrate"; the T1 delta inventory §8 records why.
+#: Nothing else is deferred.
 DEFERRED_SCCS = {
     "controller: P4-5a host-local leaf, frozen": _names("""
         controller controller.fence controller.runner controller.shadow"""),
@@ -776,6 +1026,27 @@ DEFERRED_SCCS = {
         packs.delivery.dispatch_admission packs.delivery.dispatch_capacity
         packs.delivery.dispatch_config packs.delivery.dispatch_ports
         packs.delivery.dispatch_state"""),
+    # Isolated by P3-F1j: the engine's authored-document and workstream-section
+    # readers now arrive over the registration seams (``checks``, ``templates``,
+    # ``views``) the guidance pack fills at import, so the pack's own cycle fell
+    # out of the core-path SCC. No ``core``/``workspace``/``engine`` module is a
+    # member; frozen here so it cannot grow, and handed to P5 (pack-boundary
+    # consolidation) for dissolution.
+    "packs.guidance: isolated by P3-F1j, frozen for P5": _names("""
+        packs.guidance.agent_tests packs.guidance.workstreams skills.builder
+        skills.documents"""),
+    # Isolated by P3-F1m: the core path's three remaining imports of the runtime
+    # pack are gone (``config`` read ``WAKE_OWNERS`` from ``runtime.schedules``;
+    # ``checks`` read the routing and allocation readers directly), so the pack's
+    # own cycle fell out of the core-path SCC. ``WAKE_OWNERS`` moved to its one
+    # home in ``core.schedules`` and the two reader sets arrive over the engine's
+    # registration seam, which ``runtime.routing``/``runtime.allocation`` fill at
+    # import. It touches zero ``core``/``workspace``/``engine`` modules; frozen
+    # here so it cannot grow, and handed to P4 (the headless-runtime project,
+    # which owns ``runtime``) for dissolution.
+    "runtime pack: isolated by P3-F1m, frozen for P4": _names("""
+        adherence managed_models runtime runtime.allocation runtime.brief
+        runtime.lanes runtime.launch runtime.supervisor"""),
 }
 # END GENERATED BASELINE
 
@@ -799,8 +1070,21 @@ def _render_baseline() -> str:
         return "\n".join(textwrap.wrap(" ".join(sorted(n[len(PACKAGE) + 1:] for n in names)), 96,
                                        break_long_words=False))
 
-    out = [f'BASELINE_EDGES = _pairs("""\n{pairs_block(result.module_edges)}\n""")',
-           f'BASELINE_LAZY_EDGES = _pairs("""\n{pairs_block(result.lazy_edges)}\n""")',
+    def owner_block(pairs, owners):
+        """The frozen table's own format: one ``(src, dst): owner`` entry per pair."""
+        lines = []
+        default_owner = "P4-<owner> — say why it is P4\u2019s"
+        for pair in sorted(pairs):
+            lines.append(f'    {pair!r}:')
+            lines.append(f'        {owners.get(pair, default_owner)!r},')
+        return "\n".join(lines)
+
+    out = ['P4_DEFERRED_RUNTIME_HOST_EDGES = {',
+           owner_block(result.module_edges, P4_DEFERRED_RUNTIME_HOST_EDGES),
+           '}',
+           'P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES = {',
+           owner_block(result.lazy_edges, P4_DEFERRED_RUNTIME_HOST_LAZY_EDGES),
+           '}',
            f'BASELINE_CLI_IMPORTS = _pairs("""\n{pairs_block(result.cli_imports)}\n""")',
            f'BASELINE_CORE_PATH_SCC_MEMBERS = _names("""\n{names_block(result.core_path_scc_members)}\n""")']
     deferred = [f"    {tuple(sorted(s))!r}: ..." for s in sorted(result.side_sccs, key=lambda s: sorted(s))]

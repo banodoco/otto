@@ -41,7 +41,18 @@ from .send import (Confirmation, Credentials, Destination, SendEffect, SendError
                    SendRecord, SendSpec, SQLiteStore, content_digest, safe_send)
 from .core.board_codec import (BoardFormatError, BoardMessage, _validate_header_value,
                                format_message, validate_body_form, validate_task_field)
-from .core.board_reader import message_marker
+# The board grammar, its canonical markers and the continuation grammar have one
+# home in ``core`` (§2 keeps ``engine`` from importing ``packs``); the write
+# transport here reads them from there, never through the ``boards`` pack.
+from .core.board_reader import (
+    COMMENTS_CAP, ConditionalBoardReader, FetchResult, MAX_SEGMENTS,
+    continuation_line, continuation_link, is_successor_marker, message_marker,
+    resolve_segments, segment_key, successor_marker,
+)
+# The one owner/name rule has its home in ``core`` (P3-R1.2): this engine module
+# and the ``adapters`` GitHub reader (:mod:`otto.gh`) both name a repository the
+# same way without an ``adapters -> engine`` edge.
+from .core.github_names import repository_name
 
 #: The pack's promotion-readback validator, declared at import (§2 forbids
 #: ``engine`` from importing ``packs``).  See :func:`register_promotion_outcome`.
@@ -493,17 +504,8 @@ def _ticked_cell(value: str, suffix: str | None) -> str:
     return "[x]" + value[3:] if suffix is None else "[x]" + (" " + suffix if suffix else "")
 
 
-def _repository_name(repo):
-    """One owner/name rule for every GitHub call Otto makes."""
-    if (not isinstance(repo, str)
-            or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", repo)
-            or repo.split("/")[1] in (".", "..")):
-        raise ValueError("GitHub repository must be owner/name")
-    return repo
-
-
 def _repository(repo):
-    return "/repos/" + _repository_name(repo) + "/issues"
+    return "/repos/" + repository_name(repo) + "/issues"
 
 
 def _single_line(value, label):
@@ -720,7 +722,7 @@ def _board_edit_issue(endpoint, body, credentials):
         raise ValueError("invalid GitHub board request")
     with _gh_body_file(body) as path:
         status, _ = _gh_run(["issue", "edit", match.group(2), "--repo",
-                             _repository_name(match.group(1)), "--body-file", path])
+                             repository_name(match.group(1)), "--body-file", path])
     if status != 0:
         raise ValueError("GitHub board request could not be verified")
 
@@ -736,7 +738,7 @@ def _repository_access(destination, fetch):
     if match is None:
         raise SendError("credentials")
     try:
-        repository = _repository_name(match.group(1))
+        repository = repository_name(match.group(1))
         item = fetch("/repos/" + repository)
     except Exception:
         raise SendError("credentials") from None
@@ -1100,7 +1102,7 @@ def _native_create_issue(repo: str, title: str, body: str, marker: str, *,
     All callers must configure the same shared store and permitted poster.
     A prior unbound marker refuses; an attempted operation only looks up.
     """
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     endpoint = _repository(repo)
     _single_line(title, "issue title")
     body = _marked_body(body, marker)
@@ -1116,7 +1118,7 @@ def _native_create_issue(repo: str, title: str, body: str, marker: str, *,
 def _native_comment_issue(repo: str, number: int, body: str, marker: str, *,
                   reconcile: bool = False) -> Effect:
     """Post one comment, or read back its original verified provider identity."""
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     base = _repository(repo)
     if type(number) is not int or number < 1:
         raise ValueError("GitHub issue number must be a positive integer")
@@ -1292,7 +1294,6 @@ def _body_digest(body):
 def create_issue(repo: str, title: str, body: str, marker: str, *,
                  labels: tuple[str, ...] = (), reconcile: bool = False) -> Effect:
     """Native issue create; reserved rollover keys belong to the board writer."""
-    from .packs.boards import boards
     effect = _native_create_issue(repo, title, body, marker, labels=labels, reconcile=reconcile)
     path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
@@ -1300,7 +1301,7 @@ def create_issue(repo: str, title: str, body: str, marker: str, *,
     def guard():
         if board_binding(repo) != (path, poster):
             raise SendError("authorization")
-        if (boards.is_successor_marker(marker)
+        if (is_successor_marker(marker)
                 or store.metadata("message", marker) is not None):
             raise SendError("operation-collision")
 
@@ -1324,16 +1325,15 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
     A new raw native create must not bypass a registered board's capacity
     reservations. Both paths use the same writer lock and native send fence.
     """
-    from .packs.boards import boards
     effect = _native_comment_issue(repo, number, body, marker, reconcile=reconcile)
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     path, poster = board_binding(repo)
     store = _BoardRoutingStore(path)
 
     def guard():
         if board_binding(repo) != (path, poster):
             raise SendError("authorization")
-        if boards.is_successor_marker(marker):
+        if is_successor_marker(marker):
             raise SendError("operation-collision")
         route = store.metadata("message", marker)
         if route is not None:
@@ -1341,7 +1341,7 @@ def comment_issue(repo: str, number: int, body: str, marker: str, *,
             if (not isinstance(root, str) or root.rpartition("#")[0] != repo
                     or route.get("issue") != number or route.get("poster") != poster):
                 raise SendError("operation-collision")
-        if route is not None or store.metadata("segment", boards.segment_key(repo, number)) is not None:
+        if route is not None or store.metadata("segment", segment_key(repo, number)) is not None:
             row = store.read(marker)
             if row is None or row.state not in ("attempted", "confirmed"):
                 raise ValueError("managed board segment: use logical board post for a new write")
@@ -1370,7 +1370,6 @@ def _root_declared_runs(issue) -> tuple[str, ...]:
     longer than one names a body whose block declares several runs at once; no
     single one is canonical on the issue's word alone.
     """
-    from .packs.boards import boards
 
     body = issue.get("body") if isinstance(issue, dict) else None
     if not isinstance(body, str) or not body.strip():
@@ -1394,7 +1393,7 @@ def _root_declared_runs(issue) -> tuple[str, ...]:
             if not value or any(c.isspace() for c in value):
                 return ()
             try:
-                boards._validate_header_value("run", value)
+                _validate_header_value("run", value)
             except Exception:
                 return ()
             found.append(value)
@@ -1417,8 +1416,7 @@ def _root_declared_run(issue) -> str | None:
 
 class _BoardRouter:
     def __init__(self, repo, root, body, marker, run, logical_board, reconcile):
-        from .packs.boards import boards
-        self.repo = _repository_name(repo).lower()
+        self.repo = repository_name(repo).lower()
         if type(root) is not int or root < 1:
             raise ValueError("GitHub board root issue must be a positive integer")
         _single_line(run, "board run")
@@ -1432,9 +1430,9 @@ class _BoardRouter:
         if type(reconcile) is not bool:
             raise ValueError("reconcile must be boolean")
         self.root, self.run, self.requested_board = root, run, logical_board
-        self.root_key = boards.segment_key(self.repo, root)
+        self.root_key = segment_key(self.repo, root)
         self.body, self.marker = _marked_body(body, marker), marker
-        if boards.is_successor_marker(marker):
+        if is_successor_marker(marker):
             raise SendError("operation-collision")
         self.digest = content_digest(json.dumps({"body": self.body}, sort_keys=True,
                                                separators=(",", ":"), ensure_ascii=True).encode("ascii"))
@@ -1443,7 +1441,6 @@ class _BoardRouter:
         self.reconcile = reconcile
 
     def _reader(self, credentials):
-        from .packs.boards.boards import ConditionalBoardReader, FetchResult
         # Fresh reader per observation: never make a routing decision from a
         # memoized pre-mutation count or link. Use the same verified account
         # and fixed HTTPS authority as the native write adapter.
@@ -1489,7 +1486,6 @@ class _BoardRouter:
         return route, row, native
 
     def _snapshot(self):
-        from .packs.boards import boards
         if board_binding(self.repo) != (self.path, self.poster):
             raise SendError("authorization")
         route, row, native = self._existing()
@@ -1512,9 +1508,9 @@ class _BoardRouter:
         creds = board_credentials(Destination("github", _repository(self.repo)
                                                + "/" + str(self.root), self.poster, self.poster))
         reader = self._reader(creds)
-        segments = boards.resolve_segments(reader, repository=self.repo,
-                                           root_issue=self.root, run=self.run, logical_board=board)
-        if boards.continuation_link(segments[0][1].get("body"), "predecessor") is not None:
+        segments = resolve_segments(reader, repository=self.repo,
+                                    root_issue=self.root, run=self.run, logical_board=board)
+        if continuation_link(segments[0][1].get("body"), "predecessor") is not None:
             raise ValueError("board post requires the configured root, not a continuation segment")
         declared_run = _root_declared_run(segments[0][1])
         if declared_run is not None and declared_run != self.run:
@@ -1522,7 +1518,7 @@ class _BoardRouter:
                 f"board root {self.root_key} declares run {declared_run!r}, "
                 f"refusing to bind {self.run!r}")
         if board is None:
-            forward = boards.continuation_link(segments[0][1].get("body"), "successor")
+            forward = continuation_link(segments[0][1].get("body"), "successor")
             board = forward["board"] if forward is not None else f"issue-{self.root}"
         binding = {"board": board, "run": self.run, "poster": self.poster}
         if route is not None and route.get("board") != board:
@@ -1534,11 +1530,10 @@ class _BoardRouter:
         return binding, segments, metadata, creds, route, row, target
 
     def _successor_spec(self, binding, predecessor):
-        from .packs.boards import boards
-        key = boards.segment_key(self.repo, predecessor)
-        marker = boards.successor_marker(self.repo, predecessor)
-        back = boards.continuation_line("predecessor", key=key, board=binding["board"],
-                                        run=binding["run"])
+        key = segment_key(self.repo, predecessor)
+        marker = successor_marker(self.repo, predecessor)
+        back = continuation_line("predecessor", key=key, board=binding["board"],
+                                 run=binding["run"])
         title = f"Board continuation after #{predecessor}"
         payload = {"title": title, "body": _marked_body(back, marker), "labels": []}
         digest = content_digest(json.dumps(payload, sort_keys=True, separators=(",", ":"),
@@ -1598,10 +1593,9 @@ class _BoardRouter:
 
     def _observe(self, binding, segments, reader):
         """Check registered ownership and receipts against the reciprocal chain."""
-        from .packs.boards import boards
         metadata = {}
         for index, (number, issue) in enumerate(segments):
-            key = boards.segment_key(self.repo, number)
+            key = segment_key(self.repo, number)
             repo_url = issue.get("repository_url")
             if (not isinstance(repo_url, str)
                     or repo_url.lower() != ("https://api.github.com/repos/" + self.repo).lower()
@@ -1649,9 +1643,8 @@ class _BoardRouter:
         return metadata
 
     def _persist_snapshot(self, binding, metadata):
-        from .packs.boards import boards
         self.store.publish(("root", self.root_key, binding), *(
-            ("segment", boards.segment_key(self.repo, number), record)
+            ("segment", segment_key(self.repo, number), record)
             for number, record in metadata.items()))
 
     def _unbound(self, segments, credentials):
@@ -1677,8 +1670,7 @@ class _BoardRouter:
 
     def _successor(self, binding, predecessor, metadata, creds):
         """Create/recover one successor, journal its receipt, then link it."""
-        from .packs.boards import boards
-        key = boards.segment_key(self.repo, predecessor)
+        key = segment_key(self.repo, predecessor)
         title, back, marker, _ = self._successor_spec(binding, predecessor)
         effect = _native_create_issue(self.repo, title, back, marker)
         effect.needed()
@@ -1690,11 +1682,11 @@ class _BoardRouter:
         if successor == predecessor:
             raise SendError("confirmation")
         old = self._reader(creds).get_issue(self.repo, predecessor)
-        if boards.continuation_link(old.get("body"), "successor") is not None:
+        if continuation_link(old.get("body"), "successor") is not None:
             raise ValueError("board continuation changed during successor preparation")
-        forward = boards.continuation_line("successor",
-                                           key=boards.segment_key(self.repo, successor),
-                                           board=binding["board"], run=binding["run"])
+        forward = continuation_line("successor",
+                                    key=segment_key(self.repo, successor),
+                                    board=binding["board"], run=binding["run"])
         before = old.get("body")
         desired = (before + "\n\n" if before else "") + forward
         link = metadata["link"]
@@ -1726,20 +1718,18 @@ class _BoardRouter:
         # lost PATCH reply. It marks this prepared receipt linked durably.
 
     def _reserve(self, binding, metadata, issue, *, previous_send=False):
-        from .packs.boards import boards
         segment = metadata[issue]
-        if not previous_send and segment["floor"] >= boards.COMMENTS_CAP:
+        if not previous_send and segment["floor"] >= COMMENTS_CAP:
             raise ValueError("board segment has no unreserved capacity")
         route = dict(self._route_fields(), board=binding["board"], issue=issue)
         # One atomic commit before a possible send: a crash cannot free a
         # slot or change the operation's chosen native target. A failed
         # attempt consumes its slot conservatively until custody is resolved.
         self.store.publish(("message", self.marker, route),
-                           ("segment", boards.segment_key(self.repo, issue),
+                           ("segment", segment_key(self.repo, issue),
                             dict(segment, floor=segment["floor"] + (not previous_send))))
 
     def apply(self):
-        from .packs.boards import boards
         with self.store.writer():
             binding, segments, metadata, creds, route, row, target = self._snapshot()
             if self.reconcile and row is None:
@@ -1756,24 +1746,24 @@ class _BoardRouter:
                     tail = segments[-1][0]
                     floor = metadata[tail]["floor"]
                     pending = (metadata[tail]["link"] is not None
-                               or self.store.read(boards.successor_marker(self.repo, tail)) is not None)
-                    if floor < boards.COMMENTS_CAP - 1 and not pending:
+                               or self.store.read(successor_marker(self.repo, tail)) is not None)
+                    if floor < COMMENTS_CAP - 1 and not pending:
                         target = tail
                         break
-                    if len(segments) >= boards.MAX_SEGMENTS:
+                    if len(segments) >= MAX_SEGMENTS:
                         raise ValueError("board continuation chain limit reached")
                     self._successor(binding, tail, metadata[tail], creds)
                     binding, segments, metadata, creds, _, _, _ = self._snapshot()
                     self._persist_snapshot(binding, metadata)
                     if tail == segments[-1][0]:
                         raise ValueError("successor is not discoverable from the configured root")
-                    if metadata[tail]["floor"] < boards.COMMENTS_CAP:
+                    if metadata[tail]["floor"] < COMMENTS_CAP:
                         target = tail
                         break
             if route is None:
                 self._reserve(binding, metadata, target,
                               previous_send=row is not None and row.state in ("attempted", "confirmed"))
-            if (row is None or row.state == "ready") and dict(segments)[target]["comments"] >= boards.COMMENTS_CAP:
+            if (row is None or row.state == "ready") and dict(segments)[target]["comments"] >= COMMENTS_CAP:
                 raise ValueError("reserved board segment is full; inspect operation custody")
             effect = self._native(target)
             result = effect.apply()
@@ -1858,9 +1848,8 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
     requested run the live header contradicts is still refused, and a multi-run
     body refuses unless the stored row or the caller names one of its runs.
     """
-    from .packs.boards import boards
 
-    repo = _repository_name(repo).lower()
+    repo = repository_name(repo).lower()
     if type(root) is not int or root < 1:
         raise ValueError("GitHub board root issue must be a positive integer")
     if run is not None:
@@ -1873,7 +1862,7 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
     if type(dry_run) is not bool:
         raise ValueError("dry_run must be boolean")
 
-    root_key = boards.segment_key(repo, root)
+    root_key = segment_key(repo, root)
     path, bound_poster = board_binding(repo)
     poster = bound_poster if poster is None else poster
     store = _BoardRoutingStore(path)
@@ -1884,9 +1873,9 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
         creds = board_credentials(Destination("github", _repository(repo)
                                               + "/" + str(root), poster, poster))
         api = github_cli_api if board_transport_mode() == "gh" else github_api
-        reader = boards.ConditionalBoardReader(
-            lambda endpoint, etag: boards.FetchResult(200, None, api("GET", endpoint,
-                                                                     credentials=creds)),
+        reader = ConditionalBoardReader(
+            lambda endpoint, etag: FetchResult(200, None, api("GET", endpoint,
+                                                             credentials=creds)),
             scope="board-repair", cache_dir=None)
         issue = reader.get_issue(repo, root)
         repo_url = issue.get("repository_url")
@@ -1895,7 +1884,7 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
                 or "pull_request" in issue
                 or (issue.get("body") is not None and not isinstance(issue["body"], str))):
             raise ValueError("board issue does not verify its native repository/body")
-        if boards.continuation_link(issue.get("body"), "predecessor") is not None:
+        if continuation_link(issue.get("body"), "predecessor") is not None:
             raise ValueError("board repair requires the configured root, not a continuation segment")
         binding = store.metadata("root", root_key)
         stored_run = binding.get("run") if isinstance(binding, dict) else None
@@ -1919,7 +1908,7 @@ def repair_board_root_run(repo: str, root: int, *, run: str | None = None,
             # Headerless: reconcile to the run the stored row already holds.
             declared_run = stored_run
         segment = store.metadata("segment", root_key)
-        if (boards.continuation_link(issue.get("body"), "successor") is not None
+        if (continuation_link(issue.get("body"), "successor") is not None
                 or (segment is not None and segment.get("link") is not None)):
             raise ValueError(
                 f"board root {root_key} has a continuation link; refusing to rewrite root run")

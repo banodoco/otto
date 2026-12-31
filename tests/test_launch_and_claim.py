@@ -598,6 +598,9 @@ class CliTests(LaunchCase):
         launch = subcommands.choices["launch"]
         self.assertEqual({action.dest for action in launch._actions
                           if action.required}, {"role", "target"})
+        task = next(action for action in launch._actions if action.dest == "task")
+        self.assertEqual(task.option_strings, ["--task"])
+        self.assertIsNone(task.default)
 
     def test_a_cli_launch_then_claim_round_trip(self):
         self.write_profile()
@@ -655,6 +658,112 @@ class CliTests(LaunchCase):
 
     def test_the_default_state_dir_lives_under_the_otto_home(self):
         self.assertEqual(default_state_dir(), self.root / "otto-home" / "launch")
+
+
+# --------------------------------------------------------------------------- #
+# card scope — `--task` names the one card a worker/reviewer launch works
+# --------------------------------------------------------------------------- #
+class CardScopeLaunchTests(LaunchCase):
+    """A card-scoped role renders the named card, and refuses a guessed scope.
+
+    ``--task`` is the one card the role works and its single project is named by
+    ``--project``. An incomplete or ambiguous card scope refuses rather than
+    silently rendering the wrong scope, and a bare (no-project) launch by a
+    card-scoped role keeps the reference-scope behaviour it has always had.
+    """
+
+    #: The canonical card table, as `dev/projects/<project>/tasks.md` ships it.
+    CARD_TABLE = ("| Task | Route | Depends on | Scope | Proof | Progress |\n"
+                  "| --- | --- | --- | --- | --- | --- |\n"
+                  "| {card} | N | — | alpha | focused | [ ] |\n")
+
+    def write_card(self, project="timeline-fit", card="TF-1", *, under="dev"):
+        """Write one project's card table under ``<workspace>/<under>/projects``."""
+        directory = self.workspace / under / "projects" / project
+        directory.mkdir(parents=True, exist_ok=True)
+        (directory / "tasks.md").write_text(self.CARD_TABLE.format(card=card),
+                                            encoding="utf-8")
+        return project, card
+
+    def test_a_worker_launch_renders_exactly_the_named_card(self):
+        project, card = self.write_card()
+
+        payload = self.launch(role="worker", target="banodoco/otto#175",
+                              projects=[project], task=card)
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertIn(f"- **Card:** `{card}`", payload["launch_text"])
+        self.assertIn(f"dev/projects/{project}/tasks.md", payload["launch_text"])
+        self.assertNotIn("(no lane and no project/task given)", payload["launch_text"])
+
+    def test_a_reviewer_launch_renders_the_card_from_the_projects_layout(self):
+        project, card = self.write_card(under="")
+
+        payload = self.launch(role="reviewer", target="banodoco/otto#175",
+                              projects=[project], task=card)
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertIn(f"- **Card:** `{card}`", payload["launch_text"])
+        self.assertIn(f"projects/{project}/tasks.md", payload["launch_text"])
+
+    def test_the_cli_launch_takes_project_and_task_and_renders_the_card(self):
+        project, card = self.write_card()
+        self.write_profile()
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with redirect_stdout(stdout), redirect_stderr(stderr):
+            code = cli.main([
+                "--root", str(self.workspace), "launch", "--role", "reviewer",
+                "--target", "banodoco/otto#175", "--project", project, "--task", card,
+                "--workspace-name", "astrid-dev", "--backend", "manual",
+                "--profile", str(self.profile_path), "--state-dir", str(self.state),
+                "--json"])
+        self.assertEqual(code, 0, stderr.getvalue())
+        payload = json.loads(stdout.getvalue())
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertIn(f"- **Card:** `{card}`", payload["launch_text"])
+
+    def test_a_card_scoped_role_naming_a_project_without_a_task_refuses(self):
+        self.write_card()
+
+        payload = self.launch(role="worker", target="banodoco/otto#175",
+                              projects=["timeline-fit"])
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIsNone(payload["appointment"])
+        self.assertIn("--task", payload["reasons"][0])
+
+    def test_a_card_scope_naming_several_projects_refuses(self):
+        payload = self.launch(role="worker", target="banodoco/otto#175",
+                              projects=["timeline-fit", "loop"], task="TF-1")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIn("ambiguous", payload["reasons"][0])
+
+    def test_a_card_scope_naming_no_project_refuses(self):
+        payload = self.launch(role="reviewer", target="banodoco/otto#175",
+                              projects=[], task="TF-1")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIn("exactly one --project", payload["reasons"][0])
+
+    def test_a_card_that_is_not_in_the_project_refuses(self):
+        self.write_card()
+
+        payload = self.launch(role="worker", target="banodoco/otto#175",
+                              projects=["timeline-fit"], task="ghost")
+
+        self.assertFalse(payload["ok"])
+        self.assertTrue(payload["refused"])
+        self.assertIn("not found in tasks.md", payload["reasons"][0])
+
+    def test_a_bare_card_scoped_launch_still_renders_a_reference_scope(self):
+        payload = self.launch(role="worker", target="banodoco/otto#175", projects=[])
+
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertIn("Documents (read from disk", payload["launch_text"])
 
 
 # --------------------------------------------------------------------------- #
@@ -908,14 +1017,21 @@ class LeadLaunchRubricTests(LaunchCase):
         self.assertEqual(rubric["brief_path"], "releases/organisations.md")
         self.assertEqual(rubric["machine_type"], "t3.small")
         self.assertEqual({lane["lane"] for lane in rubric["lanes"]},
-                         {"templates", "multi-repo-delivery", "runtime-and-allocation"})
+                         {"templates", "workspace-practices", "multi-repo-delivery",
+                          "runtime-and-allocation"})
         self.assertEqual(
             {lane["lane"]: lane["run_mode"] for lane in rubric["lanes"]},
             {"templates": "programmatic-dispatcher",
+             "workspace-practices": "programmatic-dispatcher",
              "multi-repo-delivery": "frozen/read-only",
              "runtime-and-allocation": "programmatic-dispatcher"})
         self.assertIn("`releases/organisations/briefs/templates.md`", text)
-        self.assertIn("declared; not started yet", text)
+        # Dispatch mode describes future routing. Check the start decision and pending state on this lane.
+        practices, = (line for line in text.splitlines()
+                      if line.startswith("| `workspace-practices` |"))
+        self.assertIn("queued, start authorised", practices)
+        self.assertIn("`releases/organisations/briefs/workspace-practices.md`", practices)
+        self.assertIn("declared; not started yet", practices)
         self.assertIn("owner hold: no migration", text)
         self.assertIn("the template model, inheritance and upgrade", text)
         self.assertIn("otto-organisations-lead-3h", text)

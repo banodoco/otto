@@ -17,7 +17,7 @@ The mechanical allowlist checks the full current parser.
 | Verb | Positionals | Flags | Notes |
 | --- | --- | --- | --- |
 | `(root)` | — | `--root`, `--version` | — |
-| `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state |
+| `new` | `directory`, `slug` | `--apply`, `--ci`, `--name`, `--pack-source`, `--pin-commit`, `--pin-tag`, `--preview`, `--repo-root`, `--root`, `--template`, `--title`, `--without-vision` | path/state; `--pack-source` (P3-R1.4) carries an existing workspace's declared `[[packs]]` selection into the fresh workspace |
 | `setup` | — | `--apply`, `--candidate`, `--ci`, `--context`, `--intake`, `--owner`, `--protect-path`, `--repo-root` | role/actor, path/state |
 | `settings` | — | — | — |
 | `pin-instructions` | — | `--ack`, `--actor-session`, `--for`, `--json` | role/actor, output, local acknowledgement |
@@ -127,7 +127,7 @@ The mechanical allowlist checks the full current parser.
 | `schedule disable` | — | `--backend`, `--dry-run`, `--json`, `--name`, `--state-dir`, `--unit-dir` | output, path/state |
 | `schedule remove` | — | `--backend`, `--dry-run`, `--json`, `--name`, `--state-dir`, `--unit-dir` | output, path/state |
 | `schedule doctor` | — | `--backend`, `--json`, `--name`, `--state-dir`, `--unit-dir` | output, path/state |
-| `launch` | — | `--assignment`, `--backend`, `--board`, `--cadence`, `--claimant`, `--dispatcher-command`, `--dry-run`, `--fallback`, `--focus`, `--host`, `--json`, `--lane`, `--lane-mode`, `--lead-board`, `--model`, `--owner-hold`, `--profile`, `--project`, `--project-mode`, `--reference-doc`, `--release`, `--repo`, `--role`, `--role-guidance`, `--route`, `--run-id`, `--size`, `--state-dir`, `--target`, `--test-cmd`, `--ttl-seconds`, `--workspace`, `--workspace-name` | role/actor, output, path/state |
+| `launch` | — | `--assignment`, `--backend`, `--board`, `--cadence`, `--claimant`, `--dispatcher-command`, `--dry-run`, `--fallback`, `--focus`, `--host`, `--json`, `--lane`, `--lane-mode`, `--lead-board`, `--model`, `--owner-hold`, `--profile`, `--project`, `--project-mode`, `--reference-doc`, `--release`, `--repo`, `--role`, `--role-guidance`, `--route`, `--run-id`, `--size`, `--state-dir`, `--target`, `--task`, `--test-cmd`, `--ttl-seconds`, `--workspace`, `--workspace-name` | role/actor, output, path/state |
 | `claim` | — | `--appointment`, `--claimant`, `--json`, `--receipt-file`, `--state-dir` | role/actor, output, path/state |
 | `routing` | — | — | — |
 | `routing status` | — | `--allocation`, `--json`, `--project`, `--routing`, `--state`, `--target`, `--workspace` | output, path/state |

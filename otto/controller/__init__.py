@@ -48,6 +48,7 @@ from .shadow import Decision, ShadowLedger, diff_shadow_decisions
 from .runner import (
     DEFAULT_LAUNCH_TIMEOUT_S,
     FAILURE_ACTIONS,
+    DEFAULT_MAX_IN_FLIGHT,
     MAX_IN_FLIGHT,
     ControllerRunner,
     RecoveryPlan,
@@ -84,6 +85,7 @@ __all__ = [
     "ControllerRunner",
     "ShellLauncher",
     "RecoveryPlan",
+    "DEFAULT_MAX_IN_FLIGHT",
     "MAX_IN_FLIGHT",
     "DEFAULT_LAUNCH_TIMEOUT_S",
     "FAILURE_ACTIONS",

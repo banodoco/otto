@@ -331,7 +331,9 @@ def _when(value: str | None, document: AgentDocument) -> str | None:
     """
     if value is None:
         return None
-    from otto.runtime.context import validate_when_predicate
+    # The ``[when]`` grammar's one home is ``core`` (P3-R1.2b): this pack and
+    # the ``runtime`` pack both read it, so it sits beneath both.
+    from otto.core.scoped_context import validate_when_predicate
     try:
         return validate_when_predicate(value)
     except ValueError as exc:
@@ -700,3 +702,19 @@ def validate_documents(root: Path, config: SkillConfig, *, composed=None) -> lis
     except (OSError, UnicodeError, ValueError) as exc:
         return [f"agent documents: {exc}"]
     return []
+
+
+def _register_document_readers() -> None:
+    """Hand the authored-document readers to the engine at import.
+
+    §2 forbids ``engine`` (``templates``, ``views``) from importing ``packs``,
+    so both read the document inventory through the seam instead of importing
+    this module.
+    """
+    from ..templates import register_document_readers
+    from ..views import register_document_discovery
+    register_document_readers(discover_documents, effective_document)
+    register_document_discovery(discover_documents)
+
+
+_register_document_readers()

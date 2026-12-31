@@ -1392,18 +1392,24 @@ JOB_STATES = (JOB_RUNNING, JOB_ABSENT, JOB_UNKNOWN)
 NEXT_MOVER = "the operator or the dispatcher reconciles the fleet job and retries"
 
 #: Every field :func:`otto.runtime.schedules.derive_routes` puts on one route row:
-#: (``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``), plus the
-#: immutable ``repo_id`` a Quick-chat thread keys its identity by. A row carrying
-#: anything
+#: (``board``, ``trusted``, ``wake``, ``wake_owner``, ``reports_to``), the static
+#: ``host`` a same-host refusal reads, plus the immutable ``repo_id`` a Quick-chat
+#: thread keys its identity by. A row carrying anything
 #: else is refused rather than read, so a second declaration cannot be smuggled
 #: in beside the first -- and a machine identity is not a route field at all.
 ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                           "session", "timezone", "recurrence", "due_minutes",
                           "check_in", "scope", "resource_policy",
-                          "board", "trusted", "wake", "wake_owner", "reports_to",
-                          "repo_id"})
+                          "board", "host", "trusted", "wake", "wake_owner",
+                          "reports_to", "repo_id", "session_aliases", "scheduled"})
 
 _ROUTE_REQUIRED = ("role", "run", "binding_id", "generation", "session", "board")
+
+#: The facts a brief's ``otto-schedule`` block always declares and a hand-built
+#: route never does. Their presence marks a route whose canonical
+#: ``**State:**`` lives in Git and can flip after the adapter is built, so a
+#: launch cannot be confirmed without re-reading a projection.
+_SCHEDULE_FIELDS = ("timezone", "recurrence", "due_minutes")
 
 
 def _route_text(value: Any, name: str) -> str:
@@ -1429,9 +1435,12 @@ class WakeRoute:
 
     A route is the mailbox (``session``), the trust set and the board of one
     ``binding_id``+``generation``, plus -- for a Quick-chat thread -- the
-    immutable ``repo_id`` its identity is keyed by. It carries no instance id,
-    account or credential: a route that named one would tie a role to one machine
-    again.
+    immutable ``repo_id`` its identity is keyed by. It carries no account or
+    credential and its ``session`` is never an instance id. A controller-owned
+    route may additionally list ``session_aliases``: the EC2 instance ids of the
+    machines that serve it, accepted as *addresses* of the same mailbox (an agent
+    that writes ``to_session: i-...`` reaches the owning route). An alias is an
+    inbound address only; it never identifies the route and never launches there.
     """
 
     role: str
@@ -1448,6 +1457,16 @@ class WakeRoute:
     #: repository can never bind to ``#12`` in another; a role route that names
     #: none is not a Quick-chat thread.
     repo_id: int | None = None
+    #: EC2 instance ids that also address this route's mailbox. Never the
+    #: route's identity (``identity`` ignores them) and never a wildcard: an id
+    #: not listed here matches no route.
+    session_aliases: tuple[str, ...] = ()
+    #: ``True`` when the row was projected from a brief's ``otto-schedule`` block
+    #: (the derivation always declares the schedule facts). A scheduled route's
+    #: eligibility is the brief's canonical ``**State:**``, which can flip after
+    #: construction, so a launch without an injected projection fails closed
+    #: rather than assuming the brief still runs.
+    scheduled: bool = False
 
     def __post_init__(self) -> None:
         for name in ("role", "run", "binding_id", "session"):
@@ -1455,6 +1474,18 @@ class WakeRoute:
         if _INSTANCE_ID.match(self.session):
             raise WakeRefused("a route's session is a mailbox label, never the "
                               f"instance id {self.session!r}")
+        aliases = self.session_aliases
+        if isinstance(aliases, (str, bytes)) or not isinstance(aliases, (list, tuple)):
+            raise WakeRefused("a route's session_aliases must be a list of instance ids")
+        aliases = tuple(aliases)
+        if not isinstance(self.scheduled, bool):
+            raise WakeRefused("a route's scheduled flag must be true or false")
+        for alias in aliases:
+            if not isinstance(alias, str) or not _INSTANCE_ID.match(alias):
+                raise WakeRefused(f"a route's session alias must be an EC2 instance id, not {alias!r}")
+        if len(set(aliases)) != len(aliases):
+            raise WakeRefused("a route's session_aliases must not repeat an instance id")
+        object.__setattr__(self, "session_aliases", aliases)
         if type(self.generation) is not int or self.generation < 1:
             raise WakeRefused("a route's generation must be an integer >= 1")
         if not isinstance(self.wake, bool):
@@ -1492,12 +1523,17 @@ class WakeRoute:
         missing = [name for name in _ROUTE_REQUIRED if name not in route]
         if missing:
             raise WakeRefused("a route is missing " + ", ".join(missing))
+        scheduled = route.get("scheduled")
+        if scheduled is None:
+            scheduled = any(field_name in route for field_name in _SCHEDULE_FIELDS)
         return cls(role=route["role"], run=route["run"], binding_id=route["binding_id"],
                    generation=route["generation"], session=route["session"],
                    board=route["board"], trusted=tuple(route.get("trusted") or ()),
                    wake=route.get("wake", True),
                    wake_owner=str(route.get("wake_owner") or "relay"),
-                   repo_id=route.get("repo_id"))
+                   repo_id=route.get("repo_id"),
+                   session_aliases=route.get("session_aliases") or (),
+                   scheduled=scheduled)
 
     @property
     def repository(self) -> str:
@@ -1517,11 +1553,21 @@ class WakeRoute:
     def identity(self) -> tuple[str, int, str]:
         return (self.binding_id, self.generation, self.session)
 
+    @property
+    def addresses(self) -> tuple[str, ...]:
+        """Every ``to_session`` / ``from_session`` value that names this route."""
+        return (self.session, *self.session_aliases)
+
     def to_dict(self) -> dict[str, Any]:
-        return {"role": self.role, "run": self.run, "binding_id": self.binding_id,
-                "generation": self.generation, "session": self.session,
-                "board": self.board, "trusted": list(self.trusted),
-                "wake": self.wake, "repo_id": self.repo_id}
+        row = {"role": self.role, "run": self.run, "binding_id": self.binding_id,
+               "generation": self.generation, "session": self.session,
+               "board": self.board, "trusted": list(self.trusted),
+               "wake": self.wake, "repo_id": self.repo_id}
+        if self.session_aliases:
+            row["session_aliases"] = list(self.session_aliases)
+        if self.scheduled:
+            row["scheduled"] = self.scheduled
+        return row
 
 
 class JobObservation(Protocol):
@@ -1665,17 +1711,33 @@ class LaunchOnWake:
                        "delivered, no wake")
 
     def reconcile(self, entry: Any) -> "boards.DeliveryOutcome":
-        """Settle one ambiguous entry by its deterministic job id, never a re-baseline."""
+        """Settle one ambiguous entry by its deterministic job id, never a re-baseline.
+
+        A local appointment file is *not* evidence of delivery: minting is
+        persisted before the brief is rendered and the job submitted, so an
+        appointment that was never redeemed (``STATE_REDEEMED`` /
+        ``redeemed_at``) means no holder ever took custody. Only a redeemed
+        appointment settles as ``woken``; a minted-but-unredeemed one refuses so
+        the next poll retries it.
+        """
         job_id = self.job_id(entry.logical_id, entry.digest)
         state = self.jobs.job_state(job_id)
         if state == JOB_RUNNING:
             return boards.DeliveryOutcome("queued", receipt=job_id)
         if state == JOB_ABSENT:
-            if self._appointment(entry.logical_id, entry.digest) is not None:
+            appointment = self._appointment(entry.logical_id, entry.digest)
+            if appointment is None:
+                return boards.DeliveryOutcome(
+                    "refused", reason="no appointment was ever minted for this message; "
+                                      "it will be delivered on the next poll")
+            if appointment.state == _launch_module().STATE_REDEEMED:
                 return boards.DeliveryOutcome("woken", receipt=job_id)
             return boards.DeliveryOutcome(
-                "refused", reason="no appointment was ever minted for this message; "
-                                  "it will be delivered on the next poll")
+                "refused",
+                reason=("the appointment for this message was minted but never "
+                        f"redeemed, so no job ever held {self.route.binding_id} "
+                        f"generation {self.route.generation}; it will be delivered on "
+                        "the next poll"))
         return boards.DeliveryOutcome(
             "unknown", reason=f"the job {job_id} cannot be observed — {NEXT_MOVER}")
 
@@ -1721,12 +1783,21 @@ class LaunchOnWake:
 
         The route's own ``wake`` flag is the first fence; an injected
         ``routes`` projection re-reads the brief's canonical state as the
-        second, so a route paused after the poll began launches nothing.
+        second, so a route paused after the poll began launches nothing. A
+        *scheduled* route (one projected from a brief's ``otto-schedule`` block)
+        has no canonical state without that projection, so its absence fails
+        closed rather than assuming the brief still runs; a hand-built route with
+        no declared schedule legitimately has nothing to re-read.
         """
         if not self.route.wake:
             return (f"route {self.route.binding_id} generation {self.route.generation} "
                     "declares wake = false")
         if self.routes is None:
+            if self.route.scheduled:
+                return (f"route {self.route.binding_id} generation "
+                        f"{self.route.generation} is declared in a brief but no "
+                        "canonical-state projection was injected, so its wake "
+                        "eligibility cannot be confirmed and the launch fails closed")
             return None
         live = {WakeRoute.from_route(row).identity for row in
                 (self.routes() or {}).get("routes", [])}

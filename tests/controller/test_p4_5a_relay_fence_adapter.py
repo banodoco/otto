@@ -269,9 +269,12 @@ class DeferralVsAmbiguityTest(_AdapterCase):
         self.assertEqual(DEFERRED_NO_LAUNCH, deferred.state)
         self.assertNotIn(DEFERRED_NO_LAUNCH, SPENT_STATES, "a deferral carries proof nothing ran")
 
-        # The one re-arm path: supply the same class of evidence.
+        # A retry cannot invent a new verdict for the previous attempt.
+        with self.assertRaises(ReservationRefused):
+            adapter.reserve_due(spec, "2026-01-01T12:30:00Z",
+                                no_launch_evidence={"reason": "retry", "returncode": 0})
         rearmed = adapter.reserve_due(spec, "2026-01-01T12:30:00Z",
-                                      no_launch_evidence={"reason": "retry", "returncode": 0})
+                                      no_launch_evidence=deferred.no_launch_evidence)
         self.assertEqual(RESERVED, rearmed.state)
 
     def test_ambiguity_marks_the_slot_spent_and_is_never_relaunched(self):
@@ -350,10 +353,13 @@ print(json.dumps({"runtime": runtime, "cli": cli, "otto": otto}))
         seen = json.loads(result.stdout.strip().splitlines()[-1])
         self.assertEqual([], seen["runtime"], "relay_fence must not import otto.runtime.*")
         self.assertEqual([], seen["cli"], "relay_fence must not import otto.cli")
-        # The adapter's own modules, the shared dependency-free CAS leaf the
-        # controller now delegates its Git transport to (``otto.core.git_cas``),
-        # and nothing else.
-        allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.controller")
+        # The adapter's own modules, the two shared dependency-free leaves the
+        # controller delegates to -- the Git transport (``otto.core.git_cas``)
+        # and the bounded ``tool_readiness`` record its receipts carry
+        # (``otto.core.tool_readiness``, reached through ``otto.controller.runner``)
+        # -- and nothing else.
+        allowed = ("otto", "otto.core", "otto.core.git_cas", "otto.core.tool_readiness",
+                   "otto.controller")
         outside = [m for m in seen["otto"] if not (
             m in allowed or m.startswith("otto.controller."))]
         self.assertEqual([], outside, f"the adapter reached outside the leaf: {outside}")

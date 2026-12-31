@@ -1,6 +1,7 @@
 """Conservative, read-only claims extracted from trusted Pulse board posts."""
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import timedelta, timezone
+from typing import NamedTuple
 import re
 
 from .surfaces import instant
@@ -19,6 +20,16 @@ class BoardClaim:
     prior_receipt: str = ''
     prior_at: str = ''
     review_basis: str = ''
+    # A ``hold-review`` is one consumer's obligation on a supplier. ``scope`` owns it,
+    # ``ref`` (board-scoped, so a mirror on another board is another obligation) names it,
+    # and ``role`` is accountable for it. The rest is advice read from the latest report:
+    # who it also affects, what it awaits, when it was *first* due (an ETA slide never moves
+    # it), its newest direct pull request and the report that still carries it.
+    affected_scopes: tuple = ()
+    awaiting: tuple = ()
+    due: str = ''
+    attempt: str = ''
+    evidence: str = ''
 
 
 @dataclass(frozen=True)
@@ -68,28 +79,114 @@ def _url(value):
 _HOLD_REVIEW = timedelta(hours=12)
 _TOPIC = re.compile(r'[\w.-]+/[\w.-]+#[1-9]\d*:[\w.-]+')
 _CLOCK = re.compile(r'(\| next=\d{4}-\d\d-\d\dT\d\d:\d\d):00Z$', re.M)
+_OPEN_LOOPS = ('PENDING', 'RE_STALLED')
+#: Labels whose line, or the bullets under it, state what a lane is gated on.
+_GATE_LABELS = frozenset({'gate', 'gates', 'gated on', 'blocked on', 'blocked by',
+                          'waiting on', 'waiting for'})
+_BULLET = re.compile(r'^\s*(?:[-*•]|\d+[.)])\s+\S')
+_ACTIVITY = re.compile(r'^activity:[ \t]*(\w+)', re.M | re.I)
+#: Zero readiness: nothing is startable, so every open wait is a hold.
+_READY_ZERO = re.compile(r'(?<![\w-])READY[ \t]*[=:][ \t]*0(?![\d.])', re.I)
+#: A ``check-in:`` line the strict parser refuses (no ``slot=``, ``ack=`` or ``next=``) is
+#: still a report, read for its state and counts.
+_CHECK_IN = re.compile(r'^check-in:[ \t]*(?:(ok|idle|blocked|failed)\b)?(.*)$', re.M | re.I)
+_PULL_REF = re.compile(r'(?<![\w./-])([\w.-]+/[\w.-]+)?#([1-9]\d*)(?![\w:-])')
+_PULL_URL = re.compile(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)', re.I)
+
+
+class _Hold(NamedTuple):
+    first: object
+    last: object
+    idle: object
+    stalled: object
+    scope: str
+    fields: dict
+    changed: tuple | None
+    due: str
+    awaiting: tuple
+    blocked: int
+    zero_ready: bool
+
+
+def _gate_label(label):
+    label = re.sub(r'\s*\(.*?\)', '', label.strip(' \t*_>#-•'))
+    label = re.sub(r'\s+', ' ', label.strip(' \t*_:')).casefold()
+    return label if label in _GATE_LABELS else ''
 
 
 def _hold_lines(post, canonical_ref):
-    """Keep distinct subjects on a shared board. A pending ask alone isn't a hold."""
-    gates, loops, closed = set(), {}, set()
+    """Keep distinct subjects on a shared board. A pending ask alone isn't a hold.
+
+    ``gate:`` names one canonical wait. Every gate line, however it is spelled or
+    punctuated, and any bullets beneath it, also stays as prose: a gate that doesn't
+    parse still says what the lane is blocked on.
+    """
+    gates, loops, closed, prose = set(), {}, set(), []
     repo = post.board.partition('#')[0]
+    listing = False
     for raw in post.body.replace(chr(96), '').splitlines():
         label, _, value = raw.strip().partition(':')
         label = label.casefold()
-        if label == 'gate':
-            key = re.split(r'\s+(?:—|\|)\s+', value.strip(), 1)[0]
-            gates.add(canonical_ref(key, repo).casefold())
-        elif label == 'loop':
+        if _gate_label(label):
+            listing = not value.strip()
+            if value.strip():
+                prose.append(value.strip())
+            if _gate_label(label) == 'gate':
+                key = re.split(r'\s+(?:—|\|)\s+', value.strip(), 1)[0]
+                gates.add(canonical_ref(key, repo).casefold())
+            continue
+        if listing and _BULLET.match(raw):
+            prose.append(raw.strip())
+            continue
+        listing = False
+        if label == 'loop':
             parts = [x.strip() for x in value.split('|')]
             if len(parts) < 2:
                 continue
             ref, state, *fields = parts
+            pairs = (x.partition('=') for x in fields if '=' in x)
             loops[canonical_ref(ref, repo).casefold()] = (
-                state.upper(), dict(x.split('=', 1) for x in fields if '=' in x))
+                state.split()[0].upper() if state.split() else '',
+                {key.strip().casefold(): text.strip() for key, _, text in pairs})
         elif label == 'resolved':
             closed.add(canonical_ref(resolved_ref(value), repo).casefold())
-    return gates, loops, closed
+    return gates, loops, closed, prose
+
+
+def _report(body, checkin):
+    """The check-in a post carries: the workspace's strict line, else the same line read
+    loosely, so a report missing a field still states its state and counts."""
+    if tick := checkin(body):
+        return tick
+    if not (head := _CHECK_IN.search(body)):
+        return None
+    rest = head[2]
+
+    def count(name):
+        # A count that isn't a number still says the lane reported one.
+        found = re.search(rf'\b{name}=([^\s|]*)', rest)
+        return 0 if not found else int(found[1]) if found[1].isdigit() else 1
+
+    after = re.search(r'\bnext=([^\s|]+)', rest)
+    return dict(state=(head[1] or '').lower(), did=count('did'), blocked=count('blocked'),
+                next=None if not after or after[1].lower() == 'none' else after[1], blockers=())
+
+
+def _pulls(text, repo, board):
+    """The exact ``owner/repo#N`` pull requests a line names, never its own board."""
+    found = [f'{m[1]}#{m[2]}' for m in _PULL_URL.finditer(text)]
+    found += [f'{m[1] or repo}#{m[2]}' for m in _PULL_REF.finditer(text)]
+    return [ref for ref in found if ref.casefold() != board.casefold()]
+
+
+def _due(fields):
+    """The time a wait was first due: its ``original_due=``, else its ``expect=`` stamp."""
+    for stated in (fields.get('original_due', '').rstrip('.'), fields.get('expect', '').rpartition('@')[2]):
+        try:
+            return instant(stated.strip()).astimezone(timezone.utc).strftime('%Y-%m-%dT%H:%MZ')
+        except (ValueError, TypeError):
+            continue
+    return ''
 
 
 def _mentions_topic(body, ref, *, local_card=False):
@@ -100,6 +197,15 @@ def _mentions_topic(body, ref, *, local_card=False):
     if local_card:
         pattern += r'|(?<!:)' + re.escape(ref.partition(':')[2])
     return bool(re.search(r'(?<![\w./-])(?:' + pattern + r')(?![\w-]|\.\w)', body, re.I))
+
+
+def _hold_pull(fields):
+    """Only direct PR links. A new status or issue comment is not a PR change."""
+    match = re.fullmatch(r'https://github\.com/([\w.-]+/[\w.-]+)/pull/([1-9]\d*)/?',
+                         fields.get('receipt', ''), re.I | re.ASCII)
+    if match:
+        return f'{match[1].casefold()}#{match[2]}'
+    return ''
 
 
 def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
@@ -120,7 +226,7 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
         if not post.edited and 'resolved:' in post.body.lower():
             for ref in _hold_lines(post, canonical_ref)[2]:
                 if ref.partition(':')[0] == post.board.casefold():
-                    closed_at[post.run, ref, post.role] = post.at
+                    closed_at[post.board.casefold(), post.run, ref, post.role] = post.at
         if post.type not in ('STATUS', 'STATUS / READY-PROOF'):
             continue
         scope = _scope(graph, declared, post)
@@ -130,7 +236,7 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
         previous = active.pop(key, {})
         # Older hand-written next= stamps include redundant zero seconds.
         # Keep the canonical relay grammar and checked publisher unchanged.
-        tick = checkin(_CLOCK.sub(r'\1Z', post.body))
+        tick = _report(_CLOCK.sub(r'\1Z', post.body), checkin)
         if not tick or post.edited or not post.url or tick['state'] == 'failed':
             continue
         try:
@@ -138,39 +244,63 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
                 instant(tick['next'])
         except ValueError:
             continue
-        gates, loops, closed = _hold_lines(post, canonical_ref)
+        gates, loops, closed, prose = _hold_lines(post, canonical_ref)
         # A gate can also use its own card code, without an issue ledger.
         codes = {task.rpartition('/')[2].casefold() for task in graph.tasks_for(scope)}
         for code in gates & codes:
             subject = post.board.casefold() + ':' + code
             gates.add(subject)
             loops.setdefault(subject, ('PENDING', {}))
+        blocked = tick['blocked'] or int(tick['state'] == 'blocked')
+        activity = (m[1].casefold() if (m := _ACTIVITY.search(post.body)) else '')
+        zero_ready = bool(_READY_ZERO.search(post.body))
         # Housekeeping on other gates can increment did= during explicit idle.
-        idle = tick['state'] == 'idle' or (tick['blocked'] and (
-            re.search(r'^activity: idle\s*$', post.body, re.M)
-            or tick['state'] == 'blocked' and not tick['did']))
+        idle = tick['state'] == 'idle' or bool(blocked and (
+            activity == 'idle' or tick['state'] == 'blocked' and not tick['did']))
+        # Nothing ready, or waiting, with blockers reported: loud at once, not after 12h,
+        # and every open wait of that report is held.
+        stalled = bool(blocked and not idle and (zero_ready or activity == 'waiting'))
+        report_holds = bool(blocked and (zero_ready or activity == 'waiting'))
+        board = post.board.casefold()
         for ref, (state, fields) in loops.items():
-            if (state != 'PENDING' or ref in closed or not _TOPIC.fullmatch(ref)
-                    or ref.partition(':')[0] != post.board.casefold()):
+            if (state not in _OPEN_LOOPS or ref in closed or not _TOPIC.fullmatch(ref)
+                    or ref.partition(':')[0] != board):
                 continue
             old = previous.get(ref)
-            if old and post.at - old[1].at > timedelta(hours=24):
+            if old and post.at - old.last.at > timedelta(hours=24):
                 old = None
-            if not old and ref not in gates:
+            about = [line for line in prose if _mentions_topic(line, ref, local_card=True)]
+            if not old and not (report_holds or state == 'RE_STALLED' or ref in gates or about
+                                or fields.get('depends_on') or fields.get('blocked_by')):
                 continue
-            start = old[0] if old else post
-            idle_at = (old[2] if old and old[2] else post) if idle else None
-            active.setdefault(key, {})[ref] = start, post, idle_at, scope, fields
+            # Retain the latest change of direct PR within a continuous hold.
+            # This helps a reviewer compare sources. It never grants a release,
+            # advances a clock, or creates another required answer.
+            changed = None
+            if old and (current := _hold_pull(fields)) and (prior := _hold_pull(old.fields)):
+                changed = (prior, current) if prior != current else old.changed
+            repo = post.board.partition('#')[0]
+            awaiting = dict.fromkeys(
+                _pulls(' '.join((fields.get('depends_on', ''), *about)), repo, post.board))
+            active.setdefault(key, {})[ref] = _Hold(
+                old.first if old else post, post,
+                (old.idle if old and old.idle else post) if idle else None,
+                (old.stalled if old and old.stalled else post) if stalled else None,
+                scope, fields, changed,
+                # The first stated due time stays: sliding an ETA is not a new deadline.
+                old.due if old and old.due else _due(fields), tuple(awaiting), blocked, zero_ready)
 
     for key, waiting in active.items():
-        for ref, (first, last, idle, scope, fields) in waiting.items():
+        for ref, (first, last, idle, stalled, scope, fields, changed, due,
+                  awaiting, blocked, zero_ready) in waiting.items():
             if last.at < end - timedelta(hours=24):
                 continue
             roles = {r.strip() for r in re.split(r'[;+]', fields.get('owner', ''))}
             run, parent = parents.get(key, (last.run, ''))
             owner = parent if parent and parent in roles else last.role
             # A resolved subject stays with the existing reopened-loop check.
-            if any((last.run, ref, role) in closed_at for role in (last.role, owner, 'owner')):
+            board = last.board.casefold()
+            if any((board, last.run, ref, role) in closed_at for role in (last.role, owner, 'owner')):
                 continue
             topic = ref.partition(':')[2]
             matches = [t for t in graph.tasks_for(scope) if t.rpartition('/')[2].casefold() == topic]
@@ -188,15 +318,46 @@ def _hold_claims(graph, declared, posts, end, canonical_ref, checkin, parents):
                                    and _mentions_topic(p.body, subject,
                                                        local_card=subject == ref and len(matches) == 1)
                                    for subject in subjects)), None)
-            if not (idle or ruling or end - first.at >= _HOLD_REVIEW):
+            if not (idle or stalled or ruling or end - first.at >= _HOLD_REVIEW):
                 continue
-            change = ruling if ruling and (not idle or ruling.at > idle.at) else idle
-            basis = ruling.url if ruling and change == ruling else 'idle' if idle else 'age'
+            quiet = idle or stalled
+            change = ruling if ruling and (not quiet or ruling.at > quiet.at) else quiet
+            basis = (ruling.url if ruling and change == ruling else
+                     'idle' if idle else 'blocked' if stalled else 'age')
             reason = ('new ruling on a held step' if ruling and change == ruling else
-                      'idle with a declared hold' if idle else 'hold carried for at least 12h')
+                      'idle with a declared hold' if idle else
+                      f'nothing ready with blocked={blocked}' if stalled and zero_ready else
+                      f'waiting with blocked={blocked}' if stalled else
+                      'hold carried for at least 12h')
+            if due:
+                reason += f' · due {due}' + (' and overdue' if instant(due) < end else '')
+            if awaiting:
+                reason += ' · waiting on ' + ', '.join(awaiting)
+            affected = _affected(graph, declared, scope, roles, fields.get('depends_on', ''))
+            if affected:
+                reason += ' · also affects ' + ', '.join(affected)
+            if changed:
+                reason += (f' · PR changed from {changed[0]} to {changed[1]}. '
+                           'What does each block? What can proceed independently?')
             yield BoardClaim('hold-review', '', owner, first.url, first.at.isoformat(),
                              reason, project, f'{run}:{ref}',
-                             change.url if change else '', change.at.isoformat() if change else '', basis)
+                             change.url if change else '', change.at.isoformat() if change else '', basis,
+                             affected, awaiting, due, _hold_pull(fields), last.url)
+
+
+def _affected(graph, declared, owner_scope, roles, dependency):
+    """Scopes other than the owner's, its parents and its children that a wait touches:
+    those the named suppliers serve, and the board a ``depends_on`` topic lives on."""
+    found = set()
+    for role in roles:
+        found.update(declared.scopes_of(graph, role))
+    if _TOPIC.fullmatch(dependency):
+        board = dependency.partition(':')[0].casefold()
+        for name, scopes in declared.boards.items():
+            if name.casefold() == board:
+                found.update(scopes)
+    inside = {owner_scope, *graph.descendants(owner_scope)}
+    return tuple(sorted(s for s in found if s not in inside and owner_scope not in graph.descendants(s)))
 
 
 _TRAILING_RECEIPT_URL = re.compile(r'\s+https?://\S+$')
@@ -299,7 +460,11 @@ def extract_board_claims(graph, declared, posts, whole, cards, changes, end, can
     done = {card.id for card in cards if card.ticked is True}
     done.update(c.scope for c in changes if c.scope in known and c.role == 'deliverable'
                 and c.step in ('accepted', 'live') and not c.promoted and c.at < end)
-    latest, previous, resolved, explanations = {}, {}, {}, []
+    latest, previous, explanations = {}, {}, []
+    # A ``resolved:`` line settles the loops of its own board and run. Another run's
+    # line on that board settles one only as the holder of record, with a receipt;
+    # another board's never does, so a sibling retiring its mirror closes nothing.
+    resolved, resolved_by_holder, holder = {}, {}, {}
     for post in posts:
         scope = _scope(graph, declared, post)
         if post.type == 'STATUS' and post.role:
@@ -308,11 +473,18 @@ def extract_board_claims(graph, declared, posts, whole, cards, changes, end, can
             latest[key] = post
         if post.edited:
             continue
+        stands = post.role, post.session, post.generation
         for line in post.body.replace('`', '').splitlines():
+            repository = post.board.partition('#')[0]
+            if m := re.match(r'^\s*LOOP:\s*([^|]+)\|', line, re.I):
+                holder[post.board, canonical_ref(m[1].strip(), repository)] = stands
             if m := re.match(r'^\s*resolved:\s*(.+?)\s*$', line, re.I):
                 ref = resolved_ref(m[1])
                 if ref:
-                    resolved[post.run, canonical_ref(ref, post.board.partition('#')[0])] = post
+                    ref = canonical_ref(ref, repository)
+                    resolved[post.board, post.run, ref] = post
+                    if all(stands) and holder.get((post.board, ref)) == stands and re.search(r'https?://\S', m[1]):
+                        resolved_by_holder[post.board, ref] = post
             if not scope or post.type != 'STATUS' or not line.lstrip().upper().startswith('EXPLAINED:'):
                 continue
             m = re.match(r'^\s*EXPLAINED:\s*([^|]+)\s*\|\s*reason=([^|]+)\|\s*receipt=([^|]+)\|\s*recheck=([^|]+)\s*$', line, re.I)
@@ -352,7 +524,9 @@ def extract_board_claims(graph, declared, posts, whole, cards, changes, end, can
                                              post.at.isoformat(), line, scope))
             elif loop:
                 ref = canonical_ref(loop[1].strip(), post.board.partition('#')[0])
-                prior = resolved.get((post.run, ref))
+                prior = max((p for p in (resolved.get((post.board, post.run, ref)),
+                                         resolved_by_holder.get((post.board, ref))) if p),
+                            key=lambda p: (p.at, p.comment_id or 0), default=None)
                 if prior and (prior.at, prior.comment_id or 0) < (post.at, post.comment_id or 0):
                     claims.append(BoardClaim('resurfaced_loop', '', post.role, post.url,
                                              post.at.isoformat(), line, scope, ref,

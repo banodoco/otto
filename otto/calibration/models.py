@@ -119,15 +119,15 @@ def provenance_flag(arm_model: str, observed_model: str, *,
 
     ``substituted`` — the executor independently reported a model (not the
     :data:`UNKNOWN_OBSERVED` sentinel) that
-    :func:`otto.runtime.allocation.models_match` rejects against the requested
+    :func:`otto.core.model_identity.models_match` rejects against the requested
     ``arm_model`` (a *model* divergence on the admitted target).  ``spilled`` —
     the run executed on a target other than the admitted one (a *target*
     divergence, independent of the model).  Otherwise ``none``.
     """
     observed = str(observed_model if observed_model is not None else "").strip()
     if observed and observed.lower() != UNKNOWN_OBSERVED:
-        from ..runtime import allocation
-        if not allocation.models_match(arm_model, observed):
+        from ..core.model_identity import models_match
+        if not models_match(arm_model, observed):
             return "substituted"
     if (admitted_target is not None and observed_target is not None
             and str(admitted_target) != str(observed_target)):

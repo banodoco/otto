@@ -672,7 +672,8 @@ def verify_board_attribution(reader, policy, *, body, message, provenance):
 def _classify(body: str, *, run: str, recipient_role: str,
               recipient_session: str | None, author: str | None,
               trusted_authors, extra_types, actionable_types,
-              informational_types) -> tuple[str, str, BoardMessage | None]:
+              informational_types,
+              session_aliases: tuple[str, ...] = ()) -> tuple[str, str, BoardMessage | None]:
     """Wake filter (section 5.2 step 3). Headers are routing labels, not
     credentials; this grants no permission to act on a message."""
     if trusted_authors is not None and author not in trusted_authors:
@@ -696,7 +697,7 @@ def _classify(body: str, *, run: str, recipient_role: str,
         if message.to_session is None:
             return (FILTERED_UNBOUND_SESSION,
                     "message has no exact session binding for automatic wake", message)
-        if message.to_session != recipient_session:
+        if message.to_session != recipient_session and message.to_session not in session_aliases:
             return (FILTERED_WRONG_RECIPIENT,
                     f"addressed to session {message.to_session!r}, "
                     f"not {recipient_session!r}", message)
@@ -934,6 +935,7 @@ def _iter_segment_comments(reader, repository, segment, *, expected_count=0,
 def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: int,
                run: str, logical_board: str | None = None, recipient_role: str,
                recipient_session: str | None = None,
+               session_aliases: tuple[str, ...] = (),
                scan: Mapping[int, int] | None = None,
                watermark: Mapping[int, int] | None = None,
                extra_types: Mapping[str, str] | None = None,
@@ -957,6 +959,8 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
     _validate_header_value("recipient_role", recipient_role)
     if recipient_session is not None:
         _validate_header_value("recipient_session", recipient_session)
+    for alias in session_aliases:
+        _validate_header_value("session_alias", alias)
     actionable = (frozenset(actionable_types) if actionable_types is not None
                   else _DEFAULT_ACTIONABLE_TYPES)
     informational = (frozenset(informational_types) if informational_types is not None
@@ -1007,6 +1011,7 @@ def read_board(reader: ConditionalBoardReader, *, repository: str, root_issue: i
             classification, reason, message = _classify(
                 body, run=run, recipient_role=recipient_role,
                 recipient_session=recipient_session, author=author,
+                session_aliases=tuple(session_aliases),
                 trusted_authors=trusted_authors, extra_types=extra_types,
                 actionable_types=actionable, informational_types=informational)
             # A malformed form is non-authoritative independently of the

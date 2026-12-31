@@ -385,6 +385,199 @@ def _fenced(output: str) -> str:
     return f"{fence}text\n{output.rstrip()}\n{fence}"
 
 
+# --- PK-25: the effective comparison the rolling pin PR carries --------------
+#
+# A pin move is not a proven no-op just because ``prove`` passed: a skipped
+# release or a concurrent human edit can change what the workspace *effectively*
+# activates without any declaration line moving. The comparison below is carried
+# through the pin PR as advisory output, and its blocking findings stop the move
+# even when every required check is green (card PK-25). Routine safe updates
+# stay automatic: with no ``[[packs]]`` selected there is nothing to compare and
+# the run behaves exactly as before.
+
+#: The five blocking findings (card PK-25). Each is a reason a green run must
+#: still read ``blocked`` rather than ``bump``.
+COMPARISON_BLOCKS = ("hidden-fix", "conflicting-intent", "new-duty",
+                     "unresolved-requirement", "legacy-selection")
+
+#: The one plain sentence each finding contributes to the PR prose.
+_FINDING = {
+    "hidden-fix": "a shared file was fixed upstream behind a local replacement",
+    "conflicting-intent": "the local replacement and its upstream source both changed",
+    "new-duty": "the move would newly activate a contribution (a new duty or privilege)",
+    "unresolved-requirement": "the target cannot satisfy a declared requirement",
+    "legacy-selection": "an all-selection needs its own migration at the old pin",
+}
+
+
+@dataclass(frozen=True)
+class Effect:
+    """One pack's frozen effective ``(kind:id)`` set at one pin (PK-19).
+
+    ``all_selection`` records that the pack's ``select`` was empty, the legacy
+    all-selection that activates whatever the pack later grows — the migration
+    that must be reviewed separately at the old pin, never widened silently.
+    """
+
+    pack: str
+    items: tuple[str, ...]
+    refusals: tuple[str, ...] = ()
+    all_selection: bool = False
+
+
+#: ``effective_items``/``select_refusals`` are PK-19's own rule, so the report
+#: can never disagree with the composer. A pin too old to import them reports
+#: ``unsupported`` and the move is held rather than guessed.
+_EFFECTIVE_CODE = r"""
+import json, sys, tomllib
+from pathlib import Path
+import otto
+try:
+    import otto.bootstrap  # the composition root: wires the seams config reads through
+except ImportError:  # a pin that predates it has no seams to wire
+    pass
+
+root = Path(sys.argv[1])
+try:
+    from otto import config
+    from otto.inventory import effective_items, select_refusals, resolve_pack
+except Exception as exc:  # a pin that predates the selection interface
+    print(json.dumps({"unsupported": f"{type(exc).__name__}: {exc}"}))
+    raise SystemExit(0)
+
+package_root = Path(otto.__file__).resolve().parent.parent
+entries = config.load_workspace(root, validate_registrations=False).config.packs
+found = []
+for entry in entries:
+    try:
+        pack = resolve_pack(root, entry, package_root=package_root)
+        items = [f"{kind}:{ident}"
+                 for kind, ident in effective_items(pack.manifest, entry.select)]
+        refusals = [f"{r.code}: {r.detail}"
+                    for r in select_refusals(pack.manifest, entry.select)]
+    except Exception as exc:
+        found.append({"pack": entry.id, "items": [], "refusals": [str(exc)],
+                      "all_selection": not entry.select})
+        continue
+    found.append({"pack": entry.id, "items": items, "refusals": refusals,
+                  "all_selection": not entry.select})
+print(json.dumps({"effects": found}))
+"""
+
+
+def effective_selection(venv: Path, root: Path) -> dict:
+    """The workspace's frozen effective selection read by the pin in ``venv``."""
+    result = subprocess.run([str(venv / "bin/python"), "-I", "-c", _EFFECTIVE_CODE, str(root)],
+                            capture_output=True, text=True,
+                            env={k: v for k, v in os.environ.items() if not _SECRET_ENV.search(k)})
+    if result.returncode != 0:
+        raise PinBumpError(f"cannot read the effective selection: {result.stderr.strip()}")
+    return json.loads(result.stdout)
+
+
+def _effects(payload: dict) -> tuple[Effect, ...]:
+    if payload.get("unsupported"):
+        raise PinBumpError(payload["unsupported"])
+    return tuple(Effect(row["pack"], tuple(row["items"]), tuple(row["refusals"]),
+                        bool(row["all_selection"]))
+                 for row in payload["effects"])
+
+
+def replaced_sources(data: dict) -> dict[str, str]:
+    """``otto:source → workspace:target`` for every ``[guidance.replacements]``."""
+    return dict((data.get("guidance", {}) or {}).get("replacements", {}) or {})
+
+
+def _source_digest(otto: Path, commit: str, relative: str) -> str:
+    result = git(otto, "show", f"{commit}:{relative}", check=False)
+    return (hashlib.sha256(result.stdout.encode()).hexdigest()
+            if result.returncode == 0 else "<absent>")
+
+
+def _local_replacement(root: Path, target: str) -> Path | None:
+    """The one workspace file a ``workspace:...`` replacement names, if unique."""
+    relative = target.split(":")[-1]
+    matches = sorted(path for path in root.rglob(f"{relative}.md") if path.is_file())
+    return matches[0] if len(matches) == 1 else None
+
+
+def replacement_findings(otto: Path, old: str, new: str, root: Path,
+                         replaced: dict[str, str]) -> tuple[list[str], list[str]]:
+    """Classify a replaced shared file that moved between the two pins.
+
+    An unchanged local copy masking a changed upstream source is a **hidden
+    fix** to port; a local copy that also changed is **conflicting intent**
+    (both sides changed the same instruction). Comparing the source digests —
+    not the version number — is what surfaces a same-version move.
+    """
+    hidden: list[str] = []
+    conflicts: list[str] = []
+    for source, target in sorted(replaced.items()):
+        if not source.startswith("otto:"):
+            continue
+        relative = f"guidance/{source[len('otto:'):]}.md"
+        if _source_digest(otto, old, relative) == _source_digest(otto, new, relative):
+            continue
+        local = _local_replacement(root, target)
+        old_bytes = git(otto, "show", f"{old}:{relative}", check=False)
+        if local is not None and old_bytes.returncode == 0 \
+                and local.read_bytes() == old_bytes.stdout.encode():
+            hidden.append(f"{source}: the local copy still equals the old {relative}")
+        else:
+            conflicts.append(f"{source}: the local replacement and {relative} both changed")
+    return hidden, conflicts
+
+
+def compare_effects(before: tuple[Effect, ...], after: tuple[Effect, ...], *,
+                    hidden=(), conflicts=(), unsupported: str = "") -> dict:
+    """The advisory effective comparison and its blocking findings (pure).
+
+    Returns the old and new frozen sets, their difference, the target's
+    refusals, the packs still on the legacy all-selection, the digest that ties
+    an approval to this exact comparison, and the blocking findings a green run
+    must still report (card PK-25). No I/O; order-independent.
+    """
+    old = {f"{effect.pack}/{item}" for effect in before for item in effect.items}
+    new = {f"{effect.pack}/{item}" for effect in after for item in effect.items}
+    added, removed = sorted(new - old), sorted(old - new)
+    refusals = sorted(f"{effect.pack}: {refusal}"
+                      for effect in after for refusal in effect.refusals)
+    legacy = sorted(effect.pack for effect in before if effect.all_selection)
+    extra = {
+        "hidden-fix": sorted(f"{item}" for item in hidden),
+        "conflicting-intent": sorted(f"{item}" for item in conflicts),
+        "new-duty": added,
+        "unresolved-requirement": ([unsupported] if unsupported else []) + refusals,
+        "legacy-selection": legacy,
+    }
+    blocks = [{"code": code, "detail": "; ".join(details)}
+              for code, details in extra.items() if details]
+    advisory = [f"newly active: {', '.join(added)}" if added
+                else "no contribution is newly activated",
+                f"no longer active: {', '.join(removed)}" if removed
+                else "no contribution is dropped",
+                *(_FINDING[code] + f" ({'; '.join(details)})"
+                  for code, details in extra.items() if details)]
+    document = {"old": sorted(old), "new": sorted(new), "added": added, "removed": removed,
+                "refusals": refusals, "legacy": legacy, "hidden": extra["hidden-fix"],
+                "conflicts": extra["conflicting-intent"], "unsupported": unsupported}
+    document["digest"] = hashlib.sha256(
+        json.dumps(document, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    document["advisory"] = advisory
+    document["blocks"] = blocks
+    return document
+
+
+def comparison_report(comparison: dict) -> list[str]:
+    """The PR prose for one comparison: the advisory lines, then any block."""
+    lines = ["### Effective comparison (advisory)", "",
+             *[f"- {line}" for line in comparison["advisory"]]]
+    if comparison["blocks"]:
+        lines += ["", "**Held for review even though the checks are green:**",
+                  *[f"- {_FINDING[block['code']]}: {block['detail']}"
+                    for block in comparison["blocks"]]]
+    return lines
+
 @dataclass(frozen=True)
 class Request:
     workspace: Path  # the consumer checkout, on its default branch with all branches
@@ -434,7 +627,8 @@ def _update_instructions(request: Request, root: Path, target: str) -> str:
 
 
 def prepare(request: Request, github, *, install=install_target,
-            organisation=target_organisation, now: datetime | None = None) -> dict:
+            organisation=target_organisation, effective=effective_selection,
+            now: datetime | None = None) -> dict:
     """Return the plan, writing ``changes.patch`` and message files when publishing."""
     commit = request.commit.strip().lower()
     if commit not in ("", "latest") and not _SHA.fullmatch(commit):
@@ -457,7 +651,7 @@ def prepare(request: Request, github, *, install=install_target,
     current = pin["commit"]
     plan = {"current": current, "target": current, "default_branch": request.default_branch,
             "base_sha": git(workspace, "rev-parse", "HEAD").stdout.strip(),
-            "branch_sha": "", "pr_number": None, "hold": explicit}
+            "branch_sha": "", "pr_number": None, "hold": explicit, "comparison": ""}
 
     def stop(status: str, message: str) -> dict:
         return {**plan, "status": status, "message": message}
@@ -513,26 +707,25 @@ def prepare(request: Request, github, *, install=install_target,
             return stop("close", f"closing #{open_pr['number']}, which would have held the pin")
         return stop("current", f"no newer green Otto than {current[:8]}" if not explicit
                     else f"already held at {current[:8]}")
-
     marker = marker_of(open_pr)
-    if scheduled and marker.get("checks_failed") and marker.get("target") == target \
-            and marker.get("base") == plan["base_sha"]:
-        return stop("unchanged_blocked", f"#{open_pr['number']} already reports these failed checks")
+
+
 
     with tempfile.TemporaryDirectory(prefix="otto-pin-bump-") as scratch_name:
         scratch = Path(scratch_name)
-        # Never repair a mismatched old catalogue by silently replacing its
-        # digest. Authenticate both ends against the same local pack choices.
-        if "organisation" in data:
+        if "organisation" in data or "packs" in data:
+            # Authenticate both ends against the same local pack choices: never
+            # repair a mismatched old catalogue by silently replacing its digest.
             if not is_ancestor(request.otto, current, main):
-                raise PinBumpError("cannot verify the selected organisation against an unreachable pin")
+                raise PinBumpError("cannot verify the pinned catalogue against an unreachable pin")
+            previous = scratch / "previous"
+            previous.mkdir()
+            old_venv = install(request.otto, current, previous)
+        if "organisation" in data:
             pinned = data["organisation"]
             if not isinstance(pinned, dict) or not all(
                     isinstance(pinned.get(field), str) for field in ("name", "version", "sha256")):
                 raise PinBumpError("[organisation] needs an exact name, version and sha256")
-            previous = scratch / "previous"
-            previous.mkdir()
-            old_venv = install(request.otto, current, previous)
             try:
                 old = organisation(old_venv, pinned["name"], root)
             except ValueError as exc:
@@ -550,7 +743,39 @@ def prepare(request: Request, github, *, install=install_target,
             except ValueError as exc:
                 code, output = 1, str(exc)
         instructions = _update_instructions(request, root, target) if current != target else ""
+        # PK-25: carry the *effective* comparison — what the workspace actually
+        # activates at the old pin versus the target — through the PR. An
+        # unchanged local replacement masking a moved upstream source is a
+        # hidden fix; a local copy that also changed is conflicting intent.
+        #
+        # The old pin reads the *pre-bump* declaration; the target pin reads the
+        # declaration this run writes, so the write lands between the two reads.
+        # A target Otto that moved the organisation's catalogue digest would
+        # otherwise be read against the stale pin still on disk and refused
+        # (astrid-dev#6663); the declaration move and the catalogue move must
+        # reach the target reader together.
+        comparison = None
+        comparing = "packs" in data and current != target
+        before = after = ()
+        unsupported = ""
+        if comparing:
+            try:
+                before = _effects(effective(old_venv, root))
+            except PinBumpError as exc:
+                before, after, unsupported = (), (), str(exc)
         toml_path.write_text(edit_declaration(text, changes), encoding="utf-8")
+        if comparing:
+            if not unsupported:
+                try:
+                    after = _effects(effective(venv, root))
+                except PinBumpError as exc:
+                    before, after, unsupported = (), (), str(exc)
+            hidden, conflicts = replacement_findings(
+                request.otto, current, target, root, replaced_sources(data))
+            comparison = compare_effects(before, after, hidden=hidden, conflicts=conflicts,
+                                         unsupported=unsupported)
+        plan["comparison"] = comparison["digest"] if comparison else ""
+        held = bool(comparison and comparison["blocks"])
         if explicit:
             moment = (now or datetime.now(timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
             reason = f"commit={commit} requested" + (f" by {request.actor}" if request.actor else "")
@@ -566,6 +791,12 @@ def prepare(request: Request, github, *, install=install_target,
     if code and marker.get("target") == target and marker.get("failure") == digest_of_failure \
             and marker.get("hold") == explicit:
         return stop("unchanged_blocked", f"#{open_pr['number']} already reports this failure")
+    # A changed base, head or target invalidates any prior approval: the marker
+    # must agree on the target, the workspace base *and* this exact comparison.
+    if scheduled and marker.get("checks_failed") and marker.get("target") == target \
+            and marker.get("base") == plan["base_sha"] \
+            and marker.get("comparison") == plan["comparison"]:
+        return stop("unchanged_blocked", f"#{open_pr['number']} already reports these failed checks")
 
     old8, new8 = current[:8], target[:8]
     if old8 != new8:
@@ -581,12 +812,18 @@ def prepare(request: Request, github, *, install=install_target,
                         "with `commit=latest`."]
     elif resume:
         context += ["", f"Removes `{hold_relative}`: scheduled bumps resume."]
+    if comparison:
+        context += ["", *comparison_report(comparison)]
     if code:
         lines = [f"`prove` exited {code} with Otto `{target}`:", "", _fenced(output), "", *context,
                  "", "Fix the workspace on its default branch and the next run retries. Or push a "
                      "fix to this branch and merge it yourself: the automation never touches a "
                      "branch holding someone else's commit."]
         title = f"Blocked: Otto {new8} fails otto check"
+    elif held:
+        lines = [f"`prove` passed with Otto `{target}`, but the effective comparison found work "
+                 "that must be reviewed before this pin moves.", "", *context]
+        title = f"Blocked: Otto {new8} needs review"
     else:
         lines = [f"Moves `[otto].commit` from `{current}` to `{target}`.", "", *context]
         if request.dispatch:
@@ -594,7 +831,7 @@ def prepare(request: Request, github, *, install=install_target,
                           "GitHub's “approve workflows” banner, if it appears."]
         title = subject
     state = {"target": target, "base": plan["base_sha"], "failure": digest_of_failure,
-             "hold": explicit}
+             "hold": explicit, "comparison": plan["comparison"]}
     lines += ["", f"<!-- otto-pin-bump {json.dumps(state)} -->"]
 
     git(workspace, "add", "--all")
@@ -610,7 +847,7 @@ def prepare(request: Request, github, *, install=install_target,
     (request.out / "body.md").write_text("\n".join(lines) + "\n", encoding="utf-8")
     (request.out / "commit.txt").write_text(f"{subject}\n\n{TRAILER}: auto\n", encoding="utf-8")
     plan["title"] = title
-    return stop("blocked" if code else "bump", title)
+    return stop("blocked" if code or held else "bump", title)
 
 
 def checks_failed(plan: dict, body: str, repository: str, head: str,
@@ -618,7 +855,7 @@ def checks_failed(plan: dict, body: str, repository: str, head: str,
     """Title and body for a pin that proved locally but failed the caller's checks."""
     title = f"Blocked: Otto {plan['target'][:8]} fails {failed}"
     state = {"target": plan["target"], "base": plan["base_sha"], "checks_failed": True,
-             "hold": plan["hold"]}
+             "hold": plan["hold"], "comparison": plan.get("comparison", "")}
     return title, (f"`prove` passed, but required checks failed ({failed}): "
                    f"https://github.com/{repository}/commit/{head}/checks\n\n"
                    f"{_MARKER.sub('', body).rstrip()}\n\n<!-- otto-pin-bump {json.dumps(state)} -->\n")

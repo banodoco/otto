@@ -197,6 +197,77 @@ const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
  */
 const DORMANT_CHECK_APPS = new Set(["claude"]);
 
+function positiveId(value) {
+  return Number.isSafeInteger(value) && value > 0;
+}
+
+/**
+ * The Checks API has no run_attempt. An Actions job link is a locator, not
+ * evidence of supersession: only its numeric run id goes into our API path.
+ */
+function actionsRunId(repository, check) {
+  const match = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/actions\/runs\/([1-9]\d*)\/job\/([1-9]\d*)$/.exec(check.details_url);
+  if (!match || match[1].toLowerCase() !== repository.toLowerCase() || match[3] !== String(check.id)) return null;
+  const id = Number(match[2]);
+  return positiveId(id) ? id : null;
+}
+
+function checkVerdict(check, verified) {
+  const done = check?.status === "completed";
+  const state = String((done ? check.conclusion : check?.status) ?? "unknown");
+  const success = done && GREEN_CONCLUSIONS.has(state);
+  return {
+    name: String(check?.name),
+    state: success && !verified ? "unverified" : state,
+    green: success && verified,
+    pending: !done,
+  };
+}
+
+/**
+ * Match the complete Checks history to Actions by job id, not display name.
+ * GitHub's latest listing can include jobs inherited from older attempts.
+ * Keep those exact jobs (even red ones); discard a different id only for a
+ * unique, strictly newer execution of that job in the same workflow run.
+ */
+function verifiedJobs(workflow, checks, all, latest) {
+  const byId = new Map();
+  const attempts = new Set();
+  for (const job of all) {
+    if (!positiveId(job?.id) || byId.has(job.id) || job.run_id !== workflow.id ||
+        job.head_sha !== workflow.head_sha || !positiveId(job.run_attempt) ||
+        job.run_attempt > workflow.run_attempt || job.status !== "completed") return null;
+    const key = `${job.run_attempt}:${job.name}`;
+    if (attempts.has(key)) return null; // Two jobs with the same label in one attempt.
+    attempts.add(key);
+    byId.set(job.id, job);
+  }
+  const observed = new Set();
+  for (const check of checks) {
+    const job = byId.get(check.id);
+    if (!job || job.check_run_url !== check.url || job.name !== check.name ||
+        job.status !== check.status || job.conclusion !== check.conclusion) return null;
+    observed.add(check.id);
+  }
+  if (observed.size !== all.length) return null;
+
+  const current = new Map();
+  for (const job of latest) {
+    const original = byId.get(job?.id);
+    if (!original || current.has(job.name) || job.run_id !== original.run_id ||
+        job.run_attempt !== original.run_attempt || job.head_sha !== original.head_sha ||
+        job.check_run_url !== original.check_run_url || job.name !== original.name ||
+        job.status !== original.status || job.conclusion !== original.conclusion) return null;
+    current.set(job.name, job);
+  }
+  for (const job of all) {
+    const replacement = current.get(job.name);
+    if (!replacement || (replacement.id !== job.id &&
+        (replacement.run_attempt !== workflow.run_attempt || replacement.run_attempt <= job.run_attempt))) return null;
+  }
+  return latest;
+}
+
 /** An exact commit pin: 40 lowercase hex characters, nothing else. */
 export const SHA_PATTERN = /^[0-9a-f]{40}$/;
 
@@ -980,8 +1051,9 @@ class GitHub {
    */
   async listAll(path, field) {
     const items = [];
+    const separator = path.includes("?") ? "&" : "?";
     for (let page = 1; ; page += 1) {
-      const body = await this.rest("GET", `${path}?per_page=100&page=${page}`, { token: this.token });
+      const body = await this.rest("GET", `${path}${separator}per_page=100&page=${page}`, { token: this.token });
       const batch = body?.[field];
       if (!Array.isArray(batch) || !Number.isInteger(body.total_count)) {
         throw new Refusal(502, "github_error", "GitHub did not list the commit's checks");
@@ -993,10 +1065,33 @@ class GitHub {
   }
 
   /**
-   * Every check run and commit status on one commit, plus each check suite
-   * the runs alone would miss: a workflow still running (a job waiting on
-   * `needs` has no check run yet) or one that ended red (a startup failure has
-   * none at all). A queued suite with no runs is an app that never reports.
+   * Only a collision needs Actions reads. Do not widen the installation
+   * token: if this repository won't expose lineage, keep the checks red.
+   */
+  async currentJobs(repository, suite, checks) {
+    const id = actionsRunId(repository, checks[0]);
+    if (!id || checks.some((check) => actionsRunId(repository, check) !== id ||
+        check.url?.toLowerCase() !== `${this.apiBase}/repos/${repository}/check-runs/${check.id}`.toLowerCase())) return null;
+    const path = `/repos/${repository}/actions/runs/${id}`;
+    try {
+      const workflow = await this.rest("GET", path, { token: this.token });
+      if (workflow?.id !== id || !positiveId(workflow.workflow_id) || workflow.head_sha !== suite.head_sha ||
+          workflow.check_suite_id !== suite.id || !positiveId(workflow.run_attempt) ||
+          workflow.status !== "completed" || !GREEN_CONCLUSIONS.has(workflow.conclusion)) return null;
+      const all = await this.listAll(`${path}/jobs?filter=all`, "jobs");
+      const latest = workflow.run_attempt === 1 ? all : await this.listAll(`${path}/jobs?filter=latest`, "jobs");
+      return verifiedJobs(workflow, checks, all, latest);
+    } catch (error) {
+      if (!(error instanceof Refusal) || error.code !== "github_error") throw error;
+      log({ event: "check_lineage_unreadable", repository, run_id: id, upstream_status: error.upstreamStatus });
+      return null;
+    }
+  }
+
+  /**
+   * Read all attempts, not GitHub's default time-filtered check runs.
+   * Suites are independent gates: Actions reuses a suite on a rerun, and
+   * two distinct suites never supersede one another, even with identical jobs.
    *
    * @param {string} repository
    * @param {string} sha
@@ -1005,16 +1100,46 @@ class GitHub {
   async commitChecks(repository, sha) {
     const commit = `/repos/${repository}/commits/${sha}`;
     const [runs, statuses, suites] = await Promise.all([
-      this.listAll(`${commit}/check-runs`, "check_runs"),
+      this.listAll(`${commit}/check-runs?filter=all`, "check_runs"),
       this.listAll(`${commit}/status`, "statuses"),
       this.listAll(`${commit}/check-suites`, "check_suites"),
     ]);
+    const groups = new Map();
+    for (const suite of suites) {
+      const valid = positiveId(suite?.id) && positiveId(suite.app?.id) && suite.head_sha === sha && !groups.has(suite.id);
+      groups.set(suite?.id, valid ? { suite, checks: [] } : null);
+    }
+    const verdicts = [];
+    const seen = new Map();
+    for (const check of runs) {
+      const group = groups.get(check?.check_suite?.id);
+      const previous = seen.get(check?.id);
+      if (!group || !positiveId(check.id) || check.head_sha !== sha ||
+          check.app?.id !== group.suite.app.id || check.app.slug !== group.suite.app.slug ||
+          typeof check.name !== "string" || !check.name.trim() ||
+          (previous && (previous.check_suite.id !== group.suite.id || previous.name !== check.name))) {
+        verdicts.push(checkVerdict(check, false));
+        continue;
+      }
+      seen.set(check.id, check);
+      group.checks.push(check);
+    }
+    for (const group of groups.values()) {
+      if (!group || !group.checks.length) continue;
+      const { suite, checks } = group;
+      const actions = suite.app.slug === "github-actions";
+      const collision = checks.length > 1 && new Set(checks.map((check) => check.name)).size !== checks.length;
+      let current = checks;
+      if (collision) {
+        current = actions ? await this.currentJobs(repository, suite, checks) : null;
+      }
+      for (const check of current ?? checks) {
+        const verified = current !== null && (collision || !actions || actionsRunId(repository, check) !== null);
+        verdicts.push(checkVerdict(check, verified));
+      }
+    }
     return [
-      ...runs.map((run) => {
-        const done = run?.status === "completed";
-        const state = String((done ? run.conclusion : run?.status) ?? "unknown");
-        return { name: String(run?.name), state, green: done && GREEN_CONCLUSIONS.has(state), pending: !done };
-      }),
+      ...verdicts,
       ...statuses.map((status) => {
         const state = String(status?.state ?? "unknown");
         return { name: String(status?.context), state, green: state === "success", pending: state === "pending" };
@@ -1024,7 +1149,8 @@ class GitHub {
         const name = `${suite?.app?.slug ?? "unknown"} suite`;
         if (status === "completed") {
           const state = String(suite?.conclusion ?? "unknown");
-          return GREEN_CONCLUSIONS.has(state) ? [] : [{ name, state, green: false, pending: false }];
+          if (!GREEN_CONCLUSIONS.has(state)) return [{ name, state, green: false, pending: false }];
+          return groups.get(suite.id) ? [] : [{ name, state: "unverified", green: false, pending: false }];
         }
         // An unfinished suite always blocks the merge: a workflow that is
         // still `in_progress` (or whose next job has no check run yet) has

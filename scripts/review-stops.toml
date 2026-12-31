@@ -3,11 +3,16 @@
 #
 # This file is trusted policy, like the guard beside it: the workflow runs the
 # guard from the trusted BASE commit and the guard reads this manifest at the
-# same commit. A policy amendment therefore needs its own human-approved pull
-# request with the owner's recorded decision, ahead of any records pull
-# request that depends on it. A candidate cannot widen its own coverage, and a
-# project pack discovered under dev/projects that has no entry here fails the
-# check rather than dropping silently out of coverage.
+# same commit. Land the registration separately before the project records.
+# A candidate cannot widen its own coverage. Every project under dev/projects
+# must have an entry or the check fails.
+#
+# Standing owner approval (https://github.com/banodoco/otto/pull/1215) covers
+# equivalent new registrations. For one independent contract review (RS1)
+# and one final review (R), both on route review with linked verdicts, use
+# the entries below without asking the owner again. Keep existing limits and
+# spent verdicts intact. Changes to agreed limits, exemptions and different
+# arrangements need their own authority. Registration grants no run or spend.
 #
 # Fields, per project:
 #   stops     ordered review-stop names, exactly as they appear in tasks.md.
@@ -42,6 +47,18 @@
 "session-log-backup" = { stops = ["R"], routes = ["N"], counters = false }
 "fleet-qualification" = { stops = ["R"], routes = ["N"], counters = false }
 
+# Follow-up projects requested 29 December 2026. Preserve previous project
+# verdicts. Check each integration contract once and the joined candidate once.
+"pulse-recovery" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"pulse-read-performance" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"role-appointments" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+"project-machine-quotas" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+
+# Workspace practices, 29 December 2026. Setup only (banodoco/otto#1237).
+# One round after the contract and one after all receiver evidence.
+# The advisory T read consumes neither. No start, reservation or verdict.
+"workspace-operating-practices" = { stops = ["WOP-RS1", "WOP-R"], routes = ["review", "review"], counters = false }
+
 # --- Explicit exemptions ---------------------------------------------------
 # Declared, not inferred: an exempt pack is listed here on purpose, so a pack
 # leaving coverage is always a visible manifest edit and never a silent skip.
@@ -67,15 +84,6 @@
 # decision (SC-D4 in its inputs.md) -- so it is declared exempt until the owner
 # records the agreed stops.
 "structured-sense-checks" = { stops = [] }
-
-# --- workspace-operating-practices (queued, 27 December 2026) --------------
-# Queued and unallocated: the pack is not placed in a lane and is not
-# authorized to run. Its proposed `WOP-RS1` (contract) and `WOP-R` (closing)
-# rounds, one round each, are the pack's recommendation only -- the allowance
-# is an open owner decision (WOP-D3 in its inputs.md) -- so it is declared
-# exempt until the owner records the agreed stops, the same pattern as
-# structured-sense-checks.
-"workspace-operating-practices" = { stops = [] }
 
 # Queued and unallocated (not launched). Their proposed RS1/RS2/R review rounds
 # remain open owner decisions in each pack's inputs.md, so they are declared
@@ -277,21 +285,61 @@
 # stops once they are recorded.
 "pulse-units" = { stops = [] }
 
-# --- github-identity-consolidation (records PR pending, 28 December 2026) ---
+# GitHub identity consolidation. One independent review at each boundary:
+# offline candidate, isolated scratch evidence, and named retirements.
+# The separate setup UX read consumes no security review.
+"github-identity-consolidation" = { stops = ["RS1", "RS2", "RS3"], routes = ["review", "review", "review"], counters = false }
+
+# --- pulse-escalation-and-reliability (records PR #1260, 30 December 2026) ---
 # Change: policy amendment ahead of the pack's records, the same pattern as
 # structured-sense-checks (#621), actor-agenda, momentum-and-stall-visibility,
-# the unified-pulse-and-task-events (#1021) and pulse-units (#1087) entries
-# above. The pack is queued and unallocated: its records first appear in the
-# companion records pull request, and the guard reads a declared pack's records
-# and this manifest at the trusted base (`git show <base>:...`), so a pack whose
-# records first appear in a pull request cannot be read there. It is declared
-# exempt ({ stops = [] }) here rather than letting it drop silently out of
-# coverage.
+# the unified-pulse-and-task-events (#1021), pulse-units (#1087) and
+# github-identity-consolidation entries above. The pack is queued and
+# unallocated: its records first appear in the companion records pull request
+# (#1260), and the guard reads a declared pack's records and this manifest at the
+# trusted base (`git show <base>:...`), so a pack whose records first appear in a
+# pull request cannot be read there. This entry lands first precisely so the
+# records PR is compared against a real declaration instead of an exemption.
 #
-# The pack proposes three read-only `RS1`/`RS2`/`RS3` review rounds, one per
-# stop, plus one uncounted UX read of the setup and refusal output that consumes
-# no round. The owner has not allocated rounds (GI-D1 in its inputs.md), so a
-# later manifest edit declares the agreed stops once they are recorded.
+# The declared policy is the standing owner approval's standard pair
+# (https://github.com/banodoco/otto/pull/1215, restated in dev/overlays/plan.md):
+# one independent contract review (`RS1`) on the load-bearing contract the pack
+# freezes first, and one final review (`R`) on the integrated candidate. Both
+# carry route `review` with linked verdicts and the uncounted form
+# (`counters = false`), so a consumed stop is recorded as its canonical linked
+# review entry on the plan's task event ref alone. The pack's pre-greenlight
+# `plan_judgment` read is a planning gate, not a delivery stop: it consumes no
+# round, has no row in tasks.md and is deliberately not declared here. A HOLD
+# requires remediation before progression and no stop may be reset or replaced
+# once consumed. Registration grants no run or spend.
 #
-# Queued, unallocated; proposed rounds await owner allocation.
-"github-identity-consolidation" = { stops = [] }
+# Queued and unallocated; PER-D2 in its inputs.md still decides the lane, the
+# holder and the start order. The two stops are declared rather than proposed.
+"pulse-escalation-and-reliability" = { stops = ["RS1", "R"], routes = ["review", "review"], counters = false }
+
+# --- backstop-empirical-loop (records PR pending, 30 December 2026) ---------
+# Change: policy amendment ahead of the pack's records, the same pattern as
+# structured-sense-checks (#621), actor-agenda, momentum-and-stall-visibility,
+# unified-pulse-and-task-events (#1021), pulse-units (#1087),
+# github-identity-consolidation and pulse-escalation-and-reliability
+# (#1260/#1261) above. The pack's records first appear in the companion records
+# pull request, and the guard reads a declared pack's records and this manifest
+# at the trusted base (`git show <base>:...`), so a pack whose records first
+# appear in a pull request cannot be read there. This entry lands first
+# precisely so the records PR is compared against a real declaration instead of
+# an exemption.
+#
+# The declared policy is the standing owner approval's one independent contract
+# review (https://github.com/banodoco/otto/pull/1215, restated in
+# dev/overlays/plan.md): one read-only round over the frozen `BL-1`–`BL-3`
+# artifact, taken before `BL-4` activates the live schedule, and the single
+# declared stop the pack's five-column, event-backed `tasks.md` carries. It
+# carries route `review` with linked verdicts and the uncounted form
+# (`counters = false`), so a consumed stop is recorded as its canonical linked
+# review entry on the plan's task event ref alone, exactly as `lane_checkpoint.py`
+# reads an event-backed pack. The pack's conditional 7-day `T` taste read is not
+# a stop: it runs only on a real proposal, consumes no round and has no row, so
+# it is deliberately not declared here. A HOLD requires remediation before
+# progression and no stop may be reset or replaced once consumed. Registration
+# grants no run or spend.
+"backstop-empirical-loop" = { stops = ["RS1"], routes = ["review"], counters = false }

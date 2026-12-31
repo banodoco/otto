@@ -69,6 +69,7 @@ from collections.abc import Mapping
 from pathlib import Path
 
 from otto import exits
+from otto.core.model_identity import model_id_of
 
 __all__ = [
     "DEFAULT_FILENAME",
@@ -303,12 +304,6 @@ def provider_of(model: str) -> str:
     """``vendor/team.model-name`` → ``vendor``; a bare id → ``default``."""
     text = str(model)
     return text.split("/", 1)[0] if "/" in text else "default"
-
-
-def model_id_of(model: str) -> str:
-    """``vendor/team.model-name`` → ``team.model-name``; a bare id is unchanged."""
-    text = str(model)
-    return text.split("/", 1)[1] if "/" in text else text
 
 
 def same_provider(old_model: str | None, new_model: str | None) -> bool:
@@ -1318,6 +1313,22 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     print(json.dumps(payload, indent=2, sort_keys=True) if args.json else output)
     return 0
+
+
+def _register_routing_readers() -> None:
+    """Hand the routing readers to :mod:`otto.checks` at import.
+
+    §2 forbids ``engine`` from importing ``packs``: the ``model_routing`` and
+    ``allocation_valid`` checks read the ``model-routing.yaml`` document this
+    pack owns, so the engine carries the seam between them.  The composition
+    root reconciles it on first use; see ``otto.bootstrap.composition``.
+    """
+    from ..checks import register_routing_readers
+    register_routing_readers(DEFAULT_FILENAME, REQUIRED_RUBRIC_ROUTES,
+                             load_routing, missing_required_routes)
+
+
+_register_routing_readers()
 
 
 if __name__ == "__main__":  # pragma: no cover - exercised through main()

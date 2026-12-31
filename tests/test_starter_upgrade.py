@@ -34,6 +34,9 @@ import unittest
 from skills.empty_package import empty_package, isolated_child
 import venv
 
+# Setup only: entering the composition root is what wires the seams this
+# module's in-process calls read through.  No assertion depends on it.
+import otto.bootstrap  # noqa: F401
 from otto import __version__
 from otto.config import load_workspace
 from otto.records import load_records
@@ -120,6 +123,7 @@ def seed_pre_catalogue_declaration(test, root):
 
 PROJECT_PROBE = """
 import json
+import otto.bootstrap
 from otto.config import load_workspace
 from otto.records import load_records
 workspace = load_workspace(".")
@@ -134,6 +138,7 @@ print(json.dumps({
 BOARD_PROBE = """
 from dataclasses import asdict
 import json
+import otto.bootstrap
 from pathlib import Path
 from otto.packs.boards.boards import BoardFormatError, format_message, parse_message
 from otto.config import load_workspace
@@ -540,7 +545,8 @@ class StarterUpgradeTests(unittest.TestCase):
                 write(filename, target.read_bytes() + tail.encode("utf-8"))
             project = workspace / "projects/sample"
             run(python, "-I", "-c",
-                "from otto.config import load_workspace; from otto.templates import create_project; "
+                "import otto.bootstrap; from otto.config import load_workspace; "
+                "from otto.templates import create_project; "
                 "create_project(load_workspace('.'), 'sample', title='Sample delivery')",
                 cwd=workspace)
             self.replace_once(project / "plan.md", "**Status:** queued", "**Status:** active")
@@ -610,7 +616,7 @@ class StarterUpgradeTests(unittest.TestCase):
                 "to_role": "manager", "message_type": "ACK", "reply_to": None,
                 "body": body, "from_session": "w-1", "to_session": "m-1",
                 "activity": None, "fault_key": None, "expect": None,
-                "generation": None, "seen_through": None,
+                "generation": None, "seen_through": None, "cc": None,
             }, "round_trip": True}
             self.assertEqual(old_board, {
                 "board-lf.txt": valid_board,

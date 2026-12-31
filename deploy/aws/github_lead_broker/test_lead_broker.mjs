@@ -112,7 +112,16 @@ const ASSUMED_C = `arn:aws:sts::${ACCOUNT}:assumed-role/release-lead-19/i-0abcde
 const ASSUMED_D = `arn:aws:sts::${ACCOUNT}:assumed-role/release-lead-18/i-0abcde1234567890`;
 const PLANNING = "example-org/planning";
 const PRODUCT = "example-org/product";
-const GREEN_RUN = { name: "unit", status: "completed", conclusion: "success" };
+const CI_APP = { id: 10, slug: "ci" };
+const ACTIONS = { id: 15368, slug: "github-actions" };
+const suite = (id, app, conclusion = "success") => ({
+  id, app, head_sha: SHA, status: "completed", conclusion, latest_check_runs_count: 1,
+});
+const GREEN_SUITE = suite(10, CI_APP);
+const GREEN_RUN = {
+  id: 1, app: CI_APP, check_suite: { id: GREEN_SUITE.id }, head_sha: SHA,
+  name: "unit", status: "completed", conclusion: "success",
+};
 
 const { privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
 const PRIVATE_KEY_PEM = privateKey.export({ type: "pkcs1", format: "pem" }).toString();
@@ -390,12 +399,20 @@ function world(opts = {}) {
       if (lacksChecks) {
         route = { status: 403, body: { message: "Resource not accessible by integration" } };
       } else if (url.includes("/check-runs?")) {
-        route = listing(url, "check_runs", opt(opts, "checkRuns", [GREEN_RUN]));
+        const all = new URL(url).searchParams.get("filter") === "all";
+        route = listing(url, "check_runs", (!all && opts.latestChecks) || opt(opts, "checkRuns", [GREEN_RUN]));
       } else if (url.includes("/check-suites?")) {
-        route = listing(url, "check_suites", opt(opts, "checkSuites", []));
+        route = listing(url, "check_suites", opt(opts, "checkSuites", [GREEN_SUITE]));
       } else {
         route = listing(url, "statuses", opt(opts, "statuses", []));
       }
+    } else if (url === `${API}/repos/${PRODUCT}/actions/runs/42`) {
+      route = { status: opts.workflowStatus ?? 200, body: opts.workflow };
+    } else if (url.startsWith(`${API}/repos/${PRODUCT}/actions/runs/42/jobs?`)) {
+      const filter = new URL(url).searchParams.get("filter");
+      route = opts.jobsStatus
+        ? { status: opts.jobsStatus, body: { message: "Resource not accessible by integration" } }
+        : listing(url, "jobs", filter === "all" ? opts.jobs : opts.latestJobs);
     } else if (url.endsWith("/reviews")) {
       // A transport failure after the review POST left the host: GitHub may
       // still have recorded it, which is the unacknowledged-write case.
@@ -1691,7 +1708,7 @@ test("a per-repository role merges the planning repository's main by auto-merge"
 
 test("a green release/19/* product pull request is merged directly at the pinned commit", async () => {
   for (const baseRef of ["release/19/main", "release/19/plan-91"]) {
-    const checkRuns = [GREEN_RUN, { name: "skipped", status: "completed", conclusion: "skipped" }];
+    const checkRuns = [GREEN_RUN, { ...GREEN_RUN, id: 2, name: "skipped", conclusion: "skipped" }];
     const { response, payload, stores, events } = await send(
       {
         baseRef,
@@ -1699,7 +1716,7 @@ test("a green release/19/* product pull request is merged directly at the pinned
         statuses: [{ context: "ci/legacy", state: "success" }],
         // A dormant app (Claude Code) leaves a queued, run-less suite behind
         // forever; only an app on the dormant list is ignored this way.
-        checkSuites: [{ app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
+        checkSuites: [GREEN_SUITE, { app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 }],
       },
       ASSUMED_C, request({ repo: PRODUCT }));
     assert.equal(response.statusCode, 200, response.body);
@@ -1717,7 +1734,7 @@ test("a green release/19/* product pull request is merged directly at the pinned
 
 test("a release/19/* merge is refused unless every check is finished and green", async () => {
   const pending = { name: "slow", status: "in_progress", conclusion: null };
-  const late = Array.from({ length: 100 }, (_, i) => ({ ...GREEN_RUN, name: `ok-${i}` }));
+  const late = Array.from({ length: 100 }, (_, i) => ({ ...GREEN_RUN, id: i + 1, name: `ok-${i}` }));
   const cases = [
     { checkRuns: [GREEN_RUN, { name: "unit", status: "completed", conclusion: "failure" }], retryable: false },
     { checkRuns: [GREEN_RUN, { name: "t", status: "completed", conclusion: "timed_out" }], retryable: false },
@@ -1726,7 +1743,7 @@ test("a release/19/* merge is refused unless every check is finished and green",
     { statuses: [{ context: "deploy", state: "pending" }], retryable: true },
     { checkRuns: [], retryable: true },
     // A workflow still running, whose next job has no check run yet.
-    { checkSuites: [{ app: { slug: "actions" }, status: "in_progress", latest_check_runs_count: 1 }], retryable: true },
+    { checkSuites: [GREEN_SUITE, { app: { slug: "actions" }, status: "in_progress", latest_check_runs_count: 1 }], retryable: true },
     // A workflow that never started has a red suite and no check run.
     { checkSuites: [{ app: { slug: "actions" }, status: "completed", conclusion: "startup_failure", latest_check_runs_count: 0 }], retryable: false },
     // A failure past the first page still counts.
@@ -1761,7 +1778,7 @@ test("an unfinished github-actions suite is never ignored, even with no runs", a
   ];
   for (const opts of cases) {
     const { response, payload, stores } = await send(
-      { baseRef: "release/19/main", checkRuns: [GREEN_RUN], ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+      { baseRef: "release/19/main", checkSuites: [GREEN_SUITE, ...opts.checkSuites] }, ASSUMED_C, request({ repo: PRODUCT }));
     assert.equal(response.statusCode, 409, JSON.stringify(opts) + response.body);
     assert.equal(payload.error, "checks_not_green", JSON.stringify(opts));
     assert.equal(payload.retryable, true, JSON.stringify(opts));
@@ -1776,13 +1793,184 @@ test("only a dormant app's run-less queued suite is ignored", async () => {
       checkRuns: [GREEN_RUN],
       checkSuites: [
         { app: { slug: "claude" }, status: "queued", conclusion: null, latest_check_runs_count: 0 },
-        { app: { slug: "github-actions" }, status: "completed", conclusion: "success", latest_check_runs_count: 3 },
+        GREEN_SUITE,
       ],
     },
     ASSUMED_C, request({ repo: PRODUCT }));
   assert.equal(response.statusCode, 200, response.body);
   assert.equal(payload.github.state, "merged");
   assert.equal(payload.github.green_checks_merge, true);
+});
+
+// GitHub's Checks response does not carry run_attempt; the separate Actions
+// job and workflow records must corroborate it on the pinned commit.
+function actionCheck(id, conclusion, runId = 42, suiteId = 20) {
+  return {
+    id, app: ACTIONS, head_sha: SHA, check_suite: { id: suiteId },
+    name: "unit", status: "completed", conclusion,
+    url: `${API}/repos/${PRODUCT}/check-runs/${id}`,
+    details_url: `https://github.com/${PRODUCT}/actions/runs/${runId}/job/${id}`,
+  };
+}
+
+function job(check, attempt) {
+  return {
+    id: check.id, run_id: 42, run_attempt: attempt, head_sha: SHA, check_run_url: check.url,
+    name: check.name, status: check.status, conclusion: check.conclusion,
+  };
+}
+
+function rerun() {
+  const first = actionCheck(1, "failure");
+  const second = actionCheck(2, "success");
+  const jobs = [job(first, 1), job(second, 2)];
+  return {
+    checkRuns: [first, second],
+    checkSuites: [suite(20, ACTIONS)],
+    workflow: {
+      id: 42, workflow_id: 8, run_attempt: 2, check_suite_id: 20,
+      head_sha: SHA, status: "completed", conclusion: "success",
+    },
+    jobs, latestJobs: [jobs[1]],
+  };
+}
+
+function guarded(opts) {
+  return send({ baseRef: "release/19/main", ...opts }, ASSUMED_C, request({ repo: PRODUCT }));
+}
+
+async function refusedChecks(opts, reason) {
+  const { response, payload, stores } = await guarded(opts);
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(payload.error, "checks_not_green");
+  assert.ok(payload.checks.includes(reason), response.body);
+  assert.equal(mutated(stores), false);
+}
+
+test("a verified newer attempt of the same Actions run supersedes a failure in either order", async () => {
+  for (const reverse of [false, true]) {
+    const opts = rerun();
+    if (reverse) {
+      opts.checkRuns.reverse();
+      opts.jobs.reverse();
+    }
+    const { response, payload, stores } = await guarded(opts);
+    assert.equal(response.statusCode, 200, response.body);
+    assert.equal(payload.github.state, "merged");
+    assert.equal(payload.github.green_checks_merge, true);
+    const reads = stores.githubCalls.filter(({ url }) => url.includes("/actions/runs/"));
+    assert.ok(reads.every(({ method, headers }) => method === "GET" && headers.authorization === `Bearer ${TOKEN}`));
+  }
+});
+
+test("identical observations of one verified job and attempt count once, conflicting ones never do", async () => {
+  const opts = rerun();
+  const check = opts.checkRuns[1];
+  opts.checkRuns = [check, { ...check }];
+  opts.jobs = opts.latestJobs;
+  const { response, payload } = await guarded({ ...opts, statuses: [{ context: "deploy", state: "error" }] });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.match(payload.message, /^1 of 2 checks are not green/);
+  opts.checkRuns[0] = { ...check, conclusion: "failure" };
+  await refusedChecks(opts, "unit: failure");
+});
+
+test("two workflows with a unit job on one SHA never collapse a red check or suite", async () => {
+  for (const reverse of [false, true]) {
+    const first = actionCheck(1, "failure");
+    const second = actionCheck(2, "success", 43, 21);
+    const opts = { checkRuns: [first, second], checkSuites: [suite(20, ACTIONS), suite(21, ACTIONS)] };
+    if (reverse) {
+      opts.checkRuns.reverse();
+      opts.checkSuites.reverse();
+    }
+    await refusedChecks(opts, "unit: failure");
+    first.conclusion = "success";
+    const both = await guarded(opts);
+    assert.equal(both.response.statusCode, 200, both.response.body);
+    opts.checkSuites.find(({ id }) => id === 20).conclusion = "failure";
+    await refusedChecks(opts, "github-actions suite: failure");
+  }
+});
+
+test("a red job inherited into the latest attempt is retained even beside a green unit", async () => {
+  const opts = rerun();
+  opts.latestChecks = [opts.checkRuns[1]];
+  opts.latestJobs = opts.jobs;
+  await refusedChecks(opts, "unit: failure");
+});
+
+test("a red from the newer attempt, or two different unit jobs in one attempt, still blocks", async () => {
+  const opts = rerun();
+  opts.jobs[0].run_attempt = 2;
+  opts.jobs[1].run_attempt = 1;
+  opts.latestJobs = [opts.jobs[0]];
+  await refusedChecks(opts, "unit: failure");
+  opts.jobs[1].run_attempt = 2;
+  opts.latestJobs = [opts.jobs[1]];
+  await refusedChecks(opts, "unit: failure");
+});
+
+test("unproven lineage cannot clear a red, including a different run, suite, SHA or job", async () => {
+  for (const mutate of [
+    (o) => { delete o.checkRuns[0].details_url; },
+    (o) => { o.checkRuns[1] = actionCheck(2, "success", 43); },
+    (o) => { o.workflow.check_suite_id = 21; },
+    (o) => { o.workflow.head_sha = MOVED_SHA; },
+    (o) => { delete o.workflow.workflow_id; },
+    (o) => { o.jobs[1].run_id = 43; },
+    (o) => { delete o.jobs[0].run_attempt; },
+    (o) => { o.jobs[1].check_run_url = o.jobs[0].check_run_url; },
+    (o) => { delete o.checkRuns[0].url; delete o.jobs[0].check_run_url; },
+    (o) => { o.jobs.shift(); },
+    (o) => { o.latestJobs = []; },
+    (o) => { o.latestJobs = [{ ...o.jobs[1], run_attempt: 1 }]; },
+  ]) {
+    const opts = rerun();
+    mutate(opts);
+    await refusedChecks(opts, "unit: failure");
+  }
+});
+
+test("missing or ambiguous evidence is red even when an observation claims success", async () => {
+  for (const check of [
+    { name: "unit", status: "completed", conclusion: "success" },
+    { ...GREEN_RUN, check_suite: null },
+    { ...GREEN_RUN, head_sha: MOVED_SHA },
+    { ...GREEN_RUN, app: { id: 99, slug: "ci" } },
+    { ...GREEN_RUN, id: null },
+  ]) {
+    await refusedChecks({ checkRuns: [check] }, "unit: unverified");
+  }
+  const opts = rerun();
+  opts.jobs[0].conclusion = opts.checkRuns[0].conclusion = "success";
+  delete opts.jobs[1].run_attempt;
+  await refusedChecks(opts, "unit: unverified");
+});
+
+test("unreadable Actions lineage retains the failure without widening the merge token", async () => {
+  for (const status of [403, 422]) {
+    await refusedChecks({ ...rerun(), workflowStatus: status }, "unit: failure");
+    await refusedChecks({ ...rerun(), jobsStatus: status, tokenRejectsChecksScopes: true }, "unit: failure");
+  }
+});
+
+test("same-named third-party checks never supersede a failure by time, app or job name", async () => {
+  const first = { ...GREEN_RUN, conclusion: "failure", started_at: "2026-01-02T03:00:00Z" };
+  const later = { ...GREEN_RUN, id: 2, started_at: "2026-01-02T03:05:00Z" };
+  await refusedChecks({ checkRuns: [first, later] }, "unit: failure");
+  const other = suite(12, { id: 11, slug: "another-ci" });
+  await refusedChecks({
+    checkRuns: [first, { ...later, app: other.app, check_suite: { id: other.id } }],
+    checkSuites: [GREEN_SUITE, other],
+  }, "unit: failure");
+});
+
+test("a run-less failing suite is never hidden behind another workflow's success", async () => {
+  await refusedChecks({
+    checkRuns: [actionCheck(9, "success")],
+    checkSuites: [suite(20, ACTIONS), { ...suite(30, ACTIONS, "startup_failure"), latest_check_runs_count: 0 }],
+  }, "github-actions suite: startup_failure");
 });
 
 test("a base that moved or is unreadable after the checks were read stops the merge", async () => {

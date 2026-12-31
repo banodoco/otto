@@ -56,7 +56,7 @@ Pick the tier from what the change touches, record it with the check, and let it
 | **2 · load-bearing / multi-plan** | A new protocol, a shared writer, or two or three coupled plans. | A light Lens 0 pass against the relevant vision gaps, then Lenses 1, 2 and 3. |
 | **3 · whole release / architectural inflection** | A multi-lane release, an engine swap, or a paradigm shift. | All seven lenses, a full Lens 0 vision-and-strategy check before the release locks, then the fresh-eyes convergence gate. |
 
-Escalate a tier when the work turns out more coupled than it looked, and say why in one line.
+Escalate a tier when the work turns out more coupled than it looked, and say why in one line. A multi-plan lane runs the joined Lens 2 + Lens 5 [lane rehearsal](#multi-plan-lane-rehearsal) inside the same round.
 
 ## The seven lenses
 
@@ -69,6 +69,18 @@ Run each lens as its own reader under Rule 0, so it stays sharp, and have it ret
 4. **End-user-in-the-chair UX** — the `T` taste route, with two complementary passes for a Tier 3 UI release. Assume all of the scope ships and walk one chaotic real session over the live UI components to catch chrome clutter, focus traps, surprise jumps and flow killers.
 5. **End-state elegance and deletion audit** — a dialectic pair: `architecture_taste` proposes the unification and the exact code deletions, then `plan_judgment` stress-tests it against over-abstraction. Name the existing code that dies so the system does not accumulate duplicate engines or registries. Govern it by one rule: **unify identity, authority and evidence — not lifecycle, execution or state representation.**
 6. **Fresh-eyes convergence gate** — mandatory after Tier 3 amendments, on the workspace's independent judgment route with zero prior conversation history. Verify the top-level release promises, the lane briefs, the plan prose and every `tasks.md` and `inputs.md` row agree, with no orphaned owner or stale hedge, before the PR is marked ready.
+
+## Multi-plan lane rehearsal
+
+For a multi-plan lane, run Lens 2 and Lens 5 as **one joined rehearsal** over the lane's consequential intersections and gates, inside the one round those lenses already run. Joining them adds no eighth lens, no new phase and no extra review round; they stay two readers with two jobs.
+
+- **Lens 2 supplies the order.** Its wave schedule, hard joins, single writer reserved per hot-path file and earliest consumed result on each flagged chokepoint edge are the evidence for *what can start if the slowest plan disappears*: withhold the slowest plan's landing, name the cards that can still start, name the ones that genuinely stop, and keep landing order distinct from implementation dependency.
+- **Lens 5 supplies the end state.** Its named deletions, moves and renames — down to the provider identity — are the evidence for *what survives when everything lands*: per shared, moved or retired surface, the current writer, the successor owner and the port/replace/exclude decision.
+- **The two must agree.** Every chokepoint edge Lens 2 keeps is a surface Lens 5 gives a successor owner, and every surface Lens 5 retires is an edge Lens 2 orders ahead of its consumers. A surface with no successor owner, or an edge whose consumer is deleted first, is a finding rather than a scheduling detail. Lens 5's single rule still governs: unify identity, authority and evidence — not lifecycle, execution or state representation.
+
+Record the rehearsal once, in the lane brief's **Plans and order** and **How it runs** sections, as the four rehearsal questions — what survives when everything lands, what can start if the slowest plan disappears, what are we integrating against, and what happens when the last review returns HOLD or the expensive proof is unavailable — whose exact content [Release and lane delivery](release-lane-delivery.md#rehearse-the-four-questions-before-the-lane-locks) fixes.
+
+**Delta rehearsal.** Re-run only the affected intersections and consumers — not the lane — when the lane is first proposed, when a plan is added to or carried into a running lane, when the integration base changes, or when shared ownership materially changes. That reuses the consumer rehearsal in [Amend an existing plan](amend-plan.md#procedure) over the changed rows; existing holders, permissions and consumed review counts are preserved, and the delta is never a fresh review round.
 
 ## Anti-bloat taste filter
 

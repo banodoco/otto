@@ -542,6 +542,25 @@ class CoordinatorSeatRoutingTests(unittest.TestCase):
                 self.assertEqual((event.comment_id, event.kind, event.actionable),
                                  (5, "coordinator", True))
 
+    def test_wait_skips_a_projection_row_for_another_run_or_mailbox(self):
+        # The reader may hand back a *projection row* whose header fields sit on
+        # the row itself rather than inside a canonical body. The thread-identity
+        # check must read them from there too, so a trusted worker's request for a
+        # prior run or a prior mailbox is still skipped rather than invoked.
+        bound = binding(11, trusted=("worker-a",))
+        current = self._request_row(COORDINATOR, comment_id=5)
+        for run, session in (("prior-run", bound.route.session),
+                             (bound.route.run, "prior-mailbox")):
+            with self.subTest(run=run, to_session=session):
+                stale = {"comment_id": 4, "author_id": 9001, "author_login": "worker-a",
+                         "body": "an earlier question", "run": run, "to": COORDINATOR,
+                         "type": "REQUEST", "to_session": session}
+                event = read_next(_Reader(scoped([stale, current])), binding=bound,
+                                  owner_id=OWNER_ID, cursor=3, wait=True, timeout=0.0)
+                self.assertIsNotNone(event)
+                self.assertEqual((event.comment_id, event.kind, event.actionable),
+                                 (5, "coordinator", True))
+
     def test_a_request_to_the_route_role_is_not_the_seat(self):
         # The route is called ``quick-chat``; addressing the role must not reach
         # the seat, so routing is by the literal seat, never by ``route.role``.

@@ -11,6 +11,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import tempfile
 import threading
@@ -791,6 +792,215 @@ class PullHeadTests(GhTestCase):
                          ["FAILURE", "FAILURE", None])
         self.assertEqual(sorted(path.split("/commits/")[1] for path in calls if "/commits/" in path),
                          [f"{letter * 40}/check-runs?per_page=100" for letter in "ab"])
+
+
+class MergeStateSeam:
+    """A ``gh`` answering the aliased merge query, the open listing and REST reads.
+
+    ``mergeable`` and ``mergeStateStatus`` are whatever the fixture puts in
+    ``nodes``; a number with no node is an alias GitHub omitted, and a REST read is
+    answered by ``rest``, which is handed the endpoint path — ``None`` meaning
+    GitHub refuses that read too. ``page`` is the ``pullRequests`` connection the
+    open listing is answered with, or ``None`` for a query GitHub rejects.
+    """
+
+    def __init__(self, *, nodes=None, rest=None, page=None, refuse_graphql=False,
+                 fail_query=False):
+        self.nodes = dict(nodes or {})
+        self.rest = rest or (lambda path: {"number": int(path.rsplit("/", 1)[-1])})
+        self.page = page
+        self.refuse_graphql = refuse_graphql
+        self.fail_query = fail_query
+        self.queries, self.gets = [], []
+
+    def __call__(self, command, text=""):
+        if command[-1] == "graphql":
+            body = json.loads(text)
+            self.queries.append(body["query"])
+            if self.refuse_graphql:
+                return subprocess.CompletedProcess(command, 4, "", "request bodies are not served")
+            if self.fail_query:
+                # The whole query failed: no alias in it may be read as clean.
+                return subprocess.CompletedProcess(
+                    command, 0, json.dumps({"data": {"repository": None},
+                                            "errors": [{"message": "boom"}]}), "")
+            if "pullRequests(" in body["query"]:
+                repository = {"pullRequests": self.page} if self.page else None
+                return subprocess.CompletedProcess(
+                    command, 0, json.dumps({"data": {"repository": repository}}), "")
+            answered = {f"p{number}": self.nodes.get(int(number))
+                        for number in re.findall(r"\bp(\d+): pullRequest\(", body["query"])}
+            return subprocess.CompletedProcess(
+                command, 0, json.dumps({"data": {"repository": answered}}), "")
+        self.gets.append(command[-1])
+        found = self.rest(command[-1])
+        if found is None:
+            return subprocess.CompletedProcess(command, 1, "", "HTTP/2.0 404 not found")
+        return subprocess.CompletedProcess(command, 0, "HTTP/2.0 200\n\n" + json.dumps(found), "")
+
+
+def _merge_node(number, mergeable, status, rollup=None):
+    return {"number": number, "mergeable": mergeable, "mergeStateStatus": status,
+            "commits": {"nodes": [{"commit": {"oid": "a" * 40,
+                                              "statusCheckRollup": rollup}}] if rollup else []}}
+
+
+class MergeStateTests(GhTestCase):
+    """One canonical conflict word, and a bounded read that cannot invent a clean one."""
+
+    def batch(self, seam):
+        return gh.RepositoryBatch(REPOSITORY, run=seam, scope="test")
+
+    def test_the_merge_vocabulary_has_one_home(self):
+        # ``otto.runtime.lead_digest`` classifies a queue by the same words and may
+        # import no adapter (§2), so the vocabulary lives in ``core`` and this
+        # adapter states it rather than keeping a second copy that could drift.
+        from otto.core import observations
+
+        self.assertIs(gh.merge_state, observations.merge_state)
+        self.assertEqual(gh.MERGE_STATES, observations.MERGE_STATES)
+        self.assertEqual(gh.CONFLICTING, observations.CONFLICTING)
+        self.assertEqual(gh.MERGEABLE, observations.MERGEABLE)
+        self.assertEqual(gh.UNKNOWN, observations.UNKNOWN)
+
+    def test_every_github_spelling_reduces_to_one_conflict_word(self):
+        conflicting = [{"mergeable": "CONFLICTING"}, {"mergeStateStatus": "DIRTY"},
+                        {"mergeable_state": "dirty"}, {"mergeable": False},
+                        {"mergeable": "MERGEABLE", "mergeStateStatus": "DIRTY"}]
+        mergeable = [{"mergeable": "MERGEABLE"}, {"mergeStateStatus": "CLEAN"},
+                     {"mergeable_state": "clean"}, {"mergeable_state": "unstable"},
+                     {"mergeable_state": "blocked"}, {"mergeable_state": "behind"},
+                     {"mergeStateStatus": "HAS_HOOKS"}, {"mergeable": True}]
+        unknown = [{}, {"mergeable": None, "mergeable_state": None},
+                   {"mergeable": "UNKNOWN"}, {"mergeStateStatus": "UNKNOWN"},
+                   {"mergeable_state": "unknown"}, {"mergeStateStatus": "DRAFT"},
+                   {"mergeable_state": "nonsense"}, None, "not a row"]
+        self.assertEqual({gh.merge_state(row) for row in conflicting}, {"conflicting"})
+        self.assertEqual({gh.merge_state(row) for row in mergeable}, {"mergeable"})
+        self.assertEqual({gh.merge_state(row) for row in unknown}, {"unknown"})
+        self.assertEqual(gh.MERGE_STATES, ("conflicting", "mergeable", "unknown"))
+        # Parity: GraphQL and REST spellings of one fact never disagree.
+        for graphql, rest in (("CONFLICTING", "dirty"), ("MERGEABLE", "clean"),
+                              ("MERGEABLE", "blocked"), ("MERGEABLE", "behind")):
+            self.assertEqual(gh.merge_state({"mergeable": graphql}),
+                             gh.merge_state({"mergeable_state": rest}))
+        # A row already carrying the canonical word answers with it.
+        self.assertEqual(gh.merge_state({"merge_state": "conflicting"}), "conflicting")
+
+    def test_a_rest_list_row_is_unknown_and_never_clean(self):
+        # What the REST list endpoint answers for a pull request GitHub is computing.
+        listed = {"number": 4, "draft": False, "mergeable": None, "mergeable_state": None,
+                  "head": {"sha": "b" * 40, "ref": "lane/x"}, "base": {"ref": "main"},
+                  "updated_at": "2026-12-10T10:00:00Z",
+                  "requested_reviewers": [{"login": "owner"}]}
+
+        def rest(path):
+            if "/pulls?" in path:
+                return [listed]
+            if "/check-runs?" in path:
+                return {"total_count": 1, "check_runs": [
+                    {"status": "completed", "conclusion": "success"}]}
+            return {"total_count": 0, "state": "success"}
+
+        seam = MergeStateSeam(refuse_graphql=True, rest=rest)
+        row = self.batch(seam).review_states(1, [4])[4]
+        self.assertEqual(row["merge_state"], "unknown")
+        self.assertNotEqual(row["merge_state"], "mergeable")
+        self.assertEqual(row["check_state"], "SUCCESS")
+
+    def test_the_batched_query_aliases_every_number_and_spends_no_rest(self):
+        nodes = {number: _merge_node(number, "CONFLICTING", "DIRTY", {"state": "FAILURE"})
+                 for number in range(1, 7)}
+        seam = MergeStateSeam(nodes=nodes)
+        found = self.batch(seam).merge_states([1, 2, 3, 4, 5, 6])
+        self.assertEqual(set(found), {1, 2, 3, 4, 5, 6})
+        self.assertEqual({row["merge_state"] for row in found.values()}, {"conflicting"})
+        self.assertEqual({row["check_state"] for row in found.values()}, {"FAILURE"})
+        self.assertEqual(len(seam.queries), 1)
+        self.assertEqual(seam.gets, [])
+        self.assertIn("mergeStateStatus", seam.queries[0])
+        for number in range(1, 7):
+            self.assertIn(f"p{number}: pullRequest(number: {number})", seam.queries[0])
+
+    def test_an_omitted_alias_is_never_mergeable_and_a_failed_query_is_unknown(self):
+        # Number 2 has no alias: whatever REST answers is used, never an assumed clean.
+        answered = MergeStateSeam(nodes={1: _merge_node(1, "CONFLICTING", "DIRTY")},
+                                  rest=lambda path: {"number": 2, "mergeable": None,
+                                                     "mergeable_state": None})
+        found = self.batch(answered).merge_states([1, 2])
+        self.assertEqual(found[1]["merge_state"], "conflicting")
+        self.assertEqual(found[2], {"merge_state": "unknown", "check_state": None})
+        self.assertEqual(answered.gets, [f"/repos/{REPOSITORY}/pulls/2"])
+        # A query GitHub rejects outright leaves every number unknown.
+        failed = MergeStateSeam(fail_query=True, rest=lambda path: None)
+        left = self.batch(failed).merge_states([5, 6])
+        self.assertEqual(left, {5: {"merge_state": "unknown", "check_state": None},
+                                6: {"merge_state": "unknown", "check_state": None}})
+
+    def test_a_graphql_host_is_bounded_by_its_query_cap(self):
+        seam = MergeStateSeam(rest=lambda path: None)
+        numbers = list(range(1, gh._MERGE_BATCH * gh._MERGE_QUERIES + 40))
+        found = self.batch(seam).merge_states(numbers)
+        self.assertEqual(len(seam.queries), gh._MERGE_QUERIES)
+        self.assertLessEqual(len(seam.gets), gh._REST_MERGE_GETS)
+        self.assertEqual({row["merge_state"] for row in found.values()}, {"unknown"})
+
+    def test_a_refusing_host_reads_rest_within_the_cap_and_never_guesses(self):
+        def rest(path):
+            number = int(path.rsplit("/", 1)[-1])
+            return {"number": number, "mergeable": number % 2 == 0,
+                    "mergeable_state": "clean" if number % 2 == 0 else "dirty"}
+
+        seam = MergeStateSeam(refuse_graphql=True, rest=rest)
+        numbers = list(range(1, 60))
+        found = self.batch(seam).merge_states(numbers)
+        self.assertEqual(sorted(seam.gets),
+                         sorted(f"/repos/{REPOSITORY}/pulls/{number}"
+                                for number in numbers[:gh._REST_MERGE_GETS]))
+        self.assertEqual(found[2]["merge_state"], "mergeable")
+        self.assertEqual(found[1]["merge_state"], "conflicting")
+        self.assertEqual({found[number]["merge_state"] for number in numbers[gh._REST_MERGE_GETS:]},
+                         {"unknown"})
+
+    def test_checks_are_read_for_a_pull_request_that_asks_nobody_for_review(self):
+        # The REST check path reads a pull request that asks a person for review;
+        # the batched merge query reads the checks of every number it is given.
+        row = {"number": 5, "head": {"sha": "c" * 40, "ref": "lane/x"},
+               "updated_at": "2026-12-10T10:00:00Z", "mergeable": None, "mergeable_state": None}
+        seam = MergeStateSeam(
+            nodes={5: _merge_node(5, "MERGEABLE", "BLOCKED", {"state": "SUCCESS"})})
+        self.assertNotIn("check_state", self.batch(seam)._with_checks(row))
+        self.assertEqual(self.batch(seam).merge_states([5])[5],
+                         {"merge_state": "mergeable", "check_state": "SUCCESS"})
+
+    def test_graphql_rows_keep_their_canonical_state_and_an_unread_one_is_unknown(self):
+        def node(mergeable, status, rollup):
+            return {"mergeable": mergeable, "mergeStateStatus": status, "reviewDecision": None,
+                    "reviewRequests": {"nodes": []},
+                    "commits": {"nodes": [{"commit": {"committedDate": None,
+                                                     "statusCheckRollup": rollup}}]}}
+
+        dirty = gh._review_fields(node("CONFLICTING", "DIRTY", {"state": "ERROR"}))
+        unknown = gh._review_fields(node("UNKNOWN", "UNKNOWN", None))
+        self.assertEqual((dirty["merge_state"], dirty["mergeable"], dirty["check_state"]),
+                         ("conflicting", False, "FAILURE"))
+        self.assertEqual((unknown["merge_state"], unknown["mergeable"], unknown["check_state"]),
+                         ("unknown", None, None))
+
+    def test_the_open_listing_supplies_the_numbers_to_enrich(self):
+        page = {"pageInfo": {"hasNextPage": False, "endCursor": None}, "nodes": [
+            {"number": 9, "title": "t", "url": "u", "isDraft": False, "createdAt": None,
+             "updatedAt": None, "closedAt": None, "mergedAt": None, "mergeCommit": None,
+             "headRefName": "b", "headRefOid": "d" * 40, "baseRefName": "main",
+             "headRepository": None, "author": None, "mergedBy": None,
+             "mergeable": "CONFLICTING", "mergeStateStatus": "DIRTY", "reviewDecision": None,
+             "reviewRequests": {"nodes": []},
+             "commits": {"nodes": [{"commit": {"committedDate": None,
+                                              "statusCheckRollup": {"state": "FAILURE"}}}]}}]}
+        seam = MergeStateSeam(page=page, nodes={9: _merge_node(9, "CONFLICTING", "DIRTY",
+                                                               {"state": "FAILURE"})})
+        found = self.batch(seam).merge_states()
+        self.assertEqual(found, {9: {"merge_state": "conflicting", "check_state": "FAILURE"}})
 
 
 if __name__ == "__main__":

@@ -27,6 +27,7 @@ from otto.runtime.schedules import (
     empty_routes,
     empty_table,
     read_briefs,
+    read_relay_projection,
 )
 
 GOOD = """state = "running"
@@ -259,6 +260,14 @@ class Routes(unittest.TestCase):
         self.assertEqual(route["board"], "banodoco/otto#590")
         self.assertEqual(route["trusted"], ["peteromallet"])
         self.assertTrue(route["wake"])
+
+    def test_a_route_may_declare_a_static_host(self):
+        # A same-host refusal reads `host`, so a route that declares one is still
+        # a complete row and the pinned schema (the projection reader) accepts it.
+        route = routes(brief(GOOD_ROUTE + 'host = "i-host-1"\n'))["routes"][0]
+        self.assertEqual(route["host"], "i-host-1")
+        projection = {"version": 1, "routes": [route], "slots": []}
+        self.assertIs(read_relay_projection(projection), projection)
 
     def test_a_running_brief_without_a_board_is_a_slot_not_a_route(self):
         self.assertEqual(routes(brief(GOOD)), empty_routes())

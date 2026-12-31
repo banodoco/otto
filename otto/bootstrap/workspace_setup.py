@@ -18,7 +18,7 @@ from dataclasses import asdict, dataclass
 from pathlib import Path
 
 from .. import __version__, views
-from ..config import load_workspace
+from ..config import _read_validator, load_workspace
 from ..engine.repo_setup import (
     _OTTO_REPOSITORY, _verify_release_pin, apply_setup, preview_setup, _setup_create, _setup_git, _setup_hash, _setup_observe,
     _setup_package, _setup_path, _setup_protected_input, _setup_protected_paths,
@@ -403,12 +403,77 @@ def setup_workspace(*, root: Path, repo_root: Path, owner: str, intake: str, con
     return SetupOutcome(result, refused=bool(result["refusals"]))
 
 
+def _pack_block(selection) -> str:
+    """One ``[[packs]]`` block exactly as the declaration reader accepts it.
+
+    A fresh workspace carries the declarations it was created from, so the bytes
+    it was started with and the selection recorded beside them are one record.
+    """
+    lines = ["[[packs]]", f'id = "{selection.id}"', f'origin = "{selection.origin}"']
+    for key in ("repo", "commit", "sha256"):
+        value = getattr(selection, key)
+        if value is not None:
+            lines.append(f'{key} = "{value}"')
+    if selection.vendor is not None:
+        lines.append(f'{"vendor" if selection.origin == "git" else "path"} = "{selection.vendor}"')
+    if selection.select:
+        lines.append("select = [" + ", ".join(json.dumps(name) for name in selection.select) + "]")
+    return "\n".join(lines) + "\n"
+
+
+def _pack_tree_files(root: Path) -> dict[str, bytes]:
+    """Every authored file under a pack tree, by pack-relative posix path.
+
+    Mirrors the loader's own walk (:func:`otto.pack_manifest._walk`): the derived
+    byte-code cache is skipped so a copy is byte-for-byte what the digest covers,
+    and the loader has already refused a symlink before this runs.
+    """
+    files = {}
+    for path in sorted(root.rglob("*")):
+        relative = path.relative_to(root)
+        if "__pycache__" in relative.parts or not path.is_file() or path.name.endswith(".pyc"):
+            continue
+        files[relative.as_posix()] = path.read_bytes()
+    return files
+
+
+def _declared_selection(pack_source: Path):
+    """The ``[[packs]]`` selection and its composition an existing workspace declares.
+
+    The very reader a reload uses: a floating ref, a wildcard or duplicate
+    ``select``, a duplicate id, a malformed digest, a missing tree and tampered
+    ``git`` bytes are each refused here, before the fresh workspace is written.
+    """
+    source = _setup_root(pack_source)
+    try:
+        reader = _read_validator(source)
+        declared = reader.packs_declaration(reader.data.get("packs"))
+    except (OSError, ValueError) as exc:
+        raise Refused("new-refused", f"declared pack source is unreadable: {exc}") from None
+    if not declared:
+        raise Refused("new-refused", f"declared pack source lists no [[packs]] selection: {source}")
+    try:
+        composed = compose_selections(source, declared)
+    except (OSError, ValueError) as exc:
+        raise Refused("new-refused", str(exc)) from None
+    return source, declared, composed
+
+
 def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
-                     template: str | None = None,
+                     template: str | None = None, pack_source: Path | None = None,
                      preview_only: bool = False, preview_id: str | None = None,
                      repo_root: Path | None = None, pin_commit: str | None = None,
                      pin_tag: str | None = None, ci: bool = False) -> SetupOutcome:
-    """Create a fresh workspace without a checkout or adapter."""
+    """Create a fresh workspace without a checkout or adapter.
+
+    ``pack_source`` names an existing workspace whose ``[[packs]]`` selection is
+    carried into the fresh one: the declarations are resolved through the same
+    reader a reload uses, each pack's bytes are vendored beside them, and the
+    template is resolved from that composition — so a ``local`` or vendored
+    ``git`` pack ships a workspace template with no Core change. Every refusal
+    (filtered, missing, duplicate, tampered) is raised before the target is
+    written.
+    """
     from ..skills.builder import expected_packages
 
     notes: list[str] = []
@@ -433,9 +498,20 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
     # composes exactly what selecting that template would, instead of the fresh
     # workspace inheriting rules while listing no packs. One bundle governs the
     # resolved pin, the bytes it is written into and the selection recorded
-    # beside it, so a fresh start and an upgraded equivalent agree.
-    packs = compose_selections(target, ())
-    bundle = organisation_bundle(template, packs=packs) if template is not None else None
+    # beside it, so a fresh start and an upgraded equivalent agree. A caller
+    # naming an existing workspace carries that workspace's own declared
+    # selection (and vendored bytes) through the same composer instead of
+    # defaulting to the wheel catalogue alone.
+    declared_root = declared = packs = ()
+    if pack_source is not None:
+        declared_root, declared, packs = _declared_selection(pack_source)
+    try:
+        bundle = organisation_bundle(template, packs=packs) if template is not None else None
+    except (OSError, ValueError) as exc:
+        # A filtered selection may simply not publish the requested template, so
+        # it resolves to no entry: the refusal names the template it could not
+        # find rather than defaulting to the wheel catalogue.
+        raise Refused("new-refused", str(exc)) from None
     selection = bundle.selection if bundle is not None else None
     if (pin_commit is None) != (pin_tag is None):
         raise Refused("new-refused", "supply both --pin-commit and --pin-tag")
@@ -463,8 +539,19 @@ def create_workspace(directory: Path, name: str | None, *, vision: bool = True,
             files["otto.toml"] += f'tag = "{pin_tag}"\n'.encode()
     else:
         notes.append("Unpinned candidate. Supply --pin-commit and --pin-tag for reproducible creation.")
+    if declared:
+        # The carried declarations are the selection; the template's own preset
+        # is derived from the same composition, so a pack already declared is
+        # not listed twice (a duplicate id is refused on reopen).
+        files["otto.toml"] += ("\n" + "".join(_pack_block(entry) for entry in declared)).encode("utf-8")
+        for entry in declared:
+            if entry.vendor:
+                for relative, content in _pack_tree_files(declared_root / entry.vendor).items():
+                    files[f"{entry.vendor}/{relative}"] = content
     presets = bundle.identity.preset if bundle is not None and bundle.identity else ()
     for preset in presets:
+        if any(preset.id == entry.id for entry in declared):
+            continue
         files["otto.toml"] += f"\n{preset.to_toml()}".encode("utf-8")
     # Generate the exact candidate in scratch, without a live skill install.
     # Relative workspace links and absolute package resource links keep their

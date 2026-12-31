@@ -108,11 +108,16 @@ class EventIdTests(RecoveryCase):
         self.assertTrue(first.startswith("recover-"))
         self.assertEqual(len(first), len("recover-") + 64)
 
-    def test_the_event_id_ignores_holder_host_and_generation(self):
-        base = recovery.recovery_event_id(assignment())
-        moved = recovery.recovery_event_id(
-            assignment(holder="holder-9", host="host-z", generation=7))
-        self.assertEqual(base, moved)  # one recovery identity per attempt
+    def test_operation_binds_predecessor_custody_and_ignores_host(self):
+        previous = assignment()
+        base = recovery.recovery_event_id(previous, board_run="board-1")
+        self.assertEqual(base, recovery.recovery_event_id(assignment(host="host-z"), board_run="board-1"))
+        self.assertNotEqual(base, recovery.recovery_event_id(previous, board_run="board-2"))
+        for changes in ({"holder": "holder-9"}, {"generation": 7}, {"issue": 427},
+                        {"repo": "other/repo"}):
+            with self.subTest(changes=changes):
+                self.assertNotEqual(base, recovery.recovery_event_id(assignment(**changes),
+                                                                   board_run="board-1"))
 
     def test_a_different_attempt_has_its_own_event_id(self):
         self.assertNotEqual(recovery.recovery_event_id(assignment()),
@@ -238,8 +243,9 @@ class ReplaceTests(RecoveryCase):
         self.assertEqual(decision.generation, 2)
 
     def test_the_restored_checkpoint_names_the_lost_interval(self):
-        self.commit_checkpoint(base_revision="deadbeef", next_step="finish SR-3")
-        decision = recovery.plan_recovery(self.replacement(checkpoints=self.store))
+        checkpoint = self.commit_checkpoint(base_revision="deadbeef", next_step="finish SR-3")
+        decision = recovery.plan_recovery(self.replacement(
+            checkpoints=self.store, checkpoint_digest=checkpoint.manifest_digest))
         restored = decision.restored
         self.assertEqual(restored["attempt"], "att-1")
         self.assertEqual(restored["base_revision"], "deadbeef")
@@ -250,10 +256,11 @@ class ReplaceTests(RecoveryCase):
 
     def test_only_the_last_complete_checkpoint_is_restored(self):
         self.commit_checkpoint(sequence=1, base_revision="v1")
-        self.commit_checkpoint(sequence=2, base_revision="v2")
+        checkpoint = self.commit_checkpoint(sequence=2, base_revision="v2")
         # A dangling object with no committed reference (a kill during upload).
         self.store.upload(assignment(), 3, b"never-committed")
-        decision = recovery.plan_recovery(self.replacement(checkpoints=self.store))
+        decision = recovery.plan_recovery(self.replacement(
+            checkpoints=self.store, checkpoint_digest=checkpoint.manifest_digest))
         self.assertEqual(decision.restored["sequence"], 2)
         self.assertEqual(decision.restored["base_revision"], "v2")
 
@@ -262,16 +269,23 @@ class ReplaceTests(RecoveryCase):
         self.assertIsNone(decision.restored)
         self.assertTrue(any("checkpoint store" in gap for gap in decision.gaps))
 
-    def test_an_incomplete_history_is_reported_as_a_gap(self):
-        refs = [self.store.upload(assignment(), 0, b"hunk")]
-        # Commit, then remove the object so restore cannot verify it.
-        self.store.commit(assignment(), refs, base_revision="v1", next_step="go",
-                          uploaded_at="2026-12-19T00:00:00Z", sequence=1)
+    def test_a_pinned_checkpoint_with_incomplete_history_is_refused(self):
+        checkpoint = self.commit_checkpoint()
         for path in self.store.objects.iterdir():
             path.unlink()
+        with self.assertRaisesRegex(recovery.RecoveryRefused, recovery.STALE_CHECKPOINT):
+            recovery.plan_recovery(self.replacement(
+                checkpoints=self.store, checkpoint_digest=checkpoint.manifest_digest))
+
+    def test_unpinned_replacement_skips_checkpoint_from_different_custody(self):
+        checkpoint = self.commit_checkpoint(assignment(holder="other-holder", generation=0))
         decision = recovery.plan_recovery(self.replacement(checkpoints=self.store))
+        self.assertEqual(decision.outcome, recovery.Outcome.REPLACE)
         self.assertIsNone(decision.restored)
-        self.assertTrue(any("no complete checkpoint" in gap for gap in decision.gaps))
+        self.assertIn("no verified checkpoint digest", decision.gaps)
+        with self.assertRaisesRegex(recovery.RecoveryRefused, recovery.STALE_CHECKPOINT):
+            recovery.plan_recovery(self.replacement(
+                checkpoints=self.store, checkpoint_digest=checkpoint.manifest_digest))
 
     def test_a_successor_in_another_assignment_is_refused(self):
         successor = assignment(attempt_id="att-2", holder="holder-2", generation=2,
@@ -328,6 +342,29 @@ class LedgerTests(RecoveryCase):
             self.ledger.accept(decision)
         self.assertEqual(caught.exception.code, recovery.SILENCE)
         self.assertEqual(self.ledger.entries(), ())
+
+    def test_different_predecessor_custody_cannot_claim_again(self):
+        original = self.resume()
+        changed = assignment(holder="another-holder", generation=2)
+        competing = recovery.plan_recovery(self.request(previous=changed, successor=changed))
+        self.assertNotEqual(original.event_id, competing.event_id)
+        self.ledger.accept(original)
+        self.assertIsNone(self.ledger.reconcile(competing.event_id))
+        with self.assertRaisesRegex(recovery.RecoveryRefused, recovery.SECOND_EFFECT):
+            recovery.RecoveryLedger(self.root / "ledger").claim(competing)
+        self.assertEqual(len(self.ledger.entries()), 1)
+
+    def test_legacy_claim_still_excludes_the_current_operation(self):
+        original = self.resume()
+        legacy = self.ledger.accept(original)
+        record = self.ledger.events / f"{original.event_id}.json"
+        record.unlink()
+        stable_id = legacy.pop("exclusion_id")
+        legacy["event_id"] = stable_id
+        (self.ledger.events / f"{stable_id}.json").write_text(json.dumps(legacy), encoding="utf-8")
+        with self.assertRaisesRegex(recovery.RecoveryRefused, recovery.SECOND_EFFECT):
+            self.ledger.claim(original)
+        self.assertEqual(self.ledger.reconcile(stable_id), legacy)
 
     def test_a_lost_acknowledgement_is_reconciled_from_the_recorded_operation(self):
         decision = self.resume()

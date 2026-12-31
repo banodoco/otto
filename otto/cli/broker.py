@@ -1,8 +1,9 @@
 """``otto broker`` — verify a server-side custody decision offline (C12-2).
 
-Split out of ``otto.cli`` (P3-2). The handler is a move: the broker engine and
-the one output emitter are injected by the facade, so this module imports
-nothing from ``otto`` and the strata DAG is unchanged.
+Split out of ``otto.cli`` (P3-2). The handler is a move: the broker engine, the
+one output emitter and the one status home (``otto.exits``) are injected by the
+facade, so this module imports nothing from ``otto`` and the strata DAG is
+unchanged.
 
 Custody is the broker's, not the client's: this verb reads one decision the
 owner-gated broker would produce and answers it against the four custody
@@ -22,30 +23,34 @@ from typing import Any, Callable
 
 
 def run(args: Any, *, out: Callable[..., None], err: Callable[[str], None],
-        broker: Any) -> int:
-    """Run ``otto broker`` and return its exit status."""
+        broker: Any, exits: Any) -> int:
+    """Run ``otto broker`` and return its exit status.
+
+    ``exits`` is the one status home (``otto.exits``), injected by the facade so
+    the code is named once rather than re-decided here.
+    """
     if args.broker_command == "schema":
         payload = json.dumps(broker.decision_schema(), indent=2, sort_keys=True) + "\n"
         if args.out is None:
             out(payload, end="")
         else:
             args.out.write_text(payload, encoding="utf-8")
-        return 0
+        return exits.OK
 
     try:
         raw = (sys.stdin.read() if str(args.decision) == "-"
                else args.decision.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         err(f"otto broker verify: cannot read the decision: {exc}")
-        return 2
+        return exits.USAGE
     try:
         decision = json.loads(raw)
     except json.JSONDecodeError as exc:
         err(f"otto broker verify: the decision is not readable JSON: {exc}")
-        return 2
+        return exits.USAGE
     verdict = broker.verify(decision)
     if args.json:
         out(json.dumps(verdict, sort_keys=True, indent=2))
     else:
         out(broker.render_decision(verdict), end="")
-    return 0 if verdict["ok"] else 1
+    return exits.OK if verdict["ok"] else exits.FAILURE

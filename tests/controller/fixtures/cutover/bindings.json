@@ -1,0 +1,304 @@
+{
+ "note": "synthetic private bindings for the cutover tests: ids, runs and sessions are fake",
+ "owner_id": 900000001,
+ "self_id": 900000002,
+ "self_login": "otto-controller[bot]",
+ "model_route": "otto-controller",
+ "owners": {
+  "otto": "banodoco",
+  "astrid-dev": "banodoco",
+  "astrid-app": "banodoco",
+  "astrid-marketing": "banodoco",
+  "2nd-Renaissance-Man": "peteromallet",
+  "otto-hub": "peteromallet"
+ },
+ "allowed_repos": {
+  "banodoco/otto": 900000101,
+  "banodoco/astrid-dev": 900000102,
+  "banodoco/astrid-app": 900000103,
+  "banodoco/astrid-marketing": 900000104,
+  "peteromallet/2nd-Renaissance-Man": 900000105,
+  "peteromallet/otto-hub": 900000106
+ },
+ "inbox": {
+  "repository": "peteromallet/2nd-Renaissance-Man",
+  "repo_id": 900000105,
+  "issue": 1,
+  "issue_id": 900000201,
+  "run": "sess-owner-inbox",
+  "trusted": [
+   "peteromallet"
+  ],
+  "session": "owner-inbox",
+  "binding_id": "owner-inbox",
+  "fresh": true,
+  "generation": 1,
+  "wake": true,
+  "wake_owner": "controller"
+ },
+ "threads": [
+  {
+   "repository": "banodoco/otto",
+   "repo_id": 900000101,
+   "issue": 991,
+   "issue_id": 900000202,
+   "run": "sess-thread-991",
+   "trusted": [
+    "peteromallet"
+   ],
+   "session": "thread-991",
+   "binding_id": "thread-991",
+   "fresh": true,
+   "generation": 1,
+   "wake": true,
+   "wake_owner": "controller"
+  }
+ ],
+ "adoptions": [],
+ "routes": {
+  "banodoco/astrid-dev#4076": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-4076",
+   "session": "banodoco-astrid-dev-4076",
+   "binding_id": "banodoco-astrid-dev-4076",
+   "generation": 1,
+   "trusted": [
+    "timeline-integration-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#4080": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-4080",
+   "session": "banodoco-astrid-dev-4080",
+   "binding_id": "banodoco-astrid-dev-4080",
+   "generation": 1,
+   "trusted": [
+    "portable-generation-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#4418": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-4418",
+   "session": "banodoco-astrid-dev-4418",
+   "binding_id": "banodoco-astrid-dev-4418",
+   "generation": 1,
+   "trusted": [
+    "agent-green-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#4423": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-4423",
+   "session": "banodoco-astrid-dev-4423",
+   "binding_id": "banodoco-astrid-dev-4423",
+   "generation": 1,
+   "trusted": [
+    "fixes-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#4869": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-4869",
+   "session": "banodoco-astrid-dev-4869",
+   "binding_id": "banodoco-astrid-dev-4869",
+   "generation": 1,
+   "trusted": [
+    "steerable-motion-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#5140": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-5140",
+   "session": "banodoco-astrid-dev-5140",
+   "binding_id": "banodoco-astrid-dev-5140",
+   "generation": 1,
+   "trusted": [
+    "release-19-lead"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#5142": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-5142",
+   "session": "banodoco-astrid-dev-5142",
+   "binding_id": "banodoco-astrid-dev-5142",
+   "generation": 1,
+   "trusted": [
+    "generation-speed-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#5476": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-5476",
+   "session": "banodoco-astrid-dev-5476",
+   "binding_id": "banodoco-astrid-dev-5476",
+   "generation": 1,
+   "trusted": [
+    "astrid-initiative-lead"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#5678": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-5678",
+   "session": "banodoco-astrid-dev-5678",
+   "binding_id": "banodoco-astrid-dev-5678",
+   "generation": 1,
+   "trusted": [
+    "open-h3-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/astrid-dev#5819": {
+   "repo_id": 900000102,
+   "run": "sess-route-astrid-dev-5819",
+   "session": "banodoco-astrid-dev-5819",
+   "binding_id": "banodoco-astrid-dev-5819",
+   "generation": 1,
+   "trusted": [
+    "release-20-lead"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/otto#174": {
+   "repo_id": 900000101,
+   "run": "sess-route-otto-174",
+   "session": "banodoco-otto-174",
+   "binding_id": "banodoco-otto-174",
+   "generation": 1,
+   "trusted": [
+    "otto-lead"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  },
+  "banodoco/otto#863": {
+   "repo_id": 900000101,
+   "run": "sess-route-otto-863",
+   "session": "banodoco-otto-863",
+   "binding_id": "banodoco-otto-863",
+   "generation": 1,
+   "trusted": [
+    "pack-integration-orchestrator"
+   ],
+   "wake": true,
+   "wake_owner": "controller"
+  }
+ },
+ "monitors": {
+  "mon-248659cba646": {
+   "kind": "board",
+   "board": "banodoco/otto#174",
+   "repo_id": 900000101,
+   "run": "sess-mon-248659cba646",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-479aa1b78100": {
+   "kind": "board",
+   "board": "banodoco/astrid-app#528",
+   "repo_id": 900000103,
+   "run": "sess-mon-479aa1b78100",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-719d722fff64": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#4418",
+   "repo_id": 900000102,
+   "run": "sess-mon-719d722fff64",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-88c44d255eb7": {
+   "kind": "session",
+   "run": "sess-mon-88c44d255eb7",
+   "trusted": [],
+   "instance_id": "local",
+   "job_id": null,
+   "command_id": null,
+   "interval_seconds": 600
+  },
+  "mon-8d4173f8087f": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#5476",
+   "repo_id": 900000102,
+   "run": "sess-mon-8d4173f8087f",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-996208c10125": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#4080",
+   "repo_id": 900000102,
+   "run": "sess-mon-996208c10125",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-aa39563fc2c5": {
+   "kind": "session",
+   "run": "sess-mon-aa39563fc2c5",
+   "trusted": [],
+   "instance_id": "i-08ed5262a0c06971f",
+   "job_id": null,
+   "command_id": null,
+   "interval_seconds": 600
+  },
+  "mon-ab4686c0d1c6": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#5140",
+   "repo_id": 900000102,
+   "run": "sess-mon-ab4686c0d1c6",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-c46e2390228a": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#6098",
+   "repo_id": 900000102,
+   "run": "sess-mon-c46e2390228a",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-da3acaef1df4": {
+   "kind": "board",
+   "board": "banodoco/astrid-dev#5678",
+   "repo_id": 900000102,
+   "run": "sess-mon-da3acaef1df4",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-e5b71a32bd0d": {
+   "kind": "board",
+   "board": "peteromallet/otto-hub#1",
+   "repo_id": 900000106,
+   "run": "sess-mon-e5b71a32bd0d",
+   "trusted": [],
+   "interval_seconds": 600
+  },
+  "mon-fa0b4423ab5e": {
+   "kind": "board",
+   "board": "banodoco/otto#422",
+   "repo_id": 900000101,
+   "run": "sess-mon-fa0b4423ab5e",
+   "trusted": [],
+   "interval_seconds": 600
+  }
+ }
+}

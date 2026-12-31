@@ -111,6 +111,12 @@ NAME_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
 #: An owner label: a lowercase letter then up to 39 ``[a-z0-9-]``.
 OWNER_PATTERN = re.compile(r"\A[a-z][a-z0-9-]{0,39}\Z")
 
+#: A caller's idempotency token for one launch (at most 64 ASCII characters).
+CLIENT_TOKEN_PATTERN = re.compile(r"\A[A-Za-z0-9._:-]{1,64}\Z")
+
+#: The quota allocation a launched host is charged to.
+ALLOCATION_ID_PATTERN = re.compile(r"\A[A-Za-z0-9._:-]{1,128}\Z")
+
 #: The instance sizes the fleet function will launch, smallest first.
 INSTANCE_TYPES = ("t3.small", "t3.medium", "t3.large", "t3.xlarge", "t3.2xlarge")
 
@@ -740,6 +746,20 @@ def _owner(value: Any) -> str:
     )
 
 
+def _client_token(value: Any) -> str:
+    return _matching(value, CLIENT_TOKEN_PATTERN, "client_token", "1-64 letters, digits or . _ : -")
+
+
+def _allocation_id(value: Any) -> str:
+    return _matching(value, ALLOCATION_ID_PATTERN, "allocation_id", "1-128 letters, digits or . _ : -")
+
+
+def _writer_generation(value: Any) -> str:
+    if isinstance(value, bool) or not isinstance(value, int) or not 0 <= value <= 999_999_999:
+        raise ValidationError("writer_generation must be a non-negative integer", field="writer_generation")
+    return str(value)
+
+
 def _choice(value: Any, allowed: Sequence[str], field_name: str) -> str:
     if value not in allowed:
         raise ValidationError(
@@ -891,7 +911,14 @@ class Ec2FleetTransport:
         return self._call("list")
 
     def launch_host(
-        self, name: str, instance_type: str, *, owner: str | None = None
+        self,
+        name: str,
+        instance_type: str,
+        *,
+        owner: str | None = None,
+        client_token: str | None = None,
+        allocation_id: str | None = None,
+        writer_generation: int | None = None,
     ) -> Mapping[str, Any]:
         """Create a worker host of ``instance_type`` and register it as ``name``.
 
@@ -899,14 +926,48 @@ class Ec2FleetTransport:
         instance, so retrying after a timeout never creates a second host. When
         ``owner`` is given the new host's lease is claimed for it; omitting it
         leaves the request byte-for-byte as before.
+
+        ``client_token`` makes the launch idempotent on the caller's own token: the
+        function buys at most one machine per token, answers a replay with that
+        machine (``reused``) even after it has been terminated, and tags it so
+        :meth:`describe_by_token` can find it. ``allocation_id`` and
+        ``writer_generation`` are recorded with it and need a ``client_token``.
         """
 
+        if client_token is None and (allocation_id is not None or writer_generation is not None):
+            raise ValidationError(
+                "allocation_id and writer_generation need a client_token", field="client_token"
+            )
+        extra: dict[str, Any] = {}
+        if owner is not None:
+            extra["owner"] = _owner(owner)
+        if client_token is not None:
+            extra["client_token"] = _client_token(client_token)
+        if allocation_id is not None:
+            extra["allocation_id"] = _allocation_id(allocation_id)
+        if writer_generation is not None:
+            extra["writer_generation"] = _writer_generation(writer_generation)
         return self._call(
             "launch",
             name=_name(name),
             instance_type=_instance_type(instance_type),
-            **({"owner": _owner(owner)} if owner is not None else {}),
+            **extra,
         )
+
+    def describe_by_token(self, client_token: str) -> Mapping[str, Any]:
+        """Find the host a launch token bought, running or long terminated.
+
+        Replies ``{"found": False}`` or ``{"found": True, "instance": {...}}`` with the
+        instance id, state, disk GiB and the token's allocation. A terminated host stays
+        findable after EC2 stops listing it.
+        """
+
+        return self._call("describe_by_token", client_token=_client_token(client_token))
+
+    def reconcile_storage(self, instance_id: str) -> Mapping[str, Any]:
+        """Report the EBS GiB one host still bills, and whether the function could verify it."""
+
+        return self._call("reconcile_storage", instance_id=_instance_id(instance_id))
 
     def extend_host(
         self, instance_id: str, minutes: int, *, owner: str | None = None
@@ -1044,6 +1105,26 @@ class Ec2FleetTransport:
             job_id=_job_id(job_id),
             command_id=_command_id(command_id),
         )
+
+    def lookup_result(self, job_id: str, instance_id: str) -> Mapping[str, Any]:
+        """Resolve a lost submit reply without sending a run request.
+
+        Only the fleet's explicit, identity-bound negative answer proves absence.
+        A reservation without a command may already have reached SSM.
+        """
+        _matching(job_id, JOB_ID_PATTERN, "job_id", "32 lowercase hexadecimal characters")
+        result = self._call("result", instance_id=_instance_id(instance_id), job_id=job_id)
+        state = result.get("lookup")
+        if (result.get("ok") is not True or result.get("job_id") != job_id
+                or result.get("instance_id") != instance_id
+                or state not in ("absent", "unconfirmed", "in_progress", "terminal")):
+            raise InvocationError("unverified fleet result lookup")
+        if state in ("absent", "unconfirmed"):
+            if result.get("command_id") is not None or result.get("status") is not None:
+                raise InvocationError("conflicting fleet result lookup")
+        else:
+            _command_id(result.get("command_id"))
+        return result
 
     def messages(self, job_id: str) -> Mapping[str, Any]:
         """Read the agent message stream for a job."""

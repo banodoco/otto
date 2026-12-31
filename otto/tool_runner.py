@@ -351,16 +351,22 @@ def _run_process(argv: tuple[str, ...], *, env: Mapping[str, str], cwd: str) -> 
 def run_tool(tool: str, operation: str, *, declared: ToolDecl, pack_root,
              workspace, root: str = ".", outputs: Iterable[str] = (),
              trust_ref: str = DEFAULT_TRUST_REF, environ: Mapping[str, str] | None = None,
-             spawn=None) -> int:
+             admission: Iterable[Any] = (), spawn=None) -> int:
     """Run ``operation`` of ``tool`` in isolation; return the child's exit status.
 
-    Every check happens **before** ``spawn`` is reached: the tool must be
+    Every check happens **before** ``spawn`` is reached: the pack must be
+    **admitted** by this host (``admission`` — the refusals
+    :func:`otto.pack_manifest.admit` returns, the *same* predicate the selection
+    reader consults, so a reader and a runner never disagree), the tool must be
     declared, the operation must be in the declared set (and in any narrowing the
     grant names), a matching ref-only grant must exist, and the pack's real bytes
     must hash to the digest that grant approved. ``spawn`` defaults to
     :func:`_run_process` (``subprocess.Popen``) and is injectable so tests can
     verify the argv and environment without executing anything.
     """
+    refusals = tuple(admission)
+    if refusals:
+        raise ToolRefused(refusals[0].code, refusals[0].detail)
     if declared.id != tool:
         raise ToolRefused(DECLARATION, f"declaration is for {declared.id!r}, not {tool!r}")
     if operation not in declared.operations:

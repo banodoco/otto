@@ -47,14 +47,18 @@ from types import SimpleNamespace
 from . import gh, pulse_flow
 from .cadence import cadence_seconds, derive_slots
 from .core.documents import matches
+from .core.observations import CONFLICTING, MERGE_STATES, MERGEABLE, UNKNOWN
 from .core.task_text import LocatedError, read_task_rows
 from .git import git_result
 from .policies import DEFAULT_POLICY_PATH, PolicyError, plan_project, trusted_policies
 from .pulse_accountability import AccountabilityRecord
 from .pulse_concerns import reconcile
+from .pulse_expected import expected_dispatch_visibility, host_healthy, reduce_expected_dispatches
+from .pulse_expected_source import read_expected_dispatches
 from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTION, OVERDUE,
                            STALE_REVIEW, STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS,
-                           WORKED_SHOWN, AskItem, ChildRow, OpenPull, PulseEventsBundle, PulseV2, TaskLogs,
+                           WORKED_SHOWN, AskItem, ChildRow, Dependency, Obligation, OpenPull,
+                           PulseEventsBundle, PulseV2, TaskLogs,
                            WindowCounts, acting_known, age_text, bottleneck_order, change_owner,
                            change_row, collect_pulse_events, intervention_phrase,
                            intervention_state, intervention_urgency, is_comment_url, login,
@@ -66,7 +70,7 @@ from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocume
                            PortfolioWorkspaceRow as PortfolioWorkspaceRow)
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse as render_pulse
-from .surfaces import STEPS, Change, Inspections, instant, repository_changes
+from .surfaces import STEPS, Change, Inspections, _source as repository_source, instant, repository_changes
 from .task_events import (REF_PREFIX, TaskEventStore, is_consumed_hold, is_fix_row,
                           live_task_states, overlay_task_rows, project_task_states, releases)
 
@@ -573,6 +577,20 @@ def _report(graph, window, *, snapshot=None, scope=None, changes=(), waits=(), t
 
 
 _PR_ERROR = re.compile(r'^([\w.-]+/[\w.-]+#\d+):')
+#: A gap about one branch or direct push: ``owner/repo@branch:`` or ``owner/repo@sha:``.
+_BRANCH_ERROR = re.compile(r'^([\w.-]+/[\w.-]+@[^\s:]+):')
+#: Where a scoped gap says its subject would have been placed (``otto.surfaces``'s own words).
+_PLACED = re.compile(r'\bscope=(\S+) basis=\S+(?: candidates=(\S+))?')
+
+
+def _placement(gap) -> tuple[str | None, frozenset]:
+    """``(scope, candidate projects)`` a scoped gap says its pull request or branch
+    would have been placed at; ``(None, ())`` for an unplaced one or a gap saying none."""
+    found = _PLACED.search(gap)
+    if not found:
+        return None, frozenset()
+    return (None if found[1] == 'unplaced' else found[1],
+            frozenset(found[2].split(',')) if found[2] else frozenset())
 
 #: A promotion is by construction a *merged* pull request (see
 #: :func:`otto.surfaces.repository_changes`), so its gap names a record this read already
@@ -925,9 +943,18 @@ def _gap_concerns(graph, gap, projects, latest, events) -> bool:
     """Whether ``gap`` bears on ``projects``: one naming only other projects does not."""
     if gap.startswith('task-event refs not on remote'):
         return bool(projects & events.starts_unread)
+    if gap.startswith('card ticks unread for '):
+        return bool(projects & events.ticks_unread)
     named = {plan_project(ref, graph.project_tasks) for ref in _PLAN_REF.findall(gap)}
-    if (found := _PR_ERROR.match(gap)) and (change := latest.get(found[1])) and change.scope:
+    found = _PR_ERROR.match(gap) or _BRANCH_ERROR.match(gap)
+    if found and (change := latest.get(found[1])) and change.scope:
         named.add(project_of(graph, change.scope))
+    elif found:
+        # A branch (or a pull request the read did not keep) names its own placement.
+        placed, candidates = _placement(gap)
+        named.update(candidates)
+        if placed:
+            named.add(project_of(graph, placed))
     if gap.startswith(REF_PREFIX):
         named.add('project:' + gap.removeprefix(REF_PREFIX).partition(':')[0])
     named.update('project:' + slug for slug in _FOLDER_REF.findall(gap))
@@ -937,6 +964,71 @@ def _gap_concerns(graph, gap, projects, latest, events) -> bool:
                          for p in graph.descendants(scope) if p in graph.project_tasks)
     named.discard(None)
     return not named or not named.isdisjoint(projects)
+
+
+#: The most obligations one document lists; the loudest and widest are kept first.
+OBLIGATIONS_LISTED = 40
+
+
+def _awaited(claims) -> list[str]:
+    """The pull requests the ``hold-review`` ``claims`` wait on, each once, in order."""
+    return list(dict.fromkeys(ref for claim in claims if claim.kind == 'hold-review'
+                              for ref in claim.awaiting))
+
+
+def _dependency(ref, *, latest, originals, opened, notes, states, merge_states, owner, checks):
+    """One awaited pull request as this read finds it: never merged unless a merge was read,
+    and never ``mergeable`` unless a read said so."""
+    found = latest.get(ref) or next((c for key, c in latest.items()
+                                     if key.casefold() == ref.casefold()), None)
+    if found is None:
+        return Dependency(ref, 'unread', merge_states.get(ref.casefold(), UNKNOWN))
+    key = found.id
+    if key in originals:
+        return Dependency(key, 'merged', scope=owner(found))
+    if key not in opened:
+        state = 'closed' if found.closed_at else 'unread'
+        return Dependency(key, state, merge_states.get(key.casefold(), UNKNOWN), scope=owner(found))
+    change = opened[key]
+    state = ('superseded' if 'superseded' in (notes.get(key), states.get(key))
+             else 'draft' if change.draft else 'open')
+    word = (CONFLICTING if change.conflicted else MERGEABLE) if change.conflicted is not None \
+        else merge_states.get(key.casefold(), UNKNOWN)
+    return Dependency(key, state, word, checks(change), owner(change))
+
+
+def _obligations(graph, claims, *, end, within, dependency):
+    """Every consumer's unresolved wait on a supplier, each once, loudest and widest first.
+
+    A ``hold-review`` claim is one obligation however many reports repeat it: its owning
+    scope, the other scopes it affects, its first due time, its newest direct pull request
+    and the report still carrying it come off the claim itself. It is resolved only when
+    every pull request it awaits merged; one whose awaited pull requests are all merged
+    is dropped, and one waiting on none stays while the hold does.
+    """
+    found = {}
+    for claim in claims:
+        if claim.kind != 'hold-review' or claim.ref in found or not claim.scope:
+            continue
+        if not any(within(scope) for scope in (claim.scope, *claim.affected_scopes)):
+            continue
+        dependencies = tuple(dependency(ref) for ref in claim.awaiting)
+        open_dependencies = [d for d in dependencies if d.state != 'merged']
+        if dependencies and not open_dependencies:
+            continue
+        overdue = bool(claim.due) and instant(claim.due) < end
+        cannot_land = any(d.state in ('closed', 'superseded', 'draft') or d.merge_state == CONFLICTING
+                          or d.checks == 'FAILURE' for d in open_dependencies)
+        found[claim.ref] = Obligation(
+            id=claim.ref, scope=claim.scope, affected_scopes=tuple(claim.affected_scopes),
+            accountable=claim.role, reason=claim.text, review_basis=claim.review_basis,
+            since=claim.at, due=claim.due, overdue=overdue, attempt=claim.attempt,
+            evidence=claim.evidence, receipt=claim.receipt,
+            owning_pr=open_dependencies[0].id if open_dependencies else claim.attempt,
+            dependencies=dependencies, loud=claim.review_basis == 'blocked' or overdue or cannot_land,
+            impact=len({claim.scope, *claim.affected_scopes}))
+    return tuple(sorted(found.values(), key=lambda o: (
+        not o.loud, not o.overdue, -o.impact, o.due or '~', o.id)))
 
 
 def _home(graph, project, inactive) -> str:
@@ -1135,8 +1227,14 @@ def _bottleneck_present(graph, ident, *, found, possible, inventory, checks, ope
 def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=None,
               viewer=DEFAULT_VIEWER, errors=(), gaps=(), tasks=None, observed=frozenset(),
               slots=None, elapsed_s=None, inventory=None, checks=None, joins=(),
-              historical=False, records=None, waits=(), task_holds=()):
-    """Cut one observation into every window and reduce it once per row."""
+              historical=False, records=None, waits=(), task_holds=(), expected_dispatches=None,
+              merge_states=None):
+    """Cut one observation into every window and reduce it once per row.
+
+    ``merge_states`` is ``{pull request id: canonical merge state}`` as read for the
+    pull requests an obligation waits on; a pull request it does not name reads
+    ``unknown``, never clean.
+    """
     events = events or PulseEventsBundle()
     slots = slots or {}
     selected = resolve_scope(graph, scope)
@@ -1188,6 +1286,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
              for point in events.checkpoints]
     every = [row for row in every if row[1] < end]
     checkpoints = [row for row in every if row[1] >= since]
+    tabled = frozenset(project for project, tasks in graph.project_tasks.items() if tasks)
     running = {key for key, card in cards.items() if card.state in ('in_progress', 'in_review')}
     carded = {card for card, _, _ in checkpoints} | running
     carded_projects = frozenset(cards[key].project for key in carded if key in cards)
@@ -1228,8 +1327,15 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     else:
         errors_shown = errors
     unread_boards = any(gap.startswith(('board ', 'no board declared')) for gap in event_gaps)
-    unread_changes = {m[1] for error in errors if (m := _PR_ERROR.match(error))}
-    unread_repos = any(not _PR_ERROR.match(error) for error in errors)
+    # A gap about one pull request, branch or push says what *it* could not read: its row
+    # keeps the change as a floor, and a branch names the scopes it could have counted
+    # for. Only a gap about a whole repository (its listing, its log) is unread output.
+    scoped = [error for error in errors if _PR_ERROR.match(error) or _BRANCH_ERROR.match(error)]
+    unread_changes = {m[1] for error in scoped if (m := _PR_ERROR.match(error) or _BRANCH_ERROR.match(error))
+                      and m[1] in latest}
+    unread_places = [_placement(error) for error in scoped
+                     if (m := _PR_ERROR.match(error) or _BRANCH_ERROR.match(error)) and m[1] not in latest]
+    unread_repos = len(scoped) < len(errors)
     rows_summary, rows_children = _rows(graph, selected, (*merged.values(), *opened.values()),
                                         landed_by, events.inactive_lanes, carded_projects)
 
@@ -1240,6 +1346,13 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         return (spec.kind == 'workspace' or value == spec.scope
                 or project_of(graph, value) in spec.projects
                 or spec.kind == 'release' and value in graph.release_lanes[spec.scope])
+
+    def places(spec):
+        """Whether a branch or change the read left out could have counted for ``spec``."""
+        if spec.kind == 'workspace':
+            return bool(unread_places)
+        return any(scope and covers(spec, scope) or not candidates.isdisjoint(spec.projects)
+                   for scope, candidates in unread_places)
 
     def row(spec, force=False):
         matched = [c for c in merged.values() if spec.counts(c)]
@@ -1274,11 +1387,26 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         attribution = spec.kind not in ('workspace', 'unplaced') and any(
             not c.scope and c.role == 'deliverable' and c.candidates
             and not c.candidates.isdisjoint(spec.projects) for c in (*merged.values(), *opened.values()))
-        output_ok = not (unread_repos or attribution
-                         or (unread_changes if spec.kind == 'workspace' else
-                             any(spec.counts(c) for k, c in latest.items() if k in unread_changes)))
-        unknown_starts = not spec.projects or bool(spec.projects & events.starts_unread)
-        unknown_ticks = not spec.projects or bool(spec.projects & events.ticks_unread)
+        # What a verdict may claim and what a count may claim are different questions: a
+        # whole repository left unread (or a change that could be anyone's) forbids a
+        # positive reading; a pull request or branch the files stage could not read only
+        # makes the counts of the rows it could belong to a floor, and forbids a *negative*
+        # reading (nothing moved) there, never a proven jam or a verdict elsewhere.
+        output_ok = not (unread_repos or attribution)
+        floor = places(spec) or bool(unread_changes) if spec.kind == 'workspace' else (
+            places(spec) or any(spec.counts(c) for k, c in latest.items() if k in unread_changes))
+        unread_starts = spec.projects & events.starts_unread
+        unread_ticks = spec.projects & events.ticks_unread
+
+        def observable(state, unread):
+            """Whether anything could have counted ``state``: every project covered, one
+            of them covered, or a hit from a source that covers none of them whole."""
+            return bool(spec.projects) and (
+                not unread or not (spec.projects & tabled) <= unread
+                or any(point.state == state for _, point in seen))
+
+        starts_seen = observable('started', unread_starts)
+        ticks_seen = observable('ticked', unread_ticks)
 
         counts = []
         for name, start in spans:
@@ -1292,13 +1420,15 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
                 merged_main=sum(c.step == 'live' for c in product),
                 merged_release=sum(c.step != 'live' for c in product),
                 merged_direct=sum(c.landing == 'push' for c in product),
-                cards_started=None if unknown_starts else moved_cards['started'],
+                cards_started=moved_cards['started'] if starts_seen else None,
+                cards_started_floor=starts_seen and bool(unread_starts),
                 cards_landed=moved_cards['landed'],
-                cards_ticked=None if unknown_ticks else moved_cards['ticked'],
+                cards_ticked=moved_cards['ticked'] if ticks_seen else None,
+                cards_ticked_floor=ticks_seen and bool(unread_ticks),
                 verdicts_accept=sum(p.verdict == 'ACCEPT' for p in points),
                 verdicts_hold=sum(p.verdict == 'HOLD' for p in points),
                 wakes=None if woke is None else sum(at >= start for at in woke),
-                partial=not output_ok or lane_like and unread_boards))
+                partial=not output_ok or floor or lane_like and unread_boards))
 
         landed = tuple(sorted(key for lane, key in landed_by if lane == spec.scope))
         asked = any(ask.ref in holding and ask.ref in open_ids for ask in mine) or (
@@ -1314,7 +1444,10 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         product = [c for c in matched if c.role == 'deliverable']
         overdue = sorted((key for key in open_ids if key in active and opened[key].role == 'deliverable'
                           and end - opened[key].at > OVERDUE), key=lambda key: (opened[key].at, key))
-        jammed_by = overdue[0] if overdue and not any(map(spec.counts, landed_lately)) else None
+        # A jam is proven by an overdue review whose role was read; one whose changed paths
+        # were not read is counted deliverable, which is not a proof.
+        proven = [key for key in overdue if key not in unread_changes]
+        jammed_by = proven[0] if proven and not any(map(spec.counts, landed_lately)) else None
         open_tasks = None
         if tasks is not None and spec.projects and spec.projects <= observed:
             open_tasks = [state for key, state in tasks.items() if state.lifecycle == 'open'
@@ -1324,7 +1457,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         state = _verdict_state(
             spec.kind, needs=asked, lately=rejoined or any(c.at >= recent for c in product),
             moved=bool(product), jammed=bool(jammed_by), readable=output_ok,
-            complete=output_ok and not (lane_like and unread_boards), gated=gated,
+            complete=output_ok and not floor and not (lane_like and unread_boards), gated=gated,
             listening=listening and lane_like or bool(listening and woke),
             heard=not absent and last_heard is not None and last_heard >= recent,
             dark=(slots[spec.scope].missed or 0) >= 2 if spec.scope in slots else False,
@@ -1340,7 +1473,7 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             landed_for_others=landed, active=busy, card_ids=card_ids if busy else (),
             # With starts unread, finding none running is not ``0``.
             in_progress_cards=len(in_progress) if busy and spec.projects
-            and (in_progress or not unknown_starts) else None,
+            and (in_progress or not unread_starts) else None,
             in_progress_card_ids=in_progress if busy else (),
             jammed_by=jammed_by if state == 'JAMMED' else None,
             overdue_jams=tuple({'id': key, 'base_ref': opened[key].base} for key in overdue)
@@ -1445,29 +1578,6 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
     open_refs = {c.id for c in reviews}
     me = login(viewer)
 
-    def urgency(ask):
-        """The viewer's green pull requests, then what they lead, then what they watch."""
-        if login(ask.lead) == me:
-            return 0 if ask.ref in events.awaiting else 1
-        return 2 if me in map(login, ask.watchers) else 3
-
-    def inbox():
-        """The asks this scope holds, and the viewer's own that no scope could be read for."""
-        for ask in events.asks:
-            if within(ask.scope) or ask.ref in open_refs:
-                yield ask
-            elif ask.scope is None and me in map(login, (ask.lead, *ask.watchers)):
-                yield replace(ask, subject=short(f'(unplaced) {ask.subject}', TITLE_LIMIT))
-
-    asks = sorted(inbox(), key=lambda ask: (urgency(ask), ask.deadline or '~', ask.since or '~',
-                                            ask.ref, ask.action))
-    kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
-    # A card still running keeps the older rows that say so.
-    listed_points = [row for row in every if row[0] in kept and (row[1] >= since or row[0] in running)]
-    # The summary's own coverage: a null ``cards_started`` under it is a lower bound.
-    started_known = bool(rows_summary.projects) and not (
-        rows_summary.projects & events.starts_unread)
-
     def owner_of(c):
         return change_owner(graph, c.scope, c.release, events.inactive_lanes)
 
@@ -1483,6 +1593,63 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             checks=state, failing_contexts=failing,
             checks_basis=pulse_flow.checks_basis(head, checks.get((repo, c.base))) if failing else '',
             head_committed_at=c.head_committed_at and c.head_committed_at.isoformat())
+
+    # Waits on a supplier: the claims the board reports carry, resolved against this read.
+    read_words = {ref.casefold(): state for ref, state in (merge_states or {}).items()}
+    obligations = _obligations(
+        graph, events.board_claims, end=end, within=within,
+        dependency=lambda ref: _dependency(
+            ref, latest=latest, originals=originals, opened=opened, notes=notes, states=states,
+            merge_states=read_words, owner=owner_of, checks=lambda c: facts(c).checks))
+    awaited_by = {}
+    for item in obligations:
+        for needed in item.dependencies:
+            if needed.state != 'merged':
+                awaited_by.setdefault(needed.id.casefold(), []).append(item)
+    listed_obligations = obligations[:OBLIGATIONS_LISTED]
+    if len(obligations) > OBLIGATIONS_LISTED:
+        gaps = (*gaps, f'{len(obligations) - OBLIGATIONS_LISTED} further obligations on a supplier '
+                       'not listed')
+
+    def obliged(spec, current):
+        """``current`` naming each obligation it owns or is named an affected scope of."""
+        if spec.only is not None:  # work landed for others, and a card: never the project's wait
+            return current
+        ids = tuple(item.id for item in listed_obligations
+                    if any(covers(spec, scope) for scope in (item.scope, *item.affected_scopes)))
+        return replace(current, obligation_ids=ids) if ids else current
+
+    summary = obliged(rows_summary, summary)
+    children = tuple(map(obliged, rows_children, children))
+
+    def blocking(ask):
+        """What an ask on a pull request others wait on is worth: the widest loud wait first."""
+        items = awaited_by.get(ask.ref.casefold(), ())
+        return (-max((i.impact for i in items if i.loud), default=0),
+                -max((i.impact for i in items), default=0))
+
+    def urgency(ask):
+        """The viewer's green pull requests, then what they lead, then what they watch."""
+        if login(ask.lead) == me:
+            return 0 if ask.ref in events.awaiting else 1
+        return 2 if me in map(login, ask.watchers) else 3
+
+    def inbox():
+        """The asks this scope holds, and the viewer's own that no scope could be read for."""
+        for ask in events.asks:
+            if within(ask.scope) or ask.ref in open_refs:
+                yield ask
+            elif ask.scope is None and me in map(login, (ask.lead, *ask.watchers)):
+                yield replace(ask, subject=short(f'(unplaced) {ask.subject}', TITLE_LIMIT))
+
+    asks = sorted(inbox(), key=lambda ask: (urgency(ask), blocking(ask), ask.deadline or '~',
+                                            ask.since or '~', ask.ref, ask.action))
+    kept, shown_ids = set(shown_cards), {c.id for c in (*shown, *reviews)}
+    # A card still running keeps the older rows that say so.
+    listed_points = [row for row in every if row[0] in kept and (row[1] >= since or row[0] in running)]
+    # The summary's own coverage: without it ``cards_started`` is a floor, or unread.
+    started_known = bool(rows_summary.projects) and not (
+        rows_summary.projects & events.starts_unread)
 
     unowned = ()
     if inventory:
@@ -1504,7 +1671,9 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         ambiguous = any(c.role == 'deliverable' and not c.scope and c.candidates
                         and project in c.candidates for c in (*opened.values(), *merged.values()))
         partial = any(project_of(graph, c.scope) == project for key, c in latest.items()
-                      if key in unread_changes)
+                      if key in unread_changes) or any(
+            scope and project_of(graph, scope) == project or project in candidates
+            for scope, candidates in unread_places)
         coverage[project] = not (unread or unread_repos or partial or ambiguous
                                  or (not events.boards and unread_boards)
                                  or project in events.ticks_unread
@@ -1514,8 +1683,19 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
         graph, selected=selected, records=records, events=events, tasks=tasks,
         observed=observed, opened=opened, merged=originals, row_for=row_for,
         coverage=coverage, recent=recent, end=end, waits=waits, holds=task_holds)
+    expected = tuple(sorted(
+        (finding for finding in reduce_expected_dispatches(expected_dispatches, end=end)
+         if _under(graph, finding.scope, selected)),
+        key=lambda finding: (not finding.open, finding.missed_at is None, finding.due_at)))
+    expected_coverage = None
+    if expected_dispatches is not None:
+        expected_coverage = 'complete' if expected_dispatch_visibility(expected_dispatches, end=end) \
+            else 'unknown'
     document = PulseV2(
+        expected_dispatches=expected, expected_dispatch_coverage=expected_coverage,
+        host_healthy=host_healthy(expected_dispatches, end=end),
         accountability=accountability, accountability_evidence=evidence, concerns=concerns,
+        obligations=listed_obligations,
         scope=selected, generated_at=end.isoformat(), windows=windows, summary=summary,
         children=children,
         changes=tuple(change_row(c, owner=owner_of(c)) for c in shown),
@@ -1804,6 +1984,81 @@ def _check_refs(workspace, seen, *, scope, end, owned) -> list:
         zoomed=members is not None and scope not in graph.release_lanes)
 
 
+#: The most pull requests one read asks GitHub the merge state of: the unresolved
+#: dependencies first, then the oldest reviews nothing has landed behind.
+MERGE_READ_CAP = 25
+
+
+def _read_merge_states(workspace, read, refs) -> tuple[dict, list]:
+    """``({pull request id: canonical merge state}, gaps)`` of ``refs``, each ``owner/repo#N``.
+
+    Only a declared repository is asked, through the one bounded
+    :meth:`otto.gh.RepositoryBatch.merge_states` pass of its source. A source that
+    cannot say, or a read that fails, leaves a pull request out: its state stays
+    ``unknown``, which no reader takes for clean.
+    """
+    declared = {entry.ref.casefold() for entry in workspace.repositories.entries}
+    asked: dict[str, list[int]] = {}
+    for ref in list(dict.fromkeys(refs))[:MERGE_READ_CAP]:
+        repo, _, number = ref.partition('#')
+        if repo.casefold() in declared and number.isdigit():
+            asked.setdefault(repo, []).append(int(number))
+    words, gaps = {}, []
+    for repo, numbers in asked.items():
+        try:
+            reader = getattr(repository_source(repo, read), 'merge_states', None)
+            found = reader(numbers) if reader else {}
+        except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
+            gaps.append(f'{repo}: merge state unread: {short(" ".join(str(exc).split()), 120)}')
+            continue
+        for number in numbers:
+            word = (found.get(number) or {}).get('merge_state')
+            if word in MERGE_STATES:
+                words[f'{repo}#{number}'] = word
+    return words, gaps
+
+
+def _with_conflicts(changes, words):
+    """``changes`` whose open pull requests carry the conflict ``words`` read for them."""
+    known = {CONFLICTING: True, MERGEABLE: False}
+    return [replace(c, conflicted=known[words[c.id]])
+            if c.step == 'in-review' and c.conflicted is None and words.get(c.id) in known else c
+            for c in changes]
+
+
+def _stale_candidates(changes, end) -> list[str]:
+    """The open, undrafted deliverable reviews nothing has landed behind, oldest first, whose
+    merge state a listing did not say."""
+    stale = [c for c in changes if c.step == 'in-review' and c.pr_number and not c.draft
+             and c.role == 'deliverable' and c.conflicted is None and not c.closed_at
+             and end - c.at > OVERDUE]
+    return [c.id for c in sorted(stale, key=lambda c: (c.at, c.id))]
+
+
+def _live_dependencies(refs, changes, events) -> list[str]:
+    """``refs`` still worth asking the merge state of: not merged, drafted, superseded or
+    already known to conflict or not."""
+    held = defaultdict(list)
+    for change in changes:
+        held[change.id.casefold()].append(change)
+    notes, states = dict(events.notes), dict(events.reviews)
+    ask = []
+    for ref in dict.fromkeys(refs):
+        if any(seen.casefold() == ref.casefold() for seen in ask):
+            continue
+        found = held.get(ref.casefold(), ())
+        if any(c.step in ('accepted', 'live') for c in found):
+            continue
+        for change in found:
+            if (change.draft or notes.get(change.id) == 'draft'
+                    or 'superseded' in (notes.get(change.id), states.get(change.id))
+                    or change.conflicted is not None):
+                break
+        else:
+            ask.append(ref)
+    return ask
+
+
 def _expected_schedule(workspace, graph, records, check_in):
     """``lane scope -> cadence seconds`` from each running lane brief's ``otto-schedule``.
 
@@ -1884,8 +2139,9 @@ def _local_files(root, ref):
     its changed paths — a rename's old path as well as its new one — cost no
     network read at all. ``otto.surfaces.repository_changes`` asks this for every
     merged pull request that carries a merge commit, and reads over its source
-    for anything this cannot answer: another repository, or a commit the checkout
-    does not hold.
+    for anything this cannot answer: another repository, a commit the checkout
+    does not hold, or one it cannot compare with a parent (a shallow checkout cut
+    there). Those answer ``None`` and never an empty list of paths.
     """
     if not ref or ref.casefold() != _checkout_repository(str(root)):
         return None
@@ -1901,7 +2157,10 @@ def _local_files(root, ref):
             fields = line.split('\t')
             if len(fields) > 1:
                 paths.extend(fields[1:])
-        return paths
+        # A merged pull request changes something. A shallow checkout cut at this commit has
+        # no parent to compare it with, so git prints nothing at all: that is not a pull
+        # request changing no paths, it is a checkout that cannot say, and the source can.
+        return paths or None
 
     def many(shas):
         # Feed only object IDs. A header may occur once per parent of a merge.
@@ -1921,7 +2180,7 @@ def _local_files(root, ref):
                 paths.extend(line.split('\t')[1:])
             else:
                 return {}  # unexpected framing: resolve the commits individually
-        return answers
+        return {sha: paths for sha, paths in answers.items() if paths}
 
     changed.many = many
     return changed
@@ -2097,6 +2356,10 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             gaps.append('records changed since this instant: scopes and task tables are read as they are now')
     changes = [change for _, path, change in seen.surface_rows if not (moved and path in moved)]
     changes += seen.repo_changes
+    if not historical:
+        # A listing may not say whether an old open review conflicts; ask for those.
+        words, more = _read_merge_states(workspace, read, _stale_candidates(changes, end))
+        changes, gaps = _with_conflicts(changes, words), [*gaps, *more]
     # A host whose ``gh`` refuses GraphQL lists pulls over REST, which names no conflict.
     if not historical and gh._run in gh._NO_GRAPHQL:
         gaps.append('REST fallback: PR merge-conflict state unread')
@@ -2153,11 +2416,24 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             declared[str(record.ref)] = AccountabilityRecord(
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
-    return build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
-                       records=declared, waits=seen.waits, task_holds=task_holds,
-                       viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
-                       slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
-                       historical=historical, elapsed_s=round(monotonic() - started, 1))
+    expected_dispatches = read_expected_dispatches(workspace, end, historical)
+    dependencies = {}
+    if not historical:
+        # What a held wait awaits is read live, never from a listing: unknown stays unknown.
+        dependencies, more = _read_merge_states(workspace, read, _live_dependencies(
+            _awaited(events.board_claims), changes, events))
+        gaps.extend(more)
+    document = build_pulse(graph, end=end, windows=windows, scope=scope, changes=changes, events=events,
+                           merge_states=dependencies,
+                           expected_dispatches=expected_dispatches,
+                           records=declared, waits=seen.waits, task_holds=task_holds,
+                           viewer=viewer, errors=errors, gaps=gaps, tasks=tasks, observed=observed,
+                           slots=slots, inventory=inventory, checks=checks, joins=seen.joins,
+                           historical=historical, elapsed_s=round(monotonic() - started, 1))
+    # The workspace's own pin, not a source of this scope: every scope shows it, first.
+    if skew := workspace.config.catalogue_skew:
+        document = replace(document, gaps=(skew, *document.gaps))
+    return document
 
 
 def _read_report(workspace, *, scope, current, historical, sources, invoke, read, dates, adherence,

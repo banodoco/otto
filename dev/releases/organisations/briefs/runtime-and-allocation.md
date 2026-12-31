@@ -17,7 +17,7 @@
 
 **Orchestrator:** `runtime-and-allocation-orchestrator` on [#590](https://github.com/banodoco/otto/issues/590), accountable for both projects.
 
-**Dispatcher:** `runtime-and-allocation-dispatcher` on [#590](https://github.com/banodoco/otto/issues/590). The dispatcher alone launches workers; the orchestrator creates none.
+**Dispatcher:** none — this lane runs one role. `runtime-and-allocation-orchestrator` holds direct `GO` and bounded-worker dispatch authority: dispatch bounded subagent/worktree workers, verify them independently on a clean checkout, open linear zero-merge-commit PRs to `main`, never write a card by hand. The binding is recorded once in `dev/pulse-reviews.toml` ([ruling](https://github.com/banodoco/otto/issues/590#issuecomment-8208261095)).
 
 **Reviewer:** a fresh Codex Astra session, independent of the authors, for the reserved `RS1` and `R` rounds only. One round per project.
 
@@ -37,7 +37,7 @@ Two projects deliver this. **[Model allocation and cross-workspace transfer](../
 
 | Project | Starts when | Branch |
 | --- | --- | --- |
-| [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [tasks](../../../projects/model-allocation-and-transfer/tasks.md) | The [merged rows](../../../projects/model-allocation-and-transfer/tasks.md) include MA-C and MA-2 through MA-5. Check RS1 before MA-6, MA-7a or MA-7b. Each consumer owns its adoption. | `runtime-and-allocation/<card>` from main |
+| [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [tasks](../../../projects/model-allocation-and-transfer/tasks.md) | Verify the [merged repairs and controller amendment](../../../projects/model-allocation-and-transfer/inputs.md#controller-amendment). Start MA-6 on the in-repo controller, then qualify shared software routing. Astrid placement holds MA-7b and final closure only. | `runtime-and-allocation/<card>` from main |
 | [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md) · [tasks](../../../projects/workspace-runtime-and-coordination/tasks.md) | [PR #583](https://github.com/banodoco/otto/pull/583) landed the plan. WR-1 supplies the runtime contract. Its RS1 review gates both WR-2 and WR-4. WR-3 and WR-5 can proceed independently on their own assignments. R requires all nine cards. | `runtime-and-allocation/<card>` from main |
 | [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [tasks](../../../projects/otto-hub-chat/tasks.md) | Lead placement [#590/7936723963](https://github.com/banodoco/otto/issues/590#issuecomment-7936723963) (recorded here per [inputs](../../../projects/otto-hub-chat/inputs.md#reconciled-findings-hc-2)). `HC-4b.1`–`HC-4b.6` landed and `HC-1`/`RS1`/`RS2`/`HC-2` are reconciled; `HC-4c.1` and `HC-4c.3` are Otto-side and proceed now. The remaining cards wait on live grants (Hub write/PR, AWS staging, private Railway, coordinator identity) and on the `P4-2` coordination adapter (`HC-4c.2`). | `runtime-and-allocation/<card>` from main |
 
@@ -46,6 +46,7 @@ Two projects deliver this. **[Model allocation and cross-workspace transfer](../
 **Sequence guards.** Card scope narrows, never widens, the owning project pack:
 
 - **Verify the integration base.** Check [RT-3](https://github.com/banodoco/otto/pull/581) alongside the [MA-5 receipts](../../../projects/model-allocation-and-transfer/tasks.md) before relying on worker drain and replay handling together. A merge to a project branch alone does not establish that result. Check ownership before further changes to shared launcher or template paths.
+- **Resume allocation.** Reconcile the original RS1 HOLD and five merged repairs, existing holders and trusted assignment on #590. The [orchestrator holds direct dispatch](https://github.com/banodoco/otto/issues/590#issuecomment-8208261095). Replace the external relay wait with the isolated MA-6 Lead override test. Confirm controller function custody with #175 and Fleet Operations before production edits. P4 retains its deployment decision and pin. Report the first worker’s identity, base and receipt or the exact remaining obstacle to the Lead.
 - **Reuse the shared readers.** WR-1 builds on the [repository registry](https://github.com/banodoco/otto/pull/585). WR-4 consumes [the schedule reader](https://github.com/banodoco/otto/pull/578) after RS1. Verify both on the receiving revision.
 
 Keep unrelated concerns out of this lane. Pricing, billing dashboards and credential-bearing endpoints stay out of the YAML; multi-machine shared cooldown storage stays deferred until centralized dispatch proves insufficient. Weighted CI shards stay in [change-aware validation](../../../projects/change-aware-validation/plan.md); auto-merge stays in [transitions-and-dispatch](../../dispatch-mechanism/briefs/transitions-and-dispatch.md).
@@ -65,12 +66,11 @@ Before each grant, check the [difficulty reason](../../../../guidance/settings.m
 
 ## How it runs
 
-One orchestrator and one dispatcher serve both projects. No per-card managers, ChatGPT chats, browser relay or cloud workers for this lane.
+One orchestrator serves both projects and holds the lane's dispatch authority. No per-card managers, ChatGPT chats, browser relay or cloud workers for this lane.
 
 | Role | Check-in minutes each hour | Responsibility |
 | --- | --- | --- |
-| `runtime-and-allocation-orchestrator` | `:45` | Read [#174](https://github.com/banodoco/otto/issues/174), [#590](https://github.com/banodoco/otto/issues/590) and both project boards. Recheck the sequence guards and permitted edits, reserve exact paths, issue one `GO` per card, resolve questions and prepare accepted slices as PRs. |
-| `runtime-and-allocation-dispatcher` | `:45` | Reconcile decisions, confirm custody, launch at most one author per card, verify the task and merged heads, dispose of findings and integrate accepted work. |
+| `runtime-and-allocation-orchestrator` | `:45` | Read [#174](https://github.com/banodoco/otto/issues/174), [#590](https://github.com/banodoco/otto/issues/590) and both project boards. Recheck the sequence guards and permitted edits, reserve exact paths, issue one `GO` per card, resolve questions and prepare accepted slices as PRs. Reconcile decisions, confirm custody, launch at most one author per card, verify the task and merged heads, dispose of findings and integrate accepted work. |
 | [release lead](../../organisations.md) | `:52` | Resolve cross-lane collisions and merge the qualified cards to `main`. |
 
 Reconcile each card branch against current `main` before `GO`. Retain the original evidence and the spent review round. Preserve the existing holder on an interrupted attempt. Report pushed, tested and landed heads separately.
@@ -87,8 +87,8 @@ The lane's host and `:45` window are declared once, above. Reading this brief or
 ## Cut line and coordination
 
 - **Never slips:** the frozen admission/outcome contract (`MA-C`); the wheel-packaged opt-in transfer with its `allocation-valid` check (`MA-2`); the durable coordination ref for claims, custody leases and spent receipts (`WR-2`); canonical review-record accounting (`WR-3`).
-- **Slips first:** the cross-repo consumer integrations (`MA-6`, `MA-7b`) and the calibration provenance split (`MA-7a`).
-- **Shared files:** `otto/runtime/launch.py`, `otto/cli.py`, `otto/templates.py` and `otto/config.py`. Other lanes change these too — reserve exact functions on [#590](https://github.com/banodoco/otto/issues/590) and take collisions to the Lead. The sequence guards above name the known overlaps with [fleet-operations](../../managed-workers/briefs/fleet-operations.md), the templates lane and the live-improvement-loop landings.
+- **Slips first:** Astrid-owned adoption timing, with final review held until its receipt. MA-7a has landed. MA-6 is an Otto controller change and has no external relay prerequisite.
+- **Shared files:** `otto/runtime/{launch,routing,allocation}.py`, `otto/bootstrap/routing.py`, `otto/templates.py` and `otto/config.py`. Other lanes change these too — reserve exact functions on [#590](https://github.com/banodoco/otto/issues/590) and take collisions to the Lead. The sequence guards above name the known overlaps with [fleet-operations](../../managed-workers/briefs/fleet-operations.md), the templates lane and the live-improvement-loop landings.
 - **A declared-nothing workspace observes no change:** both projects are opt-in. A workspace that selects nothing keeps today's behaviour.
 - **CI:** shared with the other lanes. Stagger full runs; run targeted suites plus `otto --root dev check` on each card.
 
@@ -103,9 +103,9 @@ The lane's host and `:45` window are declared once, above. Reading this brief or
 
 ## Launch
 
-1. Reuse [#590](https://github.com/banodoco/otto/issues/590). The Lead records the verified local OMP sessions, the coordinator checkout and the dispatcher binding. Verify exactly one session schedule for each role.
+1. Reuse [#590](https://github.com/banodoco/otto/issues/590). The Lead records the verified local OMP sessions, the coordinator checkout and the lane's role binding. Verify exactly one session schedule for the lane.
 2. Fetch `main` and inspect both project branches. Confirm [`model-allocation-and-transfer`](../../../projects/model-allocation-and-transfer/plan.md) is on `main` (landed with [PR #569](https://github.com/banodoco/otto/pull/569)) and that [`workspace-runtime-and-coordination`](../../../projects/workspace-runtime-and-coordination/plan.md) has landed through [PR #583](https://github.com/banodoco/otto/pull/583). Verify task branches and existing holders before dispatch. Advance an unchanged ancestor by fast-forward only after the setup lands; preserve any divergent work and contact the Lead.
-3. Post preflight evidence on [#590](https://github.com/banodoco/otto/issues/590). The orchestrator posts one scoped `GO` per card with the actual base SHA, route, evidence location, source pins and proof. The dispatcher [checks freshness and identity](../references/astrid-execution.md#dispatch-mechanism-launch-checks) immediately before each launch. Record worker identity and actual start separately from `GO`.
+3. Post preflight evidence on [#590](https://github.com/banodoco/otto/issues/590). The orchestrator posts one scoped `GO` per card with the actual base SHA, route, evidence location, source pins and proof, and [checks freshness and identity](../references/astrid-execution.md#dispatch-mechanism-launch-checks) immediately before each launch. Record worker identity and actual start separately from `GO`.
 4. For recovery, reconcile existing sessions, processes, logs, remote pushes and any review receipt before retrying. Do not use a new session to reset an allowance. Escalate an unresolved binding to the Lead.
 
 ## Relationships

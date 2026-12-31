@@ -1,0 +1,13 @@
+run: gp-loop-1
+message_id: gp-15
+from: alpha-lead
+from_session: gp-sess-lead-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: idle
+generation: 1
+
+Closing the ledger of the earlier alpha-lead session, which never held custody of this loop.
+resolved: acme/app#41:deploy

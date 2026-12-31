@@ -16,7 +16,7 @@ import tempfile
 import unittest
 from unittest import mock
 
-from otto import cli, gh
+from otto import cli, gh, templates
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
 from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow,
@@ -265,6 +265,153 @@ class ReadTests(Fixture):
         lines = out.getvalue().splitlines()
         self.assertTrue(lines[0].startswith('interventions \u00b7 portfolio \u00b7 as of '), lines)
         self.assertEqual(lines[1], 'unread (4 workspaces)')
+
+    def test_a_member_with_a_stale_organisation_pin_is_read_provisionally(self):
+        stale = '[organisation]\nname = "{}"\nversion = "1"\nsha256 = "' + 'ab' * 32 + '"\n'
+        alpha = self.member('alpha', [('acme/alpha', 'control')], extra=stale.format('software'))
+        self.member('beta', [('acme/beta', 'deliverable')])
+        self.member('broken', [('acme/broken', 'deliverable')], extra=stale.format('nowhere'))
+        self.hub()
+        api = GitHub({'acme/alpha': [pull('acme/alpha', 2, 0.5)]})
+
+        def command(*arguments):
+            out, err = io.StringIO(), io.StringIO()
+            with mock.patch.object(portfolio, 'sync_checkout',
+                                   lambda repo, **_: self.checkout(repo)), \
+                    mock.patch.object(gh, 'branch_checks', lambda refs, **_: {}), \
+                    mock.patch.object(gh, 'read', api), redirect_stdout(out), redirect_stderr(err):
+                status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio',
+                                   '--window', '24h', *arguments])
+            self.assertEqual(status, 0, err.getvalue())
+            return out.getvalue()
+
+        document = json.loads(command('--json'))
+        read = {row['workspace']: row for row in document['workspaces']}
+        self.assertEqual({name: row['status'] for name, row in read.items()},
+                         {'alpha': 'ok', 'beta': 'ok', 'broken': 'unread', 'hub': 'ok'})
+        self.assertGreaterEqual(api.calls.total(), 1)
+        self.assertTrue(any(path.startswith('/repos/acme/alpha/pulls?') for path in api.calls))
+        skew = [gap for gap in document['gaps'] if 'catalogue_skew' in gap]
+        self.assertEqual(len(skew), 1, document['gaps'])
+        self.assertTrue(skew[0].startswith(
+            "alpha: PROVISIONAL catalogue_skew: organisation 'software' catalogue sha256 "
+            "differs from installed otto (declared abababab, installed "), skew)
+        # Listed right after the unread rows, so the bounded gap list keeps it.
+        self.assertEqual(document['gaps'].index(skew[0]), 1, document['gaps'])
+        marked = [line.split()[1] for line in command().splitlines() if line.endswith('PROVISIONAL')]
+        self.assertEqual(marked, ['alpha'])
+        with self.assertRaisesRegex(ValueError, 'does not match the installed catalogue'):
+            load_workspace(alpha)
+
+
+
+RELEASE_ADAPTER = '''from pathlib import Path
+from otto.ids import RecordRef, SourceLocation
+from otto.records import Record, RecordBatch
+
+Path(__file__).with_name('ran').touch()
+
+
+def records(workspace):
+    return RecordBatch(tuple(
+        Record(RecordRef('release', Path(path).parent.name), SourceLocation(path, 1),
+               status='active', fields={'Board': 'https://github.com/acme/alpha/issues/7'},
+               field_locations={'Board': SourceLocation(path, 1)})
+        for path in workspace.sources['release']))
+'''
+
+#: A member whose only board is named by a release record its own adapter reads.
+RELEASE_MEMBER = '''[organisation]
+name = "software"
+version = "1"
+sha256 = "{stale}"
+
+[paths]
+shipped = "shipped"
+
+[ids.release]
+policy = "slug"
+source = "adapter"
+
+[[record_kinds]]
+name = "release"
+root = "shipped"
+files = ["*/release.md"]
+reader = "adapter"
+
+[adapters]
+module = "reader.py"
+records = "records"
+'''
+
+
+class BoardGitHub(GitHub):
+    """One outstanding request to the owner on ``acme/alpha#7``."""
+
+    def __call__(self, path, **_):
+        if path == '/repos/acme/alpha/issues/7':
+            return dict(comments=1)
+        if not path.startswith('/repos/acme/alpha/issues/7/comments?'):
+            return super().__call__(path)
+        body = ('run: r1\nmessage_id: ask-1\nfrom: alpha-orchestrator\nto: owner\n'
+                'type: REQUEST\nreply_to: none\n\nApprove the spend')
+        return [dict(id=1, body=body, created_at=stamp(2), user={'login': 'agent'},
+                     author_association='MEMBER')]
+
+
+class StalePinAdapterTests(Fixture):
+    STALE = 'ab' * 32
+
+    def setUp(self):
+        super().setUp()
+        self.alpha = self.member('alpha', [('acme/alpha', 'control')],
+                                 extra=RELEASE_MEMBER.format(stale=self.STALE))
+        self.write(self.alpha, 'reader.py', RELEASE_ADAPTER)
+        self.write(self.alpha, 'shipped/r1/release.md', '# Release 1\n')
+        self.hub()
+
+    def command(self, published, *arguments):
+        """``otto pulse portfolio`` with a ledger that lists ``published`` pins."""
+        bundle = templates.organisation_bundle('software')
+        ledger = self.scratch / 'ledger.toml'
+        ledger.write_text(f'[software]\n{templates.record_schema_digest(bundle)} = '
+                          f'{json.dumps(published)}\n', encoding='utf-8')
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(templates, 'CATALOGUE_LEDGER', ledger), \
+                mock.patch.object(portfolio, 'sync_checkout',
+                                  lambda repo, **_: self.checkout(repo)), \
+                mock.patch.object(gh, 'branch_checks', lambda refs, **_: {}), \
+                mock.patch.object(gh, 'read', BoardGitHub()), \
+                redirect_stdout(out), redirect_stderr(err):
+            status = cli.main(['--root', str(self.hub_root), 'pulse', 'portfolio',
+                               '--window', '24h', *arguments])
+        self.assertEqual(status, 0, err.getvalue())
+        return out.getvalue()
+
+    def test_an_unchanged_record_schema_keeps_the_release_board_and_its_ask(self):
+        document = json.loads(self.command([self.STALE], '--json'))
+        self.assertEqual([(ask['workspace'], ask['subject']) for ask in document['asks']],
+                         [('alpha', 'Approve the spend')])
+        [skew] = [gap for gap in document['gaps'] if 'catalogue_skew' in gap]
+        self.assertTrue(skew.startswith('alpha: catalogue_skew: '), skew)
+        self.assertTrue(skew.endswith('; record schema unchanged'), skew)
+        self.assertNotIn('PROVISIONAL', self.command([self.STALE]))
+        self.assertIn('alpha: catalogue_skew: ', self.command([self.STALE], '--interventions'))
+        err = io.StringIO()
+        with redirect_stdout(io.StringIO()), redirect_stderr(err):
+            status = cli.main(['--root', str(self.alpha), 'check'])
+        self.assertNotEqual(status, 0)
+        self.assertIn('does not match the installed catalogue', err.getvalue())
+
+    def test_an_unlisted_pin_leaves_the_adapter_unrun_and_says_so(self):
+        document = json.loads(self.command([], '--json'))
+        self.assertFalse((self.alpha / 'ran').exists())
+        self.assertEqual(document['asks'], [])
+        self.assertEqual({row['workspace']: row['status'] for row in document['workspaces']},
+                         {'alpha': 'ok', 'hub': 'ok'})
+        [skew] = [gap for gap in document['gaps'] if 'catalogue_skew' in gap]
+        self.assertTrue(skew.startswith('alpha: PROVISIONAL catalogue_skew: '), skew)
+        self.assertTrue(skew.endswith('; adapter reader.py not run: release records unread'), skew)
 
 
 class TrustTests(Fixture):

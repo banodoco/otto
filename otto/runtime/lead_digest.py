@@ -26,7 +26,8 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path, PurePosixPath
 from typing import Any
 
-from ..git import git_result
+from ..core.git_result import git_result
+from ..core.observations import CONFLICTING, MERGEABLE, UNKNOWN, merge_state
 from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
 from ..core.board_receipts import receipt_policy_for_read
@@ -51,6 +52,7 @@ __all__ = [
     "DigestInputs",
     "classify_open_pr_queue",
     "hold_label",
+    "superseded_by",
     "comment_entry",
     "split_comments",
     "task_buckets",
@@ -1064,6 +1066,12 @@ def scope_lane_projects(workspace: Mapping[str, Any], lane: str | None) -> set[s
 # the caller supplies ``open_pulls`` exactly as GitHub returned them.
 # --------------------------------------------------------------------------- #
 _HOLD_LABEL_RE = re.compile(r"^hold(?:\b|:|\s)", re.IGNORECASE)
+#: An explicit ``superseded``/``superseded-by`` label, as ``hold`` is spelled.
+_SUPERSEDED_LABEL_RE = re.compile(r"^supersed", re.IGNORECASE)
+#: A pull request another open one names as the branch it replaces, in the shape a
+#: replacement pull request's own title uses: ``(replacement for #1175)``.
+_REPLACEMENT_RE = re.compile(
+    r"\b(?:replacement\s+for|supersedes|superseding|replaces)\s+#?(\d{1,7})\b", re.IGNORECASE)
 #: Conclusions that mean a check did not pass.
 _FAILURE_CONCLUSIONS = frozenset({
     "failure", "cancelled", "canceled", "timed_out", "action_required",
@@ -1114,6 +1122,32 @@ def hold_label(pull: Mapping[str, Any]) -> str | None:
     return None
 
 
+def superseded_by(open_pulls: Sequence[Mapping[str, Any]]) -> dict[str, str]:
+    """``{'repo#number': 'repo#number'}``: the open PR each open one says it replaces.
+
+    A replacement branch is the live claim on the work, so the dead branch it
+    names is that branch's business and not one more conflict its owner must
+    rebase. Only an open pull request in the same repository supersedes another,
+    and the first one naming a number is the one reported.
+    """
+    replaced: dict[str, str] = {}
+    for pull in open_pulls:
+        home = _pull_repo(pull)
+        text = " ".join(str(pull.get(field) or "") for field in ("title", "body"))
+        for number in _REPLACEMENT_RE.findall(text):
+            if str(number) != str(pull.get("number")):
+                replaced.setdefault(f"{home}#{int(number)}", f"{home}#{pull.get('number')}")
+    return replaced
+
+
+def _pull_superseded(pull: Mapping[str, Any], replaced: Mapping[str, str]) -> str | None:
+    """Why ``pull`` is superseded: its own label, or the open PR that replaces it."""
+    for name in _label_names(pull):
+        if _SUPERSEDED_LABEL_RE.match(name):
+            return name
+    return replaced.get(f"{_pull_repo(pull)}#{pull.get('number')}")
+
+
 def _check_token(run: Mapping[str, Any]) -> str:
     return str(run.get("conclusion") or run.get("state") or run.get("status")
                or "").strip().lower().replace(" ", "_")
@@ -1124,9 +1158,13 @@ def _checks_state(pull: Mapping[str, Any]) -> str:
 
     ``checks`` may be GitHub check runs (a list of ``{status, conclusion}``), a
     rolled-up ``{"state": ...}`` mapping, a bare state string or a bool; the
-    caller may also set ``checks_passed``/``ci_green``. Nothing is fetched here.
+    caller may also set ``check_state`` — :mod:`otto.gh`'s name for the rollup
+    it read, which it reads whether or not the pull request asks anyone for
+    review — ``checks_passed`` or ``ci_green``. Nothing is fetched here.
     """
     rolled = pull.get("checks")
+    if rolled is None:
+        rolled = pull.get("check_state")
     if isinstance(rolled, Mapping):
         rolled = (rolled.get("state") or rolled.get("conclusion")
                   or rolled.get("status"))
@@ -1204,14 +1242,6 @@ def _pull_touched(pull: Mapping[str, Any]) -> datetime | None:
     return None
 
 
-def _pull_conflicting(pull: Mapping[str, Any]) -> bool:
-    if pull.get("mergeable") is False:
-        return True
-    state = str(pull.get("mergeable_state") or pull.get("mergeableState")
-                or "").strip().lower()
-    return state in {"dirty", "conflicting"}
-
-
 def _queue_item(pull: Mapping[str, Any], *, base_ref: str, checks: str,
                 age_h: float | None, draft: bool) -> dict[str, Any]:
     return {
@@ -1243,15 +1273,27 @@ def classify_open_pr_queue(
 ) -> dict[str, Any]:
     """Bucket the standing open-PR queue into accountable next actions.
 
-    ``ready`` — not a draft, on a valid base, no conflict and every check
-    passing. A valid base is the trunk (``default_branch``, else the trunk
+    ``ready`` — not a draft, on a valid base, positively ``mergeable`` and every
+    check passing. A valid base is the trunk (``default_branch``, else the trunk
     ``policies`` declares, else ``main``) or a declared integration base.
     ``needs_decision`` — one of ``non_trunk_base``, ``conflicting``,
     ``failing_ci`` or ``stale_over_48h``, each carrying the exact reason and one
     accountable Lead/Chairman next action (never an automatic age closure).
     ``active`` — healthy in-flight work. ``held`` — a recorded ``hold`` label,
-    counted but not re-flagged. ``wip_exceeded`` warns when more than
-    ``wip_limit`` pull requests are open at once.
+    counted but not re-flagged. ``superseded`` — a branch another open pull
+    request already replaces, counted but not queued as its own conflict.
+    ``wip_exceeded`` warns when more than ``wip_limit`` pull requests are open
+    at once.
+
+    Every row's ``merge_state`` is the canonical ``conflicting``/``mergeable``/
+    ``unknown`` (:func:`otto.gh.merge_state`), whatever spelling GitHub used —
+    the GraphQL ``mergeable`` enum or ``mergeStateStatus``, REST's
+    ``mergeable_state``, a boolean ``mergeable``. A row that does not say a
+    branch is ``conflicting`` is never called one, and a row that does not
+    positively say it is ``mergeable`` is never ``ready``: the REST *list*
+    endpoint answers ``mergeable: null`` for every open pull request, so an
+    unread merge state counts as unknown and not as clean. Only a non-draft,
+    non-superseded conflict is an actionable jam.
 
     The returned ``snapshot`` (``repo#number`` → head/bucket/reason) makes the
     report stateless: pass the previous ``open_pr_queue`` (or just its
@@ -1266,39 +1308,51 @@ def classify_open_pr_queue(
     needs_decision: list[dict[str, Any]] = []
     active: list[dict[str, Any]] = []
     held: list[dict[str, Any]] = []
+    superseded_rows: list[dict[str, Any]] = []
     snapshot: dict[str, dict[str, Any]] = {}
+    replaced = superseded_by(open_pulls or [])
 
     for pull in open_pulls or []:
         repo = _pull_repo(pull)
         base_ref = _pull_base_ref(pull)
         checks = _checks_state(pull)
         draft = bool(pull.get("draft"))
+        state = merge_state(pull)
+        superseded = _pull_superseded(pull, replaced)
         touched = _pull_touched(pull)
         age_h = (round((moment - touched).total_seconds() / 3600.0, 2)
                  if touched is not None else None)
         item = _queue_item(pull, base_ref=base_ref, checks=checks, age_h=age_h,
                            draft=draft)
+        item["merge_state"] = state
+        if superseded:
+            item["superseded_by"] = superseded
 
-        conflicting = _pull_conflicting(pull)
         reasons: list[str] = []
         valid_base = base_ref == trunk or bool(policies and policies.integrates(base_ref))
         if not valid_base:
             reasons.append("non_trunk_base")
-        if conflicting:
+        # A draft, and a branch a live pull request already replaces, are not
+        # conflicts for the owner to act on: nobody is asked to rebase work that
+        # is still being written or that the replacement has taken over.
+        if state == CONFLICTING and not draft and not superseded:
             reasons.append("conflicting")
         if checks == "failing":
             reasons.append("failing_ci")
         if age_h is not None and age_h >= float(stale_hours):
             reasons.append("stale_over_48h")
 
-        is_ready = (not draft and valid_base
-                    and checks == "passing" and not conflicting)
+        is_ready = (not draft and valid_base and checks == "passing"
+                    and state == MERGEABLE and not superseded)
         hold = hold_label(pull)
         reason: str | None = None
         if hold:
             bucket = "held"
             item["hold"] = hold
             held.append(item)
+        elif superseded:
+            bucket = "superseded"
+            superseded_rows.append(item)
         elif is_ready:
             bucket = "ready"
             ready.append(item)
@@ -1321,8 +1375,11 @@ def classify_open_pr_queue(
                                          str(row["number"])))
     active.sort(key=lambda row: (row["repo"], str(row["number"])))
     held.sort(key=lambda row: (row["repo"], str(row["number"])))
+    superseded_rows.sort(key=lambda row: (row["repo"], str(row["number"])))
 
     total = len(snapshot)
+    unread = sum(1 for rows in (ready, needs_decision, active, held, superseded_rows)
+                 for row in rows if row.get("merge_state") == UNKNOWN)
     delta: dict[str, Any] | None = None
     if prior_snapshot is not None:
         prior_raw = prior_snapshot.get("snapshot") if isinstance(
@@ -1353,9 +1410,13 @@ def classify_open_pr_queue(
         "needs_decision_count": len(needs_decision),
         "active_count": len(active),
         "held_count": len(held),
+        "superseded_count": len(superseded_rows),
+        "merge_unread_count": unread,
         "ready": ready,
         "needs_decision": needs_decision,
+        "active": active,
         "held": held,
+        "superseded": superseded_rows,
         "snapshot": snapshot,
         "delta": delta,
     }
@@ -1680,8 +1741,12 @@ def _queue_item_line(row: Mapping[str, Any]) -> str:
         marks.append("draft")
     if row.get("reason"):
         marks.append(str(row["reason"]))
+    if row.get("merge_state") == UNKNOWN:
+        marks.append("merge state unknown")
     if row.get("hold"):
         marks.append(f"hold:{row['hold']}")
+    if row.get("superseded_by"):
+        marks.append(f"superseded by {row['superseded_by']}")
     tail = f" · {', '.join(marks)}" if marks else ""
     line = (f"- `{row.get('repo')}#{row.get('number')}` · {row.get('age_h')}h · "
             f"base `{row.get('base_ref') or '?'}` · "
@@ -1697,8 +1762,13 @@ def _open_queue_lines(queue: Mapping[str, Any], *, full_queue: bool) -> list[str
     lines = [
         f"- **{total}** open · ready **{queue.get('ready_count', 0)}** · "
         f"needs-decision **{queue.get('needs_decision_count', 0)}** · "
-        f"active **{queue.get('active_count', 0)}** · held **{queue.get('held_count', 0)}**",
+        f"active **{queue.get('active_count', 0)}** · held **{queue.get('held_count', 0)}** · "
+        f"superseded **{queue.get('superseded_count', 0)}**",
     ]
+    if queue.get("merge_unread_count"):
+        lines.append(f"- merge state **unread** on **{queue['merge_unread_count']}** — the "
+                     "REST list endpoint answers `mergeable: null` for every open pull "
+                     "request, so none of them is proven clean.")
     if queue.get("wip_exceeded"):
         lines.append(f"- **WIP limit exceeded:** {total} open pull requests > "
                      f"{queue.get('wip_limit')} — stop opening PRs and route the "
@@ -1716,7 +1786,7 @@ def _open_queue_lines(queue: Mapping[str, Any], *, full_queue: bool) -> list[str
             lines.append("- no change since the last snapshot")
     if full_queue:
         for heading, key in (("READY", "ready"), ("NEEDS-DECISION", "needs_decision"),
-                             ("HELD", "held")):
+                             ("HELD", "held"), ("SUPERSEDED", "superseded")):
             rows = queue.get(key) or []
             if rows:
                 lines.extend(["", f"**{heading}**", ""])

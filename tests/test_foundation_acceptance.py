@@ -20,6 +20,9 @@ import unittest
 import venv
 import zipfile
 
+# Setup only: entering the composition root is what wires the seams this
+# module's in-process calls read through.  No assertion depends on it.
+import otto.bootstrap  # noqa: F401
 from otto import __version__
 from tests.dev_candidate import prepare_candidate_dev
 from test_starter_upgrade import (FRONT_DOOR_SETUP, LOCAL_FRONT_DOOR_RULE, PRE_F6_START,
@@ -75,7 +78,7 @@ Return the result and limits.
 CASES = ("lead-check-in", "owner-go-refusal", "review-stop-selection", "worker-handoff")
 SOURCE_CLI = ("import sys; sys.path.insert(0, sys.argv.pop(1)); "
               "from otto.cli import main; raise SystemExit(main())")
-CREATE = ("import sys; from otto.config import load_workspace; "
+CREATE = ("import sys; import otto.bootstrap; from otto.config import load_workspace; "
           "from otto.templates import create_project; "
           "create_project(load_workspace('.'), sys.argv[1], template=sys.argv[2])")
 HANDOFF = """from otto.packs.boards.boards import BoardMessage, format_message, parse_message

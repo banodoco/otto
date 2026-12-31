@@ -50,13 +50,17 @@ import threading
 import time
 import urllib.parse
 from collections import deque
+from collections.abc import Mapping
 from concurrent.futures import Future, ThreadPoolExecutor
 from datetime import datetime, timedelta
 from pathlib import Path
 
 from . import git_mirror, github_budget as budget
-from .core.observations import ActivityRecord, ActivitySnapshot, BranchCheck, CheckContext
-from .effects import _repository_name
+from .shared_reads import AuthorizedPages, BoardReadError, REPRESENTATION, UpstreamPage
+from .core.github_names import repository_name
+from .core.observations import (  # noqa: F401 - re-exported for existing importers
+    CONFLICTING, MERGEABLE, MERGE_STATES, UNKNOWN, ActivityRecord, ActivitySnapshot,
+    BranchCheck, CheckContext, merge_state)
 
 STATS = {"304": 0, "200": 0}
 _TIMINGS = {}
@@ -368,7 +372,7 @@ def _cache_scope(scope: str | None) -> str:
     """
     if scope:
         return scope
-    from .packs.boards.boards import BoardReadError, board_credential_scope
+    from .core.board_reader import BoardReadError, board_credential_scope
     key = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN") or ""
     label = _CACHE_SCOPES.get(key)
     if label is None:
@@ -387,12 +391,12 @@ def _credential(scope: str | None):
     """This host's credential-partitioned budget (see ``otto/github_budget.py``).
 
     The scope defaults to the same credential fingerprint the board reader
-    already caches under (``otto/boards.py::board_credential_scope``), so two
-    credentials on one host keep two budgets and neither spends the other's
+    already caches under (``otto.core.board_reader.board_credential_scope``), so
+    two credentials on one host keep two budgets and neither spends the other's
     quota.
     """
     if scope is None:
-        from .packs.boards.boards import board_credential_scope
+        from .core.board_reader import board_credential_scope
         scope = board_credential_scope()
     return budget.for_credential(scope)
 
@@ -458,6 +462,159 @@ def read(endpoint: str, *, run=None, operation: str | None = None,
     if etag and enabled():
         _store(scope, endpoint, etag, parsed)
     return parsed
+
+
+_OBSERVATION_PATH = re.compile(
+    r"/repos/[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/issues/([1-9][0-9]*)(/comments)?")
+_OBSERVATION_BYTES = 4 * 1024 * 1024
+
+
+def _observation_target(endpoint, representation):
+    _check_endpoint(endpoint)
+    path, _, query = endpoint.partition("?")
+    target = _OBSERVATION_PATH.fullmatch(path)
+    if (representation != REPRESENTATION or target is None or "#" in query
+            or len(endpoint) > 1024
+            or any(part in {".", ".."} for part in path.split("/"))):
+        raise BoardReadError("unsupported GitHub observation target")
+    try:
+        options = urllib.parse.parse_qsl(query, strict_parsing=True, max_num_fields=3)
+    except ValueError:
+        options = None
+    if options is None:
+        raise BoardReadError("unsupported GitHub observation parameters")
+    params = dict(options)
+    if len(options) != len(params) or set(params) - {"since", "per_page", "page"}:
+        raise BoardReadError("unsupported GitHub observation parameters")
+    if target[2] is None:
+        if options:
+            raise BoardReadError("unsupported GitHub observation parameters")
+        return int(target[1]), None
+    since = params.get("since")
+    if since is not None and not re.fullmatch(
+            r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(?:\.\d+)?(?:Z|[+-]\d\d:\d\d)", since):
+        raise BoardReadError("invalid GitHub observation timestamp")
+    size, page = params.get("per_page", "30"), params.get("page", "1")
+    if (not re.fullmatch(r"[1-9][0-9]{0,2}", size) or int(size) > 100
+            or not re.fullmatch(r"[1-9][0-9]{0,8}", page)):
+        raise BoardReadError("invalid GitHub observation page")
+    return int(target[1]), int(size)
+
+
+def _observation_reply(run, grant, endpoint, representation, timeout, target):
+    """One exact GitHub GET using the authenticated broker's explicit transport."""
+    command = ["gh", "api", "--hostname", "github.com", "--include",
+               "--method", "GET", "-H", f"Accept: {representation}", endpoint]
+    try:
+        result = run(grant, command, timeout=timeout)
+    except (OSError, UnicodeError, subprocess.TimeoutExpired):
+        return budget.Reply(502)
+    status, _, body, headers = _parse_headers(result.stdout or "")
+    reply = budget.Reply(status or 502, headers)
+    resource = reply.header("x-ratelimit-resource")
+    if resource is not None and resource != budget.CORE:
+        return budget.Reply(422)
+    if status == 200 and result.returncode:
+        return budget.Reply(422, headers)
+    if (len(body) > _OBSERVATION_BYTES
+            or len(body.encode("utf-8")) > _OBSERVATION_BYTES):
+        return budget.Reply(422, headers) if status == 200 else reply
+    if status not in (200, 403, 429):
+        return reply
+    try:
+        payload = json.loads(body)
+    except ValueError:
+        return budget.Reply(422, headers) if status == 200 else reply
+    if status == 200:
+        media = (reply.header("content-type") or "").split(";", 1)[0].strip().lower()
+        issue, page_size = target
+        if media not in {"application/json", representation}:
+            return budget.Reply(422, headers)
+        if page_size is None:
+            complete = (isinstance(payload, dict) and type(payload.get("number")) is int
+                        and payload["number"] == issue and type(payload.get("comments")) is int
+                        and payload["comments"] >= 0)
+        else:
+            complete = (isinstance(payload, list) and len(payload) <= page_size
+                        and all(isinstance(row, dict) for row in payload)
+                        and (len(payload) == page_size
+                             or not re.search(r'\brel\s*=\s*"?next\b', reply.header("link") or "",
+                                              flags=re.IGNORECASE)))
+        if not complete:
+            return budget.Reply(422, headers)
+        _count("200")
+    return budget.Reply(status, headers, payload)
+
+
+class ObservationReader:
+    """Opt-in broker-only reader for issue and issue comment observations.
+
+    Construct it with the authenticated request's authorize(endpoint, media)
+    callback and the broker's shared coordinator. The explicit transport
+    run(grant, command, timeout=...) must use credentials bound to that grant
+    and enforce the timeout. No ambient CLI, credential label or disk cache is
+    used. Bind the callbacks to the authenticated request before handing the
+    reader to the board walker, which may call it from worker threads.
+    """
+
+    def __init__(self, *, authorize, run, coordinator, clock=time.time,
+                 max_age=60, timeout=_TIMEOUT):
+        if not callable(authorize) or not callable(run) or coordinator is None or run is _run:
+            raise ValueError("an authenticated GitHub broker is required")
+        if type(timeout) not in (int, float) or not math.isfinite(timeout) or not 0 < timeout <= _TIMEOUT:
+            raise ValueError("invalid GitHub observation timeout")
+        self._run = run
+        self._clock = clock
+        self._timeout = timeout
+        self._pages = AuthorizedPages(authorize=authorize, fetch_authorized=self._fetch,
+                                      coordinator=coordinator, clock=clock, max_age=max_age)
+
+    @property
+    def pages(self):
+        """Grant-bound page source for the incremental board observation walk."""
+        return self._pages
+
+    def __call__(self, endpoint, *, operation="pulse"):
+        if operation != "pulse":
+            raise BoardReadError("unsupported GitHub observation operation")
+        return self.observe(endpoint).value
+
+    def observe(self, endpoint, *, representation=REPRESENTATION):
+        """Return the JSON page and its original start-of-collection cutoff."""
+        _observation_target(endpoint, representation)
+        return self._pages.observe(endpoint, representation=representation)
+
+    def read_control(self, endpoint, *, representation=REPRESENTATION):
+        """Run an independent GET for trusted control traffic on this quota."""
+        _observation_target(endpoint, representation)
+        return self._pages.control(endpoint, representation=representation).value
+
+    def _fetch(self, endpoint, representation, grant, current, control):
+        target = _observation_target(endpoint, representation)
+        credential = budget.for_quota_owner(grant.quota_owner)
+        started = self._clock()
+        deadline = time.monotonic() + self._timeout
+
+        def time_left():
+            left = deadline - time.monotonic()
+            if left <= 0:
+                raise BoardReadError("GitHub observation timed out")
+            return left
+
+        def request():
+            current()
+            return _observation_reply(self._run, grant, endpoint, representation,
+                                      time_left(), target)
+
+        def after_attempt():
+            current()
+            time_left()
+
+        outcome = credential.read("pulse", request, control=control, after_attempt=after_attempt,
+                                  deadline=deadline)
+        if not outcome.known or not isinstance(outcome.payload, (list, dict)):
+            raise BoardReadError("GitHub observation incomplete")
+        return UpstreamPage(200, True, started, outcome.payload)
 
 
 def _board_tail_reply(endpoint, run, pages):
@@ -759,7 +916,7 @@ def checks(repository: str, number: int, *, run=None, operation: str | None = No
     rollup's reported ``cost``/``remaining`` feed the budget; an incomplete read
     raises :class:`GitHubUnavailable` rather than reporting an empty rollup.
     """
-    owner, name = _repository_name(repository).split("/")
+    owner, name = repository_name(repository).split("/")
     number = _number(number)
     payload = _graphql(ROLLUP_QUERY, {"owner": owner, "name": name, "number": number}, "checks",
                        run=run, operation=operation, control=control, scope=scope)
@@ -779,7 +936,7 @@ def commit_dates(repository: str, shas, *, run=None, operation: str | None = Non
     :class:`GitHubUnavailable` rather than returning a partial answer. Where
     GraphQL is refused, each commit is one REST read.
     """
-    owner, name = _repository_name(repository).split("/")
+    owner, name = repository_name(repository).split("/")
     shas = list(dict.fromkeys(shas))
     if not all(isinstance(sha, str) and _OID.fullmatch(sha) for sha in shas):
         raise ValueError(f"{repository}: not a commit sha")
@@ -1012,7 +1169,7 @@ def branch_checks(refs, *, deadline: float, run=None, control: bool = False,
     readable = []
     for key in answers:
         try:
-            _repository_name(key[0])
+            repository_name(key[0])
         except ValueError:
             continue
         readable.append(key)
@@ -1058,15 +1215,48 @@ _PULL_PAGE = """query($owner: String!, $name: String!, $after: String, $states: 
 #: What a reader needs to judge an open pull request. Only the open listing asks:
 #: on pages of mostly merged pull requests these fields triple the query time.
 _REVIEW_FIELDS = """
-        mergeable reviewDecision
+        mergeable mergeStateStatus reviewDecision
         reviewRequests(first: 20) { pageInfo { hasNextPage } nodes { requestedReviewer {
           ... on User { login } ... on Bot { login } ... on Mannequin { login }
           ... on Team { slug } } } }
         commits(last: 1) { nodes { commit { committedDate statusCheckRollup { state } } } }"""
+#: The GraphQL ``mergeable`` enum as the boolean REST spells it, for the rows
+#: :func:`_review_fields` hands readers that expect REST's shape.
 _MERGEABLE = {"MERGEABLE": True, "CONFLICTING": False}
+
 #: Aliases per batched query: few requests, each well inside GitHub's time limit
 #: even for large file lists.
 _BATCH = 25
+#: One aliased pull request's merge state and head checks, read together: the
+#: conflict, the state GitHub computed it against, and the rollup a queue needs.
+_MERGE_FIELDS = """number mergeable mergeStateStatus
+        commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } }"""
+#: The explicit bound on one :meth:`RepositoryBatch.merge_states` pass: aliases per
+#: query, queries per pass, and the most REST fallback reads it spends.
+_MERGE_BATCH = 25
+_MERGE_QUERIES = 8
+_REST_MERGE_GETS = 25
+
+
+def _check_state(commit: Mapping | None) -> str | None:
+    """A commit's ``statusCheckRollup`` as ``SUCCESS``/``FAILURE``/``PENDING``/``None``."""
+    rollup = commit.get("statusCheckRollup") if isinstance(commit, Mapping) else None
+    word = _REPORTED.get(str((rollup or {}).get("state")).upper())
+    return word.upper() if word else None
+
+
+def _merge_row(node: Mapping) -> dict:
+    """One pull request node as its canonical merge state and its head's checks."""
+    commits = node.get("commits")
+    nodes = commits.get("nodes") if isinstance(commits, Mapping) else None
+    first = nodes[0] if isinstance(nodes, list) and nodes else None
+    commit = first.get("commit") if isinstance(first, Mapping) else None
+    return {"merge_state": merge_state(node), "check_state": _check_state(commit)}
+
+
+def _unread_merge_state() -> dict:
+    """The honest answer for a pull request whose merge state was not read."""
+    return {"merge_state": UNKNOWN, "check_state": None}
 
 
 def _review_fields(node: dict) -> dict:
@@ -1076,12 +1266,11 @@ def _review_fields(node: dict) -> dict:
 
     ``reviewers_complete`` is ``True`` only when GitHub says the request list ends here
     and every request named its user or team; otherwise someone asked may be missing.
-    ``mergeable`` is ``None`` while GitHub computes it.
+    ``mergeable`` is ``None`` while GitHub computes it; ``merge_state`` states the same
+    fact in the one canonical word, and is ``unknown`` until GitHub computes it.
     """
     commits = node["commits"]["nodes"]
     commit = commits[0]["commit"] if commits else {}
-    rollup = commit.get("statusCheckRollup")
-    state = rollup and _REPORTED.get(rollup["state"])
     requests = node["reviewRequests"]
     asked = [request["requestedReviewer"] or {} for request in requests["nodes"]]
     return {
@@ -1091,8 +1280,9 @@ def _review_fields(node: dict) -> dict:
         "reviewers_complete": ((requests.get("pageInfo") or {}).get("hasNextPage") is False
                                and all(who.get("login") or who.get("slug") for who in asked)),
         "mergeable": _MERGEABLE.get(node["mergeable"]),
+        "merge_state": merge_state(node),
         "review_decision": node["reviewDecision"],
-        "check_state": state.upper() if state else None,
+        "check_state": _check_state(commit),
     }
 
 
@@ -1133,7 +1323,7 @@ class RepositoryBatch:
 
     def __init__(self, repository: str, *, run=None, operation: str | None = None,
                  control: bool = False, scope: str | None = None, mirror=None):
-        self.repository = _repository_name(repository)
+        self.repository = repository_name(repository)
         self.owner, self.name = self.repository.split("/")
         self._run = run or _run
         self._operation = operation
@@ -1290,9 +1480,11 @@ class RepositoryBatch:
         return rows, "capped"
 
     def _rest_pull_pages(self, states, page_cap, done):
-        """:meth:`_pull_pages` over REST. Its rows name every requested reviewer and team
-        but no conflict, so only an open pull request that asks a person for review has
-        its checks read."""
+        """:meth:`_pull_pages` over REST. Its rows name every requested reviewer and team,
+        and carry the canonical ``merge_state`` of the flags GitHub gave them — which a
+        *list* answers as ``null`` for every open pull request, so they read ``unknown``
+        until :meth:`merge_states` asks each pull request itself. Only an open pull
+        request that asks a person for review has its checks read."""
         state = "open" if states == ["OPEN"] else "all"
         rows, status = [], "capped"
         for page in range(1, page_cap + 1):
@@ -1300,7 +1492,7 @@ class RepositoryBatch:
                               f"&sort=updated&direction=desc&per_page=100&page={page}")
             if not isinstance(found, list):
                 raise ValueError(f"{self.repository}: invalid pulls response")
-            rows.extend(found)
+            rows.extend({**row, "merge_state": merge_state(row)} for row in found)
             self._rows.update((row.get("number"), row) for row in found)
             if len(found) < 100 or done(found):
                 status = "exhausted" if len(found) < 100 else "windowed"
@@ -1402,6 +1594,67 @@ class RepositoryBatch:
         for number, row in rows.items():
             if date := dates.get((row.get("head") or {}).get("sha")):
                 rows[number] = {**row, "head_committed_at": date}
+
+    def merge_states(self, numbers=None) -> dict:
+        """``{number: {'merge_state': word, 'check_state': word | None}}`` for ``numbers``.
+
+        A REST *list* answers ``mergeable: null`` and ``mergeable_state: null`` for
+        every open pull request, so a queue read from a listing alone cannot see a
+        conflict at all. This asks GitHub about each number directly: one batched,
+        aliased query per ``_MERGE_BATCH`` numbers reads ``mergeable``,
+        ``mergeStateStatus`` and the head's checks rollup together,
+        so a pull request that asks nobody for review still has its checks read.
+        ``numbers`` defaults to the open listing's first page, and a number may be
+        any pull request a queue depends on, open or not; a number this pass does
+        not answer is ``unknown``, so an unenriched row never reads clean.
+
+        The pass is bounded: at most ``_MERGE_QUERIES`` queries, then at most
+        ``_REST_MERGE_GETS`` REST reads of the numbers those queries did not
+        answer — the fallback a host that refuses GraphQL needs, since the pull
+        request itself carries the flags. An alias GitHub omits, refuses or
+        answers ``UNKNOWN`` for stays ``unknown``, never ``mergeable``.
+        """
+        if numbers is None:
+            numbers = [row.get("number") for row in self.open_pulls(1)[0]]
+        numbers = list(dict.fromkeys(_number(number) for number in numbers))
+
+        def load(keys):
+            found = self._read_merge_states([number for _, number in keys])
+            return [found[number] for _, number in keys]
+        return dict(zip(numbers, self._each([("merge-state", number) for number in numbers],
+                                            load)))
+
+    def _read_merge_states(self, numbers: list) -> dict:
+        """One answer per number: the batched aliases first, then REST for the rest."""
+        answers: dict = {}
+        asked = numbers[: _MERGE_BATCH * _MERGE_QUERIES]
+        for start in range(0, len(asked), _MERGE_BATCH):
+            chunk = asked[start:start + _MERGE_BATCH]
+            try:
+                found = self._aliases(
+                    [f"p{number}: pullRequest(number: {number}) {{ {_MERGE_FIELDS} }}"
+                     for number in chunk], "pull request merge states")
+            except GraphQLRefused:
+                break
+            except (OSError, RuntimeError, ValueError):
+                continue  # this chunk is read over REST below, inside the same cap
+            for number in chunk:
+                node = found.get(f"p{number}")
+                if isinstance(node, Mapping):
+                    answers[number] = _merge_row(node)
+        unread = [number for number in numbers if number not in answers][:_REST_MERGE_GETS]
+        if unread:
+            with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
+                answers.update(zip(unread, pool.map(self._rest_merge_state, unread)))
+        return {number: answers.get(number) or _unread_merge_state() for number in numbers}
+
+    def _rest_merge_state(self, number: int) -> dict:
+        """One pull request over REST: the one read that carries ``mergeable``."""
+        try:
+            row = self._get(f"/repos/{self.repository}/pulls/{number}")
+        except (OSError, RuntimeError, ValueError):
+            return _unread_merge_state()
+        return _merge_row(row) if isinstance(row, Mapping) else _unread_merge_state()
 
     def branches(self, since: datetime, page_cap: int):
         """``(rows, complete)`` of the branches pushed since ``since``, at their latest head.

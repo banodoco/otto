@@ -21,26 +21,12 @@ from typing import Any, Iterable, Mapping, Sequence
 
 from .models import MANUAL_KINDS, AcceptancePolicy, canonical_json
 
-#: Fallback copy of the run-sheet sections; the live tuple comes from otto.
-_RUN_SECTIONS_FALLBACK: tuple[str, ...] = (
-    "Governing finding",
-    "Round 1",
-    "Synthesis",
-    "Changes",
-    "Round 2",
-    "Owner questions",
-    "Next",
-)
-
 
 def run_sections() -> tuple[str, ...]:
-    """The Otto run-sheet sections, read from their single home when importable."""
-    try:  # pragma: no cover - exercised through the integration path
-        from ..packs.guidance.agent_tests import RUN_SECTIONS
+    """The Otto run-sheet sections, read from their one home in ``core``."""
+    from ..core.review import RUN_SECTIONS
 
-        return tuple(RUN_SECTIONS)
-    except Exception:  # pragma: no cover - defensive fallback
-        return _RUN_SECTIONS_FALLBACK
+    return tuple(RUN_SECTIONS)
 
 
 # --------------------------------------------------------------------------- #

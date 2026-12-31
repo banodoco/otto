@@ -1,0 +1,53 @@
+---
+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.
+skill: true
+parent: otto:workstreams/coordination
+applies_to: mr-backstop
+---
+
+# Owner report
+
+Every three hours by default, turn the pulse snapshot and the latest audit findings into **one short, exceptions-first read** the owner can act on in seconds. [Mr. Backstop](../roles/mr-backstop.md) runs it. It reports movement and exceptions, never a restatement of the board, and it is the **observe-and-report** pass: it diagnoses no cause, requests no repair and takes no action.
+
+## When to use
+
+Every `3h` by default — the [Backstop tick](../settings.md#backstop-cadences) at `1×` — and on demand before the owner's next decision. It is its own obligation: not the [unblocking deep dive](reliability-audit.md), not the [speed and throughput audit](backstop-throughput.md) and not the Chairman's portfolio pass, and never folded into a lane's check-in.
+
+**What this pass does not do.** A cause, a chain walk or a repair belongs to the deep dive; a cycle-time measurement belongs to the throughput audit. Report the symptom and hand the diagnosis on — a report that starts diagnosing has drifted into another pass's window and duplicated its work.
+
+**It runs on a clock only under an explicit grant** naming its schedule, its non-owner writer identity and its one channel. Post only there, only under that identity, never with the owner's credentials or an owner header, and write no lane board or `REQUEST`. This page grants no scheduled writer: without a grant, ask for it once and report only when the owner asks, in that conversation.
+
+## Outcome
+
+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.
+
+**Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:
+
+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs implemented/merged 1h / 3h | Current status |
+| --- | --- | --- | --- | --- |
+| one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |
+
+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered.
+
+Read the table by four rules:
+
+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.
+- **Merged pull requests only.** The third column counts pull requests **implemented and merged**. A direct push, a bare branch or a change described but not merged is not a merged pull request and never stands in for one.
+- **Counts are read, never inferred.** No unobserved implementation count and no estimated completion.
+- **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.
+
+## Inputs
+
+The pulse snapshot for the window; the latest [deep-dive](reliability-audit.md) findings; the previous report, so movement is a **delta**; and the owner-authority queue, read from each decision's **kind** rather than a sender's altitude.
+
+## Procedure
+
+1. **Report the movement delta** lane by lane across the declared workspaces: what started, landed and stalled. A lane the audit or pulse could not read is `UNKNOWN`, never unchanged.
+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.
+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.
+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.
+5. **An empty window stays compact without losing the report.** Print the lane table — with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.
+
+## Completion
+
+One report per granted slot, carrying the lane table and the verdict, every claim backed by a machine fact and nothing restated that did not change.

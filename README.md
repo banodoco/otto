@@ -6,6 +6,8 @@ A minimal structure for building agentic organisations. Otto owns the shared rec
 
 **Otto owns mechanisms; templates own reusable workflow opinions; workspaces own meaning, policy and proof standards.** Promote a capability only when it is stable, independently useful and separable from one workspace. [Build on Otto →](guidance/workstreams/building-on-otto.md)
 
+[Add a CLI executor](packs/cli-starter/README.md) to try the Claude Code or Codex examples, copy a two-file starter and check the new command offline without a provider account. See [local host setup](docs/local-cli-executors.md) for installation and approval.
+
 ## Four pillars
 
 <!-- generated:pillars:start -->
@@ -81,6 +83,9 @@ not be read, and the report names it instead of guessing.
 emit|sync|show` appends claims, ticks, holds, evidence and review verdicts to
 `refs/otto/tasks/<plan>` under compare-and-swap, so routine progress opens no
 review and cancels no `main` CI. `otto pulse` folds exactly those events.
+
+Pulse shows what stalled; [the self-improving loop](docs/self-improving-loop.md)
+shows how Otto checks that each system fix for it actually worked.
 
 Read [Read the pulse](docs/pulse.md) for the four axes, the five zooms, the
 verdict order, coverage and attribution, the `.otto/branch-policy.toml`

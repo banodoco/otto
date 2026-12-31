@@ -164,6 +164,27 @@ class BoardTests(unittest.TestCase):
                     parse_message(MESSAGE.replace(
                         "reply_to: none\n", f"reply_to: none\n{bad}\n"))
 
+    def test_cc_header_is_optional_and_round_trips_without_affecting_routing(self):
+        plain = parse_message(MESSAGE)
+        self.assertIsNone(plain.cc)
+        self.assertNotIn("\ncc:", format_message(plain))
+
+        text = MESSAGE.replace(
+            "to: manager\n",
+            "to: manager\ncc: astrid-initiative-lead; chairman\n")
+        message = parse_message(text)
+        self.assertEqual(message.cc, "astrid-initiative-lead; chairman")
+        self.assertEqual(message.to_role, "manager")
+        self.assertEqual(format_message(message), text)
+        self.assertEqual(parse_message(format_message(message)), message)
+
+        with self.assertRaisesRegex(BoardFormatError, "invalid.*'cc'"):
+            parse_message(MESSAGE.replace(
+                "to: manager\n",
+                "to: manager\ncc:   \n"))
+        with self.assertRaisesRegex(BoardFormatError, "invalid.*'cc'"):
+            format_message(replace(message, cc="lead\ntype: DECISION"))
+
     def test_generation_must_be_a_nonnegative_integer(self):
         for bad in ("generation: -1", "generation: 1.0", "generation: three",
                     "generation: "):
@@ -469,7 +490,7 @@ class BoardReceiptTests(unittest.TestCase):
             if row["id"] == 2:
                 raise ValueError("receipt refused: content mismatch")
 
-        with patch("otto.cli.configured_comment_check", return_value=verify), patch(
+        with patch("otto.bootstrap.boards.configured_comment_check", return_value=verify), patch(
                 "otto.gh.read", side_effect=[first, [repeated]]):
             with self.assertRaisesRegex(ValueError, "content mismatch"):
                 _intervention_history(self.board["repository"], 1, parse_message(body), None)
@@ -3009,18 +3030,27 @@ class BoardReaderFindingTests(unittest.TestCase):
     ``read_messages`` skips any comment it cannot parse. A headerless human
     comment is not a board message and stays silent; a comment laid out in the
     board's own header grammar that fails to parse is a real malformed post and
-    must be surfaced as a finding (the incident: an otherwise canonical post
-    carrying a non-canonical ``cc:`` header vanished from the read).
+    must be surfaced as a finding. Canonical posts carrying optional ``cc:``
+    are accepted cleanly (RM#22/8224020363).
     """
 
-    CC = ("run: run-1\n"
-          "message_id: m-cc\n"
-          "from: author\n"
-          "to: manager\n"
-          "type: STATUS\n"
-          "cc: reviewer\n"
-          "\n"
-          "A STATUS the board never read.\n")
+    UNKNOWN_FIELD = ("run: run-1\n"
+                     "message_id: m-unknown\n"
+                     "from: author\n"
+                     "to: manager\n"
+                     "type: STATUS\n"
+                     "priority: urgent\n"
+                     "\n"
+                     "A STATUS carrying an undeclared header field.\n")
+    WITH_CC = ("run: run-1\n"
+               "message_id: m-cc\n"
+               "from: author\n"
+               "to: manager\n"
+               "cc: astrid-initiative-lead; chairman\n"
+               "type: STATUS\n"
+               "reply_to: none\n"
+               "\n"
+               "A STATUS carrying the optional cc header.\n")
     MISSING_TYPE = ("run: run-1\n"
                     "message_id: m-missing\n"
                     "from: author\n"
@@ -3041,32 +3071,41 @@ class BoardReaderFindingTests(unittest.TestCase):
         return reader, read_messages_with_findings(reader, **kwargs)
 
     def test_attempts_board_message_separates_a_header_from_prose(self):
-        self.assertTrue(attempts_board_message(self.CC))
+        self.assertTrue(attempts_board_message(self.UNKNOWN_FIELD))
         self.assertTrue(attempts_board_message("run: run-1\nmessage_id: m\nnotice"))
         self.assertFalse(attempts_board_message("Great work everyone -- merging now.\n"))
         # A leading field the board never declared is prose, not a board header.
-        self.assertFalse(attempts_board_message("cc: reviewer\n\nnote\n"))
+        self.assertFalse(attempts_board_message("priority: urgent\n\nnote\n"))
         self.assertFalse(attempts_board_message("TL;DR: all green, no action needed.\n"))
         self.assertFalse(attempts_board_message(None))
+
+    def test_a_canonical_post_with_cc_is_read_without_findings(self):
+        transport = FakeTransport({1: issue(1, 2)}, {1: [
+            comment(1, board_text("m-ok")),
+            comment(2, self.WITH_CC)]})
+        _reader, (records, findings) = self.read(transport)
+        self.assertEqual([message.message_id for message, _ in records], ["m-ok", "m-cc"])
+        self.assertEqual(records[1][0].cc, "astrid-initiative-lead; chairman")
+        self.assertEqual(findings, ())
 
     def test_a_malformed_board_post_is_reported_as_a_finding(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
             comment(1, board_text("m-ok")),
-            comment(2, self.CC),
+            comment(2, self.UNKNOWN_FIELD),
             comment(3, self.MISSING_TYPE)]})
         _reader, (records, findings) = self.read(transport)
         self.assertEqual([message.message_id for message, _ in records], ["m-ok"])
         self.assertEqual([finding.comment_id for finding in findings], [2, 3])
         self.assertEqual([finding.error for finding in findings],
-                         ["unknown board header field 'cc'",
+                         ["unknown board header field 'priority'",
                           "missing board header field 'type'"])
-        cc = findings[0]
-        self.assertIsInstance(cc, MalformedComment)
-        self.assertEqual((cc.segment_issue, cc.author, cc.url),
+        bad = findings[0]
+        self.assertIsInstance(bad, MalformedComment)
+        self.assertEqual((bad.segment_issue, bad.author, bad.url),
                          (1, "sender", "https://example.test/c/2"))
-        self.assertEqual(cc.to_dict(), {
+        self.assertEqual(bad.to_dict(), {
             "comment_id": 2, "segment_issue": 1, "author": "sender",
-            "url": "https://example.test/c/2", "error": "unknown board header field 'cc'"})
+            "url": "https://example.test/c/2", "error": "unknown board header field 'priority'"})
 
     def test_a_headerless_human_comment_stays_silently_skipped(self):
         transport = FakeTransport({1: issue(1, 3)}, {1: [
@@ -3079,7 +3118,7 @@ class BoardReaderFindingTests(unittest.TestCase):
 
     def test_read_messages_keeps_its_bare_tuple_contract(self):
         transport = FakeTransport({1: issue(1, 2)}, {1: [
-            comment(1, board_text("m-ok")), comment(2, self.CC)]})
+            comment(1, board_text("m-ok")), comment(2, self.UNKNOWN_FIELD)]})
         reader, (records, _findings) = self.read(transport)
         self.assertEqual(
             read_messages(reader, repository="example/board-repo", root_issue=1, run="run-1"),
@@ -3105,18 +3144,19 @@ class PulseCodecFindingTests(unittest.TestCase):
         findings = []
         waiting = self.codec(self.workspace, findings=findings).waiting
         waiting([self.post(1, board_text("m-ok")),
-                 self.post(2, BoardReaderFindingTests.CC),
-                 self.post(3, "Great work -- merging now.\n")],
+                 self.post(2, BoardReaderFindingTests.UNKNOWN_FIELD),
+                 self.post(3, "Great work -- merging now.\n"),
+                 self.post(4, BoardReaderFindingTests.WITH_CC)],
                 role="manager", run="run-1", now=self.now)
         self.assertEqual([finding["comment_id"] for finding in findings], [2])
-        self.assertEqual(findings[0]["error"], "unknown board header field 'cc'")
+        self.assertEqual(findings[0]["error"], "unknown board header field 'priority'")
         self.assertEqual((findings[0]["board"], findings[0]["author"], findings[0]["url"]),
                          ("example/board-repo#1", "sender", "https://example.test/c/2"))
 
     def test_a_caller_without_a_finding_sink_is_unaffected(self):
         waiting = self.codec(self.workspace).waiting
         self.assertEqual(
-            waiting([self.post(2, BoardReaderFindingTests.CC)], role="manager", run="run-1",
+            waiting([self.post(2, BoardReaderFindingTests.UNKNOWN_FIELD)], role="manager", run="run-1",
                     now=self.now),
             {})
 

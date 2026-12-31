@@ -302,6 +302,9 @@ class Checkpoint:
     gaps: tuple[str, ...]
     digest: str
     complete: bool
+    generation: int | None = None
+    manifest_digest: str | None = None
+    holder: str | None = None
 
     def to_dict(self):
         return {
@@ -351,6 +354,9 @@ class RestoreResult:
     receipts: tuple[str, ...]
     gaps: tuple[str, ...]
     reason: str = ""
+    manifest_digest: str | None = None
+    generation: int | None = None
+    holder: str | None = None
 
     def to_dict(self):
         return {
@@ -640,6 +646,9 @@ class CheckpointStore:
             gaps=gaps,
             digest=digest,
             complete=complete,
+            generation=manifest.get("generation"),
+            manifest_digest=_sha256(_canonical_manifest(manifest)),
+            holder=checkpoint.get("holder"),
         )
 
     def restore(self, attempt_id):
@@ -683,7 +692,8 @@ class CheckpointStore:
             next_step=chosen.next_step, ranges=tuple(ranges),
             unpushed_patch=b"".join(patch), pushed=tuple(pushed),
             evidence=chosen.evidence, receipts=chosen.receipts, gaps=(),
-            reason="")
+            reason="", manifest_digest=chosen.manifest_digest,
+            generation=chosen.generation, holder=chosen.holder)
 
     # -- shared surfaces -------------------------------------------------
     def _append_metric(self, manifest):

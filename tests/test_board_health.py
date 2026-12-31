@@ -1088,6 +1088,24 @@ class AskTests(unittest.TestCase):
         report = board_health([ask, home], health_settings(), now=NOW)
         self.assertEqual(signals(report, "unanswered-ask"), [])
 
+    def test_answer_type_and_comment_id_reply_to_discharge_unanswered_ask(self):
+        ask = obs(msg("ask-cid", frm="worker", frm_session="work-1",
+                      to="lead", to_session="lead-1", kind="REQUEST"),
+                  5551234, NOW - timedelta(hours=48))
+        wrong_session = obs(msg("ans-wrong", frm="lead", frm_session="lead-1",
+                                to="worker", to_session="work-9",
+                                kind="ANSWER", reply_to="5551234"),
+                            5551235, NOW - timedelta(hours=1))
+        report = board_health([ask, wrong_session], health_settings(), now=NOW)
+        self.assertEqual([f["subject"] for f in signals(report, "unanswered-ask")],
+                         ["ask-cid"])
+        answer = obs(msg("ans-ok", frm="lead", frm_session="lead-1",
+                         to="worker", to_session="all",
+                         kind="ANSWER", reply_to="5551234"),
+                     5551236, NOW - timedelta(hours=1))
+        report = board_health([ask, answer], health_settings(), now=NOW)
+        self.assertEqual(signals(report, "unanswered-ask"), [])
+
     def test_status_cannot_be_declared_a_resolution_type(self):
         # Progress must never be configurable into resolution.
         for name in ("answer_types", "supersession_types"):

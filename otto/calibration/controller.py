@@ -799,19 +799,20 @@ def _observed_identity(turn: TurnRecord, arm_model: str) -> str:
     A turn's ``observed`` set names every ``provider/model`` its transcript
     reported.  One distinct selector is that model.  Several -- a mid-run
     fallback or substitution -- must never be laundered behind ``"unknown"``: a
-    selector that :func:`allocation.models_match` rejects against the requested
-    ``arm_model`` is the divergence, and it is that offending selector (never
-    ``"unknown"``) which is recorded; several selectors that all match the pin
-    is the first reported identity.  Only an empty observation is ``"unknown"``.
+    selector that :func:`otto.core.model_identity.models_match` rejects against
+    the requested ``arm_model`` is the divergence, and it is that offending
+    selector (never ``"unknown"``) which is recorded; several selectors that all
+    match the pin is the first reported identity.  Only an empty observation is
+    ``"unknown"``.
     """
-    from ..runtime import allocation
+    from ..core.model_identity import is_unknown_identity, models_match
     observed = tuple(dict.fromkeys(
         str(item).strip() for item in (turn.observed or ())
-        if not allocation.is_unknown_identity(item)))
+        if not is_unknown_identity(item)))
     if not observed:
         return UNKNOWN_OBSERVED
     for item in observed:
-        if not allocation.models_match(arm_model, item):
+        if not models_match(arm_model, item):
             return item
     return observed[0]
 

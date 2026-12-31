@@ -82,8 +82,10 @@ from __future__ import annotations
 
 import re
 import tomllib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from pathlib import Path
+
+from ..core.schedules import WAKE_OWNERS  # noqa: F401  (re-export; see module note)
 
 SCHEMA_VERSION = "schedules/1"
 
@@ -100,12 +102,10 @@ OPT_OUT = "none"
 REQUIRED_FIELDS = ("role", "run", "binding_id", "generation", "session",
                    "timezone", "due_minutes", "scope", "resource_policy")
 
-#: The three wake owners a route may name: ``relay`` (today's behaviour, the
-#: ``personal-relay`` host owns every wake), ``controller`` (``otto-controller``
-#: owns the wake) and ``manual`` (no component wakes the role automatically — a
-#: human acts). A route declares exactly one, so a later cutover can never
-#: double-wake a lane still on another.
-WAKE_OWNERS = ("relay", "controller", "manual")
+#: ``WAKE_OWNERS`` is the declared wake-owner vocabulary, whose one home is
+#: :mod:`otto.core.schedules` (P3-F1m); it is re-exported here so
+#: ``otto.runtime.schedules.WAKE_OWNERS`` keeps its name and every use below
+#: (:func:`_wake_owner`) reads the same object.
 
 #: The wake owner an undeclared route resolves to — today's behaviour.
 DEFAULT_WAKE_OWNER = "relay"
@@ -372,6 +372,176 @@ def refuse_overlapping_slots(rows: Iterable[dict]) -> None:
             f"share minute(s) {first['minutes']}")
 
 
+# --------------------------------------------------------------------------- #
+# canonical lane pause: one source for pause, retry and resume
+# --------------------------------------------------------------------------- #
+#
+# A lane's schedule has one reader. :func:`lane_schedule_verdict` is the sole
+# place a pause, a retry and a resume are decided — from the same canonical
+# brief state the derivation above already reads, plus the lane's own last
+# recorded row — so a paused lane is never launched as if it were merely
+# stalled, a stalled lane is never suppressed as if it were paused, and a
+# deliberate stand-down is read as neither. No caller re-derives the
+# comparison, and no second source is consulted.
+
+#: The lane is running, and its last record is neither a pause nor a failure.
+LANE_ACTIVE = "active"
+#: The lane is paused: suppressed until a caller resumes it.
+LANE_PAUSED = "paused"
+#: The lane failed and is retried on the next wake — never read as a pause.
+LANE_STALLED = "stalled"
+#: The brief's canonical state is not ``running``, or it opts out with
+#: ``schedule = "none"``: a deliberate stand-down, neither pause nor stall.
+LANE_STOOD_DOWN = "stood-down"
+#: The brief is not readable as exactly one declaration: fail closed, and name
+#: no verdict the caller could act on.
+LANE_UNREADABLE = "unreadable"
+
+#: Every verdict a reader can receive.
+LANE_VERDICTS = (LANE_ACTIVE, LANE_PAUSED, LANE_STALLED, LANE_STOOD_DOWN,
+                 LANE_UNREADABLE)
+
+#: The recorded row states that are verdicts. The supervisor writes these and
+#: this module reads them, so the two spellings cannot drift apart.
+RECORDED_PAUSED = "paused"
+RECORDED_FAILED = "failed"
+
+
+def _brief_verdict(brief_text: str) -> tuple[str, str] | None:
+    """The verdict the brief alone states, or ``None`` when it is running.
+
+    Reuse, never a second parser: a brief that the derivation above cannot read
+    is unreadable here too, and one it would not schedule is a stand-down.
+    """
+    try:
+        data = _declaration(brief_text)
+        blank = _block(brief_text) is None
+    except ValueError as exc:
+        return LANE_UNREADABLE, f"unreadable otto-schedule declaration: {exc}"
+    if data is not None:
+        return None
+    if blank:
+        return LANE_STOOD_DOWN, "the brief declares no otto-schedule block"
+    return LANE_STOOD_DOWN, "the brief is not running (or opts out with schedule = none)"
+
+
+def _recorded_verdict(recorded, resume: bool) -> tuple[str, str] | None:
+    """The verdict the lane's own recorded row states, or ``None`` for no verdict.
+
+    Only the two states this module names are verdicts. Any other recorded value
+    — including no row at all — invents nothing: a reader that does not
+    understand a record must never silently stop a lane.
+    """
+    if not isinstance(recorded, Mapping):
+        return None
+    breaker = recorded.get("breaker") if isinstance(recorded.get("breaker"), Mapping) else {}
+    state = recorded.get("state")
+    if state == RECORDED_PAUSED:
+        if resume:
+            return LANE_ACTIVE, "an explicit resume clears the recorded pause"
+        detail = str(breaker.get("pause_reason") or "").strip()
+        return LANE_PAUSED, f"recorded pause ({detail or 'no reason recorded'})"
+    if state == RECORDED_FAILED:
+        digest = recorded.get("failureHash") or breaker.get("failure_hash")
+        detail = f" ({digest})" if isinstance(digest, str) and digest else ""
+        return LANE_STALLED, f"recorded failure{detail}; retried on the next wake"
+    return None
+
+
+def _verdict(state: str, *, suppressed: bool, retry: bool, resume_required: bool,
+             reason: str) -> dict:
+    """One verdict row. The keys are the whole caller surface of a pause read."""
+    return {"state": state, "suppressed": suppressed, "retry": retry,
+            "resume_required": resume_required, "reason": reason}
+
+
+def lane_schedule_verdict(brief_text: str | None = None, *, recorded=None,
+                          resume: bool = False, brief_error: str | None = None) -> dict:
+    """One lane's schedule verdict, from one schedule source.
+
+    ``brief_text`` is the lane's brief as read — ``None`` when the caller holds
+    none — and ``recorded`` is that lane's own last recorded row, the same
+    object the supervisor persists and reads back. ``resume`` is a caller's
+    explicit act, and the only thing that clears a pause. ``brief_error`` is why
+    a brief the lane declares could not be read at all (no file, no decoding):
+    the caller names the failure and this function answers it.
+
+    Returns ``{"state", "suppressed", "retry", "resume_required", "reason"}``:
+
+    (a) ``suppressed`` means this wake is not granted; ``retry`` means it is
+        granted *as a retry after a failure*; ``resume_required`` means the
+        pause stands until a caller resumes it;
+    (b) a paused lane is suppressed, and only ``resume=True`` clears it — it is
+        never launched as if it were merely stalled;
+    (c) a stalled lane is retried and never suppressed (so a stall is never
+        misread as a pause), and its recorded failure is named;
+    (d) a brief that is not running — deactivated, opted out with
+        ``schedule = "none"`` or declaring no block — is a deliberate
+        stand-down: suppressed, and neither a pause nor a stall. The brief's
+        canonical state wins, so a resume cannot schedule a stood-down lane;
+    (e) a brief that is unreadable — malformed, or declared but not readable
+        (``brief_error``) — is ``unreadable`` and suppressed, the same
+        fail-closed answer :func:`derive_slots` gives, and a resume never
+        clears it;
+    (f) with no brief and no recorded verdict the lane is active, so a reader
+        never invents a suppression.
+
+    This is a pure function of its arguments: it reads no clock, no host and no
+    file, and it never mutates the record it is shown.
+    """
+    if brief_error is not None:
+        return _verdict(LANE_UNREADABLE, suppressed=True, retry=False,
+                        resume_required=False,
+                        reason=f"unreadable brief: {brief_error}")
+    if brief_text is not None:
+        stated = _brief_verdict(brief_text)
+        if stated is not None:
+            state, reason = stated
+            return _verdict(state, suppressed=True, retry=False,
+                            resume_required=False, reason=reason)
+    observed = _recorded_verdict(recorded, resume)
+    if observed is not None:
+        state, reason = observed
+        if state == LANE_PAUSED:
+            return _verdict(state, suppressed=True, retry=False,
+                            resume_required=True, reason=reason)
+        if state == LANE_STALLED:
+            return _verdict(state, suppressed=False, retry=True,
+                            resume_required=False, reason=reason)
+        return _verdict(state, suppressed=False, retry=False,
+                        resume_required=False, reason=reason)
+    return _verdict(LANE_ACTIVE, suppressed=False, retry=False,
+                    resume_required=False, reason="running, with no pause recorded")
+
+
+def suppress_paused_slots(table, recorded_by_source, *, resume: bool = False) -> dict:
+    """The one schedule table, with every canonically suppressed lane's slot dropped.
+
+    ``recorded_by_source`` maps a slot row's ``source`` (the derivation's own
+    name for the declaration it read) to that lane's last recorded row. Every
+    row is decided by :func:`lane_schedule_verdict`, so pause, retry and resume
+    are read from the one schedule source, and the drops are reported beside the
+    surviving slots so a reader sees what was suppressed and why rather than an
+    unexplained gap. A malformed table is refused closed, exactly as the
+    derivations above refuse one.
+    """
+    if not isinstance(table, Mapping) or not isinstance(table.get("slots"), list):
+        return {"version": 1, "slots": [], "suppressed": []}
+    recorded_by_source = recorded_by_source if isinstance(recorded_by_source, Mapping) else {}
+    kept: list[dict] = []
+    suppressed: list[dict] = []
+    for row in table["slots"]:
+        source = row.get("source") if isinstance(row, Mapping) else None
+        recorded = recorded_by_source.get(source) if isinstance(source, str) else None
+        verdict = lane_schedule_verdict(recorded=recorded, resume=resume)
+        if verdict["suppressed"]:
+            suppressed.append({"source": source, "state": verdict["state"],
+                               "reason": verdict["reason"]})
+            continue
+        kept.append(row)
+    return {"version": 1, "slots": kept, "suppressed": suppressed}
+
+
 def _mailbox(data: dict) -> str:
     """A route's mailbox label — never an EC2 instance id (a route names a role)."""
     label = _text(data, "session")
@@ -538,12 +708,12 @@ RELAY_PROJECTION_VERSION = 1
 
 #: Every field one exported route row may carry — exactly what ``derive_routes``
 #: emits, so the pinned consumer (``otto.wake.WakeRoute.from_route``) reads the
-#: export unchanged, plus the immutable ``repo_id`` a Quick-chat route keys its
-#: identity by.
+#: export unchanged (including the static ``host`` a same-host refusal reads),
+#: plus the immutable ``repo_id`` a Quick-chat route keys its identity by.
 RELAY_ROUTE_FIELDS = frozenset({"source", "role", "run", "binding_id", "generation",
                                 "session", "timezone", "recurrence", "due_minutes",
                                 "check_in", "scope", "resource_policy",
-                                "board", "trusted", "wake", "wake_owner",
+                                "board", "host", "trusted", "wake", "wake_owner",
                                 "reports_to", "repo_id"})
 
 #: The schedule facts every projected binding must declare. A binding missing one

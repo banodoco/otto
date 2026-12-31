@@ -19,9 +19,12 @@ which this module proves keeps the executor contract:
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
+import runpy
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -29,6 +32,7 @@ import threading
 import time
 import unittest
 from collections import Counter
+from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -41,6 +45,7 @@ from otto.controller.fence import (  # noqa: E402
     DEFERRED_NO_LAUNCH,
     FAILED,
     GitCasScheduleFence,
+    ReservationRefused,
     ScheduleSlotKey,
     ScheduleStore,
 )
@@ -51,6 +56,8 @@ from otto.controller.runner import (  # noqa: E402
     ShellLauncher,
     _notify_wanted,
 )
+from otto.controller.relay_fence import RelayFenceAdapter  # noqa: E402
+from otto.controller.service import ControllerService  # noqa: E402
 from otto.controller.shadow import ShadowLedger  # noqa: E402
 
 SCHEDULE = "nightly-orchestrator"
@@ -149,14 +156,16 @@ class EnvelopeAndReceiptTest(_Base):
         self.assertEqual(0, receipt["returncode"])
         self.assertEqual(f"{SCHEDULE}|otto-lead|{SCHEDULE}@{SLOT}",
                          (workdir / "env.txt").read_text(encoding="utf-8"))
-        self.assertEqual(str(workdir), (workdir / "pwd.txt").read_text(encoding="utf-8").strip())
+        self.assertTrue(workdir.samefile((workdir / "pwd.txt").read_text(encoding="utf-8").strip()))
         # A real receipt is persisted, and it is the same object the caller saw.
         saved = json.loads(Path(receipt["receipt_path"]).read_text(encoding="utf-8"))
         self.assertEqual(receipt["job_id"], saved["job_id"])
         self.assertEqual("intent-xyz", saved["intent_id"])
         self.assertEqual(0, saved["returncode"])
         self.assertEqual("failure", saved["notify_on"])
-        self.assertFalse(saved["notified"], "a clean exit is not notified under the default rule")
+        self.assertFalse(saved["notify_requested"])
+        self.assertFalse(saved["queued"])
+        self.assertIsNone(saved["delivered"])
 
     def test_notify_on_parity(self):
         self.assertTrue(_notify_wanted(None, 1))
@@ -166,20 +175,21 @@ class EnvelopeAndReceiptTest(_Base):
         self.assertTrue(_notify_wanted([2, 3], 3))
         self.assertFalse(_notify_wanted([2, 3], 1))
 
-    def test_a_failing_command_alerts_once_under_the_default_rule(self):
-        seen: list[dict] = []
-        launcher = self.launcher(notifier=seen.append)
-        spec = self.spec(command="false")
-        receipt = launcher(spec, ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f")
+    def test_a_failing_command_queues_a_redacted_event_without_claiming_delivery(self):
+        receipt = self.launcher()(self.spec(command="echo private; false"),
+                                  ScheduleSlotKey.of(SCHEDULE, SLOT), "intent-f")
         self.assertEqual("failed", receipt["status"])
-        self.assertTrue(receipt["notified"])
-        self.assertEqual(1, len(seen))
-        self.assertEqual(receipt["job_id"], seen[0]["job_id"])
+        saved = Path(receipt["receipt_path"]).read_text()
+        self.assertNotIn("private", saved)
+        self.assertTrue(receipt["notify_requested"])
+        self.assertTrue(receipt["queued"])
+        self.assertIsNone(receipt["delivered"])
+        self.assertEqual(receipt["job_id"], json.loads(saved)["pending_notify"]["job_id"])
 
 
 class AdmissionTest(_Base):
     def test_admission_is_bounded_at_max_in_flight(self):
-        launcher = self.launcher(max_in_flight=MAX_IN_FLIGHT, admission_wait_s=30.0)
+        launcher = self.launcher(max_in_flight=3, admission_wait_s=30.0)
         spec = self.spec(command=_sleep_command(0.4))
         threads = []
         for index in range(8):
@@ -189,7 +199,7 @@ class AdmissionTest(_Base):
             thread.start()
         for thread in threads:
             thread.join(timeout=30)
-        self.assertLessEqual(launcher._inflight_peak, MAX_IN_FLIGHT)
+        self.assertLessEqual(launcher._inflight_peak, 3)
         self.assertGreaterEqual(launcher._inflight_peak, 2, "jobs should overlap")
 
     def test_a_full_host_defers_rather_than_queueing(self):
@@ -248,24 +258,41 @@ class NonZeroExitTest(_Base):
         self.assertEqual(FAILED, row.state)
         self.assertNotEqual("dispatched", row.state)
 
-    def test_the_cli_exits_nonzero_on_a_failed_child_and_leaves_no_dispatched_row(self):
+    def live_cli(self, *args):
         pulse = self.root / "pulse.sh"
         pulse.write_text("#!/bin/sh\necho '{}'\n", encoding="utf-8")
         pulse.chmod(0o755)
         schedules = self.root / "schedules.json"
         schedules.write_text(json.dumps({"schedules": [
             {"id": SCHEDULE, "kind": "once", "schedule": SLOT, "owner": "o",
-             "command": "false"}]}), encoding="utf-8")
-        env = _clean_env(**IDENTITY,
-                         OTTO_CONTROLLER_RECEIPTS=str(self.receipts),
-                         OTTO_CONTROLLER_HOST_LOCK=str(self.host_lock),
+             "command": "python -m deploy.aws.controller.tick --host i-0123456789abcdef0 "
+                        "--role lead --target owner/repo#1"}]}), encoding="utf-8")
+        env = _clean_env(**IDENTITY, OTTO_CONTROLLER_STATE_DIR=str(self.root),
+                         OTTO_CONTROLLER_HANDOFF=str(self.root / "cut.json"),
                          OTTO_CONTROLLER_LEDGER=str(self.root / "shadow.jsonl"))
-        result = subprocess.run(
+        env.pop("OMP_RELEASE_PREFIX", None)  # real pre-submit refusal, no network
+        return subprocess.run(
             [sys.executable, "-B", "-m", "otto.controller", "--mode", "live",
              "--repo", str(self.remote), "--schedules", str(schedules),
-             "--pulse-cmd", str(pulse), "--once", "--replay-since", "2026-01-01T02:59:00Z",
-             "--json"],
+             "--pulse-cmd", str(pulse), "--replay-since", "2026-01-01T02:59:00Z", "--json", *args],
             cwd=str(_REPO_ROOT), env=env, capture_output=True, text=True)
+
+    def test_finite_live_cannot_bypass_handoff_even_with_explicit_replay_or_reconcile(self):
+        missing = self.live_cli("--once")
+        self.assertNotEqual(0, missing.returncode)
+        self.assertIn("cut.json", missing.stderr)
+        (self.root / "cut.json").write_text(json.dumps(dict(frozen_at=SLOT, adopted=[], held_hosts=[], owed=[])))
+        for args in (["--once"], ["--max-ticks", "2", "--reconcile"]):
+            result = self.live_cli(*args)
+            self.assertEqual(0, result.returncode, result.stderr)
+            self.assertEqual([], json.loads(result.stdout))
+        self.assertIsNone(self.store().fence_for(SCHEDULE).reservation(SCHEDULE, SLOT))
+        self.assertFalse(self.receipts.exists())
+
+    def test_the_cli_exits_nonzero_on_a_failed_child_and_leaves_no_dispatched_row(self):
+        (self.root / "cut.json").write_text(json.dumps(dict(
+            frozen_at="2026-01-01T02:59:30Z", adopted=[], held_hosts=[], owed=[])))
+        result = self.live_cli("--once")
         self.assertEqual(1, result.returncode, result.stderr)
         self.assertIn("did not complete cleanly", result.stderr)
         fence = GitCasScheduleFence(str(self.remote), SCHEDULE)
@@ -328,6 +355,131 @@ class ClockAndReplayTest(_Base):
         # And no SQLite store was ever written: there is no local database to lose.
         self.assertEqual([], [p for p in self.root.rglob("*")
                               if p.suffix in (".db", ".sqlite", ".sqlite3")])
+
+    def test_drain_fence_midflight_archive_loss_recovery_and_reversal(self):
+        now = _at(SLOT)
+        clock = lambda: now
+        legacy = self.root / "relay"
+        legacy.mkdir(mode=0o700)
+        archive = self.root / "archive"
+        archive.mkdir(mode=0o700)
+        ledgers = ("ledger.sqlite3", "claims.sqlite3")
+        with closing(sqlite3.connect(legacy / ledgers[0])) as db, db:
+            db.execute("CREATE TABLE obligation(ob, owner, opened_at, due_at, ref, closed_at)")
+            db.execute("INSERT INTO obligation VALUES ('ask-coordinator:123:1:42','lead',?,NULL,NULL,NULL)", (SLOT,))
+        with closing(sqlite3.connect(legacy / ledgers[1])) as db, db:
+            db.execute("CREATE TABLE pending(slot PRIMARY KEY)")
+            db.execute("INSERT INTO pending VALUES (?)", (SLOT,))
+        (legacy / "cursor.json").write_text('{"last_comment_id":42}')
+        (legacy / "registry.json").write_text('{"monitors":[{"id":"mon-a"}]}')
+        (legacy / "monitor.json").write_text('{"mon-a":{"last_seen":42}}')
+        (legacy / "relay.service").write_text("[Service]\nExecStart=/opt/relay\n")
+        # The writer has drained and closed both ledgers. Hash the source,
+        # not the copy whose completeness we are about to check.
+        manifest = {p.name: hashlib.sha256(p.read_bytes()).hexdigest() for p in legacy.iterdir()}
+        for name in manifest:
+            shutil.copyfile(legacy / name, archive / name)
+            (archive / name).chmod(0o600)
+
+        def verify(folder):
+            for name, digest in manifest.items():
+                path = folder / name
+                if path.stat().st_mode & 0o077 or hashlib.sha256(path.read_bytes()).hexdigest() != digest:
+                    raise ValueError(f"unsafe archive: {name}")
+                if name in ledgers:
+                    with closing(sqlite3.connect(f"file:{path}?mode=ro", uri=True)) as db:
+                        self.assertEqual([("ok",)], db.execute("PRAGMA integrity_check").fetchall())
+
+        # A corrupt readback must stop *before* deletion or ownership transfer.
+        cursor = archive / "cursor.json"
+        cursor.write_text("{}")
+        with self.assertRaisesRegex(ValueError, "unsafe archive"):
+            verify(archive)
+        shutil.copyfile(legacy / cursor.name, cursor)
+        (archive / ledgers[0]).chmod(0o644)
+        with self.assertRaisesRegex(ValueError, "unsafe archive"):
+            verify(archive)
+        (archive / ledgers[0]).chmod(0o600)
+        verify(archive)
+        read_asks = runpy.run_path(str(_REPO_ROOT / "deploy/aws/controller/convert.py"))["read_open_asks"]
+        self.assertEqual([42], [ask["comment_id"] for ask in read_asks(archive / ledgers[0])])
+
+        def relay():
+            adapter = RelayFenceAdapter(str(self.remote), [SCHEDULE], holder="relay", clock=clock)
+            self.addCleanup(adapter.close)
+            return adapter
+
+        old = relay()
+        spec = self.spec(kind="interval", schedule="1h", last_run_at=SLOT, notify_on="always",
+                         command="python -m deploy.aws.controller.tick --host h")
+        previous = old.reserve_due(spec, now, ttl_s=30)
+        old.complete(SLOT, "relay", previous.generation, {"status": "ok"})
+        store = ScheduleStore(str(self.remote), [SCHEDULE], clock=clock)
+        self.addCleanup(store.close)
+        with self.assertRaises(ReservationRefused):
+            store.fence_for(SCHEDULE).take_over("otto")
+        old.close()  # drained and stopped; the old lease must expire before takeover
+        now += timedelta(hours=1)
+        key = ScheduleSlotKey(SCHEDULE, _iso(now))
+        handoff = dict(frozen_at=SLOT, adopted=[], held_hosts=[], owed=[])
+        started, finish = threading.Event(), threading.Event()
+        dispatches = []
+
+        def launch(spec, slot, intent):
+            dispatches.append(slot.name)
+            started.set()
+            if not finish.wait(timeout=20):
+                raise TimeoutError("drain stalled")
+            return {"status": "ok", "returncode": 0, "woke": True}
+
+        def start(store):
+            runner = self.runner([spec], store, self.launcher(), holder="otto", clock=clock, launch=launch)
+            service = ControllerService(runner, handoff, adapter=lambda *args: {})
+            self.addCleanup(service.close)
+            return service
+
+        service = start(store)
+        self.addCleanup(finish.set)
+        service.tick()
+        self.assertTrue(started.wait(timeout=10))
+        self.assertEqual([key.name], dispatches)
+        verify(archive)
+        shutil.rmtree(legacy)  # both databases, cursor, registry and unit, while the new job is live
+        with self.assertRaises(ReservationRefused):
+            relay().reserve_due(spec, now)
+        finish.set()
+        service.jobs[SCHEDULE].result(timeout=10)
+        service.close()  # stop between the terminal schedule CAS and control CAS
+        store.close()
+        (self.root / "shadow.jsonl").unlink()
+        shutil.rmtree(self.receipts, ignore_errors=True)
+        fresh = ScheduleStore(str(self.remote), [SCHEDULE], clock=clock)
+        self.addCleanup(fresh.close)
+        resumed = start(fresh)
+        self.assertEqual("ok", resumed.replay(1)[0]["status"])
+        state = json.loads(resumed.control.read_tree()[1]["control.json"])
+        self.assertEqual({}, state["active"])
+        self.assertEqual([key.name], dispatches)
+        self.assertEqual(COMPLETED, fresh.fence_for(SCHEDULE).reservation(key).state)
+        self.assertEqual(1, len(state["pending"]))  # the operator's delivery debt survived the crash
+        generation = fresh.fence_for(SCHEDULE).ownership().generation
+        resumed.close()
+        verify(archive)
+        shutil.copytree(archive, legacy)
+        verify(legacy)
+        self.assertEqual(42, json.loads((legacy / "cursor.json").read_text())["last_comment_id"])
+        with closing(sqlite3.connect(legacy / ledgers[1])) as db:
+            self.assertEqual([(SLOT,)], db.execute("SELECT slot FROM pending").fetchall())
+        now += timedelta(minutes=31)
+        restored = relay()
+        restored.take_over_expired(SCHEDULE, "relay")
+        with self.assertRaises(ReservationRefused):
+            restored.reserve_due(spec, now)
+        now += timedelta(minutes=29)
+        with self.assertRaises(ReservationRefused):
+            fresh.fence_for(SCHEDULE).reserve_slot(ScheduleSlotKey(SCHEDULE, _iso(now)), "otto", generation, "stale")
+        self.assertEqual(_iso(now), restored.reserve_due(spec, now).canonical_utc_slot)
+        self.assertEqual([key.name], dispatches)
 
     def test_paginated_recovery_reaches_the_boundary_without_a_false_watermark(self):
         store = self.store(SCHEDULE)

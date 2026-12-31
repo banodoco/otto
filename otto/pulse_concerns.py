@@ -103,6 +103,8 @@ def reconcile(graph, *, selected, records, events, tasks, observed, opened, merg
             refs = tuple(dict.fromkeys(r for r in (claim.receipt, claim.prior_receipt) if r))
             action = ('Check what must wait. Start independent work or justify the hold with proof and a recheck'
                       if claim.review_basis in ('age', 'idle') else
+                      'Name who unblocks this and by when. Start independent work, or justify the hold with proof and a recheck'
+                      if claim.review_basis == 'blocked' else
                       'Check the new ruling. Verify progress or name the next actor and recheck')
             finding = Concern(ident, claim.scope, f'{topic} · {claim.text}', action,
                               claim.role, refs, review_basis=claim.review_basis)
