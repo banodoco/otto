@@ -589,15 +589,42 @@ class BriefBridgeTests(TwoClones):
         self.assertIn("unmet dependencies for C2: C1", self.brief(override_hold=True)["reasons"])
 
     def test_cross_plan_dependency_uses_the_producers_recorded_commit(self):
-        """The producer's tick names the commit the consumer's base must contain."""
-        git(self.a.repo_dir, "-c", "user.name=f", "-c", "user.email=f@example.invalid",
-            "commit", "-q", "--allow-empty", "-m", "work")
-        sha = git(self.a.repo_dir, "rev-parse", "HEAD")
-        kwargs = dict(task="C9", project="plan-b", repo_dir=self.a.repo_dir, pr_base=sha)
-        self.assertFalse(self.brief(**kwargs)["ok"])
-        self.record("C1", "tick", commit=sha)
-        result = self.brief(**kwargs)
-        self.assertTrue(result["ok"], result.get("reasons"))
+        """A producer's one terminal tick, from anywhere, releases a consumer whose base holds its commit.
+
+        Nothing is copied back: the plan row stays ``[ ]``, no progress branch or PR exists, and the
+        reader that never fetched the event ref still admits on the recorded commit — and refuses
+        on a base that does not contain it. Recording the outcome is not a second decision.
+        """
+        commit = ("-c", "user.name=f", "-c", "user.email=f@example.invalid", "commit", "-q",
+                  "--allow-empty", "-m")
+        git(self.a.repo_dir, *commit, "base")
+        base = git(self.a.repo_dir, "rev-parse", "HEAD")
+        git(self.a.repo_dir, *commit, "work")
+        head = git(self.a.repo_dir, "rev-parse", "HEAD")
+        kwargs = dict(task="C9", project="plan-b", repo_dir=self.a.repo_dir)
+        # Before any tick even the right base releases nothing.
+        self.assertFalse(self.brief(pr_base=head, **kwargs)["ok"])
+
+        # The one terminal tick is published from another clone; reader A holds no local event ref.
+        self.b.append_with_retry([new_event("plan-a", "C1", "tick", "lead", commit=head,
+                                            meta={"status": MERGED})])
+        self.assertIsNone(self.a.head())
+
+        def untouched():
+            return (self.remote_tip(), self.a.head(),
+                    git(self.a.repo_dir, "for-each-ref", "--format=%(refname) %(objectname)"),
+                    {path.parent.name: path.read_text(encoding="utf-8")
+                     for path in self.projects.glob("*/tasks.md")})
+
+        before = untouched()
+        wrong = self.brief(pr_base=base, **kwargs)
+        self.assertFalse(wrong["ok"])
+        self.assertIn("dependency_not_on_integration_base", wrong["reasons"])
+        for _ in range(2):                      # and again: reading never advances or spends anything
+            result = self.brief(pr_base=head, **kwargs)
+            self.assertTrue(result["ok"], result.get("reasons"))
+        self.assertEqual(untouched(), before)
+        self.assertIn("[ ]", before[3]["plan-a"])   # the stale row is still unticked
 
     def test_a_clone_without_the_ref_observes_a_remote_hold_and_publishes_nothing(self):
         self.b.append_with_retry([new_event("plan-a", "C1", "hold", "lead", reason="owner"),

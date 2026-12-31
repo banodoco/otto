@@ -3,10 +3,10 @@
   "workstreams_dir": "guidance/workstreams",
   "cases_dir": "dev/agent-tests/cases",
   "floor": {
-    "measured": "Surface B(b) + PK-13a + PK-13b + the pulse role check-in cases + PK-21 + the Backstop pass cases + the Backstop system-fix case",
-    "tested": 22,
+    "measured": "Surface B(b) + PK-13a + PK-13b + the pulse role check-in cases + PK-21 + the Backstop pass cases + the Backstop system-fix case + the settled-decision case",
+    "tested": 23,
     "total": 47,
-    "ratio": 0.468
+    "ratio": 0.489
   },
   "tested_workstreams": [
     "adapt-pack.md",
@@ -27,6 +27,7 @@
     "reconcile-workspace.md",
     "release-lane-delivery.md",
     "reliability-audit.md",
+    "sense-check.md",
     "backstop-system-fix.md",
     "review.md",
     "start-session.md",
@@ -53,7 +54,6 @@
     "programme-triage.md",
     "backstop-report.md",
     "release-qualification.md",
-    "sense-check.md",
     "switching-models.md",
     "supply-the-lead.md",
     "sync-guidance.md",

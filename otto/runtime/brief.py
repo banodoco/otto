@@ -686,7 +686,8 @@ def _worker_scope(*, projects_root, project, task, lane, lane_brief, tasks, held
                "proof": "", "raw_status": "", "done": False}
 
     # Fail closed: unmet dependencies. A ``<project>:<card>`` dependency is
-    # cross-project: it must be ``[x]`` in the producer's tasks.md *and* its
+    # cross-project: the producer must be in a terminal state (its recorded events
+    # overlaid on its tasks.md, so a stale ``[ ]`` row does not hold it) *and* its
     # commit proven an ancestor of this brief's integration base (``pr_base``).
     unmet: list[str] = []
     off_base: list[str] = []
