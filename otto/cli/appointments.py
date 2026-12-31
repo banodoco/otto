@@ -26,7 +26,7 @@ OK = 0
 REFUSED = 1
 
 
-def run(args: Any, *, out: Callable[..., None] = print, projection: Any) -> int:
+def run(args: Any, *, out: Callable[..., None], projection: Any) -> int:
     """Run ``otto appointments`` and return its exit status.
 
     ``args`` carries ``appointments_command`` (``list`` or ``inspect``),
