@@ -14,7 +14,7 @@
 
 **Status:** active
 
-**Owner:** `templates-dispatcher` under `templates-orchestrator` in the [templates lane](../../releases/organisations/briefs/templates.md).
+**Owner:** owner
 
 **Estimate:** not given. Size it at TM-1.
 
