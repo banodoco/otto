@@ -350,38 +350,66 @@ def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | No
     prompt itself carries only the pointers — the role's documents, the envelope
     ids and the four post-launch actions — so it fits the fleet's byte cap with
     zero elision.
+
+    It still renders one ``## <layer>`` heading for every layer in
+    :data:`otto.adherence.REQUIRED_MARKERS`, so :func:`submitted_prompt_markers`
+    can prove from the submitted bytes alone which layers were actually sent.
     """
     lane_text = lane or f"{workspace or 'home'}-default"
     docs = ", ".join(reference_docs) if reference_docs else "your role's own documents"
-    header = [
-        f"# Wake: {role} on {target}",
-        f"lane={lane_text} host={host} workspace={workspace or FLEET_WORKSPACE} slot={slot}",
-        f"model={model} route={route or '--model'} brief={brief_sha256[:12]}",
-        f"Read first: {docs}",
-    ]
     notes = [note for note in (event_wake_note(target, event_comment_ids),
                                DEEP_DIVE_NOTE if deep else "") if note]
-    contract = [
-        "## Post-launch actions",
-        *step0_lines(workspace=workspace, release_prefix=release_prefix),
-        "**1. Turn-1 CLAIM/STATUS.**",
-        f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
-        "**2. Check-in.** First line of your final comment on "
-        f"{target}, exactly: check-in: <ok|idle|blocked|failed> | slot={slot} | did=<n> | "
-        "blocked=<n> | ack=<ids|none> | next=<UTC|none>",
-        f"**3. Execution.** Read the documents above first, run your role's own wake "
-        f"procedure for this target, stop within {minutes} minutes and push before you stop.",
-        f"**4. Faults.** Machinery or tool failure: one `TOOL-FAULT` comment on {fault_board}; "
-        "spend, scope or publication: ask the owner; never absorb a shared-tool bug.",
-    ]
+    sections = {
+        "role_posture": "\n".join([
+            f"# Wake: {role} on {target}",
+            f"lane={lane_text} host={host} workspace={workspace or FLEET_WORKSPACE} slot={slot}",
+            f"model={model} route={route or '--model'} brief={brief_sha256[:12]}",
+        ]),
+        "scope": f"Read first: {docs}",
+        "contract": "\n".join([
+            "## Post-launch actions",
+            *step0_lines(workspace=workspace, release_prefix=release_prefix),
+            "**1. Turn-1 CLAIM/STATUS.**",
+            f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
+            "**2. Check-in.** First line of your final comment on "
+            f"{target}, exactly: check-in: <ok|idle|blocked|failed> | slot={slot} | did=<n> | "
+            "blocked=<n> | ack=<ids|none> | next=<UTC|none>",
+            f"**3. Execution.** Read the documents above first, run your role's own wake "
+            f"procedure for this target, stop within {minutes} minutes and push before you stop.",
+            f"**4. Faults.** Machinery or tool failure: one `TOOL-FAULT` comment on {fault_board}; "
+            "spend, scope or publication: ask the owner; never absorb a shared-tool bug.",
+        ]),
+    }
+
+    def compose(envelope: str) -> str:
+        rows = {**sections, "envelope": envelope}
+        blocks = [*notes]
+        for name in adherence_mod.REQUIRED_MARKERS:
+            blocks += [f"## {name}", rows[name], ""]
+        return "\n".join(blocks)
+
     refusal = ""
-    for tail in ([DISK_HYGIENE_RULE], []):
-        prompt = "\n".join([*notes, *header, *tail, "", *contract]) + "\n"
+    for envelope in (DISK_HYGIENE_RULE, ""):
+        prompt = compose(envelope)
         size = len(prompt.encode("utf-8"))
         if size <= limit:
             return prompt
         refusal = f"wake prompt is {size} bytes, over the {limit}-byte cap"
     raise Refused("prompt_too_large", refusal)
+
+
+def submitted_prompt_markers(prompt: str) -> tuple[str, ...]:
+    """The canonical wake layers the *submitted* prompt bytes actually carry.
+
+    :func:`render_wake_prompt` renders one ``## <layer>`` heading for every layer
+    in :data:`otto.adherence.REQUIRED_MARKERS`; this reads those headings back
+    from the prompt text alone. A prompt that dropped a layer — or a record whose
+    digest names different bytes — can therefore never be attested as carrying
+    all four, and the markers are never copied from a separately rendered brief.
+    """
+    headings = {line.strip() for line in str(prompt or "").splitlines()}
+    return tuple(name for name in adherence_mod.REQUIRED_MARKERS
+                 if f"## {name}" in headings)
 
 
 # --------------------------------------------------------------------------- #
@@ -963,7 +991,10 @@ class Tick:
             "routing_sha256": (routing or {}).get("sha256"),
             "brief_sha256": rendered["brief_sha256"], "prompt_sha256": sha256_hex(prompt),
             "prompt_bytes": len(prompt.encode("utf-8")), "slot": slot,
-            "markers": list(rendered["layers"]), "brief_bytes": len(rendered["brief"].encode("utf-8")),
+            # Derived from the prompt that will be submitted, never from the brief
+            # that will not: adherence attests what the fleet was handed.
+            "markers": list(submitted_prompt_markers(prompt)),
+            "brief_bytes": len(rendered["brief"].encode("utf-8")),
         }
         self.receipt.update({k: meta[k] for k in
                              ("model", "route", "routing_sha256", "brief_sha256",
@@ -1232,6 +1263,11 @@ class Tick:
             return
         q = self.q
         window = str(record.get("slot_ob") or record["intent_id"])
+        # The prompt the fleet was actually handed; the digest, byte count and layer
+        # markers below are all re-derived from it, so a record whose ``prompt_sha256``
+        # or ``prompt_bytes`` names any other bytes fails closed (mismatch) rather than
+        # attesting the separately rendered brief that was never submitted.
+        submitted_prompt = (record.get("submit") or {}).get("prompt")
         detail = json.dumps({
             "job_id": record["job_id"], "host": q.host, "verdict": adherence["verdict"],
             "red_reason": adherence["red_reason"], "job_status": terminal.get("status"),
@@ -1240,14 +1276,19 @@ class Tick:
             "tool_readiness": adherence["tool_readiness"], "tool_ready": adherence["tool_ready"],
             "delivery": adherence["delivery"],
             "active_workers": adherence["active_workers"], "stop_policy": adherence["stop_policy"],
-            "sent_prompt_sha256": record.get("prompt_sha256"), "evidence_sha256": sha256_hex(evidence),
+            "sent_prompt_sha256": record.get("prompt_sha256"),
+            "brief_sha256": record.get("brief_sha256"), "evidence_sha256": sha256_hex(evidence),
             "duration_s": round(self.elapsed(), 2),
         }, sort_keys=True)
         outcome = "ran" if terminal.get("passed") else "failed"
         tick = adherence_mod.build_tick(
             q.lane or f"{q.role}@{q.target}", window, outcome, at=self.started_at,
-            model_id=record.get("model"), prompt_sha256=record.get("brief_sha256"),
-            prompt_bytes=record.get("brief_bytes"), markers=record.get("markers"), detail=detail)
+            model_id=record.get("model"),
+            prompt=submitted_prompt if isinstance(submitted_prompt, str) else None,
+            prompt_sha256=record.get("prompt_sha256"), prompt_bytes=record.get("prompt_bytes"),
+            markers=submitted_prompt_markers(
+                submitted_prompt if isinstance(submitted_prompt, str) else ""),
+            detail=detail)
         adherence_mod.append_tick(q.state_dir, tick)
         record["adherence_recorded"] = True
         self.store.put(record)

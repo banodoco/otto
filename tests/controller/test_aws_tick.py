@@ -502,6 +502,139 @@ class LifecycleTests(TickCase):
 
 
 # --------------------------------------------------------------------------- #
+class SubmittedPromptAdherenceTests(TickCase):
+    """Adherence attests the prompt the fleet was handed, never the unsubmitted brief.
+
+    ``_plan`` renders the canonical four-layer brief and a separate pointer-first
+    wake prompt; only the prompt is submitted. Adherence therefore records the
+    *prompt* digest, byte count and layer markers, and ``_record_adherence``
+    re-derives all three from the submitted bytes so any divergence fails closed.
+    """
+
+    def intent_path(self) -> Path:
+        return self.state / "intents" / f"host-{HOST}.json"
+
+    def rewrite_intent(self, mutate) -> None:
+        document = json.loads(self.intent_path().read_text(encoding="utf-8"))
+        for record in document["intents"]:
+            mutate(record)
+        self.intent_path().write_text(json.dumps(document, sort_keys=True), encoding="utf-8")
+
+    def run_once_green(self, fleet) -> str:
+        """One green wake, returning the exact prompt submitted; drops the first tick."""
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (0, "ok", "green"))
+        (self.state / "adherence.jsonl").unlink(missing_ok=True)
+        return fleet.submits[0]["prompt"]
+
+    @staticmethod
+    def drop_layer(prompt: str, name: str) -> str:
+        """``prompt`` with the whole ``## <name>`` section removed."""
+        kept, skipping = [], False
+        for line in prompt.splitlines():
+            if line.strip() == f"## {name}":
+                skipping = True
+                continue
+            if skipping and line.startswith("## "):
+                skipping = False
+            if not skipping:
+                kept.append(line)
+        return "\n".join(kept) + "\n"
+
+    def recover(self, fleet, mutate) -> dict:
+        """Corrupt the persisted intent and replay it through the adoption path."""
+        self.rewrite_intent(mutate)
+        (self.state / "adherence.jsonl").unlink(missing_ok=True)
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual(code, 0)
+        return receipt
+
+    def test_markers_come_from_the_prompt_bytes_and_name_only_present_layers(self):
+        prompt = tick.render_wake_prompt(
+            role="lead", target="banodoco/otto#174", host=HOST, workspace="otto", lane=None,
+            slot=SLOT, model="m/x", route=None, brief_sha256="b" * 64, reference_docs=[],
+            event_comment_ids=[], deep=False, minutes=60, fault_board="banodoco/otto#174",
+            release_prefix=PREFIX)
+        self.assertEqual(tick.submitted_prompt_markers(prompt), tuple(adherence.REQUIRED_MARKERS))
+        for dropped in adherence.REQUIRED_MARKERS:
+            with self.subTest(dropped=dropped):
+                markers = tick.submitted_prompt_markers(self.drop_layer(prompt, dropped))
+                self.assertEqual(set(markers), set(adherence.REQUIRED_MARKERS) - {dropped})
+        self.assertEqual(tick.submitted_prompt_markers(""), ())
+
+    def test_a_green_run_attests_the_submitted_prompt_not_the_unsubmitted_brief(self):
+        fleet = self.fleet(state="running")
+        fleet.poll_script = [self.green_output()]
+        code, receipt = self.run_tick(fleet)
+        self.assertEqual((code, receipt["status"], receipt["outcome"]), (0, "ok", "green"))
+        submitted = fleet.submits[0]["prompt"]
+        digest = hashlib.sha256(submitted.encode("utf-8")).hexdigest()
+        for name in adherence.REQUIRED_MARKERS:
+            self.assertIn(f"## {name}", submitted)
+
+        ticks, error = adherence.read_ticks(self.state)
+        self.assertIsNone(error)
+        self.assertEqual(len(ticks), 1)
+        record = ticks[0]
+        self.assertTrue(record.ok)
+        self.assertEqual(record.prompt_sha256, digest)
+        self.assertEqual(record.prompt_bytes, len(submitted.encode("utf-8")))
+        self.assertEqual(record.markers, tuple(adherence.REQUIRED_MARKERS))
+        detail = json.loads(record.detail)
+        self.assertEqual(detail["sent_prompt_sha256"], digest)
+        self.assertEqual(receipt["prompt_sha256"], digest)
+        self.assertEqual(receipt["prompt_bytes"], len(submitted.encode("utf-8")))
+        # The brief was rendered but never submitted: it is named for traceability
+        # only, and can never be what the tick attests.
+        self.assertEqual(detail["brief_sha256"], receipt["brief_sha256"])
+        self.assertNotEqual(record.prompt_sha256, receipt["brief_sha256"])
+
+    def test_a_record_naming_the_brief_digest_fails_closed_against_the_submitted_prompt(self):
+        fleet = self.fleet(state="running")
+        fleet.poll_script = [self.green_output()]
+        self.run_once_green(fleet)
+
+        def corrupt(record):
+            # The old bug: the digest and byte count named the brief, never the prompt.
+            record["prompt_sha256"] = record["brief_sha256"]
+            record["prompt_bytes"] = record["brief_bytes"]
+            record["adherence_recorded"] = False
+
+        receipt = self.recover(fleet, corrupt)
+        ticks, _ = adherence.read_ticks(self.state)
+        self.assertEqual(len(ticks), 1)
+        record = ticks[0]
+        self.assertFalse(record.ok)
+        self.assertIn("prompt_sha256_mismatch", record.reasons)
+        self.assertIn("prompt_bytes_mismatch", record.reasons)
+        self.assertTrue(any("adherence_invalid" in reason for reason in receipt["reasons"]))
+
+    def test_a_submitted_prompt_missing_a_layer_fails_closed_with_markers_missing(self):
+        fleet = self.fleet(state="running")
+        fleet.poll_script = [self.green_output()]
+        full = self.run_once_green(fleet)
+        self.assertEqual(json.loads(self.intent_path().read_text())["intents"][0]["markers"],
+                         list(adherence.REQUIRED_MARKERS))
+        edited = self.drop_layer(full, "scope")
+        self.assertNotIn("## scope", edited)
+
+        def corrupt(record):
+            record["submit"]["prompt"] = edited
+            record["prompt_sha256"] = hashlib.sha256(edited.encode("utf-8")).hexdigest()
+            record["prompt_bytes"] = len(edited.encode("utf-8"))
+            record["adherence_recorded"] = False
+
+        receipt = self.recover(fleet, corrupt)
+        ticks, _ = adherence.read_ticks(self.state)
+        self.assertEqual(len(ticks), 1)
+        record = ticks[0]
+        self.assertFalse(record.ok)
+        self.assertIn("markers_missing:scope", record.reasons)
+        self.assertNotIn("scope", record.markers)
+        self.assertTrue(any("adherence_invalid" in reason for reason in receipt["reasons"]))
+
+
+# --------------------------------------------------------------------------- #
 class RecoveryTests(TickCase):
     def test_same_job_is_resumed_after_a_poll_deadline_never_resubmitted(self):
         fleet = self.fleet()
