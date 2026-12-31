@@ -15,7 +15,7 @@ from otto.pulse_events import CardRow, PulseEventsBundle, _Declared, _Post, _can
 from otto.pulse_review_sources import _landed_holds
 from otto.pulse_review_cli import review_parents
 from otto.pulse_reviews import review_specs, review_evidence, reconcile_reviews
-from otto.surfaces import instant
+from otto.surfaces import Change, instant
 
 
 NOW = instant('2026-12-29T15:00Z')
@@ -57,6 +57,24 @@ def read(*posts, now=NOW, whole=DECLARED.boards, parents=PARENTS, cards=(CARD,),
 
 def holds(*posts, **kwargs):
     return [c for c in read(*posts, **kwargs).concerns if c.id.startswith('hold-review:')]
+
+
+TOPICS = ('t-2', 'adapter', 'pin', 'docs', 'qa', 'ship')
+PROSE_GATES = 'gates: ' + '; '.join(f'{t} waits on the supplier merge org/app#1222' for t in TOPICS)
+
+
+def stalled(n, minutes, *, did=4, eta='2026-12-29T18:00Z', topics=TOPICS, ready='READY=0',
+            head=None, gates=PROSE_GATES, **kwargs):
+    """Otto #590's 22:48Z check-in: ok, waiting, READY=0, prose gates, one LOOP per block."""
+    head = head or f'check-in: ok | did={did} | blocked={len(topics)}'
+    loops = '\n'.join(f'LOOP: org/app#10:{t} | PENDING | owner=supplier;lead | '
+                      f'depends_on=org/app#12:adapter | expect=adapter@{eta}' for t in topics)
+    return post(n, minutes, '\n'.join(x for x in (head, 'activity: waiting', ready, gates, loops) if x),
+                **kwargs)
+
+
+def ids(rows):
+    return sorted(c.id.rpartition(':')[2] for c in rows)
 
 
 class HoldReviewTests(unittest.TestCase):
@@ -214,7 +232,6 @@ run = "current"
         self.assertFalse(holds(status(1, 1441, idle=True)))
         self.assertFalse(holds(status(1, 120, idle=True, board='org/app#12', role='supplier')))
         self.assertFalse(holds(first._replace(body=first.body.replace('17:00:00Z', '29:65:00Z'))))
-        self.assertFalse(holds(first._replace(body=first.body.replace('PENDING', 'RE_STALLED'))))
         self.assertFalse(holds(first, cards=(replace(CARD, ticked=True, state='landed'),)))
         resolution = post(3, 100, 'resolved: ' + TOPIC, kind='DECISION')
         self.assertFalse(holds(first, resolution))
@@ -258,3 +275,133 @@ run = "current"
                     dict(checkpoints=[dict(point, card='T-20')]), dict(checkpoints=[dict(point, state='started')]),
                     dict(checkpoints=[dict(point, at='2026-12-29T12:00Z')])):
             self.assertEqual(result(**bad), 'unknown')
+
+
+class DependencyObligationTests(unittest.TestCase):
+    """One consumer obligation per exact wait, loud on blocked work and never closed by a sibling."""
+
+    def test_the_590_check_in_without_a_slot_is_one_loud_obligation_per_block(self):
+        first = stalled(1, 5)
+        rows = holds(first)
+        self.assertEqual(ids(rows), sorted(TOPICS))
+        row = next(c for c in rows if c.id.endswith(':t-2'))
+        self.assertEqual((row.scope, row.owner, row.review_basis, row.refs),
+                         ('project:widget', 'lead', 'blocked', (first.url,)))
+        for text in ('nothing ready with blocked=6', 'due 2026-12-29T18:00Z', 'waiting on org/app#1222',
+                     'also affects lane:b'):
+            self.assertIn(text, row.reason)
+        self.assertNotIn('overdue', row.reason)
+        # A topic with no card is owned by the lane itself.
+        self.assertEqual({c.scope for c in rows if not c.id.endswith(':t-2')}, {'lane:a'})
+        self.assertEqual(len(rows), len({c.id for c in rows}))
+        # Still loud, and the same review, after housekeeping reports and a slid ETA.
+        later = stalled(2, 1, did=2, eta='2026-12-29T21:00Z')
+        self.assertEqual(ids(holds(first, later)), sorted(TOPICS))
+        self.assertEqual(review_evidence(read(first), run='r'), review_evidence(read(first, later), run='r'))
+        specs = review_specs(read(first, later), run='r', assignments={'lead': 'lead'})
+        self.assertEqual(len(specs), 6)
+        self.assertEqual({spec.assignment for spec in specs}, {'lead'})
+        # Zero blocked, or a parked report with nothing blocked, is no obligation.
+        self.assertFalse(holds(stalled(1, 5, head='check-in: ok | did=4 | blocked=0')))
+
+    def test_waiting_without_zero_readiness_and_zero_readiness_alone_are_each_enough(self):
+        for ready, activity in (('', 'waiting'), ('READY=0', 'active')):
+            with self.subTest(ready=ready, activity=activity):
+                body = stalled(1, 5, ready=ready).body.replace('activity: waiting', f'activity: {activity}')
+                self.assertEqual(len(holds(stalled(1, 5)._replace(body=body))), 6)
+        busy = stalled(1, 5, ready='READY=2').body.replace('activity: waiting', 'activity: active')
+        self.assertFalse(holds(stalled(1, 5)._replace(body=busy)))
+
+    def test_malformed_gate_formatting_keeps_the_blocker(self):
+        strict = 'check-in: ok | slot=1 | did=0 | blocked=1 | ack=none | next=2026-12-29T17:00:00Z\nactivity: idle\n'
+        loop = f'\nLOOP: {TOPIC} | PENDING | owner=supplier | expect=adapter@2026-12-29T18:00Z'
+        for gate in ('gate:T-2 needs adapter', '**Gates (2):** T-2 adapter; org/app#1222',
+                     'Gated on:\n- T-2 adapter\n- other', f'gate: `{TOPIC}`'):
+            with self.subTest(gate=gate):
+                row, = holds(post(1, 20, strict + gate + loop))
+                self.assertEqual((row.id, row.review_basis), (SUBJECT, 'idle'))
+        # A gate naming another card, or no gate, holds nothing for this one.
+        self.assertNotIn('t-2', ids(holds(post(1, 20, strict + 'gate: T-20 — adapter' + loop))))
+        self.assertFalse(holds(post(1, 20, strict + loop)))
+        # An unreadable count still reports blockers; so does a loose line with no state word.
+        for head in ('check-in: ok | did=x | blocked=six', 'check-in: | blocked=6', 'check-in: blocked'):
+            with self.subTest(head=head):
+                self.assertEqual(len(holds(stalled(1, 5, head=head))), 6)
+        # A malformed deadline still discards the report, as before.
+        self.assertFalse(holds(stalled(1, 5, head='check-in: ok | did=4 | blocked=6 | next=29:65:00Z')))
+
+    def test_a_sibling_boards_mirror_retirement_does_not_close_the_obligation(self):
+        sibling = post(2, 3, 'resolved: ' + TOPIC, role='lead', board='org/app#11')
+        self.assertIn('t-2', ids(holds(stalled(1, 30), sibling)))
+        # Only a resolution on its own board closes it.
+        own = post(2, 3, 'resolved: ' + TOPIC, role='lead')
+        self.assertNotIn('t-2', ids(holds(stalled(1, 30), own)))
+        self.assertEqual(len(holds(stalled(1, 30), own)), 5)
+
+    def test_a_sibling_merge_or_supplier_pull_request_clears_nothing(self):
+        first = stalled(1, 5)
+        sibling = CardRow('task:other/T-2', 'project:other', 'landed', True)
+        merged = Change('org/app#99', 'live', NOW - timedelta(minutes=2), 'task:other/T-2')
+        self.assertIn('t-2', ids(holds(first, cards=(CARD, sibling), changes=(merged,))))
+        # The consumer's own card landing is the recovery it waits for.
+        landed = replace(CARD, ticked=True, state='landed')
+        self.assertNotIn('t-2', ids(holds(first, cards=(landed,))))
+
+    def test_a_merged_supplier_does_not_resolve_an_unsatisfied_consumer(self):
+        spec = next(s for s in review_specs(read(stalled(1, 40)), run='r', assignments={'lead': 'lead'})
+                    if s.target == SUBJECT)
+        consumer = dict(project='project:widget', card='T-2', state='landed', pr='org/app#77',
+                        at='2026-12-29T16:00Z')
+        supplier = dict(consumer, project='project:supplier', pr='org/app#1222')
+        document = dict(generated_at='2026-12-29T17:00Z', cards=[CARD,
+                        CardRow('task:supplier/T-2', 'project:supplier', 'landed', True)],
+                        checkpoints=[supplier])
+
+        def result(**kwargs):
+            doc = {**document, **kwargs}
+            return reconcile_reviews([spec], tuple(_landed_holds(doc, [spec], 'r')),
+                                     now=doc['generated_at'])[0].state
+
+        self.assertEqual(result(), 'unknown')
+        self.assertEqual(result(checkpoints=[supplier, dict(consumer, card='T-20')]), 'unknown')
+        self.assertEqual(result(cards=[replace(CARD, ticked=True, state='landed')],
+                                checkpoints=[supplier, consumer]), 'verified')
+
+    def test_a_planned_pause_stays_distinct_from_an_unowned_stall(self):
+        one = ('t-2',)
+        paused = {
+            'lane:a': AccountabilityRecord('running', 'active', {}, 'brief.md', ('ops',)),
+            'project:widget': AccountabilityRecord('active', 'active',
+                                                    {'Owner': 'ops', 'Hold': 'Until pilot'}, 'plan.md')}
+        unowned = {**paused, 'project:widget': AccountabilityRecord(
+            'active', 'active', {'Owner': 'ops'}, 'plan.md')}
+        stall = stalled(1, 5, topics=one, head='check-in: ok | did=4 | blocked=1',
+                        gates='gates: t-2 waits on org/app#1222')
+        self.assertFalse(holds(stall, records=paused))
+        self.assertEqual(ids(holds(stall, records=unowned)), ['t-2'])
+        # Waiting on nothing blocked is a quiet wait, not a stall.
+        quiet = stalled(1, 5, topics=one, head='check-in: ok | did=0 | blocked=0', gates='')
+        self.assertFalse(holds(quiet))
+
+    def test_a_deadline_slide_keeps_the_original_due_and_the_hold_clock(self):
+        first = stalled(1, 720, topics=('t-2',), eta='2026-12-29T10:00Z', ready='')
+        slid = stalled(2, 60, topics=('t-2',), eta='2026-12-30T09:00Z', ready='')
+        row, = holds(first, slid)
+        self.assertEqual((row.id, row.refs, row.review_basis), (SUBJECT, (first.url,), 'blocked'))
+        self.assertIn('due 2026-12-29T10:00Z and overdue', row.reason)
+        self.assertNotIn('2026-12-30', row.reason)
+        claims, _ = extract_board_claims(
+            GRAPH, DECLARED, (first, slid), set(DECLARED.boards), (CARD,), (), NOW,
+            lambda ref, repo: _canonical_ref(ref, repo, ['org/app']), checkin=parse_pulse, parents=PARENTS)
+        claim, = claims
+        self.assertEqual((claim.due, claim.receipt, claim.evidence, claim.awaiting, claim.affected_scopes),
+                         ('2026-12-29T10:00Z', first.url, slid.url, ('org/app#1222',), ('lane:b',)))
+
+    def test_a_stalled_loop_is_a_hold_with_or_without_a_gate(self):
+        idle = status(1, 120, idle=True)
+        row, = holds(idle._replace(body=idle.body.replace('PENDING', 'RE_STALLED')))
+        self.assertEqual((row.id, row.review_basis), (SUBJECT, 'idle'))
+        # No gate and no report of blockers: a pending ask alone is not a hold; a stalled one is.
+        bare = status(1, 720, gate=False)
+        self.assertFalse(holds(bare))
+        self.assertEqual(len(holds(bare._replace(body=bare.body.replace('PENDING', 'RE_STALLED')))), 1)
