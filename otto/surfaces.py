@@ -20,7 +20,7 @@ from pathlib import PurePosixPath
 from urllib.parse import quote
 
 from .core.documents import matches
-from .core.observations import ActivitySnapshot, JoinRecord
+from .core.observations import CONFLICTING, UNKNOWN, ActivitySnapshot, JoinRecord, merge_state
 from .policies import claimants, numbered_project, plan_project
 from .repos import Repository
 
@@ -118,7 +118,9 @@ class Surface:
 def _review_state(row) -> dict:
     """The :class:`Change` review fields a pull row answers; ``None`` for the rest."""
     requested, teams = row.get('requested_reviewers'), row.get('requested_teams')
-    mergeable, committed = row.get('mergeable'), row.get('head_committed_at')
+    committed = row.get('head_committed_at')
+    # A conflict in any merge field wins over a legacy ``mergeable`` that says otherwise.
+    word = merge_state(row)
     return dict(requested_reviewers=None if requested is None else
                 tuple(user['login'] for user in requested),
                 requested_teams=tuple(team['slug'] for team in teams or ()),
@@ -126,7 +128,7 @@ def _review_state(row) -> dict:
                 reviewers_complete=row.get('reviewers_complete',
                                            requested is not None and teams is not None),
                 review_decision=row.get('review_decision'), checks=row.get('check_state'),
-                conflicted=None if mergeable is None else not mergeable,
+                conflicted=None if word == UNKNOWN else word == CONFLICTING,
                 head_committed_at=instant(committed) if committed else None)
 
 

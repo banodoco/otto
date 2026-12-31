@@ -2387,10 +2387,11 @@ def _project_view(doc, *, full, viewer):
     summary = doc.get('summary') or {}
     table = _Table('PROJECT', _windows(doc))
     actions = _Actions(doc, full)
-    lines = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
-             _own_row(doc, table, summary, str(doc.get('scope') or ''))]
-    lines.extend(_summary_block(doc, merged=False))
-    lines.extend(entry[1] for entry in _bottleneck_entries(doc, _kind(doc), full, actions))
+    head = [_view_header(doc), _field('Lane', summary.get('parent') or NO_LANE), table.head(),
+            _own_row(doc, table, summary, str(doc.get('scope') or '')),
+            *_summary_block(doc, merged=False)]
+    entries = _entries(head, head=len(head))
+    entries.extend(_bottleneck_entries(doc, _kind(doc), full, actions))
     cards = list(doc.get('cards') or ())
     watched = {scope for item in actions.rows.values() for scope in item['on_scopes']}
     shown = cards if full else [card for card in cards
@@ -2400,34 +2401,40 @@ def _project_view(doc, *, full, viewer):
     elsewhere = {**summary, 'action_ids': [
         iid for iid in summary.get('action_ids') or ()
         if not set(actions.rows.get(iid, {}).get('on_scopes') or ()) <= ids]}
-    lines.extend(entry[1] for entry in actions.under(elsewhere, '  '))
-    lines.extend(entry[1] for entry in _attention_entries(doc, viewer, full))
-    lines.extend(entry[1] for entry in _obligation_entries(doc, full))
-    lines.extend(_checkpoint_table(doc, shown, actions))
-    lines.extend(entry[1] for entry in _stale_entries(doc, actions))
-    lines.extend(_landed_lines(doc, full))
-    lines.extend(entry[1] for entry in _open_entries(doc, full, actions))
-    lines.extend(entry[1] for entry in _blocked_entries(doc, full, actions))
-    lines.extend(_gap_lines(doc, full))
-    return _finish(lines)
+    entries.extend(actions.under(elsewhere, '  '))
+    entries.extend(_attention_entries(doc, viewer, full))
+    entries.extend(_obligation_entries(doc, full))
+    entries.extend(_checkpoint_entries(doc, shown, actions))
+    entries.extend(_stale_entries(doc, actions))
+    entries.extend(_entries(_landed_lines(doc, full), _DETAIL, 'merge'))
+    entries.extend(_open_entries(doc, full, actions))
+    entries.extend(_blocked_entries(doc, full, actions))
+    gap_lines = _gap_lines(doc, full)
+    entries.extend(_entries(gap_lines, head=len(gap_lines) if full else 1))
+    # A project is held to the same page as every other compact zoom: what a many-card
+    # project cannot fit folds by rank, so a loud wait it holds is never pushed off it.
+    return _finish(_fit(entries, full))
 
 
-def _checkpoint_table(doc, shown, actions):
+def _checkpoint_entries(doc, shown, actions):
+    """The card table as budget entries: each card with what is done about it is one group."""
     cards = list(doc.get('cards') or ())
-    lines = ['CARD / STATE / AGE / EVIDENCE']
+    entries = [(_KEEP, 'CARD / STATE / AGE / EVIDENCE', 'card')]
     if not cards:
-        return lines + [f'  nothing read   Ticked {UNKNOWN}']
+        return entries + [(_ROW, f'  nothing read   Ticked {UNKNOWN}', 'card')]
     latest = _evidence(doc)
-    for card in shown:
+    for index, card in enumerate(shown):
+        group = ('card', index)
         point = (latest.get(card.get('id')) or [{}])[-1]
-        lines.append(_card_row(doc.get('generated_at'), _card_name(card.get('id')),
-                               str(card.get('state') or '?'), point, '  '))
+        row = _card_row(doc.get('generated_at'), _card_name(card.get('id')),
+                        str(card.get('state') or '?'), point, '  ')
         under, _ = actions.about(lambda item, cid=card.get('id'): cid in item['on_scopes'], '    ')
-        lines.extend(line for _, line, _ in under)
+        entries.append((_ROW, row, 'card', group))
+        entries.extend(_group([entry[:3] for entry in under], group))
     if len(cards) > len(shown):
-        lines.append(f'  +{len(cards) - len(shown)} landed (--full)')
-    lines.append(f'Ticked {_ticked(doc)}')
-    return lines
+        entries.append((_QUIET, f'  +{len(cards) - len(shown)} landed (--full)', 'card'))
+    entries.append((_KEEP, f'Ticked {_ticked(doc)}', 'card'))
+    return entries
 
 
 def _ticked(doc):

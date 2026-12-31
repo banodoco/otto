@@ -159,9 +159,9 @@ class JoinedCandidate(unittest.TestCase):
         for stale in ("gp-14", "gp-15"):
             carried = self.loop.ledger(stale, skip={"gp-14", "gp-15"} - {stale})
             self.assertFalse(self.settled(stale, skip={"gp-14", "gp-15"} - {stale}), stale)
-            self.assertIn(self.holder, {sender for sender, _, _ in self.loop.open_keys(carried)}, stale)
+            self.assertIn(self.holder, {sender for sender, *_ in self.loop.open_keys(carried)}, stale)
         # Both stale lines together still leave the successor's own obligation open ...
-        self.assertIn(self.holder, {sender for sender, _, _ in self.loop.open_keys(self.loop.ledger("gp-15"))})
+        self.assertIn(self.holder, {sender for sender, *_ in self.loop.open_keys(self.loop.ledger("gp-15"))})
         # ... the successor's check carries the original due time, never a new one ...
         _, state, fields = self.loop.entry(self.loop.ledger("gp-16"), self.holder)
         self.assertEqual((state, fields["original_due"]), ("PENDING", self.manifest["original_due"]))

@@ -975,9 +975,16 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
                 *section(_STILL_MOVING, bottlenecks, 'bottlenecks'),
                 *section('STALLS', stalls, 'stalls'), *section('GAPS', gaps, 'gaps')]
 
+    # Folding takes the longest section first, but never the loud waits one workspace holds
+    # on another while any other section can still give a line up: those, which the listing
+    # already puts first, are the last rows the page folds, and the quieter ones go before them.
+    floors = {key: 1 for key in limits}
+    floors['obligations'] = min(limits['obligations'], sum(1 for row in listed if row['loud']))
     lines = compose()
     while not full and len(lines) > HEIGHT and any(limits.values()):
-        limits[max(limits, key=limits.get)] -= 1
+        room = [key for key in limits if limits[key] > floors[key]] or [
+            key for key in limits if limits[key]]
+        limits[max(room, key=lambda key: (limits[key], key != 'obligations'))] -= 1
         lines = compose()
     if not full and len(lines) > HEIGHT:
         lines = [*lines[:HEIGHT - 1], f'+{len(lines) - HEIGHT + 1} lines (--full)']
