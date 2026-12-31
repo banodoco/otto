@@ -46,15 +46,40 @@ def default_config_path() -> Path:
     return Path(base) / "otto" / "controller.toml"
 
 
-def _git_tracked(path: Path) -> bool:
-    """True when ``git`` reports ``path`` as tracked in its own directory."""
-    try:
-        result = subprocess.run(
-            ["git", "-C", str(path.parent), "ls-files", "--error-unmatch", "--", path.name],
-            capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
-    except OSError:
+def _git_tracking_status(path: Path) -> bool | None:
+    """Whether ``git`` tracks ``path``: ``True``, ``False``, or ``None`` (unknown).
+
+    ``None`` is the one answer the caller may not read as "untracked": git is
+    missing or unusable, or ``ls-files`` failed for a reason other than "no
+    match". A file outside every work tree is genuinely untracked (``False``),
+    so a host-local ``controller.toml`` under ``~/.config`` still loads; but an
+    indeterminate answer must refuse rather than let a tracked authority binding
+    through — the two are otherwise indistinguishable.
+    """
+    def run(*git_args: str) -> subprocess.CompletedProcess[str] | None:
+        try:
+            return subprocess.run(
+                ["git", "-C", str(path.parent), *git_args],
+                capture_output=True, text=True, check=False, stdin=subprocess.DEVNULL)
+        except OSError:
+            return None
+
+    inside = run("rev-parse", "--is-inside-work-tree")
+    if inside is None:
+        return None
+    if inside.returncode != 0:
+        # Not in a work tree: no repository can track this file.
         return False
-    return result.returncode == 0
+    listed = run("ls-files", "--error-unmatch", "--", path.name)
+    if listed is None:
+        return None
+    if listed.returncode == 0:
+        return True
+    if listed.returncode == 1:
+        return False
+    # Any other code (a corrupt or unreadable repository, a usage error) leaves
+    # the answer unknown rather than proving the file is untracked.
+    return None
 
 
 def load_controller_config(path: str | os.PathLike[str] | None = None) -> dict[str, Any]:
@@ -72,13 +97,22 @@ def load_controller_config(path: str | os.PathLike[str] | None = None) -> dict[s
         return {}
     if not resolved.is_file():
         raise ControllerRefused(f"controller config is not a regular file: {resolved}")
-    mode = stat.S_IMODE(resolved.stat().st_mode)
+    # Follow an alias to the file that actually carries the authority values: a
+    # symlink or relative alias must not mask a tracked real file behind an
+    # untracked directory.
+    real = resolved.resolve()
+    mode = stat.S_IMODE(real.stat().st_mode)
     if mode != MODE:
         raise ControllerRefused(
             f"controller config must be mode 0600, not {mode:04o}: {resolved}")
-    if _git_tracked(resolved):
+    tracking = _git_tracking_status(real)
+    if tracking is None:
         raise ControllerRefused(
-            f"controller config is tracked by git; authority keys never live in git: {resolved}")
+            "cannot establish whether the controller config is tracked by git; "
+            f"refusing host-local authority from an indeterminate file: {real}")
+    if tracking:
+        raise ControllerRefused(
+            f"controller config is tracked by git; authority keys never live in git: {real}")
     try:
         data = tomllib.loads(resolved.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
