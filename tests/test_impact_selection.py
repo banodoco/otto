@@ -4,10 +4,22 @@ import io
 import json
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 import unittest
 
 from otto.cli import main
+
+
+class ComposedProcessPlansImpactTests(unittest.TestCase):
+    def test_a_process_that_only_enters_the_composition_root_can_plan_impact(self):
+        """A consumer script imports ``otto.bootstrap`` and calls ``impact.plan`` without
+        ever touching the agent-test pack; the covered-guidance seam is still filled."""
+        code = ("import otto.bootstrap\n"
+                "from otto import impact\n"
+                "assert callable(impact._case_overlay_resolver())\n")
+        result = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True)
+        self.assertEqual(result.returncode, 0, result.stderr)
 
 
 class ImpactSelectionTests(unittest.TestCase):

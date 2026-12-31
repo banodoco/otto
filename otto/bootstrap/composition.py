@@ -38,8 +38,10 @@ def compose_guidance() -> None:
     """
     from ..inventory import require_selected
     require_selected("guidance")
-    # The skills modules register their readers on import; the pack's own
-    # renderer is handed over by its explicit ``activate``.
+    # The skills modules register their readers on import, and so does the
+    # agent-test module, which fills ``otto.impact``'s covered-guidance seam; the
+    # pack's own renderer is handed over by its explicit ``activate``.
+    from ..packs.guidance import agent_tests  # noqa: F401
     from ..packs.guidance import workstreams
     from ..skills import builder  # noqa: F401
     from ..skills import documents  # noqa: F401
