@@ -947,6 +947,34 @@ class ToolReadinessTests(TickCase):
                 self.assertEqual(receipt["tool_readiness"]["status"], "unknown")
                 self.assertEqual(receipt["adherence"]["delivery"], "unverified")
 
+    def test_age_demotes_a_proof_of_health_but_never_an_explicit_failure(self):
+        # A 120-minute job ends with a verdict written 95 minutes earlier, at Step 0.
+        old = (datetime.now(timezone.utc) - timedelta(minutes=95)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        failed = self.wake(self.marker(status="failed", observed_pin=None, fault="PIN_DRIFT", checked_at=old))
+        self.assertEqual((failed["tool_readiness"]["status"], failed["tool_readiness"]["fault"]),
+                         ("failed", "PIN_DRIFT"))
+        self.assertEqual(failed["adherence"]["delivery"], "tool_fault")
+        self.setUp()
+        sender = self.wake(self.marker(sender_ready=False, checked_at=old))
+        self.assertEqual(sender["tool_readiness"]["status"], "failed")
+        self.setUp()
+        ready = self.wake(self.marker(checked_at=old))
+        self.assertEqual((ready["tool_readiness"]["status"], ready["tool_readiness"]["fault"]),
+                         ("unknown", "TOOL_READINESS_STALE"))
+        # The same holds for the artifact a long job leaves behind.
+        self.setUp()
+        long_failed, _ = self.long_job(self.artifact(status="failed", observed_pin=None,
+                                                     fault="PIN_DRIFT", checked_at=old))
+        self.assertEqual(long_failed["tool_readiness"]["status"], "failed")
+        self.setUp()
+        long_ready, _ = self.long_job(self.artifact(checked_at=old))
+        self.assertEqual(long_ready["tool_readiness"]["status"], "unknown")
+        # A failure dated in the future is still not believed.
+        self.setUp()
+        future = (datetime.now(timezone.utc) + timedelta(minutes=5)).strftime("%Y-%m-%dT%H:%M:%SZ")
+        self.assertEqual(self.wake(self.marker(status="failed", observed_pin=None, checked_at=future)
+                                   )["tool_readiness"]["fault"], "TOOL_READINESS_STALE")
+
     def test_a_ready_line_beside_the_prelude_fault_marker_is_still_a_tool_fault(self):
         receipt = self.wake(self.marker() + tick.PRELUDE_FAULT_MARKER + "\n")
         ready = receipt["tool_readiness"]

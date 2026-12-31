@@ -101,7 +101,9 @@ def proof(status: str = "ready", *, at: float | None, host: str | None = HOST, *
         checked_at=None if at is None else moment(at), **fields)
 
 
-FAULT = proof("failed", at=-250, observed_pin="b" * 40, fault="PIN_DRIFT,PULSE_UNAVAILABLE")
+def fault_record() -> dict:
+    """Dated when called, so every moment a test names stays relative to that same clock."""
+    return proof("failed", at=-250, observed_pin="b" * 40, fault="PIN_DRIFT,PULSE_UNAVAILABLE")
 
 
 class Source:
@@ -116,6 +118,14 @@ class Source:
             "execution": str(self.proof_file)}))
         self.enterContext(patch.dict(os.environ, {"OTTO_PULSE_EXPECTED_DIR": str(directory)}))
         self.root = root
+
+    def observe_lanes(self, *lanes: tuple[dict, float]) -> None:
+        """One multi-lane transaction: one report per lane, each with its own host row."""
+        latest = max(at for _, at in lanes)
+        self.proof_file.write_text(json.dumps({"complete": True, "events": [],
+                                               "through": moment(latest + 30).isoformat()}))
+        record(self.root, [{"observed_at": moment(at).isoformat(), "valid_until": moment(600).isoformat(),
+                            "complete": True, "expectations": [], "host": host} for host, at in lanes])
 
     def observe(self, host: dict, *, at: float) -> None:
         when = moment(at)
@@ -152,11 +162,15 @@ class OrdinaryPulse(Source, unittest.TestCase):
             self.assertEqual(cli.main(["--root", str(self.root), "pulse"]), 0, err.getvalue())
         return document, out.getvalue()
 
-    def assertFault(self):
+    def assertFault(self, *, reachability=True):
+        """The fault renders; ``reachability=None`` is a host nobody has observed lately."""
         document, text = self.pulse()
-        self.assertEqual((document["host_healthy"], document["host_tooling"]), (True, "failed"))
+        self.assertEqual((document.get("host_healthy"), document["host_tooling"]), (reachability, "failed"))
         self.assertIn("TOOL FAULT: worker tooling not ready", text)
         self.assertNotIn("tooling ready", text)
+        if reachability is None:
+            self.assertIn("reachability not observed", text)
+            self.assertNotIn("reachable and running", text)
 
     def assertCleared(self):
         document, text = self.pulse()
@@ -166,7 +180,7 @@ class OrdinaryPulse(Source, unittest.TestCase):
 
     def test_a_controller_fault_reaches_pulse_and_only_a_newer_verified_proof_clears_it(self):
         # An exit-0 launch whose tooling failed: the receipt carries the fault.
-        self.controller.settle({"tool_readiness": FAULT}, at=-240)
+        self.controller.settle({"tool_readiness": fault_record()}, at=-240)
         held = self.controller.published(at=-240)["tool_readiness"]
         self.assertEqual(("failed", HOST), (held["status"], held["host"]))
         self.observe(self.controller.observation(at=-240), at=-240)
@@ -225,8 +239,8 @@ class OrdinaryPulse(Source, unittest.TestCase):
         return snapshot
 
     def test_the_real_observer_bridges_the_controller_fault_and_keeps_it_when_it_cannot_read_the_host(self):
-        self.controller.settle({"tool_readiness": FAULT}, at=-240)
-        snapshot = self.observer_pass(status=self.controller.status(at=-1))
+        self.controller.settle({"tool_readiness": fault_record()}, at=-240)
+        snapshot = self.observer_pass("--host-state", "running", status=self.controller.status(at=-1))
         self.assertEqual((snapshot["host"]["host"], snapshot["host"]["tool_readiness"]["status"]),
                          (HOST, "failed"))
         self.assertFault()
@@ -238,7 +252,16 @@ class OrdinaryPulse(Source, unittest.TestCase):
         for name, status in (("no status given", None), ("a stale status", stale)):
             with self.subTest(name):
                 self.assertNotIn("host", self.observer_pass(status=status))
-                self.assertFault()
+                # The fault stands, but nothing says the host is still up.
+                self.assertFault(reachability=None)
+
+        # A host the supervisor could not read emits no state of its own: never "running".
+        unread = self.observer_pass(status=self.controller.status(at=-1))
+        self.assertEqual((unread["host"]["reachable"], unread["host"]["running"]), (None, None))
+        self.assertFault(reachability=None)
+        read = self.observer_pass("--host-state", "running", status=self.controller.status(at=-1))
+        self.assertEqual((read["host"]["reachable"], read["host"]["running"]), (True, True))
+        self.assertFault()
 
         # A delayed, older failure reordered ahead of the newer record changes nothing...
         delayed = self.controller.status(at=-1)
@@ -249,11 +272,30 @@ class OrdinaryPulse(Source, unittest.TestCase):
 
         # ...and only strictly newer, fresh, same-host proof read by the real observer clears it.
         self.controller.settle({"tool_readiness": proof(at=-80)}, at=-70)
-        self.observer_pass(status=self.controller.status(at=-1))
+        self.observer_pass("--host-state", "running", status=self.controller.status(at=-1))
+        self.assertCleared()
+
+    def lane(self, readiness: dict, *, at: float) -> tuple[dict, float]:
+        return {"host": HOST, "observed_at": moment(at).isoformat(), "reachable": True, "running": True,
+                "tool_readiness": readiness}, at
+
+    def test_lanes_reporting_one_host_never_let_a_later_observed_ready_hide_a_newer_failure(self):
+        failed, older_ready = fault_record(), proof(at=-400)
+        # Row order and observation order both put the older ready last, then first.
+        self.observe_lanes(self.lane(failed, at=-100), self.lane(older_ready, at=-90))
+        self.assertFault()
+        self.observe_lanes(self.lane(older_ready, at=-70), self.lane(failed, at=-60))
+        self.assertFault()
+        # A tie at the failure's own instant is a failure too.
+        tie = {**proof(at=-250), "checked_at": failed["checked_at"]}
+        self.observe_lanes(self.lane(tie, at=-50), self.lane(failed, at=-40))
+        self.assertFault()
+        # Only a genuinely newer, fresh ready proof recovers, in either row order.
+        self.observe_lanes(self.lane(proof(at=-35), at=-30), self.lane(failed, at=-25))
         self.assertCleared()
 
     def test_an_undated_proof_from_the_controller_cannot_be_stamped_into_one(self):
-        self.controller.settle({"tool_readiness": FAULT}, at=-240)
+        self.controller.settle({"tool_readiness": fault_record()}, at=-240)
         self.controller.settle({"tool_readiness": proof(at=None)}, at=-30)
         held = self.controller.published(at=-30)["tool_readiness"]
         self.assertEqual("failed", held["status"])
@@ -281,7 +323,7 @@ class Portfolio(Source, Fixture):
             end=datetime.now(timezone.utc), checkout=self.checkout)
 
     def test_a_controller_fault_is_a_portfolio_tool_fault_until_newer_proof_clears_it(self):
-        self.controller.settle({"tool_readiness": FAULT}, at=-240)
+        self.controller.settle({"tool_readiness": fault_record()}, at=-240)
         self.observe(self.controller.observation(at=-240), at=-240)
         result = self.read()
         self.assertEqual((result.document.tool_faults, result.document.tooling_unverified), (("alpha",), ()))
@@ -297,6 +339,28 @@ class Portfolio(Source, Fixture):
         cleared = self.read()
         self.assertEqual((cleared.document.tool_faults, cleared.document.tooling_unverified), ((), ()))
         self.assertNotIn("Tooling", portfolio.render_portfolio(cleared))
+
+    def test_a_multi_lane_pass_and_a_pass_that_omits_the_host_keep_the_portfolio_fault(self):
+        lane = lambda readiness, at: ({"host": HOST, "observed_at": moment(at).isoformat(),  # noqa: E731
+                                       "reachable": True, "running": True, "tool_readiness": readiness}, at)
+        lanes = (lane(proof(at=-400), -100), lane(fault_record(), -90))
+        self.proof_file.write_text(json.dumps({"complete": True, "events": [], "through": moment(0).isoformat()}))
+        record(self.root, [{"observed_at": moment(at).isoformat(), "valid_until": moment(600).isoformat(),
+                            "complete": True, "expectations": [], "host": host} for host, at in lanes])
+        self.assertEqual(self.read().document.tool_faults, ("alpha",))
+        # A later pass that read no host keeps the fault, and claims no reachability.
+        self.observe_pass_without_host(at=-60)
+        self.assertEqual(self.read().document.tool_faults, ("alpha",))
+        newer = lane(proof(at=-40), -30)
+        self.proof_file.write_text(json.dumps({"complete": True, "events": [], "through": moment(0).isoformat()}))
+        record(self.root, {"observed_at": moment(-30).isoformat(), "valid_until": moment(600).isoformat(),
+                           "complete": True, "expectations": [], "host": newer[0]})
+        self.assertEqual(self.read().document.tool_faults, ())
+
+    def observe_pass_without_host(self, *, at: float) -> None:
+        self.proof_file.write_text(json.dumps({"complete": True, "events": [], "through": moment(0).isoformat()}))
+        record(self.root, {"observed_at": moment(at).isoformat(), "valid_until": moment(600).isoformat(),
+                           "complete": True, "expectations": []})
 
 
 if __name__ == "__main__":

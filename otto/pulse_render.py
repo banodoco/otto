@@ -1508,7 +1508,8 @@ def _summary_block(doc, *, merged=True):
     faults = _faults_text(doc)
     if faults:
         lines.append(_field('Tool faults', faults))
-    if (healthy := doc.get('host_healthy')) is not None:
+    healthy = doc.get('host_healthy')
+    if healthy is not None or str(doc.get('host_tooling') or '') in HOST_TOOLING_WORDS:
         lines.append(_field('Host', _host_text(doc, healthy)))
     return lines
 
@@ -1521,7 +1522,8 @@ def _host_text(doc, healthy) -> str:
     the reachability sentence exactly as it always read, and a host whose tooling
     *failed* is named as a fault rather than left looking like a working one.
     """
-    reach = ('reachable and running' if healthy else 'not observed reachable and running')
+    reach = ('reachability not observed' if healthy is None
+             else 'reachable and running' if healthy else 'not observed reachable and running')
     tooling = str(doc.get('host_tooling') or '')
     if tooling not in HOST_TOOLING_WORDS:
         return f'{reach} (a host observation, not recovered work)'

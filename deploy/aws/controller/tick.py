@@ -603,7 +603,11 @@ def parse_tool_readiness(text: str, *, host: str, slot: str | None, now: datetim
                      for key in ("declared_pin", "observed_pin")))
     if not valid:
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_INVALID")
-    if now - checked > TOOL_READINESS_MAX_AGE or checked > now:
+    # Age only ever demotes a proof of health. An explicit failure from a 90-120 minute
+    # job (or an adoption long after it) is as true as when it was written: it never
+    # reads as unknown, exactly as :func:`otto.core.tool_readiness.classify` has it.
+    explicit_failure = status == "failed" or sender is False
+    if checked > now or (now - checked > TOOL_READINESS_MAX_AGE and not explicit_failure):
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_STALE")
     result = {"status": status, "host": host, "slot": slot, **fields,
               "sender_ready": sender, "checked_at": raw["checked_at"]}

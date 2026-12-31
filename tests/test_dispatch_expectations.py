@@ -1,5 +1,6 @@
 """Read the same operator-bound inventory as Pulse, with no board side effects."""
 from datetime import datetime, timedelta, timezone
+import itertools
 import json
 import os
 from pathlib import Path
@@ -9,7 +10,8 @@ import unittest
 from unittest.mock import patch
 
 from otto.dispatch_expectations import record
-from otto.pulse_expected import expected_dispatch_visibility, reduce_expected_dispatches
+from otto.pulse_expected import (expected_dispatch_visibility, host_healthy, host_tooling,
+                                 reduce_expected_dispatches)
 from otto.pulse_expected_source import read_expected_dispatches
 
 
@@ -152,8 +154,44 @@ class InventoryTests(unittest.TestCase):
         kept = pass_(3).host
         self.assertEqual((kept.host, kept.observed_at, kept.tool_readiness.status),
                          ("fleet-1", self.time(2), "failed"))
+        # What the later pass never saw is not claimed: the old reachability is not carried.
+        self.assertEqual((kept.reachable, kept.running), (None, None))
+        read = read_expected_dispatches(self.workspace, self.time(4), True)
+        self.assertIsNone(host_healthy(read, end=self.time(4)))
+        self.assertEqual(host_tooling(read, end=self.time(4)), "failed")
+        self.assertIsNone(pass_(3.5).host.reachable)
         self.assertEqual(pass_(4, host("ready", 4)).host.tool_readiness.status, "ready")
         self.assertIsNone(pass_(5).host)
+
+    def test_lanes_observing_one_host_fold_their_readiness_whatever_the_row_order(self):
+        def row(status, observed, checked, host="fleet-1"):
+            ready = status == "ready"
+            return dict(observed_at=self.iso(observed), valid_until=self.iso(observed + 500),
+                        complete=True, expectations=[], host=dict(
+                            host=host, observed_at=self.iso(observed), reachable=True, running=True,
+                            tool_readiness=dict(
+                                status=status, host=host, checked_at=self.iso(checked),
+                                fault=None if ready else "PIN_DRIFT",
+                                **(dict(declared_pin="a" * 40, observed_pin="a" * 40) if ready else {}))))
+
+        cases = {
+            "the newer failure beats the older ready observed after it":
+                ([("failed", 11, 0), ("ready", 12, -15)], "failed", 0),
+            "a tie goes to the failure": ([("failed", 11, 0), ("ready", 12, 0)], "failed", 0),
+            "a strictly newer ready recovers": ([("failed", 11, 0), ("ready", 12, 5)], "ready", 5),
+            "an older failure observed last cannot undo a newer ready":
+                ([("ready", 11, 5), ("failed", 12, 0)], "ready", 5),
+        }
+        for name, (rows, status, checked) in cases.items():
+            for order in itertools.permutations(rows):
+                with self.subTest(name, order=[spec[0] for spec in order]):
+                    self.setUp()
+                    self.proof.write_text(json.dumps({"complete": True, "events": [],
+                                                      "through": self.iso(30)}))
+                    held = record(self.root, [row(*spec) for spec in order]).host
+                    self.assertEqual((held.tool_readiness.status, held.tool_readiness.checked_at),
+                                     (status, self.time(checked).replace(microsecond=0)))
+                    self.assertEqual(held.observed_at, self.time(12), "reachability is the freshest row's")
 
     def test_old_healthy_binding_is_not_a_new_expectation(self):
         self.update(0, [dict(self.card, binding="old", observed_binding_only=True)])

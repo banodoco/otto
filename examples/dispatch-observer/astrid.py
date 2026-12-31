@@ -354,13 +354,15 @@ def observe(dispatch, args, *, now):
 
 #: A controller status older than this is a heartbeat that stopped, not an observation.
 STATUS_MAX_AGE = 900
-HOST_STATES = {'running': (True, True), 'unreachable': (False, True), 'stopped': (False, False)}
+HOST_STATES = {'running': (True, True), 'unreachable': (False, True), 'stopped': (False, False),
+               'unknown': (None, None)}
 
 
 def host_observation(args, now):
     """The dispatcher host as the controller's published ``status.json`` row reports it.
 
-    ``reachable`` and ``running`` are this supervisor's own reading (``--host-state``);
+    ``reachable`` and ``running`` are this supervisor's own reading (``--host-state``), and
+    a host it did not read is ``null`` (unobserved), never assumed ``running``;
     ``tool_readiness`` is carried exactly as the controller published it for the
     schedule, never inferred from reachability. A status that is unreadable, from the
     future, older than :data:`STATUS_MAX_AGE` or without that schedule's host yields
@@ -378,7 +380,7 @@ def host_observation(args, now):
             return None
     except (OSError, ValueError, KeyError, TypeError):
         return None
-    reachable, running = HOST_STATES[args.host_state]
+    reachable, running = HOST_STATES[args.host_state or 'unknown']
     return dict(host=host, observed_at=now.isoformat(), reachable=reachable, running=running,
                 tool_readiness=rows[0].get('tool_readiness'))
 
@@ -407,8 +409,8 @@ def main(argv=None):
                         help="the controller's published status.json, to carry its host and tool readiness")
     parser.add_argument('--controller-schedule',
                         help='schedule name in that status (default: --schedule-id)')
-    parser.add_argument('--host-state', choices=sorted(HOST_STATES), default='running',
-                        help="this supervisor's reading of the host the status names")
+    parser.add_argument('--host-state', choices=sorted(HOST_STATES),
+                        help="this supervisor's reading of the host the status names; omit when unread")
     parser.add_argument('--lane', required=True)
     parser.add_argument('--dispatcher', required=True, help='managed assignment accountable for recovering dispatch')
     parser.add_argument('--run', required=True, help='stable run identifier across retries and permit renewal')
