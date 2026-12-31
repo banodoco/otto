@@ -1,5 +1,10 @@
 # Pilot standing brief — WR-8 board-to-machine wake
 
+<!-- block:delivery-links:start -->
+<!-- Generated view: delivery-links-lane-wr-pilot; sources: release, lane and project records. Do not edit. -->
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
+<!-- block:delivery-links:end -->
+
 <!--
 Installed copy of the WR-8 pilot's standing brief. The inert source is
 `dev/projects/workspace-runtime-and-coordination/pilot/standing-brief.md`
@@ -24,7 +29,7 @@ every launch.
 
 **Orchestrator:** `runtime-and-allocation-orchestrator` ([#590](https://github.com/banodoco/otto/issues/590))
 
-**Dispatcher:** none — the pilot is one headless wake route.
+**Dispatcher:** programmatic — one headless launch-on-wake route; no per-card manager.
 
 **Reviewer:** none.
 
