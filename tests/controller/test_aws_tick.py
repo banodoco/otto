@@ -9,8 +9,10 @@ throw-away ``HOME`` with every scratch path redirected.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import importlib
+import importlib.util
 import io
 import json
 import os
@@ -1353,9 +1355,23 @@ class ShellTests(unittest.TestCase):
 FAKE_UV = r"""#!/bin/sh
 echo "$@" >> "$FAKE_UV_LOG"
 case "$1" in
+--version)
+    echo "uv 0.5.9" ;;
 venv)
     for a; do d="$a"; done
-    mkdir -p "$d/bin" && ln -s "$FAKE_PY" "$d/bin/python3" ;;
+    mkdir -p "$d/bin"
+    cat > "$d/bin/python3" <<PY
+#!/bin/sh
+# The pinned interpreter this fixture builds: a real python for everything the gate
+# runs, except the -m pip protocol, which goes to the same fake installer the uv
+# path uses — so the gate's installed-check fallback is exercised offline too.
+case "\$1 \$2 \$3" in
+"-m pip install") shift 3; exec "$(command -v uv)" pip install --python "$d/bin/python3" "\$@" ;;
+"-m pip --version" | "-m ensurepip") exit 0 ;;
+esac
+exec "$FAKE_PY" "\$@"
+PY
+    chmod 700 "$d/bin/python3" ;;
 pip)
     [ -n "$FAKE_UV_FAIL" ] && { echo "simulated install failure" >&2; exit 1; }
     sleep "${FAKE_UV_SLEEP:-0}"
@@ -1623,6 +1639,265 @@ class ToolReadinessShellTests(unittest.TestCase):
         ready = self.readiness(done)
         self.assertEqual((ready["status"], ready["fault"]), ("unknown", "NO_WORKSPACE_ROOT"))
         self.assertEqual(stdout_lines(done), ["marker"])
+
+
+# --------------------------------------------------------------------------- #
+# The release's `github-worker.py`, lifted out of the `gh-overlay.sh` heredoc that
+# installs it, so every refusal below is proved against the bytes a host runs.
+# --------------------------------------------------------------------------- #
+def worker_wrapper(destination: Path):
+    """Import the wrapper `gh-overlay.sh` installs, from the release file itself."""
+    text = (BUNDLE / "gh-overlay.sh").read_text()
+    begin, end = "cat <<'GITHUB_WORKER'\n", "\nGITHUB_WORKER\n"
+    start = text.index(begin) + len(begin)
+    destination.write_text(text[start:text.index(end, start)] + "\n")
+    spec = importlib.util.spec_from_file_location("github_worker_under_test", destination)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+class GitHubWrapperTests(unittest.TestCase):
+    """`gh issue comment --edit-last` is refused before a token or `/usr/bin/gh` runs."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+
+    def invoke(self, args: list[str]):
+        """`run(args)` with its side effects watched, never stubbed out of the way."""
+        module = worker_wrapper(self.tmp / "github-worker.py")
+        side_effects = mock.Mock(run=mock.Mock(return_value=mock.Mock(returncode=0)))
+        stderr = io.StringIO()
+        with mock.patch.object(module, "token") as minted, \
+                mock.patch.object(module, "subprocess", side_effects), \
+                mock.patch.object(module, "origin_repository", return_value="banodoco/otto"), \
+                contextlib.redirect_stderr(stderr):
+            code = module.run(args)
+        return code, stderr.getvalue(), minted, side_effects
+
+    def test_edit_last_is_refused_before_a_token_is_minted_or_gh_is_run(self):
+        for args in (["issue", "comment", "590", "--edit-last", "-b", "oops"],
+                     ["issue", "comment", "banodoco/otto#590", "--edit-last=true", "-b", "oops"],
+                     ["issue", "comment", "banodoco/otto#590", "-b", "oops", "--edit-last"],
+                     ["--repo", "banodoco/otto", "issue", "comment", "590", "--edit-last"]):
+            with self.subTest(args=args):
+                code, stderr, minted, side_effects = self.invoke(args)
+                self.assertEqual(code, 4, "an unauthenticated gh exit: callers fall back")
+                self.assertIn("--edit-last", stderr)
+                self.assertIn("CORRECTION", stderr, "the caller is told what to do instead")
+                self.assertEqual(stderr.count("\n"), 1, "exactly one line")
+                self.assertEqual(minted.call_count, 0, "no installation token may be minted")
+                self.assertEqual(side_effects.run.call_count, 0, "/usr/bin/gh may not run")
+                self.assertEqual(side_effects.check_output.call_count, 0, "no git or broker call")
+
+    def test_a_body_that_quotes_the_flag_still_reaches_gh_as_text(self):
+        for args, quoted in (
+                (["issue", "comment", "590", "-b", "never use --edit-last"],
+                 "never use --edit-last"),
+                (["issue", "comment", "590", "--body=--edit-last is banned"],
+                 "--edit-last is banned"),
+                (["issue", "comment", "590", "--body-file", "--edit-last.md"],
+                 "--edit-last.md"),
+                (["issue", "comment", "590", "-b", "text", "--", "--edit-last"],
+                 "--edit-last")):
+            with self.subTest(args=args):
+                code, stderr, minted, side_effects = self.invoke(args)
+                self.assertEqual((code, stderr), (0, ""), "not a refusal")
+                minted.assert_called_once_with("banodoco/otto")
+                self.assertEqual(side_effects.run.call_count, 1)
+                argv = side_effects.run.call_args.args[0]
+                self.assertEqual(argv[0], "/usr/bin/gh")
+                self.assertTrue(any(quoted in arg for arg in argv), argv)
+                self.assertEqual(argv[-2:], ["--repo", "banodoco/otto"])
+
+
+# --------------------------------------------------------------------------- #
+# The gate's installer, proved against the functions `tick-prelude.sh` ships: the
+# ones under test are lifted out of it and sourced, so a host's `uv` — a 0-byte
+# file, a silent stub — is simulated without running a gate or reaching a network.
+# --------------------------------------------------------------------------- #
+def gate_functions(*names: str) -> str:
+    """The literal source of the named top-level functions of ``tick-prelude.sh``."""
+    text = (BUNDLE / "tick-prelude.sh").read_text()
+    found = []
+    for name in names:
+        match = re.search(rf"^{name}\(\)\s*\{{.*?^\}}$", text, re.S | re.M)
+        assert match, f"{name}() is not a top-level function of tick-prelude.sh"
+        found.append(match.group(0))
+    return "\n\n".join(found)
+
+
+#: A `python3` standing in for the host's: `-m venv <dir>` builds the pinned
+#: interpreter, whose own `-m pip install` records the pin — or refuses, on request.
+FAKE_PYTHON = r"""#!/bin/sh
+case "$*" in
+"-m venv "*)
+    dir="${3:?}"
+    mkdir -p "$dir/bin"
+    cp "$0" "$dir/bin/python3"
+    chmod 700 "$dir/bin/python3" ;;
+*"-m pip install"*)
+    [ -n "$FAKE_PIP_FAIL" ] && { echo "simulated pip failure" >&2; exit 1; }
+    echo "pip $*" >> "$FAKE_PIP_LOG"
+    for a; do spec="$a"; done
+    env="$(dirname "$(dirname "$0")")"
+    dist="$env/lib/python3/site-packages/banodoco_otto-0.8.0.dist-info"
+    mkdir -p "$dist"
+    printf '{"url":"x","vcs_info":{"vcs":"git","commit_id":"%s"}}' "${spec##*@}" > "$dist/direct_url.json" ;;
+esac
+exit 0
+"""
+
+#: A `uv` that is what it claims to be: it answers `--version` with its banner and
+#: really builds and installs, through the same stand-in interpreter.
+GOOD_UV = r"""#!/bin/sh
+[ "$1" = "--version" ] && { echo "uv 0.5.9"; exit 0; }
+echo "$@" >> "$FAKE_UV_LOG"
+case "$1" in
+venv)
+    for a; do d="$a"; done
+    mkdir -p "$d/bin"
+    cp "$FAKE_PYTHON" "$d/bin/python3"
+    chmod 700 "$d/bin/python3" ;;
+pip)
+    prev=""
+    for a; do [ "$prev" = --python ] && py="$a"; prev="$a"; done
+    for a; do spec="$a"; done
+    exec "$py" -m pip install "$spec" ;;
+esac
+"""
+
+#: A `uv` that exits 0 on everything and prints nothing: the silent no-op that made
+#: a convergence read as installed while the pin never landed.
+SILENT_UV = r"""#!/bin/sh
+echo "invoked: $*" >> "$FAKE_UV_LOG"
+exit 0
+"""
+
+#: A `uv` that proves itself and then does nothing at all: every invocation "succeeds"
+#: and nothing is ever built or installed.
+NOOP_UV = r"""#!/bin/sh
+[ "$1" = "--version" ] && { echo "uv 0.5.9"; exit 0; }
+echo "$@" >> "$FAKE_UV_LOG"
+exit 0
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and hasattr(os, "geteuid") and os.geteuid() != 0,
+                     "needs bash and an unprivileged user")
+class InstallPinFallbackTests(unittest.TestCase):
+    """`otto_install_pin` steps over an installer that cannot install the pin."""
+
+    PIN = "b" * 40
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.fake_bin = self.tmp / "fake-bin"
+        self.fake_bin.mkdir()
+        (self.fake_bin / "python3").write_text(FAKE_PYTHON)
+        (self.fake_bin / "python3").chmod(0o755)
+        self.uv_log = self.tmp / "uv.log"
+        self.pip_log = self.tmp / "pip.log"
+        self.checkout = self.tmp / "otto"
+        self.checkout.mkdir()
+        self.pinned = self.tmp / "otto-pinned"
+        self.env = {
+            "PATH": f"{self.fake_bin}:{os.environ['PATH']}", "HOME": str(self.home),
+            "LANG": "C.UTF-8", "FAKE_UV_LOG": str(self.uv_log), "FAKE_PIP_LOG": str(self.pip_log),
+            "FAKE_PYTHON": str(self.fake_bin / "python3"),
+        }
+
+    def invent_uv(self, source: str | None) -> None:
+        """Put a `uv` on `PATH` first: ``None`` is the 0-byte executable."""
+        (self.fake_bin / "uv").write_text("" if source is None else source)
+        (self.fake_bin / "uv").chmod(0o755)
+
+    def invoke(self, function: str, *args: str, **extra: str) -> subprocess.CompletedProcess:
+        harness = self.tmp / "harness.sh"
+        harness.write_text(
+            "#!/bin/bash\n"
+            "set -uo pipefail\n"
+            "say() { printf 'tick-prelude: %s\\n' \"$*\" >&2; }\n"
+            "OTTO_GIT_URL=https://example.invalid/otto.git\n"
+            + gate_functions("bounded", "otto_pin_installed", "otto_usable_uv", "otto_install_pin")
+            + '\n"$@"\n')
+        return subprocess.run(["bash", str(harness), function, *args],
+                              cwd=self.home, env={**self.env, **extra},
+                              capture_output=True, text=True, timeout=120)
+
+    def recorded_pin(self) -> str | None:
+        """What the pinned interpreter's own PEP 610 record says was installed."""
+        record = next(self.pinned.glob("lib/*/*/banodoco_otto-*.dist-info/direct_url.json"), None)
+        return json.loads(record.read_text())["vcs_info"]["commit_id"] if record else None
+
+    def test_otto_usable_uv_answers_with_the_path_or_nothing(self):
+        self.invent_uv(GOOD_UV)
+        usable = self.invoke("otto_usable_uv")
+        self.assertEqual((usable.returncode, usable.stdout.strip()), (0, str(self.fake_bin / "uv")))
+        self.assertEqual(usable.stderr, "")
+        self.invent_uv(None)                                    # the 0-byte executable
+        silent = self.invoke("otto_usable_uv")
+        self.assertEqual(silent.returncode, 1)
+        self.assertEqual(silent.stdout, "", "an unusable uv is never handed back to a caller")
+        self.assertIn(f"uv at {self.fake_bin}/uv is unusable; falling back to python3/pip",
+                      silent.stderr)
+
+    def test_a_zero_byte_uv_cannot_defeat_convergence(self):
+        self.invent_uv(None)
+        done = self.invoke("otto_install_pin", str(self.checkout), str(self.pinned), self.PIN)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("is unusable; falling back to python3/pip", done.stderr)
+        self.assertIn("falling back to python3 -m venv", done.stderr)
+        self.assertEqual((self.fake_bin / "uv").read_bytes(), b"", "nothing was installed with it")
+        self.assertEqual(self.recorded_pin(), self.PIN, "the pin really landed, via python3/pip")
+        self.assertTrue(self.pip_log.exists(), "the python3 -m pip path did the work")
+        checked = self.invoke("otto_pin_installed", str(self.pinned), self.PIN)
+        self.assertEqual(checked.returncode, 0, "and the gate's own installed-check agrees")
+
+    def test_a_silent_uv_stub_is_rejected_and_never_asked_to_install(self):
+        self.invent_uv(SILENT_UV)
+        done = self.invoke("otto_install_pin", str(self.checkout), str(self.pinned), self.PIN)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("is unusable; falling back to python3/pip", done.stderr)
+        self.assertEqual(self.recorded_pin(), self.PIN, "the pin really landed, via python3/pip")
+        logged = self.uv_log.read_text()
+        self.assertIn("--version", logged)
+        self.assertNotIn("pip", logged, "a uv that cannot prove itself is never trusted to install")
+
+    def test_a_uv_that_installs_nothing_is_stepped_over_for_pip(self):
+        # The installer that answers `--version` and then does nothing at all: its
+        # exit code is 0 everywhere, so only a proof that the pin landed can refuse it.
+        self.invent_uv(NOOP_UV)
+        done = self.invoke("otto_install_pin", str(self.checkout), str(self.pinned), self.PIN)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("uv did not build", done.stderr)
+        self.assertIn(f"uv did not install {self.PIN} into {self.pinned}", done.stderr)
+        self.assertEqual(self.recorded_pin(), self.PIN, "the fallback really installed the pin")
+        attempted = self.uv_log.read_text().splitlines()
+        self.assertTrue(any(line.startswith("pip install ") for line in attempted), attempted)
+
+    def test_no_installer_ever_reads_as_installed_without_the_pin(self):
+        self.invent_uv(NOOP_UV)
+        done = self.invoke("otto_install_pin", str(self.checkout), str(self.pinned), self.PIN,
+                           FAKE_PIP_FAIL="1")
+        self.assertNotEqual(done.returncode, 0, "a silent installer is never a success")
+        self.assertIsNone(self.recorded_pin())
+
+    def test_a_usable_uv_is_still_preferred_over_the_python3_fallback(self):
+        self.invent_uv(GOOD_UV)
+        done = self.invoke("otto_install_pin", str(self.checkout), str(self.pinned), self.PIN)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertEqual(self.recorded_pin(), self.PIN)
+        logged = self.uv_log.read_text().splitlines()
+        self.assertTrue(any(line.startswith("venv ") for line in logged), logged)
+        self.assertTrue(any(line.startswith("pip install ") for line in logged), logged)
+        self.assertNotIn("falling back", done.stderr, "a working uv is never stepped over")
 
 
 if __name__ == "__main__":

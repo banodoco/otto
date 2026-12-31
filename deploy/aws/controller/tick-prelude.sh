@@ -49,7 +49,7 @@ TARGET_REPO="banodoco/otto"
 #: (`deploy/aws/controller/gh-overlay.sh.sha256`). This file is itself pinned by the
 #: controller (`TICK_PRELUDE_SHA256`), so the overlay is pinned through it. Step 0
 #: greps this exact line, so keep it bare.
-G=bbffc668804bd958dd94ea943b7de79922a5d30dbba585b165bc35a6816cb3eb
+G=0ff95ceda222575678753ecfa4f292a4d7a12c5448f62db2071c062f40e98929
 
 #: The astrid checkout every astrid wake enters, and its pinned interpreter dir.
 #: Named up here with the other paths because the disk guard's `git` maintenance
@@ -784,23 +784,46 @@ otto_pin_installed() {  # <pinned> <pin>
     return "$found"
 }
 
+# The `uv` this host can really use, or nothing. `command -v uv` alone proves
+# nothing: a 0-byte (or otherwise silent) `uv` on `PATH` is executable, exits 0 on
+# every invocation and installs nothing, so a convergence built on it reads as
+# "installed" while the pin never lands — the host sits in `PIN_DRIFT` forever.
+# A candidate must be a non-empty executable *and* answer `--version` with `uv`'s
+# own banner. Prints the resolved path on stdout; a rejected candidate is one line
+# on stderr, so a wake's evidence says which installer it used and why.
+otto_usable_uv() {
+    local cand
+    cand="$(command -v uv || true)"
+    [ -n "$cand" ] || return 1
+    if [ ! -s "$cand" ] || [ ! -x "$cand" ] || ! "$cand" --version 2>/dev/null | grep -q '^uv '; then
+        say "uv at $cand is unusable; falling back to python3/pip"
+        return 1
+    fi
+    printf '%s\n' "$cand"
+}
+
 # Build `<pinned>` (once) and install `<pin>` of Otto into it — directly, never
 # through an `env/otto-setup.sh` that `banodoco/otto` does not have. Always from a
 # git URL, so PEP 610 records the real `commit_id` (a directory install records
 # only a path); a checkout standing on `<pin>` serves as that URL, offline. `uv`
 # first; `pip` behind it, seeded because a uv venv has none.
+#
+# Neither installer is trusted on its exit code alone: both branches prove the pin
+# landed with `otto_pin_installed` — or the fallback, then `python3`. An installer
+# that "succeeds" without installing anything (`uv` at a stale path, an empty stub)
+# must never be the reason a host stops converging, so it is stepped over instead.
 otto_install_pin() {  # <checkout> <pinned> <pin>
     local checkout="$1" pinned="$2" pin="$3" py="$2/bin/python3" uv spec source="$OTTO_GIT_URL"
     [ -n "$pin" ] || return 1
-    uv="$(command -v uv || true)"
+    uv="$(otto_usable_uv || true)"
     if [ ! -x "$py" ]; then
         say "building the otto interpreter at $pinned"
         if [ -n "$uv" ]; then
-            "$uv" venv --quiet --seed --python '>=3.11' "$pinned" >&2 || return 1
-        elif command -v python3 >/dev/null 2>&1; then
+            "$uv" venv --quiet --seed --python '>=3.11' "$pinned" >&2 || true
+        fi
+        if [ ! -x "$py" ]; then
+            say "uv did not build $pinned; falling back to python3 -m venv"
             python3 -m venv "$pinned" >&2 || return 1
-        else
-            return 1
         fi
     fi
     if [ "$(git -C "$checkout" rev-parse HEAD 2>/dev/null || true)" = "$pin" ]; then
@@ -809,7 +832,8 @@ otto_install_pin() {  # <checkout> <pinned> <pin>
     spec="banodoco-otto @ git+$source@$pin"
     if [ -n "$uv" ]; then
         bounded 600 "$uv" pip install --quiet --reinstall-package banodoco-otto \
-            --python "$py" "$spec" >&2 && return 0
+            --python "$py" "$spec" >&2 && otto_pin_installed "$pinned" "$pin" && return 0
+        say "uv did not install $pin into $pinned; falling back to $py -m pip"
     fi
     "$py" -m pip --version >/dev/null 2>&1 || "$py" -m ensurepip >&2 || return 1
     bounded 600 "$py" -m pip install --quiet --upgrade --force-reinstall "$spec" >&2
