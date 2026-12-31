@@ -13,13 +13,14 @@ from pathlib import Path
 import unittest
 
 from otto.pulse import duration
-from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES, PORTFOLIO_SCHEMA,
-                               REVIEW_STATES, SCOPE_KINDS, STATES, VERDICTS, AskItem, BlockerItem,
-                               Bottleneck, BranchCheck, CardCheckpoint, CardFlow, CardRow,
-                               CheckContext, ChildRow, Concern, InterventionRow, JoinRecord,
-                               OpenPull, PortfolioDocument, PortfolioWorkspaceRow, PulseV2,
-                               StaleWait, UnownedScope, WindowCounts, _blockers, _Declared, _Post,
-                               bottleneck_order, change_row, open_pull_row)
+from otto.pulse_events import (CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES,
+                               OPTIONAL_DOCUMENT_KEYS, PORTFOLIO_SCHEMA, REVIEW_STATES, SCOPE_KINDS,
+                               STATES, VERDICTS, AskItem, BlockerItem, Bottleneck, BranchCheck,
+                               CardCheckpoint, CardFlow, CardRow, CheckContext, ChildRow, Concern,
+                               Dependency, InterventionRow, JoinRecord, Obligation, OpenPull,
+                               PortfolioDocument, PortfolioWorkspaceRow, PulseV2, StaleWait,
+                               UnownedScope, WindowCounts, _blockers, _Declared, _Post,
+                               bottleneck_order, change_row, obligation_order, open_pull_row)
 from otto.packs.boards.checkin import parse_pulse
 from otto.packs.delivery.dispatch_types import ScopeGraph
 from otto.surfaces import Change, instant
@@ -94,6 +95,24 @@ def parse_portfolio(document):
                     'interventions_unread', 'bottlenecks')
     values['workspaces'] = tuple(PortfolioWorkspaceRow(**row) for row in values['workspaces'])
     return PortfolioDocument(**values)
+
+
+def wait(scope, topic, **overrides):
+    """One obligation as the reducer emits it: a scope held on another scope's pull request."""
+    facts = dict(id=f'r:org/app#10:{topic}', scope=scope, affected_scopes=('lane:b',),
+                 accountable='lead', reason='nothing ready with blocked=6', review_basis='blocked',
+                 since='2026-12-29T14:55:00+00:00', due='2026-12-29T18:00Z', overdue=False,
+                 attempt='', evidence='https://github.com/org/app/issues/10#issuecomment-1',
+                 receipt='', owning_pr='org/app#1222',
+                 dependencies=(Dependency('org/app#1222', 'open', 'conflicting', None, 'lane:b'),),
+                 loud=True, impact=2)
+    facts.update(overrides)
+    return Obligation(**facts)
+
+
+def pulse(**overrides):
+    """The holistic workspace document, with the additive fields as a live read sets them."""
+    return replace(parse(HOLISTIC['workspace']), **overrides)
 
 
 def card_bottleneck(index, *, loud, refs=0):
@@ -320,7 +339,8 @@ class PulseV2Contract(unittest.TestCase):
         self.assertEqual([field.name for field in fields(PortfolioDocument)],
                          ['as_of', 'read_s', 'windows', 'viewer', 'complete', 'workspaces', 'asks',
                           'stalls', 'gaps', 'omitted', 'inboxes_unread', 'watching',
-                          'interventions', 'interventions_unread', 'bottlenecks'])
+                          'interventions', 'interventions_unread', 'bottlenecks', 'obligations',
+                          'tool_faults', 'tooling_unverified'])
         workspaces = tuple(PortfolioWorkspaceRow(workspace=f'workspace:w{index}', repo='banodoco/otto',
                                                  status='ok', verdict='MOVING', merged_product=index)
                            for index in range(20))
@@ -436,6 +456,69 @@ class PulseV2Contract(unittest.TestCase):
             stalls=({**asdict(replace(bare, flow=None, bottleneck_ids=())), 'workspace': 'x'},))
         self.assertFalse({'flow', 'bottleneck_ids'} & set(silent.to_dict()['stalls'][0]))
         self.assertNotIn('bottlenecks', silent.to_dict())
+
+    def test_a_wait_keeps_the_pull_request_it_is_held_on_and_the_scope_that_owns_it(self):
+        row = wait('lane:a', 'adapter')
+        emitted = json.loads(pulse(obligations=(row,)).to_json())['obligations'][0]
+
+        self.assertEqual(emitted, json.loads(json.dumps(asdict(row))))
+        self.assertEqual([field.name for field in fields(Obligation)],
+                         ['id', 'scope', 'affected_scopes', 'accountable', 'reason', 'review_basis',
+                          'since', 'due', 'overdue', 'attempt', 'evidence', 'receipt', 'owning_pr',
+                          'dependencies', 'loud', 'impact'])
+        self.assertEqual([field.name for field in fields(Dependency)],
+                         ['id', 'state', 'merge_state', 'checks', 'scope'])
+        self.assertEqual(Dependency(**emitted['dependencies'][0]), row.dependencies[0])
+        # A wait whose scope was never named is absent, never an empty row.
+        self.assertNotIn('obligations', pulse().to_dict())
+
+    def test_waits_are_ordered_loud_first_then_by_what_each_one_holds(self):
+        def row(ident, *, loud=True, overdue=False, impact=2, due='2026-12-29T18:00Z',
+                workspace='acme'):
+            return {'id': f'r:org/app#10:{ident}', 'loud': loud, 'overdue': overdue,
+                    'impact': impact, 'due': due, 'workspace': workspace}
+
+        rows = [row('quiet', loud=False, impact=9), row('small', impact=1),
+                row('late', impact=9, due='2026-12-30T09:00Z'),
+                row('first', impact=9, due='2026-12-29T09:00Z'),
+                row('elsewhere', impact=9, due='2026-12-29T09:00Z', workspace='zeta'),
+                row('overdue', loud=False, overdue=True, impact=9)]
+        self.assertEqual([held['id'] for held in sorted(rows, key=obligation_order)],
+                         ['r:org/app#10:first', 'r:org/app#10:elsewhere', 'r:org/app#10:late',
+                          'r:org/app#10:small', 'r:org/app#10:overdue', 'r:org/app#10:quiet'])
+
+    def test_the_hosts_tooling_is_a_second_answer_about_a_host_that_may_be_running(self):
+        self.assertIn('host_tooling', OPTIONAL_DOCUMENT_KEYS)
+        ready = pulse(host_healthy=True, host_tooling='ready').to_dict()
+        # A read that never asked about tooling carries no answer, and one that did
+        # changes exactly the one key, whatever the host's reachability says.
+        self.assertNotIn('host_tooling', pulse().to_dict())
+        self.assertEqual((ready['host_healthy'], ready['host_tooling']), (True, 'ready'))
+        self.assertEqual(pulse(host_healthy=True, host_tooling='failed').to_dict(),
+                         {**ready, 'host_tooling': 'failed'})
+        self.assertEqual(pulse(host_healthy=False, host_tooling='failed').to_dict(),
+                         {**ready, 'host_healthy': False, 'host_tooling': 'failed'})
+
+    def test_a_portfolio_bounds_the_waits_it_carries_and_keeps_the_ones_it_must(self):
+        # The reducer hands its waits over already in ``obligation_order``, which is the
+        # order a trimmed copy keeps: what it drops is the quiet end of that list.
+        rows = tuple(sorted(({**asdict(wait('lane:a', f'topic-{index:03}')),
+                              'workspace': f'workspace:w{index:03}'} for index in range(300)),
+                            key=obligation_order))
+        document = PortfolioDocument(as_of=HOLISTIC['portfolio']['as_of'], read_s=1.0,
+                                     viewer='owner', complete=True, obligations=rows,
+                                     tool_faults=('a', 'b'), tooling_unverified=('c',))
+        text = document.to_json(max_bytes=12_000)
+        emitted = json.loads(text)
+        self.assertLess(len(text.encode()), 12_000)
+        self.assertEqual(len(emitted['obligations']) + emitted['omitted']['obligations'], len(rows))
+        self.assertLess(len(emitted['obligations']), len(rows))
+        self.assertEqual([row['id'] for row in emitted['obligations']],
+                         [row['id'] for row in rows[:len(emitted['obligations'])]])
+        self.assertEqual((emitted['tool_faults'], emitted['tooling_unverified']), (['a', 'b'], ['c']))
+        # A portfolio told about no fault keeps the two keys out of its JSON again.
+        self.assertFalse({'tool_faults', 'tooling_unverified'}
+                         & set(PortfolioDocument(as_of=document.as_of).to_dict()))
 
     def test_a_change_refuses_an_unknown_attribution_basis(self):
         with self.assertRaises(ValueError):

@@ -189,6 +189,55 @@ dependency's `merge_state` is `unknown` until the read asks GitHub for it, never
 `mergeable`, and asks on a pull request others wait on sort before routine asks of
 the same standing, the widest loud wait first.
 
+Every zoom that holds a wait prints an **OBLIGATIONS** list under its asks:
+
+```text
+OBLIGATIONS       6 loud · awaiting app#1222 conflicts
+  lane:a adapter · app#1222 conflicts · due 29 Dec 18:00Z · 2 scopes (lane:b) · lead
+```
+
+Each line is one wait: the scope holding it and its topic, the pull request and
+the word for why it cannot land as it stands, the due time it was first given,
+who else waits under it, and the role that answers. `--full` adds each
+dependency's `state`, `merge_state`, `checks` and owning scope, the reason last
+reported and the evidence link. A due time already passed reads `LATE`. A quiet
+wait is counted in the heading and listed only under `--full`. At most six loud
+waits are named; the rest are counted, and a loud wait is never folded before a
+routine one. The section is absent altogether when no wait was read.
+
+Where a jammed row's pull request was read, its `jammed by` line carries the same
+word: `jammed by otto#1075 → main · conflicts`, `· draft`, `· superseded`,
+`· changes requested`. A jam nobody classified says nothing beyond the pull
+request it names.
+
+The workspace `Host` line answers two separate questions about the dispatcher
+host: reachability, and the worker tooling on it. A host that is reachable and
+running with failed tooling reads `reachable and running · TOOL FAULT: worker
+tooling not ready`; one whose readiness was never proved reads `tooling
+unverified`; one with a fresh ready record reads `tooling ready`. A read whose
+source carried no readiness record prints the line exactly as it always did, so
+`tooling ready` is never inferred from silence.
+
+### What a Hub reads across its workspaces
+
+`otto pulse portfolio` folds each member's waits into one list, keeping one row
+per workspace and wait: the same topic held in two workspaces is two waits, each
+under the workspace it was read in, and never merged into one. The heading counts
+the loud waits (`12 loud · awaiting app#1222 conflicts`) and names them six at a
+time, with `+N more (--full)` for the rest. When a workspace could not be read,
+the count is a floor (`≥6 loud`). The workspaces whose host reported failed
+tooling are named above the table:
+
+```text
+Tooling   FAULT astro · unverified hub
+```
+
+`FAULT` is a host whose worker tooling was proved unusable, `unverified` one
+whose readiness was never proved. Both may be perfectly reachable and running: no
+line here means no workspace's read carried a readiness answer at all. The same
+tables are in the portfolio's JSON as `obligations`, `tool_faults` and
+`tooling_unverified`, and are absent when empty.
+
 ### One unreadable pull request is not an unread repository
 
 A gap that names one pull request (`owner/repo#N: changed paths unavailable …`)

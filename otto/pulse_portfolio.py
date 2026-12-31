@@ -16,6 +16,14 @@ and GitHub ports: they sit in an import cycle this module stays out of. Combined
   no repository is counted under two workspaces.
 * A member that cannot be synced, loaded or read is an ``unread`` row carrying why,
   and every total it could change reads as a lower bound.
+* An obligation on a supplier is listed once per workspace that reads it, namespaced
+  by that workspace, so the same wait read by two workspaces stays two rows and one
+  workspace's own reading is never counted twice. The portfolio's line counts the loud
+  ones and names the pull request they wait on, because a cross-scope wait is what a
+  reader of the whole Hub has to be able to see without opening a workspace.
+* The workspaces whose dispatcher host reported its worker tooling failed are named
+  apart from those whose readiness was never proven: reachability and tooling are two
+  answers, and a reachable host whose tooling failed is never read as a healthy one.
 
 **Trust.** Member code — ``otto.toml``, adapters, transition rules and branch
 policy — runs only from a checkout this module manages under
@@ -51,9 +59,10 @@ from .git_mirror import lock_before
 from .pulse import duration
 from .pulse_events import (NO_ACTION, STALLED_STATES, SUMMARY_LIMIT, PortfolioDocument,
                            PortfolioWorkspaceRow, UnknownViewer, acting_known, age_text,
-                           bottleneck_order, intervention_order, intervention_urgency, login, short)
-from .pulse_render import (boards_unread_text, interventions_text, lead_of, leads, plural,
-                           watches)
+                           bottleneck_order, intervention_order, intervention_urgency, login,
+                           obligation_order, short)
+from .pulse_render import (boards_unread_text, interventions_text, lead_of, leads, obligation_head,
+                           obligation_line, plural, watches)
 from .repos import REF_PATTERN
 from .surfaces import RestSource
 
@@ -685,6 +694,7 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
 
     rows, stalls, unread, gaps, merged = [], [], [], [], {}
     interventions, interventions_unread = [], []
+    obligations, tool_faults, tooling_unverified = {}, [], []
     for member in members:
         name = member.name
         document = documents.get(name)
@@ -706,6 +716,14 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             # A board nobody read can hold asks, so the column says so rather than zero.
             gaps.append(f'{name}: inbox {phrase}: its asks are a floor, not none')
         merged[name] = tuple((w.merged_product, w.partial) for w in summary.windows)
+        # One row per wait per workspace: the same wait read by two workspaces is each
+        # one's own reading, and a wait one workspace reported twice is one row.
+        for item in document.obligations:
+            obligations.setdefault((name, item.id), {**asdict(item), 'workspace': name})
+        if document.host_tooling == 'failed':
+            tool_faults.append(name)
+        elif document.host_tooling == 'unknown':
+            tooling_unverified.append(name)
         widest = summary.windows[-1]
         rows.append(PortfolioWorkspaceRow(
             workspace=name, repo=member.repo, status='ok', verdict=summary.state,
@@ -727,7 +745,9 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
         gaps=(*unread, *gaps), inboxes_unread=inboxes_unread, watching=len(watched),
         interventions=tuple(interventions),
         interventions_unread=tuple(interventions_unread),
-        bottlenecks=_bottlenecks(members, documents, owners or {})), merged,
+        bottlenecks=_bottlenecks(members, documents, owners or {}),
+        obligations=tuple(sorted(obligations.values(), key=obligation_order)),
+        tool_faults=tuple(tool_faults), tooling_unverified=tuple(tooling_unverified)), merged,
         _bases(members, documents, owners or {}, end))
 
 
@@ -824,6 +844,29 @@ def _bases_line(rows, unread) -> str:
     return 'Base CI   ' + ' \u00b7 '.join(parts or ['unread'])
 
 
+def _tooling_line(document: PortfolioDocument) -> str:
+    """The member hosts whose worker tooling is not usable, and whose was never proven.
+
+    Reachability is not read here: a host in this line may be perfectly reachable and
+    running, so the line is never ``all healthy`` and never silent about a fault it was
+    told. ``''`` when no member reported either, so an absent line can only mean no
+    workspace's document carried a readiness answer.
+    """
+    faults, unverified = list(document.tool_faults), list(document.tooling_unverified)
+    if not faults and not unverified:
+        return ''
+    parts = [f'FAULT {_named_workspaces(faults)}'] if faults else []
+    if unverified:
+        parts.append(f'unverified {_named_workspaces(unverified)}')
+    return 'Tooling   ' + ' \u00b7 '.join(parts)
+
+
+def _named_workspaces(names, limit=3) -> str:
+    """``acme, astro`` — the first few, and a count of the rest, so one line stays one line."""
+    shown = ', '.join(names[:limit])
+    return shown if len(names) <= limit else f'{shown} +{len(names) - limit}'
+
+
 def _verdict(document: PortfolioDocument) -> str:
     """An ask first, then movement seen; only a whole read proves neither."""
     if document.asks:
@@ -864,6 +907,8 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     header.append(_bottleneck_summary(document, blind))
     if bases := _bases_line(portfolio.bases, blind):
         header.append(bases)
+    if tooling := _tooling_line(document):
+        header.append(tooling)
 
     if document.asks:
         title = f'NEEDS YOU  {asked}{plural(len(document.asks), "ask")}'
@@ -884,6 +929,16 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
     gaps = [f'  {gap}' for gap in document.gaps]
     bottlenecks = [_bottleneck_line(row)
                    for row in sorted(document.bottlenecks, key=bottleneck_order)]
+    # The waits one workspace holds on another, loudest and widest first, each naming the
+    # workspace it was read in: a cross-scope wait is what a reader of the whole Hub is
+    # here for, and one workspace's own reading is never counted twice.
+    listed = sorted(document.obligations, key=obligation_order)
+    obligations = [obligation_line(row) for row in listed]
+    # Its count is a floor whenever the read was not whole: a workspace nobody read can
+    # hold a wait on any scope, so nothing here is proved to be all of them.
+    waits = 'OBLIGATIONS  ' + obligation_head(
+        [row for row in listed if row['loud']],
+        [row for row in listed if not row['loud']], floor=asked)
 
     table = ['WORKSPACES',
              f'  {"STATE":<9}  {"WORKSPACE":<22} {"MERGED " + windows[0]:>10}'
@@ -907,7 +962,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
         if row.error:
             table.append(f'      unread: {row.error}')
 
-    limits = {'asks': 8, 'stalls': 8, 'gaps': 6, 'bottlenecks': 6}
+    limits = {'asks': 8, 'stalls': 8, 'gaps': 6, 'bottlenecks': 6, 'obligations': 6}
 
     def section(heading, items, key):
         shown = items if full else items[:limits[key]]
@@ -916,6 +971,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
 
     def compose():
         return [*header, *section(title, asks, 'asks'), *table,
+                *section(waits, obligations, 'obligations'),
                 *section(_STILL_MOVING, bottlenecks, 'bottlenecks'),
                 *section('STALLS', stalls, 'stalls'), *section('GAPS', gaps, 'gaps')]
 
