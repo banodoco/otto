@@ -25,24 +25,21 @@ The lane grants and accepted briefs, repository and branch heads, pull-request a
 
 ## Portfolio boards and repositories
 
-The pass reads these boards, in this fixed order:
+The pass reads these boards, in this fixed order. The addresses come from the workspace's
+declared boards and the Chairman's brief — never from this page — so a board or repository
+is added, moved or retired in one place:
 
-| Board | Address | What it carries |
-| --- | --- | --- |
-| Otto Lead board | `github.com/banodoco/otto/issues/174` | Otto releases and machinery |
-| Astrid Lead board | `github.com/banodoco/astrid-dev/issues/4341` | R18 |
-| Astrid Lead board | `github.com/banodoco/astrid-dev/issues/5140` | R19 |
-| Astrid Initiative board | `github.com/banodoco/astrid-dev/issues/5476` | Astrid initiative |
-| Astrid Lead board | `github.com/banodoco/astrid-dev/issues/5819` | R20 |
-| Portfolio board | `github.com/peteromallet/otto-hub/issues/1` | shared machinery, `TOOL-FAULT`, cross-organisation adherence |
-| Deep Dive log | `github.com/peteromallet/otto-hub/issues/4` | the `type: DEEP` records — **Pass 2 only** |
-| Owner inbox | `github.com/peteromallet/2nd-Renaissance-Man/issues/1` | what the owner wants to do |
+| Board | What it carries |
+| --- | --- |
+| Each Lead board | one per Release Lead and Initiative Lead: its release or initiative |
+| Portfolio board | shared machinery, `TOOL-FAULT`, cross-organisation adherence |
+| Deep Dive log (`[boards] deep_dive_log`) | the `type: DEEP` records — **Pass 2 only** |
+| Owner inbox | what the owner wants to do |
 
-Repositories whose flow is scanned and **never written**: `banodoco/otto`,
-`banodoco/astrid-dev`, `banodoco/astrid-agent`, `banodoco/astrid-app`,
-`banodoco/astrid-runtime`, `banodoco/VibeComfy`, `banodoco/Steerable-Motion`,
-`peteromallet/otto-hub`, `peteromallet/2nd-Renaissance-Man`. Machinery pull requests may
-touch `banodoco/otto` and `personal-relay` only. A repository the pass cannot read is
+Repositories whose flow is scanned and **never written**: every repository the workspace
+declares in the portfolio, including the portfolio hub and the owner inbox's repository.
+Machinery pull requests may touch only the shared machinery repositories (`otto`, and
+`personal-relay` where the workspace uses it). A repository the pass cannot read is
 recorded `Conflict / Unknown`, never counted as compliant.
 
 ## Scout questions (Q1–Q7)
@@ -178,7 +175,7 @@ The dive is also a **behavioral conformance and responsibility-chain meta-audit*
 
 ### The Deep Dive record's one home
 
-The Chairman writes its `DEEP` records to the **same single declared home** as every other role ([the rule](check-in.md#deep-dive-record)): one `type: DEEP` comment on its **portfolio hub's `"Deep Dive log — <workspace>"` issue**, never scattered onto a role board, posted with `otto comms dive-record` (the address comes from `[boards] deep_dive_log`, and the verb writes nowhere else). A `Design gap` forwarded to the Behaviour Improver, or any escalation, is **not** a second record: it is one `type: REQUEST` sent to the recipient's own board **linking the dive comment**, so the record stays at its one address. Each Deep Dive posts **exactly one** `DEEP` comment carrying `window`, `model`, `dead_roles`, `pattern`, `evidence`, `change made` and `escalation` as `field: value` lines ([check-in](check-in.md#deep-dive-record)).
+The Chairman writes its `DEEP` records to the **same single declared home** as every other role ([the rule](check-in.md#deep-dive-record)): one `type: DEEP` comment on its **portfolio hub's `"Deep Dive log — <workspace>"` issue**, never scattered onto a role board, posted with `otto comms dive-record` (the address comes from `[boards] deep_dive_log`, and the verb writes nowhere else). A `Design gap` forwarded to the Behaviour Improver, or any escalation, is **not** a second record: it is one `type: REQUEST` sent to the recipient's own board **linking the dive comment**, so the record stays at its one address. Each Deep Dive posts **exactly one** `DEEP` comment carrying the shared five fields — `window`, `pattern`, `evidence`, `change made` and `escalation`, in that order, at most ten lines — as `field: value` lines ([check-in](check-in.md#deep-dive-record)). Dead roles and the model sampled belong in `pattern` and `evidence`, never as extra fields.
 
 ### Two-pass scout order
 
