@@ -237,6 +237,41 @@ class ManualLaunchTests(LaunchCase):
         self.assertIn("Cut and carry.", payload["launch_text"])
 
 
+class DryRunAppointmentTests(LaunchCase):
+    """``--dry-run`` plans the delivery and mints no appointment.
+
+    The appointment store is the one durable record a launch leaves behind, so a
+    dry run that wrote it would hand the operator a claimable id for a job that
+    never ran (RM#22). Live authority is never consulted either: the pinned
+    executor host already skips it under ``request.dry_run``.
+    """
+
+    def test_dry_run_writes_no_appointment_into_an_empty_state_dir(self):
+        self.write_profile()
+        payload = self.launch(backend="local", dry_run=True)
+        self.assertTrue(payload["ok"], payload["reasons"])
+        self.assertEqual(payload["delivery"]["status"], "dry-run")
+        self.assertFalse((self.state / "appointments.json").exists())
+        self.assertEqual(AppointmentStore(self.state).all(), [])
+
+    def test_dry_run_leaves_preexisting_appointments_untouched(self):
+        self.write_profile()
+        self.launch(backend="manual")
+        before = AppointmentStore(self.state).all()
+        self.assertEqual(len(before), 1)
+        payload = self.launch(backend="local", dry_run=True)
+        self.assertEqual(payload["delivery"]["status"], "dry-run")
+        self.assertEqual(AppointmentStore(self.state).all(), before)
+
+    def test_a_real_launch_still_persists_its_appointment(self):
+        self.write_profile(local_command=f'["tee", "{self.tee}"]')
+        payload = self.launch(backend="local")
+        self.assertEqual(payload["delivery"]["status"], "delivered")
+        stored = AppointmentStore(self.state).get(payload["appointment"]["appointment_id"])
+        self.assertIsNotNone(stored)
+        self.assertEqual(stored.appointment_id, payload["appointment"]["appointment_id"])
+
+
 # --------------------------------------------------------------------------- #
 # backends
 # --------------------------------------------------------------------------- #

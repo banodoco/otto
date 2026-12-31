@@ -1675,7 +1675,11 @@ class PermitTests(AllocationTestCase):
     # -- a frozen custom sidecar path is re-read on redemption (Rule P1-4) -- #
 
     def launch_from(self, allocation_path):
-        """Launch a dry appointment whose allocation came from ``allocation_path``."""
+        """Launch an appointment whose allocation came from ``allocation_path``.
+
+        Not a dry run: the redemption below needs a persisted appointment, and
+        the ``manual`` backend prints to a captured stream so nothing runs.
+        """
         from otto.runtime.launch import launch_role
 
         workspace = self.root / "ws"
@@ -1686,7 +1690,8 @@ class PermitTests(AllocationTestCase):
             role="worker", target="qa-lane", workspace=workspace, backend="manual",
             state_dir=state_dir, allocation_path=allocation_path,
             state_path=self.state,
-            role_text="Worker", posture_text="Posture", dry_run=True)
+            role_text="Worker", posture_text="Posture", dry_run=False,
+            stream=io.StringIO())
         self.assertTrue(result["ok"], result)
         return state_dir, result["appointment"]
 
@@ -1727,7 +1732,8 @@ class PermitTests(AllocationTestCase):
             role="worker", target="qa-lane", workspace=workspace, backend="manual",
             state_dir=state_dir,
             allocation_path=Path("custom") / "model-allocation.yaml",
-            role_text="Worker", posture_text="Posture", dry_run=True)
+            role_text="Worker", posture_text="Posture", dry_run=False,
+            stream=io.StringIO())
         self.assertTrue(result["ok"], result)
         appointment = result["appointment"]
         self.assertEqual(appointment["allocation_path"], str(sidecar))

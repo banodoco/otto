@@ -2195,7 +2195,12 @@ def launch_role(*, role: str, target: str, workspace: Path | str = ".",
     assert_no_credentials(rendered["brief"], where="rendered brief")
     assert_no_credentials(launch_text, where="rendered launch text")
 
-    AppointmentStore(_state_directory(state_dir)).put(appointment)
+    # A dry run plans the delivery and mints nothing: the appointment is only
+    # written when a real delivery is attempted, so a ``--dry-run`` never leaks
+    # a pending appointment into the state directory (and needs no authority,
+    # which the executor host already skips under ``request.dry_run``).
+    if not dry_run:
+        AppointmentStore(_state_directory(state_dir)).put(appointment)
 
     # A Lead supervises rather than computes, so its launch defaults to the
     # class the rubric recommends (the smallest the host profile maps) unless

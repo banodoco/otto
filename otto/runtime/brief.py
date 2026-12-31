@@ -49,6 +49,7 @@ from typing import Any
 
 from . import routing as _routing
 
+from ..core.task_text import _task_cell
 from . import context as _context
 from .context import (
     ExecutionContext,
@@ -456,7 +457,6 @@ def resolve_pr_base(*, branch_policy=None, pr_base=None, project=None,
 # tasks.md parsing + worker scope
 # --------------------------------------------------------------------------- #
 _SEPARATOR = re.compile(r"^[\s:\-|]+$")
-_TASK_ID = re.compile(r"^([A-Za-z0-9][\w.\-]*)\b\s*(.*)$")
 
 
 def parse_tasks_table(text: str) -> dict[str, dict]:
@@ -464,6 +464,11 @@ def parse_tasks_table(text: str) -> dict[str, dict]:
 
     Returns ``{task_id: {id, description, route, deps, raw_status, scope, proof,
     done}}``. Header, separator and malformed rows are skipped silently.
+
+    The leading task id is read with :func:`otto.core.task_text._task_cell`, so
+    a bolded or code-spanned id (``| **P4-5a** desc |``, ``| `P4-5a` desc |``,
+    ``| **P4-5a desc** |``) parses exactly as it does everywhere else; an
+    unclosed or malformed marker yields ``None`` and the row is skipped.
     """
     rows: dict[str, dict] = {}
     for line in (text or "").splitlines():
@@ -473,10 +478,9 @@ def parse_tasks_table(text: str) -> dict[str, dict]:
         cells = [c.strip() for c in stripped.strip("|").split("|")]
         if len(cells) < 2:
             continue
-        match = _TASK_ID.match(cells[0])
-        if not match:
+        task_id, description = _task_cell(cells[0])
+        if task_id is None:
             continue
-        task_id, description = match.group(1), match.group(2).strip()
         if task_id.lower() == "task" or cells[1].lower() == "route":
             continue
         status_cell = cells[5] if len(cells) > 5 else ""

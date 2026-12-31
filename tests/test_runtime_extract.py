@@ -41,6 +41,7 @@ from otto.runtime.brief import (
     PROJECT_BRANCH_TEMPLATE,
     brief_sha256,
     cross_dep_status,
+    dep_ids,
     is_ancestor,
     parse_board_header,
     parse_tasks_table,
@@ -388,6 +389,40 @@ class BriefRenderTests(HermeticHome):
         self.assertFalse(rows["C0"]["done"])
         self.assertEqual(rows["C1"]["deps"], "C0")
 
+    def test_tasks_table_reads_bold_and_code_span_ids(self):
+        # A bolded or code-spanned first cell must parse like the canonical
+        # ``_task_cell``; an unclosed marker stays malformed and is skipped.
+        rows = parse_tasks_table(
+            TASKS_HEADER
+            + "| **P4-5a** bold id | X | P4-1 | s | p | [x] MERGED #1018 |\n"
+            + "| `P4-2a` code id | X | — | s | p | [x] |\n"
+            + "| **P4-5c wrapped description** | X | — | s | p | [x] |\n"
+            + "| P4-5b plain | X | — | s | p | [ ] |\n"
+            + "| **P4-9 unclosed | X | — | s | p | [x] |\n")
+        self.assertEqual(sorted(rows), ["P4-2a", "P4-5a", "P4-5b", "P4-5c"])
+        self.assertEqual(rows["P4-5a"]["description"], "bold id")
+        self.assertTrue(rows["P4-5a"]["done"])
+        self.assertEqual(rows["P4-2a"]["description"], "code id")
+        self.assertTrue(rows["P4-2a"]["done"])
+        self.assertEqual(rows["P4-5c"]["description"], "wrapped description")
+        self.assertTrue(rows["P4-5c"]["done"])
+        self.assertFalse(rows["P4-5b"]["done"])
+        self.assertNotIn("P4-9", rows)
+
+    def test_repository_tasks_table_resolves_every_dependency(self):
+        # The repo's own plan bolds several first cells (``| **P4-5a ... |``);
+        # before the fix those rows vanished and ``RS4`` refused with
+        # ``unmet dependencies for RS4: P4-5a``. No dependency may point at an
+        # id the table failed to parse.
+        text = (REPO / "dev/projects/p4-headless-runtime-and-relay-boundary"
+                / "tasks.md").read_text(encoding="utf-8")
+        rows = parse_tasks_table(text)
+        self.assertIn("P4-5a", rows)
+        self.assertTrue(rows["P4-5a"]["done"])
+        missing = sorted({dep for row in rows.values() for dep in dep_ids(row["deps"])
+                          if ":" not in dep and dep not in rows})
+        self.assertEqual(missing, [])
+
 
 class CanonicalToolsTests(unittest.TestCase):
     """Every role's brief carries the canonical tool surface and its fail-fast rule.
@@ -566,6 +601,25 @@ class BriefDependencyTests(HermeticHome):
                                       "| C9 | N | C8 | second | proof | [ ] |\n",
         )
         self.assertFalse(unmet["ok"])
+
+    def test_a_bold_dependency_id_resolves_like_a_plain_one(self):
+        # The dependency card's id is bolded (``| **C1** first |``); the
+        # dependent card must still see it as met once it is ``[x]``.
+        result = render_brief(
+            role="worker", project="p-alpha", task="C2",
+            tasks_text=TASKS_HEADER
+            + "| **C1** first | N | — | first | proof | [x] |\n"
+            + "| C2 | N | C1 | second | proof | [ ] |\n",
+        )
+        self.assertTrue(result["ok"], result.get("reasons"))
+        unmet = render_brief(
+            role="worker", project="p-alpha", task="C2",
+            tasks_text=TASKS_HEADER
+            + "| **C1** first | N | — | first | proof | [ ] |\n"
+            + "| C2 | N | C1 | second | proof | [ ] |\n",
+        )
+        self.assertFalse(unmet["ok"])
+        self.assertTrue(any("unmet dependencies" in reason for reason in unmet["reasons"]))
 
     def test_dirty_worktree_fails_closed(self):
         (self.repo / "untracked.txt").write_text("scratch", encoding="utf-8")
