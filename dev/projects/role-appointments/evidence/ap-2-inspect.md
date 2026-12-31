@@ -1,9 +1,9 @@
 # AP-2 · Inspect without writing — the read-only appointment projection
 
 Card `AP-2`, project [role-appointments](../tasks.md), holder `ap2-inspect-worker`. Base
-`origin/main` = `535db43b251193147761d8377f376da4a8bb864b`. One commit on
-`task/role-appointments/AP-2`; its SHA is carried by the task-event receipt
-(`otto task-events emit --plan role-appointments --task AP-2 --kind result --commit <sha>`) and is
+`origin/main` = `535db43b251193147761d8377f376da4a8bb864b`. Two commits on
+`task/role-appointments/AP-2` — the projection, then the cleared CLI wiring; its SHA is carried by the task-event receipt
+(`otto task-events emit --plan role-appointments --task AP-2 --kind evidence --commit <sha>`) and is
 `git rev-parse task/role-appointments/AP-2` in the worktree `/home/ec2-user/wt/ap-2`. Nothing was
 pushed — the orchestrator pushes.
 
@@ -108,12 +108,12 @@ line.
 | `ProviderInventoryTests` (7) | both directions; incomplete page, moved listing, page limit, repeated cursor → `unknown`; a non-object page → typed refusal; the adapter satisfies the seam |
 | `CliTests` (6) | text and `--json` for list and inspect, refusals (parseable JSON, status 1), the declared-project rendering, and that the handler imports nothing from `otto` |
 
-## The one-line wiring patch — the reserved-path interface the Lead must clear
+## The CLI wiring — cleared by the Lead and landed
 
-`otto/cli/__init__.py` is held by `#1222`, so this branch adds **no** parser entry and **no** dispatch
-line: `otto appointments` is not yet reachable from the console script. The change is three pieces of
-plumbing that touch nothing else; the first two are unreserved and could be applied by the Lead alone,
-the third is the reserved line.
+`otto/cli/__init__.py` is held by `#1222`. The Lead cleared the two disjoint lines on `#175`
+(`AP-2`'s import and dispatch sites are separate from `#1222`'s `with_board_receipts` import and
+`_schedule_command`), so `otto appointments` **is** reachable from the console script. Three pieces
+of plumbing, nothing else touched:
 
 **(1) `otto/bootstrap/ports.py`** — the port the `cli` stratum may reach a pack through (beside
 `hosts_linux_scheduler()`, `adherence()`, …):
@@ -129,13 +129,13 @@ def runtime_appointments():
 (~line 1000):
 
 ```python
-    appointments_cmd = commands.add_parser(
+    appointments = commands.add_parser(
         "appointments",
         help="inspect role appointments: holder, custody, host and the next safe action",
         epilog=("Read-only. Joins the appointment records, the custody generation and independent "
                 "host observations into one projection. Writes nothing, and makes no provider call "
                 "unless --live is passed with an injected transport."))
-    appointments_commands = appointments_cmd.add_subparsers(dest="appointments_command", required=True)
+    appointments_commands = appointments.add_subparsers(dest="appointments_command", required=True)
 
     def _appointments_args(parser):
         parser.add_argument("--state-dir", type=Path,
@@ -149,6 +149,7 @@ def runtime_appointments():
         parser.add_argument("--live", action="store_true",
                             help="read the provider inventory (default: offline, zero calls)")
         parser.add_argument("--json", action="store_true")
+        return parser
 
     _appointments_args(appointments_commands.add_parser(
         "list", help="every appointment, plus any declared role"))
@@ -157,7 +158,7 @@ def runtime_appointments():
         "appointment", help="an appointment id, a slot (workspace::role::scope) or role@kind:name")
 ```
 
-**(3) `otto/cli/__init__.py`** — the two lines the Lead clears (`#1222` custody):
+**(3) `otto/cli/__init__.py`** — the two lines the Lead cleared (`#1222` custody):
 
 ```python
 from . import appointments as appointments_handler          # beside `from . import schedule as ...`
@@ -183,7 +184,8 @@ workspace records, and writes nothing at all.
 
 ## Gaps and limits
 
-* **`otto appointments` is not reachable yet** — by design, pending the reserved-path line above.
+* **`otto appointments` is reachable** — the cleared wiring above is on this branch; `list` and
+  `inspect` answer from the console script with exit `0` read / `1` refused.
 * **The live half is proved only against a fake transport.** No provider was called from this host:
   RT-2's pagination contract is exercised through `ProviderInventory` and a counting transport, and
   no AWS qualification is implied. The `t3.medium` AP-D1 host and every paid gate stay where the

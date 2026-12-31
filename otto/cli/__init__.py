@@ -86,6 +86,7 @@ from ..bootstrap.pulse import read_pulse as _read_pulse  # noqa: F401
 #: The host's dispatch review provider (``reader(workspace, run=, assignment=, cutoff=)``); a
 #: host that supplies one points this at it, as a test points ``_read_pulse``.
 _read_dispatch = None
+from . import appointments as appointments_handler
 from . import broker as broker_handler
 from . import contract as contract_handler
 from . import docs as docs_handler
@@ -423,6 +424,9 @@ def main(argv: list[str] | None = None) -> int:
             return routing_dispatch.launch(args)
         if args.command == "claim":
             return routing_dispatch.claim(args)
+        if args.command == "appointments":
+            return appointments_handler.run(args, out=emitter.out,
+                                            projection=ports.runtime_appointments())
         if args.command == "routing":
             return routing_dispatch.run(args)
         if args.command == "usage":
