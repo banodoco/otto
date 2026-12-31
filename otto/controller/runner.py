@@ -854,8 +854,21 @@ class ShellLauncher:
                                  and adapter.get("outcome") == "refused" and adapter.get("job_id") == job_id)
                              or (returncode == DEFERRED_EXIT_CODE and reported == "deferred"
                                  and woke is False))
+            # RS4 F3: a deferral is retry authority only when the adapter says
+            # so *affirmatively* — an explicit ``woke``/``launched`` of ``False``
+            # — and no present launch indicator contradicts it. A bare
+            # ``deferred`` (nothing said) and any contradictory pair (one
+            # ``False``, one present non-``False``) are unknown outcomes, never a
+            # no-launch proof the runner may manufacture from the local intent,
+            # return code and clock. The launcher's own host-lock/admission
+            # deferrals never reach here: they spawn no child.
+            no_launch_proven = (
+                woke is False
+                and adapter.get("woke", False) is False
+                and adapter.get("launched", False) is False
+            )
             if (timed_out or not confirmed or reported in ("unknown", "ambiguous")
-                    or (status == "deferred" and (adapter.get("launched") or adapter.get("woke")))):
+                    or (status == "deferred" and not no_launch_proven)):
                 status, returncode = "unknown", 1
         receipt: dict[str, Any] = {
             "status": status,
