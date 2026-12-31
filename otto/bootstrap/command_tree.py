@@ -41,7 +41,8 @@ def _add_mutation_flags(parser) -> None:
 _PACK_VERBS: dict[str, tuple[str, ...]] = {
     "boards": ("board", "comms"),
     "delivery": ("run", "host", "schedule", "wake-role", "lanes", "schedules",
-                 "adherence", "host-profile", "launch", "claim", "routing", "session",
+                 "adherence", "host-profile", "launch", "claim", "appointments", "routing",
+                 "session",
                  "chat", "transition", "transitions", "pulse", "task", "task-events",
                  "accounting", "usage"),
 }
@@ -1003,6 +1004,34 @@ def _parser() -> argparse.ArgumentParser:
     claim.add_argument("--receipt-file", type=Path, default=None,
                        help="write the CLAIM markdown fragment here for posting")
     claim.add_argument("--json", action="store_true")
+
+    appointments = commands.add_parser(
+        "appointments",
+        help="inspect role appointments: holder, custody, host and the next safe action",
+        epilog=("Read-only. Joins the appointment records, the custody generation and independent "
+                "host observations into one projection. Writes nothing, and makes no provider call "
+                "unless --live is passed with an injected transport."))
+    appointments_commands = appointments.add_subparsers(dest="appointments_command", required=True)
+
+    def _appointments_args(parser):
+        parser.add_argument("--state-dir", type=Path,
+                            help="appointments and custody (default: ~/.otto/launch)")
+        parser.add_argument("--workspace", type=Path,
+                            help="workspace root holding the project records")
+        parser.add_argument("--workspace-name",
+                            help="the workspace name a launch would record (default: the directory name)")
+        parser.add_argument("--project", action="append", default=[], metavar="ROLE@KIND:NAME",
+                            help="repeatable: a declared role to show even with no appointment")
+        parser.add_argument("--live", action="store_true",
+                            help="read the provider inventory (default: offline, zero calls)")
+        parser.add_argument("--json", action="store_true")
+        return parser
+
+    _appointments_args(appointments_commands.add_parser(
+        "list", help="every appointment, plus any declared role"))
+    _appointments_args(appointments_commands.add_parser(
+        "inspect", help="one appointment, slot or declared role")).add_argument(
+        "appointment", help="an appointment id, a slot (workspace::role::scope) or role@kind:name")
 
     routing = commands.add_parser(
         "routing",

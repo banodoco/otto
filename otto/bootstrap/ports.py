@@ -156,6 +156,12 @@ def runtime_launch():
     return module
 
 
+def runtime_appointments():
+    """AP-2: the runtime pack's read-only appointment projection."""
+    from ..runtime import appointments as module
+    return module
+
+
 def runtime_lead_digest():
     """The runtime pack's lead digest entries."""
     from ..runtime import lead_digest as module
