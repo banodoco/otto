@@ -68,6 +68,16 @@ trust boundary. This interface cannot authenticate a shared OS identity.
 Keep the observer, recorder and independent exporter in their own trusted
 contexts. A worker-controlled feed is unsuitable.
 
+To report the dispatcher host's worker tooling beside the dispatch inventory, add
+`--controller-status /path/to/status.json` (the controller's published status,
+at most 15 minutes old), optionally `--controller-schedule NAME` (default
+`--schedule-id`) and `--host-state running|unreachable|stopped` (your own reading
+of that host). The snapshot then carries a `host` observation with the
+controller's `tool_readiness` for that schedule exactly as published. An
+unreadable or stale status omits `host`; the recorder then keeps a tooling
+failure it already holds, and only a strictly newer, fresh `ready` record for the
+same host clears it.
+
 One example of the export schema follows. Times and evidence below are
 synthetic. Use references the observer verified for that specific attempt.
 A wake, claim, new ETA, release, progress on a sibling or exit zero alone

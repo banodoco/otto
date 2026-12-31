@@ -34,7 +34,7 @@ _aws = ModuleType('_intake_test_aws')
 _aws.__path__ = [str(Path(__file__).resolve().parents[2] / 'deploy' / 'aws')]
 sys.modules[_aws.__name__] = _aws
 intake = import_module('.controller.intake', _aws.__name__)
-from _intake_test_aws.controller.journal import BLOB, Journal, Work, digest
+from _intake_test_aws.controller.journal import BLOB, Journal, State, Work, digest
 
 REPO = 'example/private'
 ROOT = f'/repos/{REPO}'
@@ -358,6 +358,57 @@ class BoardTest(IntakeCase):
 
         self.run_board(launch=recover, env={})
         self.assertEqual([w.comment_id for w in self.journal.read().pending.values()], [6])
+
+
+class AdoptedToolingTest(IntakeCase):
+    def setUp(self):
+        super().setUp()
+        self.journal.initialize({EVENT: 4})
+        self.now = NOW
+
+    def run_board(self, launch, env=ENV):
+        return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
+                            clock=lambda: self.now, launch=launch)
+
+    FAILED = readiness.record(status='failed', host='i-0123456789abcdef0', fault='PIN_DRIFT',
+                              declared_pin='a' * 40, observed_pin='b' * 40,
+                              checked_at='2026-12-31T00:00:00Z')
+
+    def adopt(self, job=JOB):
+        env = {**ENV, 'OTTO_CONTROLLER_ADOPT_ONLY': '1', 'OTTO_CONTROLLER_JOB_ID': job}
+        return intake.board(self.journal, self.reader(), ROUTE, 'controller', [], env=env,
+                            clock=lambda: self.now, launch=lambda *args: self.fail('relaunched'))
+
+    def test_an_adopted_wake_keeps_the_tool_readiness_its_original_run_proved(self):
+        self.gh.add(8, 5, envelope(5))
+        code, result = self.run_board(launch=lambda *args: (0, self.FAILED))
+        self.assertEqual(result['tool_readiness'], self.FAILED)
+        # The receipt was lost after the journal settled; the same job is adopted.
+        code, adopted = self.adopt()
+        self.assertEqual((code, adopted['adopted'], adopted['woke']), (0, True, False))
+        self.assertEqual(adopted['tool_readiness'], self.FAILED, 'failed stays failed')
+        self.assertEqual(self.journal.read().tooling[f'board:{ROUTE.role}']['job_id'], JOB)
+
+    def test_adoption_never_invents_readiness_for_a_job_that_proved_none_or_another_job(self):
+        self.gh.add(8, 5, envelope(5))
+        self.run_board(launch=lambda *args: (0, None))
+        self.assertNotIn('tool_readiness', self.adopt()[1])
+        self.restart()
+        self.now += 400
+        self.gh.add(8, 6, envelope(6))
+        self.run_board(launch=lambda *args: (3, self.FAILED), env={**ENV, 'OTTO_CONTROLLER_JOB_ID': 'c' * 32})
+        self.assertNotIn('tool_readiness', self.adopt()[1], 'the earlier job is not the recorded one')
+        self.assertEqual(self.adopt('c' * 32)[1]['tool_readiness'], self.FAILED)
+
+    def test_a_ledger_written_before_tooling_existed_reads_and_hashes_as_it_did(self):
+        state = self.journal.read()
+        self.assertNotIn(b'tooling', state.encode())
+        self.assertEqual(State.decode(state.encode()).tooling, {})
+        state.tooling[f'board:{ROUTE.role}'] = {'job_id': JOB, 'tool_readiness': self.FAILED}
+        self.assertEqual(State.decode(state.encode()).tooling, state.tooling)
+        state.tooling[f'board:{ROUTE.role}']['tool_readiness'] = {**self.FAILED, 'fault': 'x' * 400}
+        with self.assertRaises(Exception):
+            state.encode()
 
 
 class BoardAdapterTest(IntakeCase):

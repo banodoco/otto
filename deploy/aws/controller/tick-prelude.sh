@@ -833,6 +833,9 @@ otto_install_pin() {  # <checkout> <pinned> <pin>
 #            one machine marker written on *stdout* (as a `printf` the wake's own
 #            `eval` runs): the fleet returns a job's stdout and assistant/status
 #            messages, never its stderr, so only stdout can reach the controller.
+#            The same JSON is also written to `$OMP_OUT/tool-readiness.json`, which
+#            the fleet's `outputs` returns whole, because the fleet keeps only the
+#            last 6,000 bytes of stdout and a long job clips the marker off it.
 #            It is written once, last, by the EXIT trap `tool_marker`, so a
 #            `ready` proof is withdrawn when any other step of the gate faulted
 #            after it. Reachability of the host or a clean exit never stands in
@@ -996,6 +999,15 @@ tool_marker() {
         "$(tool_json_str "$TOOL_MARK_EXEC")" "$(tool_json_str "$TOOL_MARK_ROOT")" "$TOOL_MARK_SENDER" \
         "$(tool_json_str "$code")" "$TOOL_MARK_AT")"
     printf '%s\n' "printf '%s\\n' 'tick-prelude: TOOL_READINESS_JSON $json'"
+    # The fleet returns only the final 6,000 bytes of a job's stdout, so on a long
+    # job the line above is clipped off. The same JSON, written to the job's own
+    # artifact directory, is what the controller reads back from the fleet's
+    # `outputs` instead: it does not move however much the agent prints after this.
+    if [ -n "${OMP_OUT:-}" ] && [ -d "$OMP_OUT" ] && [ -w "$OMP_OUT" ] &&
+       [ ! -L "$OMP_OUT/tool-readiness.json" ] &&
+       printf '%s\n' "$json" > "$OMP_OUT/tool-readiness.json.tmp" 2>/dev/null; then
+        mv -f "$OMP_OUT/tool-readiness.json.tmp" "$OMP_OUT/tool-readiness.json" 2>/dev/null || true
+    fi
 }
 trap tool_marker EXIT
 

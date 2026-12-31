@@ -258,17 +258,36 @@ def recovers(failure: Any, proof: Any, *, end: Any = None,
     return since is None or stamp > since
 
 
+def _older(new: dict[str, Any], old: dict[str, Any]) -> bool:
+    """Whether ``new`` is a record the held ``old`` already supersedes.
+
+    A record dated strictly before the one held, or an undated one against a dated
+    one, says nothing about *now*: a delayed failure must not displace a newer
+    failure (nor the newer proof that cleared it), and an undated failure must not
+    reopen the loophole that any dated ``ready`` clears a failure with no time.
+    """
+    held = _moment(old["checked_at"])
+    if held is None:
+        return False
+    at = _moment(new["checked_at"])
+    return at is None or at < held
+
+
 def merge(previous: Any, incoming: Any, *, end: Any = None,
           max_age: timedelta = TOOL_READINESS_MAX_AGE) -> dict[str, Any] | None:
     """The record a later launch leaves behind.
 
     A failure already held survives anything that is not itself a *recovery*
     (see :func:`recovers`), so a green launch, an adoption poll that reports
-    nothing, or an old, undated or other-host ``ready`` cannot clear it.
+    nothing, or an old, undated or other-host ``ready`` cannot clear it. Records
+    held keep the newest ``checked_at``: a delayed, older record of any status
+    (a failure from 11:30 arriving after one from 12:00) never replaces it.
     """
     new = None if incoming is None else sanitize(incoming)
     old = None if previous is None else sanitize(previous)
     if new is None:
+        return old
+    if old is not None and _older(new, old):
         return old
     if old is not None and is_failed(old) and not is_failed(new) \
             and not recovers(old, new, end=end, max_age=max_age):
