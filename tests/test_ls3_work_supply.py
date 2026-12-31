@@ -165,7 +165,7 @@ class RealWorkspaceJoinTests(unittest.TestCase):
         self.assertEqual(read.writer.split()[0:2], ["the", "owner"])
         self.assertEqual([ref.project for ref in read.order],
                          ["organisation-templates", "software-development-template",
-                          "structured-sense-checks"])
+                          "structured-sense-checks", "unified-role-schedules"])
         first = read.candidates[0]
         self.assertEqual(first.scope, "active")
         self.assertEqual(first.lane, "lane:templates")
