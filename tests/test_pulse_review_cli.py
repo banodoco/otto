@@ -685,16 +685,48 @@ trusted = ["human"]
         stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         route = self.pilot_route('schedule_ids = ["c3adf0709206"]')
         with patch("otto.pulse_review_cli._check_session"), \
-                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+                self.assertRaises(ValueError) as caught:
             _slot(route, "other-id@" + stamp, "h2", now)
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("'other-id'", str(caught.exception))
+        self.assertIn("slot:holder", str(caught.exception))
         # With no declared schedule IDs only the legacy form is accepted.
         closed = self.pilot_route()
         self.assertEqual(closed.schedule_ids, ())
         with patch("otto.pulse_review_cli._check_session"), \
-                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+                self.assertRaises(ValueError) as caught:
             _slot(closed, "c3adf0709206@" + stamp, "h2", now)
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("'c3adf0709206'", str(caught.exception))
         with patch("otto.pulse_review_cli._check_session"):
             _slot(closed, "slot:holder@" + stamp, "h2", now)
+
+    def test_both_declared_slot_owner_forms_are_accepted(self):
+        from otto.pulse_review_cli import _slot
+        now = self.now()
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        route = self.pilot_route('schedule_ids = ["8f25e387ea6d"]')
+        with patch("otto.pulse_review_cli._check_session"):
+            # The pilot binding's own assignment as the legacy `slot:` owner.
+            _slot(route, "slot:holder@" + stamp, "h2", now)
+            # A schedule ID the route declares.
+            _slot(route, "8f25e387ea6d@" + stamp, "h2", now)
+
+    def test_slot_refusal_separates_a_missing_stamp_from_an_undeclared_owner(self):
+        from otto.pulse_review_cli import _slot
+        now = self.now()
+        route = self.pilot_route('schedule_ids = ["8f25e387ea6d"]')
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaises(ValueError) as caught:
+            _slot(route, "8f25e387ea6d", "h2", now)
+        self.assertIn("<owner>@<UTC>", str(caught.exception))
+        self.assertNotIn("schedule_ids", str(caught.exception))
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaises(ValueError) as caught:
+            _slot(route, "9f00c1de1234@" + now.strftime("%Y-%m-%dT%H:%M:%SZ"), "h2", now)
+        self.assertIn("'9f00c1de1234'", str(caught.exception))
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("['8f25e387ea6d']", str(caught.exception))
 
     def test_invalid_schedule_ids_binding_is_rejected_at_load_time(self):
         for declaration in ('schedule_ids = "c3adf0709206"',

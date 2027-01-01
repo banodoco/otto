@@ -337,6 +337,31 @@ A host-bound pilot may also list `schedule_ids = ["c3adf0709206"]` to declare
 the schedule IDs whose `<id>@<UTC>` slots it accepts alongside the legacy
 `slot:<assignment>@<UTC>` form, for example `c3adf0709206@2026-12-31T19:44:00Z`.
 Leave it unset to accept only the legacy form. An undeclared ID is refused.
+The two accepted owner forms are exactly `slot:<assignment>`, where the
+assignment is the pilot binding's own name, and one of the listed schedule IDs.
+
+The route shape that resolves a controller schedule ID is the pilot binding
+keyed by the assignment the pass is for, carrying that ID in `schedule_ids`:
+
+```toml
+workspace = "sample"
+
+[bindings.steerable-motion-orchestrator]
+role = "orchestrator"
+scope = "lane:steerable-motion"
+run = "r1"
+generation = 2
+session = "i-0a04cbb936d0732fe"    # the current instance ID this host reports
+trusted = ["holder-bot[bot]"]
+board = "org/workspace#11"
+schedule_ids = ["8f25e387ea6d"]    # bare IDs, never the `<id>@<UTC>` slot itself
+```
+
+Then `otto pulse --for steerable-motion-orchestrator --managed
+"8f25e387ea6d@<UTC>"` resolves. `schedule_ids` takes bare IDs of letters,
+digits, `.`, `_` and `-`; a malformed declaration is refused when the file is
+loaded. A slot whose owner is neither `slot:<assignment>` nor a listed ID is
+refused, and the refusal names the owner it saw and the declared `schedule_ids`.
 
 To include worker handoffs, a lane pilot can list up to 32 same-repository
 `worker_boards` such as `["org/workspace#25"]` and set `worker_since` to the
