@@ -50,7 +50,10 @@ The rules, in order:
   handled -- on the same document, keyed by route (:class:`RouteCursor`), so a
   host move resumes exactly after the last handled message instead of replaying
   one or skipping it. A replay at the recorded position writes nothing and an
-  advance behind it is refused: a cursor never rewinds silently.
+  advance behind it is refused: a cursor never rewinds silently. The read path
+  itself is :class:`RoutePosition`: a route's position is *asked of the ref*
+  every time, never carried beside it, so the seam holds no local state a host
+  move could lose or a second writer could make stale.
 * **The lease is reused, not re-implemented.** Claims and the custody lease are
   :class:`otto.wake.Lease` records -- the same generation fence, TTL and field
   whitelist -- taken and released through :func:`otto.wake.plan_acquire`, the one
@@ -114,6 +117,7 @@ __all__ = [
     "CoordinationDocument",
     "CustodyRevert",
     "CoordinationStore",
+    "RoutePosition",
     "migrate_ref",
 ]
 
@@ -939,6 +943,66 @@ class CoordinationStore:
                              f"{previous.expires_at:.0f}; custody reverts to "
                              f"{reverted.session!r}"))
         return issue_handoff.render_handoff(handoff)
+
+
+@dataclass(frozen=True)
+class RoutePosition:
+    """The read path to one route's durable board position: the ref, and nothing else.
+
+    The consumer of :class:`RouteCursor`. It is a *view* over one injected
+    :class:`CoordinationStore`, carrying the route and nothing more, and every
+    read is a read of the ref -- so a dispatcher host move resumes after exactly
+    the last handled message with no local position state to carry, to lose or to
+    grow stale, and a record another writer pushed is what answers next.
+
+    An unadvanced route is an answer (:data:`None`), never an error: the ref's
+    silence and the ref's absence of the key read the same. A record naming
+    another ``run`` is not this run's watermark either, so a successor is never
+    fenced at its predecessor's board, while inside one run the store's own rules
+    stand: :meth:`advance` writes nothing for a replayed position, refuses a
+    rewind and refuses a stale ``expected``.
+    """
+
+    store: CoordinationStore
+    route: str
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.store, CoordinationStore):
+            raise CoordinationRefused("a route position reads through a CoordinationStore")
+        _cursor_component(self.route, "route")
+
+    def read(self) -> RouteCursor | None:
+        """The ref's durable record for this route, or ``None`` when it never advanced.
+
+        The recorded ``run`` travels with the position, so a caller can see whose
+        watermark it is reading rather than assuming its own.
+        """
+        return self.store.cursor(self.route)
+
+    def resume(self, run: str) -> RouteCursor | None:
+        """What ``run`` resumes after on this route, or ``None`` when it handled nothing.
+
+        The ref is asked every time, and only a record *naming this run* is a
+        watermark of this run's: another run's position, like an absent one, reads
+        as never advanced rather than fencing this run at a predecessor's board.
+        """
+        wanted = _cursor_text(run, "run")
+        cursor = self.read()
+        if cursor is None or cursor.run != wanted:
+            return None
+        return cursor
+
+    def advance(self, *, run: str, position: int, now: float,
+                expected: int | None = None) -> RouteCursor:
+        """Take this run's watermark to ``position``, by the store's one CAS push.
+
+        ``advance_cursor`` is the whole rule: a replay at the recorded position
+        writes nothing and bumps no generation, a rewind inside this run raises
+        :class:`CoordinationRefused`, and an ``expected`` the ref has moved past
+        raises :class:`CoordinationConflict`.
+        """
+        return self.store.advance_cursor(self.route, run=run, position=position,
+                                         now=now, expected=expected)
 
 
 def migrate_ref(source: CoordinationStore, target: CoordinationStore) -> CoordinationDocument:
