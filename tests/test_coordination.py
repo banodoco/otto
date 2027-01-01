@@ -19,6 +19,10 @@ order the card names it:
   is read back after a simulated host move, a replay handles nothing twice, a
   rewind and a stale expectation are refused, and a malformed cursor refuses in
   the seam's own vocabulary;
+* the cursor *consumer* seam reads that position from the ref alone: an
+  unadvanced route is never advanced rather than an error, an advance read back
+  by another seam is the ref's, a replayed advance bumps no generation, and a
+  new run starts a fresh watermark it was never fenced at;
 * a lease or ``READY`` count is never read from, or written to, an issue comment;
 * a record carrying a machine identity is refused, not read.
 
@@ -47,6 +51,7 @@ from otto.coordination import (
     CoordinationDocument,
     CoordinationRefused,
     CoordinationStore,
+    RoutePosition,
 )
 
 ROLE = "runtime-and-allocation-orchestrator"
@@ -376,6 +381,91 @@ class CursorTestCase(CoordinationTestCase):
         with self.assertRaises(CoordinationRefused) as caught:
             CoordinationDocument.from_dict(raw)
         self.assertIn("names route", str(caught.exception))
+
+
+class RoutePositionTestCase(CoordinationTestCase):
+    """The read path a dispatcher takes: this seam asks the ref, and holds nothing."""
+
+    RUN = "run-1"
+
+    def seam(self) -> RoutePosition:
+        return RoutePosition(self.store(), ROLE)
+
+    def test_an_unadvanced_route_reads_as_never_advanced(self):
+        seam = self.seam()
+        self.assertIsNone(seam.read())
+        self.assertIsNone(seam.resume(self.RUN))
+        # Reading is an answer about an untouched ref, not a write that makes one.
+        self.assertIsNone(self.remote_sha())
+
+    def test_an_advance_reads_back_on_a_seam_that_carried_no_local_state(self):
+        advanced = self.seam().advance(run=self.RUN, position=41, now=1000.0)
+        self.assertEqual((advanced.run, advanced.position), (self.RUN, 41))
+        # A fresh store is a new process on a new host: the position it resumes
+        # after comes from the configured remote alone.
+        moved = self.seam()
+        self.assertEqual(moved.read(), advanced)
+        self.assertEqual(moved.resume(self.RUN).position, 41)
+
+    def test_the_seam_never_serves_a_copy_of_the_record(self):
+        seam = self.seam()
+        seam.advance(run=self.RUN, position=41, now=1000.0)
+        # Another host carries the same route forward; this seam, which has held
+        # no copy, reads the ref again and answers with what moved.
+        self.store().advance_cursor(ROLE, run=self.RUN, position=42, now=1001.0)
+        self.assertEqual(seam.read().position, 42)
+        self.assertEqual(seam.resume(self.RUN).position, 42)
+
+    def test_a_replayed_advance_is_idempotent_and_bumps_no_generation(self):
+        store, seam = self.store(), self.seam()
+        first = seam.advance(run=self.RUN, position=41, now=1000.0)
+        self.assertEqual(seam.advance(run=self.RUN, position=41, now=1001.0), first)
+        self.assertEqual(len(store.read().cursors), 1)
+        self.assertEqual(store.read().generation, 1)
+
+    def test_a_rewind_inside_one_run_is_refused(self):
+        store, seam = self.store(), self.seam()
+        seam.advance(run=self.RUN, position=41, now=1000.0)
+        with self.assertRaises(CoordinationRefused):
+            seam.advance(run=self.RUN, position=40, now=1001.0)
+        self.assertEqual(seam.read().position, 41)
+        self.assertEqual(store.read().generation, 1)
+
+    def test_a_stale_expected_position_is_refused(self):
+        seam = self.seam()
+        seam.advance(run=self.RUN, position=41, now=1000.0)
+        self.seam().advance(run=self.RUN, position=42, now=1001.0)
+        with self.assertRaises(CoordinationConflict):
+            seam.advance(run=self.RUN, position=43, now=1002.0, expected=41)
+        self.assertEqual(seam.read().position, 42)
+
+    def test_a_new_run_starts_a_fresh_watermark_read_from_the_ref(self):
+        store = self.store()
+        store.advance_cursor(ROLE, run="run-1", position=41, now=1000.0)
+        # A successor host reads the same ref and is told it has handled nothing:
+        # its predecessor's board is not its watermark, and the ref is not asked
+        # to remember a run for it.
+        successor = self.seam()
+        self.assertIsNone(successor.resume("run-2"))
+        self.assertEqual(successor.resume("run-1").position, 41)
+        # Never fenced by that board: the successor's first handled message is its
+        # own, even below the position its predecessor reached.
+        self.assertEqual(successor.advance(run="run-2", position=3, now=1001.0).position, 3)
+        self.assertEqual(self.seam().resume("run-2").position, 3)
+        # One record per route, naming one run at a time.
+        self.assertIsNone(self.seam().resume("run-1"))
+        self.assertEqual(store.read().generation, 2)
+
+    def test_a_malformed_seam_is_refused_in_the_seam_vocabulary(self):
+        store = self.store()
+        for route in ("", "  ", 41):
+            with self.assertRaises(CoordinationRefused):
+                RoutePosition(store, route)
+        with self.assertRaises(CoordinationRefused):
+            RoutePosition(None, ROLE)
+        with self.assertRaises(CoordinationRefused):
+            RoutePosition(store, ROLE).resume("")
+        self.assertIsNone(self.remote_sha())    # refusing wrote nothing, not even a ref
 
 
 class BoundaryTestCase(CoordinationTestCase):
