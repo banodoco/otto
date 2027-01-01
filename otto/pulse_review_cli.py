@@ -494,12 +494,30 @@ class Observations:
             reference = writer.checkpoint(record)
             if reference:
                 self.anchors.setdefault(reference["url"], []).append((reference, record))
+        positions = {record["url"]: index for index, record in enumerate(self.records)}
         for record in self.records:
             receipt = record["receipt"]
             if "checkpoint" in receipt and not self._anchor(receipt["checkpoint"], record):
                 self.history_gaps.append(f"Review history checkpoint unavailable at {record['url']}")
-            if receipt.get("history_gap"):
+            if receipt.get("history_gap") and not self._republished(record, positions):
                 self.history_gaps.append(f"Review history coverage incomplete at {record['url']}")
+
+    def _republished(self, gapped, positions):
+        """Is this gap superseded by a later clean pass of the same lineage?
+
+        A gap states what one publication could not carry, never that the route
+        lost the work for good: an answer stays staged until a checked send
+        publishes it, so a later pass that composes under the board budget and
+        continues from this pass or a later one has carried that work already.
+        """
+        at = positions[gapped["url"]]
+        for later in self.records[at + 1:]:
+            if later["receipt"].get("history_gap"):
+                continue
+            original = self._anchor(later["receipt"].get("checkpoint"), later)
+            if original is not None and positions[original["url"]] >= at:
+                return True
+        return False
 
     def _anchor(self, reference, carrier):
         if (not isinstance(reference, dict) or type(reference.get("version")) is not int
