@@ -17,6 +17,8 @@
 
 **Waiting on:** nothing for the minimum `HC-3` contact resolver — offline fixtures only. Its sole prerequisite `HC-2` is ticked (see [inputs](inputs.md#reconciled-findings-hc-2)) and `D3` already carries its strict interim rule for shared-login display, so it needs no live send, staging, AWS or Hub-write credential. Only `HC-4d` and the production release wait — on **live Hub write access, a private Railway staging project and the owner's production go**. The owner's ruling on shared-login display is still pending and blocks no offline work.
 
+**Serial:** task:otto-hub-chat/HC-4c.2 — one writer owns the chat integration until its supplier lands: open [PR #1222](https://github.com/banodoco/otto/pull/1222) still modifies six files under `otto/runtime/`, `otto/runtime/quick_chat.py` among them, so no `HC-4c.2` slice may start while that reservation is in force, and `HC-4c.4`/`HC-4c.5` consume the one P4-2a adapter it releases.
+
 ## Outcome and scope
 
 Build the app inside the existing private Otto Hub repository. Keep one task ledger here. Keep private routes, screenshots, test material and application code in Hub. Run one Railway service with no persistent volume or application database. Use the existing Otto host for agent wake and delivery. Keep production off until Peter explicitly releases the tested revision.
