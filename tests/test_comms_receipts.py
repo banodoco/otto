@@ -23,8 +23,8 @@ from unittest.mock import patch
 from otto import effects
 from otto.packs.boards import boards
 from otto.packs.boards.boards import BoardMessage, DeliveryOutcome, NoBoardAdapter, RecipientState, validate_body_form, wake_decision
-from otto.packs.boards.checkin import lint_flow_lines, parse_flow, render_flow
-from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, checkin_preface_end, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, validate_escalation
+from otto.packs.boards.checkin import lint_flow_lines, parse_checkin, parse_flow, render_flow
+from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, checkin_preface_end, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_checkin, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, strip_redundant_checkin_line, validate_escalation
 from otto.config import load_workspace
 from otto.packs.boards.correspondence import BLOCKED, LineResolution, binding_for_session, reroute_chain
 
@@ -738,6 +738,155 @@ class CheckinPlanTests(unittest.TestCase):
         with self.assertRaises(CommsError):
             _check_authored_body(workspace, message("DEEP", "window: w"), "other/repo#9")
         _check_authored_body(workspace, message("DEEP", "window: w"), "banodoco/otto#839")
+
+
+class CheckinLeadingLineDedupTests(unittest.TestCase):
+    """A body-file that repeats the rendered ``check-in:`` line is one check-in, not two.
+
+    ``otto comms check-in --slot ... --body-file ...`` composes ``<line>\\n\\n<body>``,
+    so the receipt a caller pastes back in used to be written a second time and
+    refused as ``slot ... is claimed twice in one message``. Only an *exact*
+    leading duplicate is dropped: every conflicting or malformed line, and every
+    second line further down, survives to be refused by the lint.
+    """
+
+    SLOT = "s@2026-12-22T18:00Z"
+    FIELDS = {"state": "ok", "slot": SLOT, "did": 1, "blocked": 0, "ack": "none",
+              "next": None}
+
+    def setUp(self):
+        from types import SimpleNamespace
+        self.workspace = SimpleNamespace(
+            config=SimpleNamespace(deep_dive_log="banodoco/otto#839"))
+
+    def _line(self, **overrides):
+        """The one line the flags render, as ``plan_checkin`` renders it."""
+        fields = {**self.FIELDS, **overrides}
+        return render_checkin(state=fields["state"], slot=fields["slot"], did=fields["did"],
+                              blocked=fields["blocked"], ack=fields["ack"],
+                              next_at=fields["next"])
+
+    def _plan(self, body, **overrides):
+        return plan_checkin((), workspace="w", role="lead", slot=self.SLOT,
+                            fields={**self.FIELDS, **overrides}, body=body)
+
+    def _check(self, body):
+        from otto.cli import _check_authored_body
+
+        message = BoardMessage(run="r", message_id="m-1", from_role="lead", to_role="lead",
+                               message_type="STATUS", reply_to=None, body=body)
+        return _check_authored_body(self.workspace, message, "banodoco/otto#174")
+
+    def test_an_exact_leading_duplicate_is_written_once_and_passes_the_seam(self):
+        line = self._line()
+        for name, body, expected in (
+                ("no remainder", line + "\n", line),
+                ("empty remainder", line, line),
+                ("prose below", f"{line}\n\nPass 3 landed the dedup helper.\n",
+                 f"{line}\n\nPass 3 landed the dedup helper.\n"),
+                ("evidence below", f"{line}\ngate: banodoco/otto#1444\n",
+                 f"{line}\n\ngate: banodoco/otto#1444\n")):
+            with self.subTest(shape=name):
+                plan = self._plan(body)
+                self.assertEqual(plan.body, expected)
+                self.assertEqual(plan.body.count("check-in:"), 1)
+                self.assertEqual(parse_checkin(plan.body), parse_checkin(line))
+                self.assertEqual(lint_authored_checkin(plan.body), [])
+                self._check(plan.body)      # the routine-status seam accepts it
+
+    def test_a_blank_run_ahead_of_the_duplicate_is_consumed_with_it(self):
+        line = self._line()
+        plan = self._plan(f"\n\n{line}\n\n\nPass 3 landed the dedup helper.\n")
+        self.assertEqual(plan.body, f"{line}\n\nPass 3 landed the dedup helper.\n")
+        self.assertNotIn("\n\n\n", plan.body)     # no blank run survives the strip
+        self.assertEqual(lint_authored_checkin(plan.body), [])
+        self._check(plan.body)
+
+    def test_a_body_without_a_leading_check_in_line_is_untouched(self):
+        line = self._line()
+        body = "Pass 3 landed the dedup helper.\n\nmore prose\n"
+        self.assertEqual(self._plan(body).body, f"{line}\n\n{body}")
+        self.assertEqual(strip_redundant_checkin_line(body, line), body)
+
+    def test_a_second_check_in_line_for_the_same_slot_is_still_refused(self):
+        line = self._line()
+        for name, second in (("the same line again", line),
+                             ("a different count", self._line(did=9))):
+            with self.subTest(second=name):
+                plan = self._plan(f"{line}\n\n{second}\n")
+                self.assertEqual(plan.body.count("check-in:"), 2)
+                with self.assertRaises(ValueError) as raised:
+                    self._check(plan.body)
+                self.assertIn(f"slot {self.SLOT!r} is claimed twice", str(raised.exception))
+
+    def test_a_conflicting_leading_line_is_left_in_place_and_still_refused(self):
+        for name, overrides in (("state", {"state": "failed"}),
+                                ("did", {"did": 7}),
+                                ("blocked", {"blocked": 1}),
+                                ("ack", {"ack": "7889332493"}),
+                                ("next", {"next": "2026-12-22T19:00Z"})):
+            with self.subTest(field=name):
+                authored = self._line(**overrides)
+                plan = self._plan(f"{authored}\n\nthe pass\n")
+                self.assertEqual(plan.body, f"{self._line()}\n\n{authored}\n\nthe pass\n")
+                self.assertIn(authored, plan.body)      # never silently rewritten
+                with self.assertRaises(ValueError) as raised:
+                    self._check(plan.body)
+                self.assertIn(f"slot {self.SLOT!r} is claimed twice", str(raised.exception))
+
+    def test_a_different_slot_is_not_silently_dropped_either(self):
+        authored = self._line(slot="s@2026-12-22T21:00Z")
+        plan = self._plan(f"{authored}\n\nthe pass\n")
+        self.assertEqual(plan.body, f"{self._line()}\n\n{authored}\n\nthe pass\n")
+        self.assertEqual(plan.body.count("check-in:"), 2)
+
+    def test_a_malformed_leading_check_in_line_is_left_for_the_lint(self):
+        for name, authored in (("a count that is not an integer",
+                                "check-in: ok | slot=s@2026-12-22T18:00Z | did=2,3 "
+                                "| blocked=0 | ack=none | next=none"),
+                               ("a line that is not the grammar", "check-in: what")):
+            with self.subTest(malformed=name):
+                plan = self._plan(f"{authored}\nthe pass\n")
+                self.assertIn(authored, plan.body)
+                with self.assertRaises(ValueError) as raised:
+                    self._check(plan.body)
+                self.assertIn("REFUSED: malformed check-in", str(raised.exception))
+
+    def test_the_cli_body_file_path_writes_one_check_in_line(self):
+        import contextlib
+        import io
+
+        from otto import cli
+        from otto.bootstrap import comms as comms_dispatch
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        root = Path(scratch.name).resolve()
+        (root / "otto.toml").write_text(BASE + ROLES + STANDARD, encoding="utf-8")
+        args = _CheckinArgs(root)
+        line = render_checkin(state=args.state, slot=args.slot, did=args.did)
+        note = root / "checkin.md"
+        note.write_text(f"{line}\n\nevidence: did-ref: banodoco/otto#1444\n", encoding="utf-8")
+        args.body_file = note
+        workspace = load_workspace(root)
+        captured = {}
+
+        def fake_prepare(message, **kwargs):
+            captured["message"] = message
+            return object()
+
+        out = io.StringIO()
+        with patch.object(boards, "read_messages", return_value=()), \
+                patch.object(boards, "default_board_reader", return_value=object()), \
+                patch.object(comms_dispatch.board_post, "prepare", side_effect=fake_prepare), \
+                patch.object(comms_dispatch.board_post, "confirm",
+                             return_value=(None, {"url": "https://example.test/1"})), \
+                contextlib.redirect_stdout(out):
+            self.assertEqual(cli._comms_check_in(args, workspace, workspace.config.comms), 0)
+        body = captured["message"].body
+        self.assertEqual(body.count("check-in:"), 1)
+        self.assertEqual(body.splitlines()[0], line)
+        self.assertIn("evidence: did-ref: banodoco/otto#1444", body)
 
 
 class AuthoredCheckinLintTest(unittest.TestCase):
