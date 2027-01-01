@@ -179,8 +179,13 @@ check suite** of the pinned commit (all pages) and refuses `409
 checks_not_green` unless there is at least one and every one has finished as
 `success`, `neutral` or `skipped`. A suite that is still running (a job waiting
 on `needs` has no check run yet) or ended red (a workflow that failed to start)
-refuses too. It then reads the pull request again — same head, same base — and
-merges directly, reporting `green_checks_merge: true`. A listing it cannot read
+refuses too. Two kinds of unfinished suite are exempt, and only while they are
+`queued` with no run count and no check run of their own: those opened by a
+dormant app that never reports (Claude Code), and the one GitHub opens for the
+broker's own App once it holds `checks: write`. The second exemption is matched
+by the App id its own secret already carries, so it costs no extra request. It
+then reads the pull request again — same head, same base — and merges
+directly, reporting `green_checks_merge: true`. A listing it cannot read
 refuses the merge. The check reads need no extra App permission on a public
 repository; a private one needs **Checks** and **Commit statuses: Read**. The
 broker asks for those two read scopes on the merge verb's token and falls back

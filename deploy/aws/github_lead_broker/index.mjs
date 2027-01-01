@@ -194,11 +194,44 @@ const GREEN_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
  * every other unfinished suite blocks a guarded merge, including a suite owned
  * by `github-actions`. Anything not named here (an unknown app, a suite that is
  * `in_progress`, or a queued suite that does carry runs) is never ignored.
+ *
+ * This App is not on the list and must not be: an app is on it when *no* suite
+ * it opens is ever evidence of anything, which is a property of the app, not
+ * of a deployment. The broker's own App is ignored by identity instead (see
+ * {@link isOwnApp}), because one suite it opens -- the run-less `queued` suite
+ * GitHub creates for the `checks: write` it was granted -- is its own bookkeeping
+ * rather than a workflow that has yet to report.
  */
 const DORMANT_CHECK_APPS = new Set(["claude"]);
 
 function positiveId(value) {
   return Number.isSafeInteger(value) && value > 0;
+}
+
+/**
+ * Whether a check suite belongs to this broker's own GitHub App.
+ *
+ * Granting the App `checks: write` makes GitHub open a check suite of its own
+ * on every repository the installation covers -- permanently `queued`, with
+ * `latest_check_runs_count: 0` and nothing to report. On a base with no
+ * trusted-verdict rule there is no publisher for such a suite to outrank, so
+ * `commitChecks` reads it directly and it would otherwise block every guarded
+ * merge on every product repository. The App's id is the one its own secret
+ * already carries, so identity needs no `/app` round trip; the slug is
+ * consulted only when the operator pinned one in `LEAD_APP_LOGIN` (the login
+ * the broker reviews under), and an empty slug matches nothing.
+ *
+ * Identity alone never makes a suite ignorable: the caller still requires
+ * `queued`, no run count and no check run attached to it.
+ *
+ * @param {{id?: unknown, slug?: unknown}|null|undefined} app
+ * @param {number|null} ownAppId
+ * @param {string} ownAppSlug
+ */
+function isOwnApp(app, ownAppId, ownAppSlug) {
+  if (positiveId(ownAppId) && app?.id === ownAppId) return true;
+  return typeof ownAppSlug === "string" && ownAppSlug !== "" &&
+    typeof app?.slug === "string" && app.slug.toLowerCase() === ownAppSlug;
 }
 
 /**
@@ -1203,12 +1236,18 @@ function isUnpermittedScopes(error) {
  */
 class GitHub {
   /**
-   * @param {{fetch: Function, apiBase: string, graphqlUrl: string}} options
+   * @param {{fetch: Function, apiBase: string, graphqlUrl: string,
+   *   ownAppId?: number|null, ownAppSlug?: string}} options
    */
-  constructor({ fetch, apiBase, graphqlUrl }) {
+  constructor({ fetch, apiBase, graphqlUrl, ownAppId = null, ownAppSlug = "" }) {
     this.fetch = fetch;
     this.apiBase = apiBase;
     this.graphqlUrl = graphqlUrl;
+    // This App's own identity, so the run-less suite it opens for itself can be
+    // told apart from a workflow that has not reported yet. The id is the one
+    // the App secret already carries; no `/app` round trip is spent on it.
+    this.ownAppId = ownAppId;
+    this.ownAppSlug = ownAppSlug;
     this.token = null;
   }
 
@@ -1611,11 +1650,17 @@ class GitHub {
         // An unfinished suite always blocks the merge: a workflow that is
         // still `in_progress` (or whose next job has no check run yet) has
         // nothing green to point at, and a suite GitHub has not finished is not
-        // proof of anything. Only a `queued`, run-less suite from an explicitly
-        // dormant non-CI app is ignored -- never `github-actions`, never an
-        // `in_progress` suite, and never an app that is not on the list.
+        // proof of anything. Only a `queued`, run-less suite that nothing runs
+        // in is ignored, and only when the app that opened it is either on the
+        // dormant list or this broker's own App (which opens one for itself on
+        // every repository it holds `checks: write` on, including the
+        // non-verdict bases this branch reads). Never `github-actions`, never
+        // an `in_progress` suite, never a suite that already carries a run, and
+        // never an app that is neither.
         const runs = Number(suite?.latest_check_runs_count ?? 0);
-        if (status === "queued" && runs === 0 && DORMANT_CHECK_APPS.has(suite?.app?.slug)) return [];
+        const runless = runs === 0 && !groups.get(suite.id)?.checks.length;
+        if (status === "queued" && runless &&
+            (DORMANT_CHECK_APPS.has(suite?.app?.slug) || isOwnApp(suite?.app, this.ownAppId, this.ownAppSlug))) return [];
         return [{ name, state: status, green: false, pending: true }];
       }),
     ];
@@ -2044,7 +2089,18 @@ export function createHandler(deps) {
       //    it still cannot write a commit: it lifts the draft flag and nothing
       //    else, and the repository Ruleset/CODEOWNERS gate stays in force.
       const app = await loadApp();
-      const github = new GitHub({ fetch, apiBase: config.apiBase, graphqlUrl: config.graphqlUrl });
+      // This App's own identity, taken from the secret already in hand (no
+      // `/app` round trip) and from the pinned reviewer login when the operator
+      // set one, so `commitChecks` can recognise the run-less suite the App's
+      // own `checks: write` opens on every repository the installation covers.
+      const ownAppId = Number(app.appId);
+      const github = new GitHub({
+        fetch,
+        apiBase: config.apiBase,
+        graphqlUrl: config.graphqlUrl,
+        ownAppId: positiveId(ownAppId) ? ownAppId : null,
+        ownAppSlug: config.appLoginOverride,
+      });
       const jwt = appJwt({ appId: app.appId, privateKey: app.privateKey, now: started });
       const permissions =
         request.operation === "approve_and_automerge"
