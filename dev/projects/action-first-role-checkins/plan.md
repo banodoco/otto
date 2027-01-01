@@ -15,7 +15,7 @@
 
 **Estimate:** Three build cards, one contract checkpoint and one closing review. `RC-1` is a bounded selector change that ships alone; `RC-2` is seven role-page cards, one two-line sender fix, one custodied deletion set and one agent test; `RC-3` is one composer function with six inline edge cases. The honest floor is `RC-1` → `RS1` → `RC-3` → `R`, with `RC-2` running beside `RC-1`.
 
-**Waiting on:** The Lead's confirmation of two custodial boundaries — the shared writer of [`_comms_check_in`](../../../otto/bootstrap/comms.py) against `#1400`'s `RES-4`, and permission to amend `BC-2` in the [comms-lines and CLI pack](../comms-lines-and-cli/tasks.md) — plus the owner's placement ruling on [AF-D1](inputs.md#owner-decisions). Nothing here waits on `#1400` or on `peteromallet/otto-hub#67`: both have landed, and this pack **consumes** them ([§Interfaces and handoff](#interfaces-and-handoff)).
+**Waiting on:** The Lead's confirmation of two custodial boundaries — the shared writer of [`_comms_check_in`](../../../otto/bootstrap/comms.py) against `RES-4` (from `pulse-resolutions`), and permission to amend `BC-2` in the [comms-lines and CLI pack](../comms-lines-and-cli/tasks.md) — plus the owner's placement ruling on [AF-D1](inputs.md#owner-decisions). Both `#1400` and `peteromallet/otto-hub#67` are already merged and consumed ([§Interfaces and handoff](#interfaces-and-handoff)).
 
 ## Outcome and scope
 
