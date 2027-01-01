@@ -28,6 +28,22 @@ asserted here, in the order the card names it:
   predecessor back through a fresh ``GitCoordinationRef`` reader, and a terminal
   acting on the generation it read before the takeover is refused.
 
+HC-4c.2 closes the two gaps the families above left open, both through the same
+real entry point:
+
+* **two hosts *simultaneously* inside the one compare-and-swap window** -- both
+  hosts read generation 0 and reach the atomic step together, and Git itself admits
+  exactly one winner: the loser is refused by the push, writes nothing, is fenced
+  at the generation it read, and cannot displace the live holder even at the live
+  generation;
+* **recovery with empty local state** -- a *fresh process* whose working directory
+  is empty (no coordination file, no cache, no cursor) rebuilds the coordinator
+  seat, its generation and its predecessor from the one ref alone and carries the
+  sibling sub-documents it never touched;
+* **no second CAS implementation** -- the production authority is P4-2a's adapter
+  over the one shared leaf :class:`otto.core.git_cas.GitTreeCas`, the same class
+  the WR-2 document beside it is moved by, with no dual writable fallback.
+
 Every remote read is a real ``git ls-remote``/``fetch``/``push`` against a
 disposable local bare repository: no network, no credential and no GitHub call.
 """
@@ -39,20 +55,32 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 from contextlib import contextmanager, redirect_stderr, redirect_stdout
 from pathlib import Path
+from types import SimpleNamespace
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from otto.bootstrap import chat as chat_bootstrap  # noqa: E402
 from otto.cli import main  # noqa: E402
-from otto.coordination import CoordinationRefused, CoordinationStore  # noqa: E402
+from otto.coordination import (  # noqa: E402
+    CoordinationConflict,
+    CoordinationDocument,
+    CoordinationRefused,
+    CoordinationStore,
+)
+from otto.core.git_cas import GitTreeCas  # noqa: E402
 from otto.exits import FAILURE, OK  # noqa: E402
+from otto.runtime import github_authority  # noqa: E402
 from otto.runtime.github_authority import (  # noqa: E402
     COORDINATOR,
     GIT_DOCUMENT_REF,
+    GIT_RUNTIME_BLOB,
     GitCoordinationRef,
     GitHubBackedAuthority,
     lease_key,
@@ -167,6 +195,12 @@ class CliGitCasTestCase(unittest.TestCase):
         store = CoordinationStore(str(self.remote))
         self.addCleanup(store.close)
         return store.list_refs()
+
+    def ref_sha(self, ref: str = GIT_DOCUMENT_REF) -> str | None:
+        """The one ref's sha as the remote advertises it: the compare-and-swap token."""
+        store = CoordinationStore(str(self.remote), ref=ref)
+        self.addCleanup(store.close)
+        return store.read_raw()[0]
 
     def publish_ref(self, ref: str, payload: str = "{}") -> str:
         """Write one real commit straight onto ``ref``, the way a real writer writes it.
@@ -383,6 +417,233 @@ class TakeOverOverBareGitTests(CliGitCasTestCase):
         held_seat = held.current(key, scope=COORDINATOR)
         self.assertEqual((held_seat.holder, held_seat.generation), ("terminal-b", 2))
         self.assertEqual(self.refs(), [GIT_DOCUMENT_REF])
+
+
+# --------------------------------------------------------------------------- #
+# 6. HC-4c.2 -- two independent hosts *simultaneously* inside the one CAS window.
+# --------------------------------------------------------------------------- #
+class SimultaneousContentionTests(CliGitCasTestCase):
+    """Two hosts in the same compare-and-swap window: exactly one wins the seat.
+
+    ``TwoHostExclusionTests`` is deliberately *sequential*: host B reads after host
+    A has committed, so its refusal is the generation check. The clause HC-4c.2
+    owes is the other interleaving -- both hosts read generation 0 and are inside
+    the atomic step at the same instant -- and it is proved here through the real
+    entry point ``otto.cli.main(["chat", "attach", ...])`` over the bare remote.
+
+    The rendezvous is harness, never a second transport: it wraps the production
+    ``GitCoordinationRef.fetch`` and holds each host at the instant it has read the
+    ref and before it has written, so the two hosts are provably in the window
+    together rather than merely likely to be. Nothing else is replaced -- both hosts
+    run the production read, the production document build and the production
+    ``git push --force-with-lease``, and Git itself decides the winner.
+    """
+
+    def test_two_hosts_inside_one_cas_window_admit_exactly_one_winner(self):
+        barrier = threading.Barrier(2, timeout=30)
+
+        class _RendezvousRef(GitCoordinationRef):
+            """The production transport, held exactly once at the read side of the CAS."""
+
+            def __init__(self, remote, **kwargs):
+                super().__init__(remote, **kwargs)
+                self._synced = False
+
+            def fetch(self):
+                read = super().fetch()
+                if not self._synced:
+                    self._synced = True
+                    barrier.wait()
+                return read
+
+        statuses: dict[str, int] = {}
+
+        def host(holder: str) -> None:
+            statuses[holder] = main(self.chat(
+                "attach", "--holder", holder, "--expected-generation", "0"))
+
+        stdout, stderr = io.StringIO(), io.StringIO()
+        with chat_env(OTTO_CHAT_COORDINATION_GIT=str(self.remote)), \
+                redirect_stdout(stdout), redirect_stderr(stderr), \
+                mock.patch.object(github_authority, "GitCoordinationRef", _RendezvousRef):
+            threads = [threading.Thread(target=host, args=(holder,), name=holder)
+                       for holder in ("terminal-a", "terminal-b")]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(60)
+        hung = [thread.name for thread in threads if thread.is_alive()]
+        self.assertEqual(hung, [], "a contending host never finished")
+        self.assertEqual(sorted(statuses.values()), [OK, FAILURE],
+                         f"{statuses} / {stderr.getvalue()}")
+        winner = next(holder for holder, status in statuses.items() if status == OK)
+        loser = next(holder for holder, status in statuses.items() if status != OK)
+        # The loser was refused by the *push*, which is reachable only if its read
+        # preceded the winner's write: the two truly contended inside one window.
+        self.assertIn("moved under this writer", stderr.getvalue())
+        self.assertIn("nothing was written", stderr.getvalue())
+
+        # One seat, at generation 1, held by the winner.
+        key = lease_key(REPO_ID, ISSUE)
+        authority = self.authority()
+        seat = authority.current(key, scope=COORDINATOR)
+        self.assertEqual((seat.holder, seat.generation), (winner, 1))
+        self.assertEqual(authority.generation(key, scope=COORDINATOR), 1)
+        self.assertEqual(self.refs(), [GIT_DOCUMENT_REF])
+
+        # The loser wrote nothing: the document names the winner's lease and no
+        # other, and never names the loser at all.
+        reader = GitCoordinationRef(str(self.remote))
+        self.addCleanup(reader.close)
+        _sha, blobs = reader.read_tree()
+        document = json.loads(blobs[GIT_RUNTIME_BLOB].decode("utf-8"))
+        self.assertEqual([lease["holder"] for lease in document["leases"]], [winner])
+        self.assertNotIn(loser, json.dumps(document))
+
+        # The loser is fenced: the generation it read is spent ...
+        before = self.ref_sha()
+        stale_status, _out, stale_err = self.invoke(
+            self.chat("attach", "--holder", loser, "--expected-generation", "0"),
+            env={"OTTO_CHAT_COORDINATION_GIT": str(self.remote)})
+        self.assertEqual(stale_status, FAILURE)
+        self.assertIn("stale", stale_err)
+        # ... and even the live generation does not yield the seat: only an
+        # explicit, fenced takeover may displace a live holder.
+        live_status, _out2, live_err = self.invoke(
+            self.chat("attach", "--holder", loser, "--expected-generation", "1"),
+            env={"OTTO_CHAT_COORDINATION_GIT": str(self.remote)})
+        self.assertEqual(live_status, FAILURE)
+        self.assertIn("displacing it needs an explicit, fenced takeover", live_err)
+        self.assertEqual(self.ref_sha(), before)
+
+
+# --------------------------------------------------------------------------- #
+# 7. HC-4c.2 -- recovery with empty local state, from the ref alone.
+# --------------------------------------------------------------------------- #
+class EmptyLocalStateRecoveryTests(CliGitCasTestCase):
+    """A host with **no local state at all** rebuilds the seat from the ref alone.
+
+    ``SharedRefInteropTests`` showed recovery of the creation-intent sub-document
+    only. What HC-4c.2 owes is the coordination document itself, through the
+    production entry point: a *fresh process* whose working directory is empty --
+    no ``--coordination`` file, no cache, no cursor -- reads the seat, its
+    generation and its predecessor from the one ref, fences it in one
+    compare-and-swap, and carries the sibling sub-document it never touched.
+    """
+
+    def test_a_fresh_process_rebuilds_the_seat_and_its_siblings_from_the_ref(self):
+        # The one ref already carries the WR-2 document, written by the other
+        # transport -- the sibling a rebuild must not drop ...
+        store = CoordinationStore(str(self.remote), ref=GIT_DOCUMENT_REF)
+        self.addCleanup(store.close)
+        store.record_delivery("delivery-1", now=1000.0)
+
+        # ... and the terminal takes the coordinator seat beside it through the real
+        # CLI, over the durable Git transport.
+        status, _out, err = self.invoke(
+            self.chat("attach", "--holder", "terminal-a", "--expected-generation", "0"),
+            env={"OTTO_CHAT_COORDINATION_GIT": str(self.remote)})
+        self.assertEqual(status, OK, err)
+        reader = GitCoordinationRef(str(self.remote))
+        self.addCleanup(reader.close)
+        self.assertEqual(sorted(reader.read_tree()[1]), sorted([store.blob, GIT_RUNTIME_BLOB]))
+
+        # A fresh process, in an empty directory it does not share with the first
+        # host: nothing but the Git remote is carried over.
+        scratch = self.dir / "scratch"
+        scratch.mkdir()
+        env = {name: value for name, value in os.environ.items() if name not in CHAT_ENV}
+        env.update(IDENTITY)
+        env.update({"PYTHONPATH": str(ROOT), "OTTO_CHAT_COORDINATION_GIT": str(self.remote)})
+        result = subprocess.run(
+            [sys.executable, "-m", "otto",
+             *self.chat("take-over", "--holder", "terminal-b",
+                        "--expected-generation", "1", "--json")],
+            check=False, cwd=scratch, text=True, input="", capture_output=True, env=env)
+        self.assertEqual(result.returncode, OK, result.stderr)
+        payload = json.loads(result.stdout)
+        self.assertEqual((payload["seat"], payload["holder"], payload["generation"],
+                          payload["predecessor"]),
+                         ("coordinator", "terminal-b", 2, "terminal-a"))
+
+        # Nothing local was written: the fresh host's own directory is still empty.
+        self.assertEqual(list(scratch.iterdir()), [])
+        # The rebuild carried every sub-document on the ref: the seat moved, and the
+        # WR-2 document this host never touched is still there, intact.
+        self.assertEqual(store.read().receipts, ("delivery-1",))
+        self.assertEqual(sorted(reader.read_tree()[1]), sorted([store.blob, GIT_RUNTIME_BLOB]))
+        self.assertEqual(self.refs(), [GIT_DOCUMENT_REF])
+        # And the seat it built is exactly the one the ref holds, read back cold.
+        seat = self.authority().current(lease_key(REPO_ID, ISSUE), scope=COORDINATOR)
+        self.assertEqual((seat.holder, seat.generation, seat.predecessor),
+                         ("terminal-b", 2, "terminal-a"))
+
+
+# --------------------------------------------------------------------------- #
+# 8. HC-4c.2 -- exactly one CAS: the adapter is P4-2a's and there is no fallback.
+# --------------------------------------------------------------------------- #
+class SingleCasLeafTests(CliGitCasTestCase):
+    """The chat authority is P4-2a's adapter over the one shared CAS leaf.
+
+    HC-4c.2 must not implement its own ``GitHubCoordinationRef``. What is asserted
+    here is the identity of the production wiring's atomic step -- the shared
+    dependency-free leaf :class:`otto.core.git_cas.GitTreeCas`, the *same* class the
+    WR-2 document beside it is moved by -- that the one code-level spelling of the
+    conditional push lives in that leaf, and that naming both transports is refused
+    outright rather than resolved into a writable fallback.
+    """
+
+    def test_the_chat_authority_is_p4_2a_adapter_over_the_one_cas_leaf(self):
+        with chat_env(OTTO_CHAT_COORDINATION_GIT=str(self.remote)):
+            authority = chat_bootstrap._chat_authority(SimpleNamespace(coordination=None))
+        self.addCleanup(authority.ref.close)
+        self.assertIs(type(authority.ref), GitCoordinationRef)
+        self.assertIs(type(authority.ref._cas), GitTreeCas)
+        self.assertEqual(GitTreeCas.__module__, "otto.core.git_cas")
+        # The writer of the *sibling* document at the one ref holds the same leaf
+        # class, so the two documents cannot drift onto two compare-and-swaps.
+        store = CoordinationStore(str(self.remote), ref=GIT_DOCUMENT_REF)
+        self.addCleanup(store.close)
+        self.assertIs(type(store._cas), GitTreeCas)
+        # No second CAS on this path: the one code-level spelling of the atomic step
+        # is the leaf's, and each transport only reaches it.
+        for name in ("otto/coordination.py", "otto/core/git_cas.py",
+                     "otto/runtime/github_authority.py", "otto/runtime/quick_chat_open.py",
+                     "otto/bootstrap/chat.py"):
+            source = (ROOT / name).read_text(encoding="utf-8")
+            if name.endswith("core/git_cas.py"):
+                self.assertIn('"--force-with-lease={ref}:', source)
+                continue
+            self.assertNotIn('"--force-with-lease=', source)
+            self.assertNotIn("def write_tree", source)
+        # A dual writable fallback would be a second transport on the authority:
+        # naming both is refused, and nothing is written on either.
+        with chat_env(OTTO_CHAT_COORDINATION_GIT=str(self.remote)), \
+                self.assertRaises(ValueError) as caught:
+            chat_bootstrap._chat_authority(
+                SimpleNamespace(coordination=self.dir / "document.json"))
+        self.assertIn("never both", str(caught.exception))
+        self.assertFalse((self.dir / "document.json").exists())
+        self.assertEqual(self.refs(), [])
+
+    def test_one_lease_moves_both_documents_at_the_one_ref(self):
+        store = CoordinationStore(str(self.remote), ref=GIT_DOCUMENT_REF)
+        self.addCleanup(store.close)
+        store.record_delivery("delivery-1", now=1.0)
+        etag = store.read_raw()[0]          # the token a WR-2 writer based its write on
+
+        # The runtime transport writes the *other* document at the same ref ...
+        authority = self.authority()
+        authority.record_ask(REPO, ISSUE, 101, now=2.0)
+
+        # ... which spends the WR-2 writer's token: its conditional write is refused
+        # by the one lease, and neither document is disturbed.
+        document = CoordinationDocument(receipts=("delivery-2",))
+        with self.assertRaises(CoordinationConflict):
+            store.write_raw({store.blob: json.dumps(document.to_dict()).encode("utf-8")},
+                            expected=etag)
+        self.assertEqual(store.read().receipts, ("delivery-1",))
+        self.assertEqual([a["comment_id"] for a in self.authority().snapshot().asks], [101])
 
 
 if __name__ == "__main__":
