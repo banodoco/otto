@@ -15,7 +15,7 @@
 
 **Estimate:** Five remaining Otto implementation cards, one Astrid-owned qualification and the reserved final review. Re-estimate after the first controller proof.
 
-**Waiting on:** The Lead and orchestrator reconcile the [amendment](inputs.md#controller-amendment) against current custody before dispatch. Start with MA-6. Astrid’s release decision affects MA-7b only. Track work in [tasks.md](tasks.md).
+**Waiting on:** the [amendment](inputs.md#controller-amendment) reconciliation against current custody, held by the Lead and orchestrator, before MA-6 dispatches. MA-6’s evidence record is open at [#1421](https://github.com/banodoco/otto/pull/1421), and any remaining production controller edit is `otto-chairman` custody rather than this lane’s ([#175](https://github.com/banodoco/otto/issues/175)). Astrid’s release decision affects MA-7b only. Track work in [tasks.md](tasks.md).
 
 ## Outcome and scope
 

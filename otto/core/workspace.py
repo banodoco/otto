@@ -184,6 +184,10 @@ class RuntimeConfig:
     capabilities: tuple[str, ...] = ()
     git_lfs: bool = False
     setup_cmd: str | None = None
+    #: WR-9: how long an idle host is kept warm for reuse before it is stopped
+    #: ([runtime].warm_minutes). ``None`` is a workspace that declared nothing,
+    #: which keeps today's behaviour: nothing is kept warm.
+    warm_minutes: int | None = None
 
 
 class UnverifiedRuntime(ValueError):

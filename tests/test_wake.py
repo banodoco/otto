@@ -28,6 +28,11 @@ What is asserted here:
   exclusive ownership, and it refuses for a wrong sender, a stale generation,
   an expired lease, an unacknowledged checkpoint and a shared or reassigned
   host.
+* WR-9's declared ``[runtime].warm_minutes`` window is the one comparison that
+  decides an idle host's fate at the seam: inside it no stop is issued and the
+  driver is not touched, at or past it the stop above runs exactly once, and
+  every ordered gate still refuses inside it. A workspace that declares no
+  window stops exactly as it did before.
 * SR-3, SR-4 and RT-2 to RT-4 are *declared* hooks. None is implemented or
   imported by this seam, and asking for an unimplemented one refuses rather than
   silently succeeding.
@@ -48,6 +53,7 @@ from unittest import mock
 
 
 from otto import wake
+from otto.config import load_workspace
 from otto.packs.boards import boards
 from otto.hosts import worker_checkpoint, worker_health
 from otto.runtime import launch as launch_runtime, schedules
@@ -1015,6 +1021,178 @@ class SafeStopTests(unittest.TestCase):
         self.assertEqual(source.count("driver.stop("), 1)
         body = source.split("def stop_owned_instance")[1].split("\ndef ")[0]
         self.assertNotIn("finally", body)
+
+
+class WarmWindowTests(unittest.TestCase):
+    """WR-9: the one comparison that decides whether an idle host is stopped."""
+
+    def test_a_workspace_that_declared_nothing_is_never_inside_a_window(self):
+        self.assertFalse(wake.WarmWindow().covers(idle_since=1000.0, now=1000.0))
+        self.assertFalse(wake.WarmWindow(None).covers(idle_since=0.0, now=10 ** 9))
+
+    def test_inside_the_window_is_kept_warm_and_at_or_past_it_is_not(self):
+        window = wake.WarmWindow(5)
+        self.assertEqual(window.seconds, 300.0)
+        self.assertTrue(window.covers(idle_since=1000.0, now=1000.0))
+        self.assertTrue(window.covers(idle_since=1000.0, now=1299.5))
+        self.assertFalse(window.covers(idle_since=1000.0, now=1300.0))
+        self.assertFalse(window.covers(idle_since=1000.0, now=1300.5))
+
+    def test_a_declared_zero_window_keeps_nothing_warm(self):
+        self.assertFalse(wake.WarmWindow(0).covers(idle_since=1000.0, now=1000.0))
+
+    def test_a_negative_window_is_refused_rather_than_read(self):
+        with self.assertRaises(wake.WakeRefused) as caught:
+            wake.WarmWindow(-1)
+        self.assertIn("warm window cannot be negative", str(caught.exception))
+
+    def test_a_window_that_is_not_a_number_is_refused_rather_than_read(self):
+        for value in ("5", True, [5]):
+            with self.subTest(value=value):
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    wake.WarmWindow(value)
+                self.assertIn("warm_minutes must be a number", str(caught.exception))
+
+
+class WarmStopTests(unittest.TestCase):
+    """WR-9: the declared window at the real wake/stop seam."""
+
+    def setUp(self):
+        self.temporary = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.temporary, True)
+        self.checkpoints = make_checkpoint(Path(self.temporary) / "checkpoints")
+        self.clock = 1000.0
+        self.driver = FakeDriver({"op-1": {
+            "operation_id": "op-1",
+            "resource_id": "otto-ec2/i-0123456789abcdef0/job/command",
+            "cluster": "i-0123456789abcdef0", "generation": 1, "state": "running"}})
+        self.ack = wake.acknowledge_checkpoint(self.checkpoints, attempt_id="att-1",
+                                               read_at=self.clock)
+
+    def ownership(self, **overrides):
+        values = {"operation_id": "op-1",
+                  "resource_id": "otto-ec2/i-0123456789abcdef0/job/command",
+                  "instance_id": "i-0123456789abcdef0"}
+        values.update(overrides)
+        return wake.ExclusiveOwnership(**values)
+
+    def declaring(self, warm_minutes=None):
+        """A real workspace declaration, loaded by the one loader in otto/config.py."""
+
+        self.root = Path(self.temporary) / "workspace"
+        self.root.mkdir(exist_ok=True)
+        declared = ("" if warm_minutes is None
+                    else f"\n[runtime]\nwarm_minutes = {warm_minutes}\n")
+        (self.root / "otto.toml").write_text(
+            'version = 1\n\n[workspace]\nname = "sample"\nskill_namespace = "sample-"\n'
+            + declared, encoding="utf-8")
+        return load_workspace(self.root)
+
+    def boot(self, warm_minutes):
+        """Boot through the real seam, built with the declared window and a clock."""
+
+        self.seam = seam(self.temporary, reader=trigger_reader(),
+                         checkpoint_store=self.checkpoints, warm_minutes=warm_minutes,
+                         clock=lambda: self.clock)
+        return self.seam.boot(request(attempt_id="att-1"), now=self.clock)
+
+    def stop(self, booted, **overrides):
+        """The seam's own exit, read at the injected clock."""
+
+        values = {"ack": self.ack, "ownership": self.ownership(), "driver": self.driver}
+        values.update(overrides)
+        return self.seam.exit(booted, **values)
+
+    def test_a_declared_window_keeps_a_host_warm_inside_it_and_stops_it_after(self):
+        workspace = self.declaring(warm_minutes=5)
+        self.assertEqual(workspace.runtime.warm_minutes, 5)
+        booted = self.boot(workspace.runtime.warm_minutes)
+
+        self.clock += 120.0                    # the host is still inside the window
+        kept = self.stop(booted)
+        self.assertTrue(kept["kept_warm"])
+        self.assertEqual(kept["warm_until"], 1300.0)
+        self.assertEqual(self.driver.stops, [])
+
+        self.clock += 60.0                     # 180 s in: still inside it
+        self.assertTrue(self.stop(booted)["kept_warm"])
+        self.assertEqual(self.driver.stops, [])
+
+        self.clock = 1300.0                    # at its end the existing stop runs
+        receipt = self.stop(booted)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertEqual(len(self.driver.stops), 1)
+        self.assertEqual(self.driver.stops[0]["operation_id"], "op-1")
+        self.assertEqual(self.driver.stops[0]["expected_resource_id"],
+                         "otto-ec2/i-0123456789abcdef0/job/command")
+
+    def test_a_window_that_has_elapsed_stops_the_host_exactly_once(self):
+        booted = self.boot(self.declaring(warm_minutes=5).runtime.warm_minutes)
+        self.clock = 1000.0 + 300.001
+        receipt = self.stop(booted)
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertEqual(len(self.driver.stops), 1)
+
+    def test_a_workspace_that_declares_nothing_stops_exactly_as_it_does_today(self):
+        workspace = self.declaring()
+        self.assertIsNone(workspace.runtime.warm_minutes)
+        booted = self.boot(workspace.runtime.warm_minutes)
+        receipt = self.stop(booted)            # the clock never moved: the earliest exit
+        self.assertEqual(receipt["state"], "stopped")
+        self.assertEqual(len(self.driver.stops), 1)
+        self.assertNotIn("kept_warm", receipt)
+
+    def test_the_seam_holds_the_window_it_was_built_with(self):
+        self.assertEqual(seam(self.temporary, reader=trigger_reader(), warm_minutes=5).warm,
+                         wake.WarmWindow(5))
+        self.assertEqual(seam(self.temporary, reader=trigger_reader()).warm, wake.WarmWindow())
+
+    def test_the_wake_verb_reads_the_declared_window_from_its_workspace(self):
+        self.declaring(warm_minutes=20)
+        self.assertEqual(wake.declared_warm_window(self.root), wake.WarmWindow(20))
+        # A directory that declares no workspace is no declaration at all.
+        self.assertEqual(wake.declared_warm_window(Path(self.temporary)), wake.WarmWindow())
+
+    def test_a_superseded_lease_still_refuses_inside_a_declared_window(self):
+        booted = self.boot(self.declaring(warm_minutes=30).runtime.warm_minutes)
+        self.clock += 60.0
+        self.seam.release(booted, now=self.clock)
+        successor = self.seam.leases.acquire(
+            role="manager", session="sess-2", account="acct-1", wake_id="wake-2",
+            now=self.clock, ttl_seconds=600.0)
+        self.assertEqual(successor.generation, 2)
+        with self.assertRaises(wake.WakeRefused) as caught:
+            self.stop(booted)
+        self.assertIn("superseded", str(caught.exception))
+        self.assertEqual(self.driver.stops, [])
+
+    def test_an_expired_lease_still_refuses_inside_a_declared_window(self):
+        booted = self.boot(self.declaring(warm_minutes=30).runtime.warm_minutes)
+        self.clock = 1000.0 + wake.DEFAULT_TTL_SECONDS
+        with self.assertRaises(wake.WakeRefused) as caught:
+            self.stop(booted)
+        self.assertIn("expired holder never acts", str(caught.exception))
+        self.assertEqual(self.driver.stops, [])
+
+    def test_a_missing_acknowledgement_still_refuses_inside_a_declared_window(self):
+        booted = self.boot(self.declaring(warm_minutes=30).runtime.warm_minutes)
+        self.clock += 60.0
+        with self.assertRaises(wake.WakeRefused) as caught:
+            self.stop(booted, ack=None)
+        self.assertIn("durable checkpoint acknowledgement", str(caught.exception))
+        self.assertEqual(self.driver.stops, [])
+
+    def test_a_shared_reassigned_or_non_exclusive_host_still_refuses_inside_a_window(self):
+        booted = self.boot(self.declaring(warm_minutes=30).runtime.warm_minutes)
+        self.clock += 60.0
+        for ownership, reason in ((self.ownership(shared=True), "shared host"),
+                                  (self.ownership(reassigned=True), "reassigned"),
+                                  (self.ownership(exclusive=False), "not exclusively owned")):
+            with self.subTest(reason=reason):
+                with self.assertRaises(wake.WakeRefused) as caught:
+                    self.stop(booted, ownership=ownership)
+                self.assertIn(reason, str(caught.exception))
+        self.assertEqual(self.driver.stops, [])
 
 
 class HookTests(unittest.TestCase):

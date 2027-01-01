@@ -240,8 +240,15 @@ def _slot(route, slot, session, now):
         raise ValueError("Use the existing check-in slot with --managed SLOT")
     if route.host_bound:
         owner, _, stamp = slot.partition("@")
-        if not stamp or (owner != "slot:" + route.assignment and owner not in route.schedule_ids):
-            raise ValueError("Slot does not belong to this assignment")
+        if not stamp:
+            raise ValueError(
+                f"Slot {slot!r} has no UTC timestamp; the managed check-in needs "
+                f"<owner>@<UTC>")
+        if owner != "slot:" + route.assignment and owner not in route.schedule_ids:
+            raise ValueError(
+                f"Slot owner {owner!r} is not declared for this assignment; accepted "
+                f"owners are `slot:{route.assignment}` or an id listed in "
+                f"schedule_ids, currently {list(route.schedule_ids)}")
         if not -120 <= (now - instant(stamp)).total_seconds() <= 7200:
             raise ValueError("Slot is outside this check-in window")
         runtime = os.environ.get("OTTO_LANE_ROLE")
@@ -308,15 +315,23 @@ def _respond(args, workspace, binding, now):
     return response
 
 
-def _message(post, route):
+def _malformed_check_in(post, error):
+    """One check-in-shaped post the codec refuses, named for the reader.
+
+    The board grammar is the one this reader parses, so a post written in it
+    that will not parse is a real check-in that never landed: it is named with
+    its comment URL and the parse error rather than dropped in silence, and the
+    rest of the history is still returned.
+    """
+    return f"Malformed check-in at {post.url} (comment {post.comment_id}): {error}"
+
+
+def _message(post, route, extra_types=None):
     if (post.edited or post.type != "STATUS" or post.run != route.mailbox_run
             or post.board != f"{route.repo}#{route.issue}" or post.role != route.assignment
             or not route.trusted or login(post.author) not in {login(x) for x in route.trusted}):
         return None
-    try:
-        msg = parse_message(post.body)
-    except BoardFormatError:
-        return None
+    msg = parse_message(post.body, extra_types=extra_types)
     # Legacy check-ins sometimes describe the host. This only establishes
     # last board activity. A managed receipt requires the canonical session.
     matches = msg.from_session == route.session or (
@@ -351,6 +366,10 @@ class Observations:
 
     def __init__(self, workspace, routes, *, verify_historical=None, read_publication=None):
         self.workspace = workspace
+        # One reader, one grammar: this reader parses with the workspace's own declared
+        # board types, as every other board reader does (`bootstrap/pulse.py`, the wake
+        # reader), so a declared type is never refused here as a malformed check-in.
+        self.extra_types = workspace.config.board_type_extensions
         self.routes = routes
         self.contacts = routes
         self.directory = _routes(workspace)
@@ -418,9 +437,17 @@ class Observations:
             route = self.routes.get(post.role)
             if not route:
                 continue
-            msg = _message(post, route)
+            try:
+                msg = _message(post, route, self.extra_types)
+            except BoardFormatError as exc:
+                self.history_gaps.append(_malformed_check_in(post, exc))
+                continue
             if not msg:
-                record = self._historical(post, route)
+                try:
+                    record = self._historical(post, route)
+                except BoardFormatError as exc:
+                    self.history_gaps.append(_malformed_check_in(post, exc))
+                    continue
                 if record:
                     self.records.append(record)
                 continue
@@ -512,10 +539,7 @@ class Observations:
                 or post.board != f"{route.repo}#{route.issue}" or post.role != route.assignment
                 or not writer.has_reviews(post.body)):
             return None
-        try:
-            msg = parse_message(post.body)
-        except BoardFormatError:
-            return None
+        msg = parse_message(post.body, extra_types=self.extra_types)
         checkin = parse_checkin(msg.body)
         data = writer.decode_reviews(msg.body)
         if not checkin or not data:

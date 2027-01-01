@@ -1964,6 +1964,178 @@ class RepoModeFastForwardShellTests(unittest.TestCase):
 
 
 # --------------------------------------------------------------------------- #
+# `astrid` mode's shared checkout, parked on the residue of a merged records PR.
+# The fleet opens its own records PRs from `$HOME/astrid/astrid-dev`, so the next
+# wake often finds that checkout clean and still checked out on `records/<...>` —
+# and `pull --ff-only origin main` then acts on *that* branch, so a branch whose
+# commits `origin/main` already contains is reported as a stale checkout
+# (`CHECKOUT_STALE` / `WORKSPACE_REJECTED`, `peteromallet/2nd-Renaissance-Man#22`).
+# Proved over a real bare origin and a real clone of it, with the gate's own
+# `astrid_checkout` step, against the pinned interpreter it already holds.
+# --------------------------------------------------------------------------- #
+#: The pinned interpreter's `otto`, as the gate's own probe runs it: `settings
+#: --help` always answers, and `--root <workspace> settings` accepts exactly the
+#: workspace `origin/main` carries — the fixture's model of `WORKSPACE_REJECTED`.
+FAKE_ASTRID_OTTO = r"""#!/bin/sh
+root=""
+if [ "$1" = --root ]; then root="$2"; shift 2; fi
+case "$1" in
+    settings) [ "$2" = --help ] && exit 0
+              [ -n "$root" ] && grep -q 'workspace = "ok"' "$root/otto.toml" 2>/dev/null ;;
+    *) exit 0 ;;
+esac
+"""
+
+
+@unittest.skipUnless(shutil.which("bash") and shutil.which("git") and hasattr(os, "geteuid")
+                     and os.geteuid() != 0, "needs bash, git and an unprivileged user")
+class AstridCheckoutShellTests(unittest.TestCase):
+    """A merged records branch is recovered; a dirty or unmerged one is never forced."""
+
+    PIN_A = "a" * 40
+    PIN_B = "b" * 40
+    BRANCH = "records/149-mod5b-agent-hosted-proof"
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self._tmp.cleanup)
+        self.tmp = Path(self._tmp.name)
+        self.home = self.tmp / "home"
+        self.home.mkdir()
+        self.scratch = self.tmp / "scratch"
+        self.scratch.mkdir()
+        self.store = self.tmp / "store"
+        self.store.mkdir()
+        # A host whose GitHub wrapper already works, over a bundle whose overlay is
+        # never run: the gate faults on nothing but the checkout under test.
+        self.bundle = self.tmp / "bundle"
+        shutil.copytree(BUNDLE, self.bundle, ignore=shutil.ignore_patterns("__pycache__"))
+        (self.bundle / "gh-overlay.sh").write_text("#!/bin/sh\nexit 1\n")
+        wrapper = self.home / ".local" / "bin"
+        wrapper.mkdir(parents=True)
+        for name in ("github-worker.py", "gh", "omp-git-credential"):
+            (wrapper / name).write_text("#!/bin/sh\n# omp-astrid-github previous working wrapper\nexit 0\n")
+            (wrapper / name).chmod(0o700)
+        self.env = {
+            "PATH": os.environ["PATH"], "HOME": str(self.home), "LANG": "C.UTF-8",
+            "TICK_PRELUDE_SCRATCH_ROOT": str(self.scratch), "TICK_PRELUDE_MIN_FREE_KIB": "0",
+            "AWS_REGION": "us-east-1", "GIT_TERMINAL_PROMPT": "0",
+            "AWS_EC2_METADATA_DISABLED": "true", "AWS_CONFIG_FILE": os.devnull,
+            "AWS_SHARED_CREDENTIALS_FILE": os.devnull,
+            "OTTO_BOARD_SEND_STORE": str(self.store / "send.sqlite3"),
+        }
+        # An astrid-dev-shaped origin: `otto.toml` **at the root** is astrid's own pin
+        # file, and `workspace = "ok"` is what the new otto accepts and the old
+        # workspace does not — the fixture's model of the gate's own `settings` probe.
+        self.origin = self.tmp / "astrid-dev.git"
+        git_do("init", "--quiet", "--bare", "--initial-branch", "main", str(self.origin))
+        self.seed = self.tmp / "seed"
+        git_do("clone", "--quiet", str(self.origin), str(self.seed))
+        self.write_pin(self.seed, self.PIN_A, accepted=False)
+        (self.seed / "README.md").write_text("banodoco/astrid-dev\n")
+        git_run(self.seed, "add", "-A")
+        git_run(self.seed, "commit", "--quiet", "-m", "astrid-dev: pin A")
+        git_run(self.seed, "push", "--quiet", "origin", "main")
+        # The host's shared checkout, one commit behind the origin it will be judged by.
+        self.checkout = self.home / "astrid" / "astrid-dev"
+        git_do("clone", "--quiet", str(self.origin), str(self.checkout))
+        self.behind = git_run(self.checkout, "rev-parse", "HEAD")
+        # The push that moves the pin and the workspace files together.
+        self.write_pin(self.seed, self.PIN_B, accepted=True)
+        git_run(self.seed, "add", "-A")
+        git_run(self.seed, "commit", "--quiet", "-m", "astrid-dev: pin B")
+        git_run(self.seed, "push", "--quiet", "origin", "main")
+        self.ahead = git_run(self.seed, "rev-parse", "HEAD")
+        self.assertNotEqual(self.behind, self.ahead)
+        self.install_pin(self.PIN_B)
+
+    @staticmethod
+    def write_pin(repo: Path, pin: str, *, accepted: bool) -> None:
+        """One `otto.toml` pin state, whose workspace the new otto accepts or not."""
+        (repo / "otto.toml").write_text(
+            ('workspace = "ok"\n' if accepted else "") + f'[otto]\ncommit = "{pin}"\n')
+
+    def install_pin(self, pin: str) -> None:
+        """The shared interpreter, already holding ``pin``: this run installs nothing."""
+        dist = (self.home / "astrid" / "astrid-dev.env" / "otto-pinned" / "lib" / "python3"
+                / "site-packages" / "banodoco_otto-0.8.0.dist-info")
+        dist.mkdir(parents=True)
+        (dist / "direct_url.json").write_text(
+            json.dumps({"url": "x", "vcs_info": {"vcs": "git", "commit_id": pin}}))
+        otto = self.home / "astrid" / "astrid-dev.env" / "otto-pinned" / "bin" / "otto"
+        otto.parent.mkdir(parents=True, exist_ok=True)
+        otto.write_text(FAKE_ASTRID_OTTO)
+        otto.chmod(0o700)
+
+    def prelude(self, **extra: str) -> subprocess.CompletedProcess:
+        env = {**self.env, **extra}
+        env = {key: value for key, value in env.items() if value is not None}
+        return subprocess.run(["bash", str(self.bundle / "tick-prelude.sh"), "astrid"],
+                              cwd=self.home, env=env, capture_output=True, text=True, timeout=120)
+
+    @staticmethod
+    def readiness(done: subprocess.CompletedProcess) -> dict:
+        found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", evaluated(done))
+        assert found, done.stdout
+        return json.loads(found[-1])
+
+    def park_on_records_branch(self) -> None:
+        git_run(self.checkout, "checkout", "--quiet", "-b", self.BRANCH)
+
+    def test_a_clean_checkout_parked_on_a_merged_records_branch_returns_to_main(self):
+        self.park_on_records_branch()
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.behind)
+        done = self.prelude()
+        # The residue is named, the checkout ends up on `main` at the commit
+        # `origin/main` declares, and the pin it runs is the one that commit declares.
+        self.assertIn(f"moved {self.checkout} from {self.BRANCH} "
+                      "(already in origin/main) back to main", done.stderr)
+        self.assertEqual(git_run(self.checkout, "symbolic-ref", "--short", "HEAD"), "main")
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.ahead)
+        self.assertIn('workspace = "ok"', (self.checkout / "otto.toml").read_text())
+        self.assertEqual(git_run(self.checkout, "rev-parse", self.BRANCH), self.behind,
+                         "the merged branch itself is left exactly where it was")
+        self.assertNotIn("CHECKOUT_STALE", done.stdout + done.stderr)
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"]), ("ready", None), done.stderr)
+        self.assertEqual((ready["declared_pin"], ready["observed_pin"]), (self.PIN_B, self.PIN_B))
+        self.assertEqual(done.returncode, 0, done.stderr)
+
+    def test_a_dirty_checkout_on_a_merged_branch_is_left_alone_and_still_faults(self):
+        self.park_on_records_branch()
+        # Uncommitted work on the very file the incoming commit rewrites: the move is
+        # never bought with a host's work, and the drift check still reports the host.
+        with (self.checkout / "otto.toml").open("a") as handle:
+            handle.write("# wip the wake must keep\n")
+        done = self.prelude()
+        self.assertNotIn(f"moved {self.checkout} from", done.stderr)
+        self.assertIn(f"left {self.checkout} as it is", done.stderr)
+        self.assertEqual(git_run(self.checkout, "symbolic-ref", "--short", "HEAD"), self.BRANCH)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), self.behind)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "main"), self.behind)
+        self.assertIn("# wip the wake must keep", (self.checkout / "otto.toml").read_text())
+        self.assertIn("CHECKOUT_STALE", done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
+
+    def test_a_clean_checkout_on_an_unmerged_branch_is_left_alone_and_still_faults(self):
+        self.park_on_records_branch()
+        (self.checkout / "unmerged.txt").write_text("work origin/main does not have\n")
+        git_run(self.checkout, "add", "-A")
+        git_run(self.checkout, "commit", "--quiet", "-m", "records: work origin/main does not have")
+        local = git_run(self.checkout, "rev-parse", "HEAD")
+        done = self.prelude()
+        # A clean tree is not enough: a commit origin/main does not have is never
+        # abandoned, and the drift check reports the checkout exactly as before.
+        self.assertNotIn(f"moved {self.checkout} from", done.stderr)
+        self.assertEqual(git_run(self.checkout, "symbolic-ref", "--short", "HEAD"), self.BRANCH)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "HEAD"), local)
+        self.assertEqual(git_run(self.checkout, "rev-parse", "main"), self.behind)
+        self.assertTrue((self.checkout / "unmerged.txt").exists())
+        self.assertIn("CHECKOUT_STALE", done.stderr)
+        self.assertEqual(done.returncode, 1, done.stderr)
+
+
+# --------------------------------------------------------------------------- #
 # The release's `github-worker.py`, lifted out of the `gh-overlay.sh` heredoc that
 # installs it, so every refusal below is proved against the bytes a host runs.
 # --------------------------------------------------------------------------- #

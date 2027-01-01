@@ -17,7 +17,8 @@ from unittest.mock import patch
 
 from otto import cli
 from otto.config import load_workspace
-from otto.packs.boards.boards import BoardMessage, format_message, parse_message
+from otto.packs.boards.boards import (BoardFormatError, BoardMessage, format_message,
+                                      parse_message)
 from otto.packs.boards import reviews as writer
 from otto.pulse_events import ChildRow, Concern, PulseV2, _Post
 from otto.pulse_review_cli import _routes
@@ -430,6 +431,103 @@ board = "acme/hub#1"
             self.assertEqual(len(cold.records), 1)
             self.assertTrue(cold.history_gaps)
 
+    def malformed_check_in(self):
+        """A valid check-in beside the same post with a header the codec refuses."""
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        valid = self.posts[0]
+        body = valid.body.replace("type: STATUS\n", "type: STATUS\nactivity: blocked\n")
+        self.assertRaises(BoardFormatError, parse_message, body)
+        malformed = valid._replace(
+            comment_id=4242, url="https://github.com/acme/team/issues/11#issuecomment-4242",
+            body=body)
+        return malformed, valid
+
+    def test_unparseable_check_in_is_named_and_the_rest_of_the_history_is_returned(self):
+        from otto.pulse_review_cli import Observations
+
+        malformed, valid = self.malformed_check_in()
+        observed = Observations(load_workspace(self.root), self.routes)
+        observed([malformed, valid], {"acme/team#11", "acme/team#12"})
+        self.assertEqual([record["url"] for record in observed.records], [valid.url])
+        self.assertEqual(
+            observed.history_gaps,
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+
+    def test_reviews_reports_the_unparseable_check_in_instead_of_dropping_it(self):
+        malformed, valid = self.malformed_check_in()
+        self.posts[:] = [malformed, valid]
+        view = self.inspect("pending")
+        self.assertEqual(
+            view["gaps"],
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+        self.assertEqual([report["assignment"] for report in view["reports"]],
+                         ["holder", "supervisor"])
+        self.assertEqual(view["reports"][0]["posted_at"], valid.at.isoformat())
+        self.assertIn("#issuecomment-4242", self.invoke("pulse", "--for", "supervisor",
+                                                        "--reviews", "pending"))
+
+    def test_workspace_declared_board_types_are_not_malformed_check_ins(self):
+        """The managed reader parses with the workspace's declared board types.
+
+        The declarations are the ones the writers were validated against, so a
+        declared type is read here exactly as `otto pulse` reads it, and a
+        declared type is never mistaken for this assignment's managed check-in.
+        """
+        from otto.pulse_review_cli import Observations
+
+        (self.root / "otto.toml").write_text(CONFIG + '''
+[boards.types]
+ANSWER = "Answer an ask."
+"TOOL-FAULT" = "Name a machinery fault."
+RULING = "Record a ruling."
+''')
+        workspace = load_workspace(self.root)
+        declared = dict(workspace.config.board_type_extensions)
+        self.assertEqual(sorted(declared), ["ANSWER", "RULING", "TOOL-FAULT"])
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        check_in = self.posts[0]
+
+        def declared_post(kind, comment_id):
+            body = format_message(BoardMessage("r1", f"reply-{kind}", "holder", "supervisor",
+                                              kind, str(check_in.comment_id), "Reply.", "h2", "l1"),
+                                  extra_types=declared)
+            return check_in._replace(
+                comment_id=comment_id, type=kind, body=body,
+                url=f"https://github.com/acme/team/issues/11#issuecomment-{comment_id}")
+
+        replies = [declared_post(kind, 5000 + index) for index, kind in enumerate(sorted(declared))]
+        for post in replies:
+            self.assertRaises(BoardFormatError, parse_message, post.body)
+            self.assertEqual(parse_message(post.body, extra_types=declared).message_type, post.type)
+        observed = Observations(workspace, _routes(workspace))
+        observed([*replies, check_in], {"acme/team#11", "acme/team#12"})
+        self.assertEqual(observed.history_gaps, [])
+        self.assertEqual([record["url"] for record in observed.records], [check_in.url])
+        self.assertEqual(list(observed.last), ["holder"])
+        self.assertEqual(observed.last["holder"]["url"], check_in.url)
+
+    def test_malformed_status_check_in_still_gaps_and_leaves_the_pass_incomplete(self):
+        """A check-in written in the board's grammar that will not parse stays fail-closed."""
+        from otto.pulse_review_cli import Observations
+
+        malformed, valid = self.malformed_check_in()
+        workspace = load_workspace(self.root)
+        observed = Observations(workspace, self.routes)
+        observed([malformed, valid], {"acme/team#11", "acme/team#12"})
+        self.assertEqual(
+            observed.history_gaps,
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+        self.assertEqual([record["url"] for record in observed.records], [valid.url])
+        self.posts[:] = [malformed, valid]
+        self.invoke("pulse", *self.holder, "--full")
+        binding = _routes(workspace)["holder"].binding(workspace, "S1")
+        self.assertIs(writer.active_pass(self.root, binding)["complete"], False)
+
     def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
         self.invoke("pulse", *self.holder, "--full")
         answer = ["pulse", "respond", "A", "fixed", *self.holder,
@@ -646,16 +744,48 @@ trusted = ["human"]
         stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
         route = self.pilot_route('schedule_ids = ["c3adf0709206"]')
         with patch("otto.pulse_review_cli._check_session"), \
-                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+                self.assertRaises(ValueError) as caught:
             _slot(route, "other-id@" + stamp, "h2", now)
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("'other-id'", str(caught.exception))
+        self.assertIn("slot:holder", str(caught.exception))
         # With no declared schedule IDs only the legacy form is accepted.
         closed = self.pilot_route()
         self.assertEqual(closed.schedule_ids, ())
         with patch("otto.pulse_review_cli._check_session"), \
-                self.assertRaisesRegex(ValueError, "Slot does not belong to this assignment"):
+                self.assertRaises(ValueError) as caught:
             _slot(closed, "c3adf0709206@" + stamp, "h2", now)
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("'c3adf0709206'", str(caught.exception))
         with patch("otto.pulse_review_cli._check_session"):
             _slot(closed, "slot:holder@" + stamp, "h2", now)
+
+    def test_both_declared_slot_owner_forms_are_accepted(self):
+        from otto.pulse_review_cli import _slot
+        now = self.now()
+        stamp = now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        route = self.pilot_route('schedule_ids = ["8f25e387ea6d"]')
+        with patch("otto.pulse_review_cli._check_session"):
+            # The pilot binding's own assignment as the legacy `slot:` owner.
+            _slot(route, "slot:holder@" + stamp, "h2", now)
+            # A schedule ID the route declares.
+            _slot(route, "8f25e387ea6d@" + stamp, "h2", now)
+
+    def test_slot_refusal_separates_a_missing_stamp_from_an_undeclared_owner(self):
+        from otto.pulse_review_cli import _slot
+        now = self.now()
+        route = self.pilot_route('schedule_ids = ["8f25e387ea6d"]')
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaises(ValueError) as caught:
+            _slot(route, "8f25e387ea6d", "h2", now)
+        self.assertIn("<owner>@<UTC>", str(caught.exception))
+        self.assertNotIn("schedule_ids", str(caught.exception))
+        with patch("otto.pulse_review_cli._check_session"), \
+                self.assertRaises(ValueError) as caught:
+            _slot(route, "9f00c1de1234@" + now.strftime("%Y-%m-%dT%H:%M:%SZ"), "h2", now)
+        self.assertIn("'9f00c1de1234'", str(caught.exception))
+        self.assertIn("schedule_ids", str(caught.exception))
+        self.assertIn("['8f25e387ea6d']", str(caught.exception))
 
     def test_invalid_schedule_ids_binding_is_rejected_at_load_time(self):
         for declaration in ('schedule_ids = "c3adf0709206"',

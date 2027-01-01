@@ -2025,13 +2025,17 @@ class WorkspaceReader:
         """Read the optional declarative ``[runtime]`` block.
 
         The block carries no cloud identifier: it names the isolation, the
-        capability layers the workspace needs, whether it clones large files and
-        one unprivileged setup command. A workspace without the block resolves
-        the documented defaults locally.
+        capability layers the workspace needs, whether it clones large files,
+        one unprivileged setup command and -- WR-9 -- how many whole minutes an
+        idle host is kept warm for reuse before it is stopped. A workspace
+        without the block resolves the documented defaults locally, and a
+        workspace that declares no ``warm_minutes`` keeps today's behaviour.
         """
 
         key = ("runtime",)
-        table = self.table(raw, key, {"isolation", "capabilities", "git_lfs", "setup_cmd"})
+        table = self.table(raw, key,
+                           {"isolation", "capabilities", "git_lfs", "setup_cmd",
+                            "warm_minutes"})
         isolation = DEFAULT_ISOLATION
         if "isolation" in table:
             isolation = self.string(table["isolation"], key + ("isolation",))
@@ -2062,8 +2066,19 @@ class WorkspaceReader:
             reason = _setup_command_reason(setup_cmd)
             if reason:
                 self.fail(location, f"runtime.setup_cmd {reason}")
+        warm_minutes = None
+        if "warm_minutes" in table:
+            location = key + ("warm_minutes",)
+            # A window is a whole number of minutes: the one structural walker
+            # refuses a string, a float, a boolean and an array, naming the
+            # field, and the range check below refuses a window that would run
+            # backwards. Absent, nothing is kept warm.
+            warm_minutes = self.walk(table["warm_minutes"], F("int"), location)
+            if warm_minutes < 0:
+                self.fail(location, "runtime.warm_minutes must not be negative")
         return RuntimeConfig(isolation=isolation, capabilities=capabilities,
-                             git_lfs=git_lfs, setup_cmd=setup_cmd)
+                             git_lfs=git_lfs, setup_cmd=setup_cmd,
+                             warm_minutes=warm_minutes)
 
     def orchestration_declaration(self, raw) -> OrchestrationConfig:
         """Read the optional ``[orchestration]`` block; ``check_in`` is a duration."""
