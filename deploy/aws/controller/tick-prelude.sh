@@ -1185,6 +1185,50 @@ otto_converge() {  # <checkout> <pin>
     return "$rc"
 }
 
+# The residue of a merged records PR — ``records/<...>``, often merged by the very
+# PR the last tick opened — is not a dirty checkout. The fleet makes those PRs from
+# the astrid checkout itself, so the next wake finds it clean and checked out on
+# ``records/<...>``, and ``astrid_checkout``'s ``pull --ff-only origin main`` acts
+# on *that* branch: the fast-forward aborts as "Diverging branches can't be
+# fast-forwarded" once the branch has moved on, ``astrid_check_behind_origin`` then
+# compares the stale worktree ``otto.toml`` against ``FETCH_HEAD:otto.toml``, and
+# the host reports ``CHECKOUT_STALE`` / ``WORKSPACE_REJECTED`` for a checkout whose
+# pin is already correct — a whole tick of lane work lost
+# (`peteromallet/2nd-Renaissance-Man#22`).
+#
+# Fail closed, and prove it before moving anything: the checkout's tracked tree and
+# index must be clean (the same test ``otto_fast_forward_main`` makes), the local
+# ``main`` it moves onto must exist, and its ``HEAD`` must **already be an ancestor
+# of ``origin/main``** — so every commit it carries is in ``origin/main`` and no
+# commit can be abandoned, and the branch itself is left exactly where it was. A
+# dirty tree, a detached ``HEAD`` or a branch with a commit ``origin/main`` does not
+# have is left exactly as it is, and the caller's own drift check still reports it.
+# ``otto_fetch_main`` must have run first: the ancestor proof is about the
+# ``origin/main`` just fetched. Returns 0 iff the checkout is on ``main``.
+otto_switch_merged_branch_to_main() {  # <checkout>
+    local checkout="$1" branch
+    branch="$(git -C "$checkout" symbolic-ref -q --short HEAD 2>/dev/null || true)"
+    [ "$branch" = main ] && return 0
+    # A detached HEAD is not a branch residue, and without a local `main` there is
+    # nothing to move onto: say nothing, move nothing, let the caller report what it
+    # finds.
+    [ -n "$branch" ] || return 1
+    git -C "$checkout" show-ref --verify --quiet refs/heads/main || return 1
+    if ! git -C "$checkout" diff --quiet 2>/dev/null ||
+       ! git -C "$checkout" diff --cached --quiet 2>/dev/null; then
+        return 1
+    fi
+    if ! git -C "$checkout" merge-base --is-ancestor HEAD origin/main 2>/dev/null; then
+        return 1
+    fi
+    if ! git -C "$checkout" checkout --quiet main >&2; then
+        say "left $checkout as it is (it cannot check out main from $branch)"
+        return 1
+    fi
+    say "moved $checkout from ${branch} (already in origin/main) back to main"
+    return 0
+}
+
 astrid_checkout() {
     if [ -d "$ASTRID_CHECKOUT/.git" ]; then
         # Fetch ``origin main`` FIRST, so a fast-forward that cannot apply (a dirty
@@ -1194,6 +1238,9 @@ astrid_checkout() {
         # ``otto.toml`` and printed a fake-green ``otto pin <x> is installed`` for a
         # host that could be any number of commits behind.
         otto_fetch_main "$ASTRID_CHECKOUT" || true
+        # ...and only then off the residue of a merged records PR: the pull below
+        # acts on the branch this checkout is parked on, never on `main` alone.
+        otto_switch_merged_branch_to_main "$ASTRID_CHECKOUT" || true
         if bounded 60 git -C "$ASTRID_CHECKOUT" pull --ff-only origin main >&2; then
             :
         else
