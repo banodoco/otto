@@ -13,9 +13,9 @@
 
 **Owner:** [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) · `runtime-and-allocation-orchestrator` on [#590](https://github.com/banodoco/otto/issues/590)
 
-**Estimate:** Five remaining Otto implementation cards, one Astrid-owned qualification and the reserved final review. Re-estimate after the first controller proof.
+**Estimate:** One Astrid-owned qualification and the reserved final review, after MA-6, MA-6b, MA-8, MA-9 and MA-10 landed through the controller and profile path.
 
-**Waiting on:** the [amendment](inputs.md#controller-amendment) reconciliation against current custody, held by the Lead and orchestrator, before MA-6 dispatches. MA-6’s evidence record is open at [#1421](https://github.com/banodoco/otto/pull/1421), and any remaining production controller edit is `otto-chairman` custody rather than this lane’s ([#175](https://github.com/banodoco/otto/issues/175)). Astrid’s release decision affects MA-7b only. Track work in [tasks.md](tasks.md).
+**Waiting on:** the [Astrid placement grant](https://github.com/banodoco/otto/issues/590#issuecomment-8262778367) for MA-7b, which alone holds MA-7b and R. The amendment reconciliation is discharged: the controller path landed at [#1304](https://github.com/banodoco/otto/pull/1304) and [#1321](https://github.com/banodoco/otto/pull/1321) and MA-6’s evidence record [#1421](https://github.com/banodoco/otto/pull/1421) is merged, and any further production controller edit stays `otto-chairman` custody ([#175](https://github.com/banodoco/otto/issues/175)). Track work in [tasks.md](tasks.md).
 
 ## Outcome and scope
 
