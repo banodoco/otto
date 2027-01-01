@@ -288,8 +288,13 @@ class RoutingStateTests(RoutingCliCase):
                          self.status("--target", "local", "--json")["windows"])
 
     def test_a_window_target_that_names_nothing_is_refused(self):
+        # A live window, not a fixed calendar instant: this assertion is about the
+        # typo'd target being refused, and a hardcoded ``--until`` turns red the
+        # moment wall-clock passes it, failing every shard that carries this case.
+        until = allocation_runtime.format_time(
+            allocation_runtime.utcnow() + timedelta(hours=2))
         code, out, err = _invoke("routing", "prefer", "typo", "S=codex-asrta",
-                                 "--until", "2027-01-01T00:00:00Z",
+                                 "--until", until,
                                  "--routing", str(DEV_ROUTING),
                                  "--state", str(self.state), "--json")
         self.assertEqual(code, 0, err)
