@@ -901,6 +901,41 @@ class CheckinPlan:
     gate_facts: tuple[str, ...] = ()
 
 
+def strip_redundant_checkin_line(body: str, line: str) -> str:
+    """``body`` without one **leading duplicate** of ``line``, or ``body`` unchanged.
+
+    A caller composes the message as ``<line>\\n\\n<body>``, so a body that
+    already opens with the very line the flags render -- the shape produced by
+    pasting the printed receipt back in -- would carry the line twice and be
+    refused by :func:`otto.packs.boards.checkin.lint_checkin` as
+    ``slot ... is claimed twice in one message``. That duplicate is the one
+    thing this drops.
+
+    The match is exact and structural: the first non-blank line must be a
+    ``check-in:`` line at column one whose parsed fields
+    (:func:`otto.packs.boards.checkin.parse_checkin`) are **equal** to the
+    rendered line's. A malformed line, a line whose ``state``/``slot``/``did``/
+    ``blocked``/``ack``/``next`` contradicts the flags, or a second ``check-in:``
+    line further down is left in the body, so the lint still refuses the
+    contradiction rather than the author's text being silently rewritten. The
+    blank lines immediately after a stripped line go with it, so the composed
+    body keeps clean spacing.
+    """
+    if not body:
+        return body
+    lines = str(body).split("\n")
+    index = next((n for n, candidate in enumerate(lines) if candidate.strip()), None)
+    if index is None:
+        return body
+    expected = parse_checkin(line)
+    if expected is None or parse_checkin(lines[index]) != expected:
+        return body
+    rest = lines[index + 1:]
+    while rest and not rest[0].strip():
+        rest.pop(0)
+    return "\n".join(rest)
+
+
 def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
                  body: str) -> CheckinPlan:
     """Plan one role's check-in: the line, its deterministic id, and whether it posts.
@@ -917,7 +952,11 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     empty tuple: an empty tuple means "no prior line", which posts.
 
     ``body`` is the authored prose and its ``did-ref:``/``gate:``/``ask:`` evidence
-    below the line, and the decision is **semantic** (BC-3): the pulse posts when
+    below the line, and it is composed **below** the line, so a body that already
+    opens with that very line -- the printed receipt pasted back in -- is not
+    written twice: one leading exact duplicate is dropped
+    (:func:`strip_redundant_checkin_line`) rather than claimed as a second slot.
+    The decision is **semantic** (BC-3): the pulse posts when
     it declares a delta -- a non-zero ``did``, an ``ack``, a different ``state``,
     ``blocked`` count or normalized blocker identity, no prior line, or a finished
     promise -- and stays silent when the only thing that moved is the ``slot`` or
@@ -931,6 +970,9 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     """
     line_name = f"checkin:{workspace}:{role}:{slot}"
     line = render_checkin_line(fields)
+    # A body that already opens with this very line is the same check-in written
+    # once by hand; composing it again would claim the slot twice.
+    body = strip_redundant_checkin_line(body, line)
     composed = line if not body else f"{line}\n\n{body}"
     current = parse_pulse(composed) or fields
     previous = _previous_checkin(records, role)
