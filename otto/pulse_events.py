@@ -3685,7 +3685,12 @@ def resolve_viewer(workspace, graph, records, codec, viewer: str) -> str:
         if slug != name and ('lane:' + slug in graph.lane_projects
                              or 'project:' + slug in graph.project_tasks):
             return name
-    lanes = ', '.join(sorted(lane.partition(':')[2] for lane in graph.lane_projects)) or 'none declared'
+    lanes = ', '.join(sorted(lane.partition(':')[2] for lane in graph.lane_projects))
+    if not lanes:
+        ws_name = getattr(workspace, 'name', '') or graph.workspace
+        root = getattr(workspace, 'root', None)
+        lanes = (f'none declared; workspace={ws_name} root={root} '
+                 f'releases={len(graph.release_lanes)} lanes=0 projects={len(graph.project_tasks)}')
     raise UnknownViewer(f'unknown role {name!r} for --for: use owner, chairman, @login, '
                         f'a declared role or a lane id ({lanes})')
 
