@@ -72,9 +72,9 @@ from collections.abc import Mapping
 from datetime import datetime, timezone
 
 from .config import CATALOGUE_SKEW
-from .pulse_events import (ACTION_UNKNOWN, DEFAULT_VIEWER, INTERVENTION_STATES, NO_ACTION, OVERDUE,
-                           PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALE_REVIEW, STALLED_STATES, STATES,
-                           WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
+from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, INTERVENTION_STATES,
+                           NO_ACTION, OVERDUE, PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALLED_STATES,
+                           STATES, WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
                            intervention_order, intervention_phrase, intervention_urgency, login,
                            obligation_order)
 from .surfaces import STEPS
@@ -151,6 +151,9 @@ REVIEW_LABELS = {'ready': 'ready', 'draft': 'draft', 'inactive': 'inactive 7d+',
                  'conflicts': 'conflicts', 'superseded': 'superseded',
                  'changes_requested': 'changes requested',
                  'waiting_on_owner': 'waiting on owner', 'waiting_on_review': 'waiting on review'}
+#: The reader's own note tokens, said in the words the summary counts them in: a row never
+#: prints ``stale_backlog`` raw while the line above it reads ``stale backlog 2``.
+NOTE_WORDS = {BACKLOG_NOTE: 'stale backlog'}
 #: What a pull request that cannot land as it stands is called on a jam line, one plain
 #: word per ``review_state``: the states that mean it is nobody's to merge yet.
 JAM_STATES = {'conflicts': 'conflicts', 'draft': 'draft', 'superseded': 'superseded',
@@ -2089,7 +2092,7 @@ def _open_summary(doc):
         parts.append(f'{product} product / {len(rows) - product} records')
     ages = [(row, _elapsed(doc.get('generated_at'), row.get('at'))) for row in rows]
     ages = [item for item in ages if item[1] is not None]
-    stale = sum(1 for row, age in ages if _backlog(row, age))
+    stale = sum(1 for row in rows if _backlog(row))
     if stale:
         parts.append(f'stale backlog {stale}')
     if ages:
@@ -2098,15 +2101,19 @@ def _open_summary(doc):
     return ' · '.join(parts)
 
 
-def _backlog(row, age) -> bool:
-    """Whether an open pull request is backlog: declared inactive, or untouched 7 days.
+def _backlog(row) -> bool:
+    """Whether an open pull request is backlog, by the reader's own verdict and no other.
 
-    A pull request a day old is an active review, not backlog, so the reader's own
-    ``inactive`` state leads and the contract's line is only the fallback.
+    The reader records ``inactive`` for a pull request nothing moved on for
+    ``STALE_REVIEW`` (seven days), and writes its ``stale_backlog`` note on one whose
+    state says something more specific — a draft, or a superseded pull request left
+    sitting. Both readings come from the pull request's **last touch**, which no row
+    carries, so the seven days are never re-derived here from its opened-at time: that
+    would name a pull request backlog whose comments and pushes the reader has just read
+    as activity.
     """
-    if str(row.get('review_state') or '') == 'inactive':
-        return True
-    return age is not None and age > STALE_REVIEW.total_seconds()
+    return (str(row.get('review_state') or '') == 'inactive'
+            or str(row.get('note') or '') == BACKLOG_NOTE)
 
 
 def _blocked_summary(doc):
@@ -2401,17 +2408,18 @@ def _open_line(doc, row, enriched=False):
     the line says ``untouched`` — so nobody reads it as time a reviewer has been sitting
     on it. The head commit and the CI read are added for it either way.
     """
+    label = _review_label(row)
     if not enriched:
         age = age_text(_elapsed(doc.get('generated_at'), row.get('at')))
-        return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {_review_label(row):<{LABEL_W}}'
-                     f' {_note_rest(row)}', WIDTH - 2)
+        return _clip(f'  {_short_ref(row.get("id")):<7} {age:<7} {label:<{LABEL_W}}'
+                     f' {_note_rest(row, label)}', WIDTH - 2)
     moved = row.get('pushed_at')
     since = max((row.get('at'), moved), key=_epoch)
-    label = 'untouched' if moved else 'opened'
+    when = 'untouched' if moved else 'opened'
     age = age_text(_elapsed(doc.get('generated_at'), since))
-    line = (f'  {_short_ref(row.get("id")):<7} {label + " " + age:<{WHEN_W}}'
-            f' {_review_label(row):<{LABEL_W}}')
-    body = ' \u00b7 '.join(part for part in (_open_extras(doc, row), _note_rest(row)) if part)
+    line = (f'  {_short_ref(row.get("id")):<7} {when + " " + age:<{WHEN_W}}'
+            f' {label:<{LABEL_W}}')
+    body = ' \u00b7 '.join(part for part in (_open_extras(doc, row), _note_rest(row, label)) if part)
     return _clip(f'{line} {body}'.rstrip(), WIDTH - 2)
 
 
@@ -2458,14 +2466,22 @@ def _login(row):
     return match.group(1) if match else ''
 
 
-def _note_rest(row):
-    """A note without the clause its label already states, so nothing is read twice."""
+def _note_rest(row, label=''):
+    """A note without the word or clause ``label`` already states, so nothing is read twice.
+
+    The reader names a draft, superseded or changes-requested pull request by its own
+    state word, which is the word the label has just printed: the bare word is dropped
+    rather than said twice. Its ``stale_backlog`` token is a whole note, and is said in
+    words. Any other note is read as it stands, its colon and middle dot included.
+    """
     note = str(row.get('note') or '').strip()
+    if label and note.casefold() == label.casefold():
+        return ''
     for separator in (':', '\u00b7'):
         head, found, rest = note.partition(separator)
         if found and rest.strip():
             return rest.strip()
-    return note
+    return NOTE_WORDS.get(note, note)
 
 
 def _blocked_entries(doc, full, actions):

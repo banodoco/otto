@@ -92,6 +92,12 @@ def row(text, scope):
     return next(line for line in lines(text)[1:] if scope in line)
 
 
+def pull_row(text, number):
+    """The open pull request row for ``number``: its age, label and note, not a card."""
+    return next(line for line in lines(text)
+                if re.match(rf'  #{number}\s+(?:\w+ )?\d+[dh]', line))
+
+
 def child(row):
     ids = {key: tuple(row[key])
            for key in ('landed_for_others', 'card_ids', 'in_progress_card_ids')}
@@ -789,6 +795,43 @@ class OpenPullRequests(unittest.TestCase):
         self.assertEqual(labels, ['  #883    4d18h   draft                    parked behind T1-SW',
                                   '  #1058   4h43m   superseded               close?',
                                   '  #1060   3h54m   waiting on @peteromallet CODEOWNERS merge'])
+
+    def test_a_draft_the_reader_named_by_its_state_says_draft_once(self):
+        """The reader's bare ``draft`` note is the word the row's label has already printed."""
+        document = copy('lane')
+        document['open_prs'] = [{**document['open_prs'][0], 'draft': True,
+                                 'review_state': 'draft', 'note': 'draft'}]
+        self.assertEqual(pull_row(render_pulse(document), 883).split(),
+                         ['#883', '4d18h', 'draft'])
+
+    def test_a_stale_pull_request_says_the_words_the_summary_counts_it_in(self):
+        """The reader's ``stale_backlog`` token is said in words, as the summary says it."""
+        document = copy('lane')
+        document['open_prs'] = [{**document['open_prs'][0], 'draft': False,
+                                 'review_state': 'inactive', 'note': 'stale_backlog'}]
+        text = render_pulse(document)
+        self.assertEqual(pull_row(text, 883).split(),
+                         ['#883', '4d18h', 'inactive', '7d+', 'stale', 'backlog'])
+        self.assertNotIn('stale_backlog', text)
+        self.assertIn('stale backlog 1', text)
+
+    def test_the_count_is_the_readers_verdict_on_each_row_not_the_opened_at_age(self):
+        """A pull request the reader read as active is never counted from when it opened."""
+        document = copy('lane')
+        opened_long_ago = {**document['open_prs'][0], 'review_state': 'waiting_on_review',
+                           'note': '', 'at': '2026-11-01T00:00:00+00:00'}
+        left_sitting = {**document['open_prs'][1], 'review_state': 'inactive',
+                        'note': 'stale_backlog'}
+        document['open_prs'] = [opened_long_ago, left_sitting]
+        text = render_pulse(document)
+        # One row the reader marked, though two were opened over seven days ago.
+        self.assertIn('stale backlog 1', text)
+        # And the words are on that one row, so the count above cannot disagree with them.
+        self.assertEqual([number for number in (883, 1058)
+                          if 'stale backlog' in pull_row(text, number)], [1058])
+        oldest = re.search(r'oldest #883 (\S+)',
+                           next(line for line in lines(text) if line.startswith('Open PRs now')))
+        self.assertEqual(pull_row(text, 883).split()[1], oldest.group(1))
 
     def test_a_draft_flag_alone_still_reads_as_draft(self):
         document = copy('lane')
