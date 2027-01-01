@@ -7,6 +7,14 @@ import-closure proof.
 
     python -m otto.controller --mode shadow --once --schedules deploy/default-schedules.json
     python -m otto.controller --serve --mode live --config /etc/otto/controller.toml
+    python -m otto.controller --mode live --once --replay-since 2026-01-01T00:00:00Z --json
+    python -m otto.controller --mode live --once --replay-since 2026-01-01T00:00:00Z --reconcile
+
+Three live shapes, and they are not each other: ``--serve`` ticks, ``--once``/
+``--window-seconds`` admits one owed occurrence per schedule, and the two operator
+modes replay (:option:`--replay-since`, canonical order) or reconcile
+(:option:`--reconcile`, unclaimed newest first) a bounded page of the requested
+window without ever crossing the handoff's frozen cut line.
 """
 
 from __future__ import annotations
@@ -30,7 +38,7 @@ from .runner import (
     load_schedules,
     pulse_command,
 )
-from .service import _resolution, serve
+from .service import RECOVERY_PAGE, _resolution, run_recovery, serve
 from .shadow import ShadowLedger
 
 
@@ -50,7 +58,9 @@ def build_parser() -> argparse.ArgumentParser:
     execution.add_argument("--serve", action="store_true",
                            help="run the foreground live controller from the frozen handoff")
     execution.add_argument("--max-ticks", type=int,
-                           help="run up to N live schedule passes from the same frozen handoff")
+                           help="run up to N live schedule passes from the same frozen handoff; "
+                                "in a recovery run (--reconcile / --replay-since) it bounds the "
+                                "slots attempted, not the scan")
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--reconcile-command-id", metavar="JOB_ID=COMMAND_ID",
                           help="--mode live --once: poll only this job; for an unidentified import use "
@@ -89,9 +99,13 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host-lock", default=_env_default("OTTO_CONTROLLER_HOST_LOCK"),
                         help="shared per-host exclusion lock file")
     parser.add_argument("--replay-since",
-                        help="replay every slot in (this ISO instant, now] in canonical order")
+                        help="replay the unclaimed slots of (this ISO instant, now] in canonical "
+                             "order, one bounded page per run; a partial scan reports "
+                             "complete=false and never crosses the frozen cut line")
     parser.add_argument("--reconcile", action="store_true",
-                        help="retry only unclaimed slots of the replay window, a bounded number")
+                        help="retry only the unclaimed slots of the replay window (--replay-since "
+                             "or --window-seconds), a bounded number: spent and held slots are "
+                             "reported, never re-run")
     parser.add_argument("--json", action="store_true", help="print shadow decisions or live receipts as JSON")
     parser.add_argument("--print-cadence", action="store_true",
                         help="print the wake-up cadence generated from the declared "
@@ -162,6 +176,10 @@ def main(argv: list[str] | None = None) -> int:
         print("--serve requires live mode, holder, workspace and the full pinned schedule; "
               "replay and pulse overrides are not allowed", file=sys.stderr)
         return 2
+    if args.reconcile and not (args.replay_since or args.window_seconds):
+        print("--reconcile retries the unclaimed slots of a replay window: name one with "
+              "--replay-since or --window-seconds", file=sys.stderr)
+        return 2
 
     try:
         schedules = load_schedules(schedules_path)
@@ -229,6 +247,32 @@ def main(argv: list[str] | None = None) -> int:
             since = (datetime.now(timezone.utc) -
                      timedelta(seconds=args.window_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ")
         if mode == "live":
+            # An operator recovery mode is never ordinary admission: it scans the
+            # whole requested window through the fence, attempts one bounded page
+            # of what nothing already holds, stops at the frozen cut line, and
+            # reports whether the window was finished. Only a run that asks for
+            # neither mode takes the tick path.
+            if args.reconcile or args.replay_since is not None:
+                run = run_recovery(runner, since=since, selected=selected,
+                                   mode="reconcile" if args.reconcile else "replay",
+                                   page=args.max_ticks or RECOVERY_PAGE)
+                report = run.to_dict()
+                if args.json:
+                    print(json.dumps(report, indent=2, sort_keys=True))
+                else:
+                    for decision in run.decisions:
+                        print(f"{decision.key_name}\t{decision.action}\t{decision.reason}")
+                    print("recovery\t"
+                          f"mode={report['mode']}\tsince={report['since']}\tuntil={report['until']}\t"
+                          f"cut_line={report['cut_line']}\tscanned={report['scanned']}\t"
+                          f"attempted={report['attempted']}\t"
+                          f"complete={'true' if report['complete'] else 'false'}\t"
+                          f"before_cut_line={len(report['before_cut_line'])}\t"
+                          f"skipped={json.dumps(report['skipped'], sort_keys=True)}")
+                failed = sum(decision.action in FAILURE_ACTIONS for decision in run.decisions)
+                if failed:
+                    print(f"{failed} slot(s) did not complete cleanly", file=sys.stderr)
+                return int(bool(failed))
             results = serve(runner, max_ticks=args.max_ticks or 1, selected=selected,
                             since=since, resolution=resolution)
             if args.json:

@@ -356,10 +356,18 @@ class NonZeroExitTest(_Base):
         self.assertNotEqual(0, missing.returncode)
         self.assertIn("cut.json", missing.stderr)
         (self.root / "cut.json").write_text(json.dumps(dict(frozen_at=SLOT, adopted=[], held_hosts=[], owed=[])))
-        for args in (["--once"], ["--max-ticks", "2", "--reconcile"]):
+        # Both operator modes report what they scanned. The one occurrence in the
+        # window sits exactly on the frozen cut line, so it is reported as
+        # pre-cut-line and never attempted — and the run is honestly complete.
+        for args, mode in ((["--once"], "replay"), (["--max-ticks", "2", "--reconcile"], "reconcile")):
             result = self.live_cli(*args)
             self.assertEqual(0, result.returncode, result.stderr)
-            self.assertEqual([], json.loads(result.stdout))
+            report = json.loads(result.stdout)
+            self.assertEqual(mode, report["mode"])
+            self.assertEqual([], report["results"])
+            self.assertEqual(0, report["scanned"])
+            self.assertTrue(report["complete"])
+            self.assertEqual([f"{SCHEDULE}@{SLOT}"], report["before_cut_line"])
         self.assertIsNone(self.store().fence_for(SCHEDULE).reservation(SCHEDULE, SLOT))
         self.assertFalse(self.receipts.exists())
 
