@@ -240,8 +240,15 @@ def _slot(route, slot, session, now):
         raise ValueError("Use the existing check-in slot with --managed SLOT")
     if route.host_bound:
         owner, _, stamp = slot.partition("@")
-        if not stamp or (owner != "slot:" + route.assignment and owner not in route.schedule_ids):
-            raise ValueError("Slot does not belong to this assignment")
+        if not stamp:
+            raise ValueError(
+                f"Slot {slot!r} has no UTC timestamp; the managed check-in needs "
+                f"<owner>@<UTC>")
+        if owner != "slot:" + route.assignment and owner not in route.schedule_ids:
+            raise ValueError(
+                f"Slot owner {owner!r} is not declared for this assignment; accepted "
+                f"owners are `slot:{route.assignment}` or an id listed in "
+                f"schedule_ids, currently {list(route.schedule_ids)}")
         if not -120 <= (now - instant(stamp)).total_seconds() <= 7200:
             raise ValueError("Slot is outside this check-in window")
         runtime = os.environ.get("OTTO_LANE_ROLE")
