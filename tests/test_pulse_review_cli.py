@@ -469,6 +469,65 @@ board = "acme/hub#1"
         self.assertIn("#issuecomment-4242", self.invoke("pulse", "--for", "supervisor",
                                                         "--reviews", "pending"))
 
+    def test_workspace_declared_board_types_are_not_malformed_check_ins(self):
+        """The managed reader parses with the workspace's declared board types.
+
+        The declarations are the ones the writers were validated against, so a
+        declared type is read here exactly as `otto pulse` reads it, and a
+        declared type is never mistaken for this assignment's managed check-in.
+        """
+        from otto.pulse_review_cli import Observations
+
+        (self.root / "otto.toml").write_text(CONFIG + '''
+[boards.types]
+ANSWER = "Answer an ask."
+"TOOL-FAULT" = "Name a machinery fault."
+RULING = "Record a ruling."
+''')
+        workspace = load_workspace(self.root)
+        declared = dict(workspace.config.board_type_extensions)
+        self.assertEqual(sorted(declared), ["ANSWER", "RULING", "TOOL-FAULT"])
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        check_in = self.posts[0]
+
+        def declared_post(kind, comment_id):
+            body = format_message(BoardMessage("r1", f"reply-{kind}", "holder", "supervisor",
+                                              kind, str(check_in.comment_id), "Reply.", "h2", "l1"),
+                                  extra_types=declared)
+            return check_in._replace(
+                comment_id=comment_id, type=kind, body=body,
+                url=f"https://github.com/acme/team/issues/11#issuecomment-{comment_id}")
+
+        replies = [declared_post(kind, 5000 + index) for index, kind in enumerate(sorted(declared))]
+        for post in replies:
+            self.assertRaises(BoardFormatError, parse_message, post.body)
+            self.assertEqual(parse_message(post.body, extra_types=declared).message_type, post.type)
+        observed = Observations(workspace, _routes(workspace))
+        observed([*replies, check_in], {"acme/team#11", "acme/team#12"})
+        self.assertEqual(observed.history_gaps, [])
+        self.assertEqual([record["url"] for record in observed.records], [check_in.url])
+        self.assertEqual(list(observed.last), ["holder"])
+        self.assertEqual(observed.last["holder"]["url"], check_in.url)
+
+    def test_malformed_status_check_in_still_gaps_and_leaves_the_pass_incomplete(self):
+        """A check-in written in the board's grammar that will not parse stays fail-closed."""
+        from otto.pulse_review_cli import Observations
+
+        malformed, valid = self.malformed_check_in()
+        workspace = load_workspace(self.root)
+        observed = Observations(workspace, self.routes)
+        observed([malformed, valid], {"acme/team#11", "acme/team#12"})
+        self.assertEqual(
+            observed.history_gaps,
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+        self.assertEqual([record["url"] for record in observed.records], [valid.url])
+        self.posts[:] = [malformed, valid]
+        self.invoke("pulse", *self.holder, "--full")
+        binding = _routes(workspace)["holder"].binding(workspace, "S1")
+        self.assertIs(writer.active_pass(self.root, binding)["complete"], False)
+
     def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
         self.invoke("pulse", *self.holder, "--full")
         answer = ["pulse", "respond", "A", "fixed", *self.holder,
