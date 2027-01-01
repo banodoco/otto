@@ -45,6 +45,12 @@ The rules, in order:
 * **A lost push refuses, never overwrites.** A CAS mismatch -- including a lost
   custody take -- raises :class:`CoordinationConflict` and changes nothing; the
   caller re-reads and retries. Nothing is force-pushed unconditionally.
+* **A dispatcher's board position is durable, not local.** Each route records its
+  run cursor -- the run it reads and the last board message/comment id it has
+  handled -- on the same document, keyed by route (:class:`RouteCursor`), so a
+  host move resumes exactly after the last handled message instead of replaying
+  one or skipping it. A replay at the recorded position writes nothing and an
+  advance behind it is refused: a cursor never rewinds silently.
 * **The lease is reused, not re-implemented.** Claims and the custody lease are
   :class:`otto.wake.Lease` records -- the same generation fence, TTL and field
   whitelist -- taken and released through :func:`otto.wake.plan_acquire`, the one
@@ -104,6 +110,7 @@ __all__ = [
     "ref_namespace_collisions",
     "DispatchIntent",
     "DispatchDecision",
+    "RouteCursor",
     "CoordinationDocument",
     "CustodyRevert",
     "CoordinationStore",
@@ -188,6 +195,29 @@ def slot_key(schedule_id: str, slot: str) -> str:
     invariant, and it is the reason no takeover can ever launch a spent slot twice.
     """
     return f"schedule:{_component(schedule_id, 'schedule_id')}@{canonical_utc_slot(slot)}"
+
+
+def _cursor_component(value: Any, name: str) -> str:
+    """One nonempty, whitespace-free cursor key component, in this seam's vocabulary."""
+    try:
+        return _component(value, name)
+    except wake.WakeRefused as exc:
+        raise CoordinationRefused(str(exc)) from exc
+
+
+def _cursor_text(value: Any, name: str) -> str:
+    """One nonempty cursor field, refused through this seam's own vocabulary."""
+    try:
+        return wake._text(value, name)
+    except wake.WakeRefused as exc:
+        raise CoordinationRefused(str(exc)) from exc
+
+
+def _cursor_position(value: Any, name: str = "position") -> int:
+    """The one board position a cursor records: a positive message/comment id."""
+    if isinstance(value, bool) or not isinstance(value, int) or value < 1:
+        raise CoordinationRefused(f"a cursor {name} must be an integer >= 1")
+    return value
 
 
 @dataclass(frozen=True)
@@ -278,15 +308,63 @@ class DispatchDecision:
 
 
 @dataclass(frozen=True)
+class RouteCursor:
+    """One route's durable board position: the run and the last handled id.
+
+    The record *is* the route's watermark, keyed by the route alone -- not by the
+    holder, the session or the run -- so a fresh host that reads the ref and
+    nothing else resumes after exactly the last handled message/comment. The
+    position is compared *within one run*: naming a new ``run`` starts a fresh
+    watermark (a retired assignment's messages are never replayed into its
+    successor), while inside one run a cursor never moves backwards.
+    """
+
+    route: str
+    run: str
+    position: int
+    updated_at: float = 0.0
+
+    def __post_init__(self) -> None:
+        _cursor_component(self.route, "route")
+        _cursor_text(self.run, "run")
+        _cursor_position(self.position)
+        try:
+            wake._number(self.updated_at, "updated_at")
+        except wake.WakeRefused as exc:
+            raise CoordinationRefused(str(exc)) from exc
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"route": self.route, "run": self.run, "position": self.position,
+                "updated_at": self.updated_at}
+
+    @classmethod
+    def from_dict(cls, data: Any) -> "RouteCursor":
+        if not isinstance(data, Mapping):
+            raise CoordinationRefused("a route cursor must be a mapping")
+        extra = sorted(str(name) for name in set(data) - set(cls.__dataclass_fields__))
+        if extra:
+            raise CoordinationRefused("a route cursor carries unexpected fields: "
+                                      + ", ".join(extra))
+        missing = [name for name in ("route", "run", "position") if name not in data]
+        if missing:
+            raise CoordinationRefused("a route cursor is missing " + ", ".join(missing))
+        return cls(**{name: data[name] for name in cls.__dataclass_fields__})
+
+
+@dataclass(frozen=True)
 class CoordinationDocument:
     """The one document the coordination ref holds.
 
     ``claims`` maps a role to its live :class:`otto.wake.Lease`; ``custody`` is
     the interactive Lead's 60-minute lease (or ``None``); ``receipts`` are the
     durable spent delivery IDs; ``reservations`` maps a
-    :func:`slot_key` to its :class:`DispatchIntent`. ``generation`` is the ref's
-    own monotonic counter, bumped on every accepted push, so two writers can be
-    told apart.
+    :func:`slot_key` to its :class:`DispatchIntent`; ``cursors`` maps a route to
+    its durable :class:`RouteCursor`. ``generation`` is the ref's own monotonic
+    counter, bumped on every accepted push, so two writers can be told apart.
+
+    ``cursors`` is *additive and optional*: a document written before it existed
+    parses with no cursors, so :data:`SCHEMA` is unchanged and an older reader
+    that ignores the key reads the same document it always did.
     """
 
     generation: int = 0
@@ -294,6 +372,7 @@ class CoordinationDocument:
     custody: wake.Lease | None = None
     receipts: tuple[str, ...] = ()
     reservations: Mapping[str, DispatchIntent] = field(default_factory=dict)
+    cursors: Mapping[str, RouteCursor] = field(default_factory=dict)
     updated_at: float = 0.0
 
     def to_dict(self) -> dict[str, Any]:
@@ -305,6 +384,8 @@ class CoordinationDocument:
             "receipts": list(self.receipts),
             "reservations": {key: intent.to_dict()
                              for key, intent in sorted(self.reservations.items())},
+            "cursors": {route: cursor.to_dict()
+                        for route, cursor in sorted(self.cursors.items())},
             "updated_at": self.updated_at,
         }
 
@@ -350,6 +431,16 @@ class CoordinationDocument:
                 raise CoordinationRefused(
                     f"reservation keyed {key!r} names slot {intent.key!r}")
             reservations[key] = intent
+        raw_cursors = data.get("cursors") or {}
+        if not isinstance(raw_cursors, Mapping):
+            raise CoordinationRefused("coordination cursors must be a mapping")
+        cursors = {}
+        for route, record in raw_cursors.items():
+            cursor = RouteCursor.from_dict(record)
+            if cursor.route != route:
+                raise CoordinationRefused(
+                    f"cursor keyed {route!r} names route {cursor.route!r}")
+            cursors[route] = cursor
         generation = data.get("generation", 0)
         if isinstance(generation, bool) or not isinstance(generation, int) or generation < 0:
             raise CoordinationRefused("coordination generation must be a nonnegative integer")
@@ -358,7 +449,7 @@ class CoordinationDocument:
             raise CoordinationRefused("coordination updated_at must be a number")
         return cls(generation=generation, claims=claims, custody=custody,
                    receipts=tuple(raw_receipts), reservations=reservations,
-                   updated_at=float(updated))
+                   cursors=cursors, updated_at=float(updated))
 
 
 @dataclass(frozen=True)
@@ -722,6 +813,67 @@ class CoordinationStore:
             key=key, state=intent.state, may_launch=False,
             reason=f"the slot is spent ({intent.state} by {intent.holder!r} at generation "
                    f"{intent.generation}); uniqueness is the key, not the generation")
+
+    # -- route cursors ---------------------------------------------------
+    def cursor(self, route: str) -> RouteCursor | None:
+        """One route's durable board position, or ``None`` when it never advanced.
+
+        A route that has never been advanced is an *answer*, not an error: the
+        absence is what the ref says, and a fresh host reads it exactly as the
+        host that never wrote one did.
+        """
+        return self.read().cursors.get(_cursor_component(route, "route"))
+
+    def advance_cursor(self, route: str, *, run: str, position: int, now: float,
+                       expected: int | None = None) -> RouteCursor:
+        """Advance one route's cursor to ``position`` in ``run``, by one CAS push.
+
+        ``expected`` is the position this writer based its advance on (``None``
+        means it claims none): a writer whose ``expected`` no longer matches the
+        ref raises :class:`CoordinationConflict` rather than moving a cursor the
+        ref has already carried past it, and the push itself leases on the sha it
+        read, so a writer that wins the race for the ref is refused the same way
+        and nothing is overwritten. Three other moves are not plain advances:
+
+        * a *replay* at the recorded position writes nothing, bumps no generation
+          and errors not at all -- the same message is never handled twice;
+        * a *rewind* inside the recorded run is refused, naming both positions,
+          because a cursor never moves backwards silently;
+        * a *new run* starts a fresh watermark: positions are compared within one
+          run, so a successor is never fenced by its predecessor's board.
+        """
+        wanted = RouteCursor(route=route, run=run, position=position, updated_at=now)
+        key = wanted.route
+        sha, doc = self._load()
+        current = doc.cursors.get(key)
+        if expected is not None:
+            observed = None if current is None else current.position
+            if observed != expected:
+                raise CoordinationConflict(
+                    f"the cursor for {key!r} moved from position {expected!r} to "
+                    f"{observed!r} under this writer; re-read the ref and retry")
+        if current is not None and current.run == wanted.run:
+            if wanted.position < current.position:
+                raise CoordinationRefused(
+                    f"the cursor for {key!r} is at position {current.position} in run "
+                    f"{current.run!r}; {wanted.position} is behind it and a cursor never "
+                    f"rewinds")
+            if wanted.position == current.position:
+                return current
+        new = replace(doc, generation=doc.generation + 1,
+                      cursors={**doc.cursors, key: wanted}, updated_at=now)
+        try:
+            self._push(new, expected=sha)
+        except CoordinationConflict:
+            # Another writer moved the ref first. A replayed advance -- its run
+            # already at, or past, this position -- is not an error and is never
+            # handled twice; anything else is refused and left to the caller.
+            settled = self.read().cursors.get(key)
+            if settled is not None and settled.run == wanted.run \
+                    and settled.position >= wanted.position:
+                return settled
+            raise
+        return wanted
 
     # -- the runtime authority's sibling document ------------------------
     def read_runtime(self) -> tuple[str | None, str]:
