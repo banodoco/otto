@@ -457,6 +457,54 @@ board = "acme/hub#1"
         self.invoke("pulse", *self.holder[:-1], "S4", "--full")
         self.assertIs(writer.active_pass(self.root, dict(first, slot="S4"))["complete"], False)
 
+    def publish_route_pass(self, role, slot, comment_id):
+        """Publish one clean checked pass for a route of its own verified lineage."""
+        from otto.packs.boards.checkin import render_checkin
+
+        route = self.routes[role]
+        binding = route.binding(self.workspace, slot)
+        writer.stage_pass(self.root, binding, {
+            "id": hashlib.sha256(f"{role}:{slot}".encode()).hexdigest()[:24],
+            "at": self.now().isoformat(), "complete": True,
+            "items": [{"id": hashlib.sha256(f"finding:{role}:{slot}".encode()).hexdigest()[:24],
+                       "revision": "r1", "occurrence": "o1"}]})
+        frozen = writer.freeze(self.root, binding, render_checkin(slot=slot, state="ok"))
+        url = (f"https://github.com/{route.repo}/issues/{route.issue}"
+               f"#issuecomment-{comment_id}")
+        writer.settle(self.root, binding, url)
+        message = BoardMessage(route.mailbox_run,
+                               f"checkin:{self.workspace.config.name}:{route.assignment}:{slot}",
+                               route.assignment, route.assignment, "STATUS", None,
+                               frozen["body"], from_session=route.session, to_session=route.session)
+        self.posts.append(_Post(f"{route.repo}#{route.issue}", comment_id, url, self.now(),
+                                route.assignment, route.assignment, "STATUS", "",
+                                message.message_id, "", format_message(message),
+                                route.trusted[0], False, route.mailbox_run, True))
+
+    def test_another_routes_checkpoint_never_retires_an_unrecovered_gap(self):
+        """A gap is only carried forward by the gapped pass's own verified lineage."""
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        self.stage_oversized_pass(first)
+        self.invoke("pulse", *self.holder, "--full")
+        staged = writer.active_pass(self.root, first)
+        writer.stage_response(self.root, first, {
+            "id": staged["items"][0]["id"], "pass_id": staged["id"], "did": "Restored placement"})
+        self.post()
+        overflowed = writer.decode_reviews(writer.frozen_slot(self.root, first)["body"])
+        self.assertTrue(overflowed["receipt"]["history_gap"])
+        # The supervisor route publishes two clean passes of its own chain; the
+        # second is anchored to the first. Neither carried the holder's answer.
+        self.publish_route_pass("supervisor", "S1", 201)
+        self.publish_route_pass("supervisor", "S2", 202)
+        supervisor = self.routes["supervisor"].binding(self.workspace, "S2")
+        anchored = writer.decode_reviews(writer.frozen_slot(self.root, supervisor)["body"])
+        self.assertIsNone(anchored["receipt"].get("history_gap"))
+        self.assertEqual(anchored["receipt"]["checkpoint"]["url"],
+                         "https://github.com/acme/team/issues/12#issuecomment-201")
+        # A checkpoint on another route cannot retire the holder's unrecovered gap.
+        self.assertEqual(self.inspect()["gaps"],
+                         [f"Review history coverage incomplete at {self.posts[0].url}"])
+
     def test_retired_pass_requires_independent_checkpoint_readback(self):
         from otto.packs.boards.checkin import render_checkin
         from otto.pulse_review_cli import Observations

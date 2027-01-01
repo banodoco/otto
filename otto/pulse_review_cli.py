@@ -509,14 +509,25 @@ class Observations:
         lost the work for good: an answer stays staged until a checked send
         publishes it, so a later pass that composes under the board budget and
         continues from this pass or a later one has carried that work already.
+        Only the gapped publication's own verified anchor chain can retire it:
+        a clean pass on another assignment never carried these answers forward,
+        however its own chain is ordered on the board.
         """
-        at = positions[gapped["url"]]
-        for later in self.records[at + 1:]:
+        for later in self.records[positions[gapped["url"]] + 1:]:
             if later["receipt"].get("history_gap"):
                 continue
-            original = self._anchor(later["receipt"].get("checkpoint"), later)
-            if original is not None and positions[original["url"]] >= at:
+            if self._carried_forward(later, gapped["url"]):
                 return True
+        return False
+
+    def _carried_forward(self, carrier, url):
+        """Does this pass's verified anchor chain reach the gapped publication?"""
+        seen = set()
+        while carrier is not None and carrier["url"] not in seen:
+            if carrier["url"] == url:
+                return True
+            seen.add(carrier["url"])
+            carrier = self._anchor(carrier["receipt"].get("checkpoint"), carrier)
         return False
 
     def _anchor(self, reference, carrier):
