@@ -1,7 +1,7 @@
 """HC-4b.6/HC-3 -- the one generated Contact Directory the Hub app renders.
 
 A contact list is not an authority and must not become one.  Otto already knows
-four separate things about a role, and each has exactly one source:
+five separate things about a role, and each has exactly one source:
 
 * **who exists and where they are reached** -- the declared CL-4a comms lines,
   projected from ``[bindings.<assignment>]`` (``otto.runtime.schedules``), or the
@@ -11,12 +11,19 @@ four separate things about a role, and each has exactly one source:
   (``otto.core.board_reader``), so a handoff is followed to the current board and
   a closed board is refused instead of posted to;
 * **are they awake** -- a timestamped, *redacted* observation the personal relay
-  publishes (never ``ledger.sqlite3``, which belongs to one local controller).
+  publishes (never ``ledger.sqlite3``, which belongs to one local controller);
+* **who is appointed, and may they act** -- the one read-only appointment
+  projection (:mod:`otto.runtime.appointments`, AP-2/RS1.10), read as its own
+  published document.  Where it is supplied, its row for a role *is* the
+  contact's holder, reason, permission and cleanup: the directory consumes
+  ``appointments``/``ROW_FIELDS``/``SCHEMA`` and re-derives none of those rules
+  (RS1.10).
 
 :func:`build_directory` joins the first, second and fourth of those (the declared
 address, exactly as before); :func:`resolve_contacts` is the **one** resolver and
-joins all four, keyed by ``(repo, root_board, run, role)`` (D7).  Both produce the
-same pinned document the Hub app consumes, so the app only renders what Otto
+joins all four, keyed by ``(repo, root_board, run, role)`` (D7); the fifth arrives
+as ``appointments=`` -- the projection's own document -- on either.  All produce
+the same pinned document the Hub app consumes, so the app only renders what Otto
 generated and never infers a contact from Markdown:
 
 .. code-block:: json
@@ -26,7 +33,7 @@ generated and never infers a contact from Markdown:
        "role": "...", "parent": "..." | null, "repo": "owner/name" | null,
        "root_board": "owner/name#N" | null, "run": "..." | null,
        "board": "owner/name#N" | null, "holder": "..." | null, "vacant": true,
-       "address_valid": true, "address_error": null,
+       "address_valid": true, "address_error": null, "appointment": null | {...},
        "liveness": {"state": "awake|asleep|unknown", "last_seen_at": "<iso>" | null}}]}
 
 ``(repo, root_board, run, role)`` -- :func:`contact_key` -- is one conversation.
@@ -34,6 +41,13 @@ generated and never infers a contact from Markdown:
 ``board`` the current segment a message is posted to; one row means the board is
 its own root.  One role may hold several conversations (simultaneous releases),
 so ``id`` is the role's label, never its identity.
+
+``appointment`` is the appointment projection's own row, published verbatim
+(RS1.10): its slot is the identity, its ``reason``/``permission``/``cleanup``/
+``next_action`` are the projection's own words, and its restricted identifiers
+are already opaque references (RS1.6).  Where a projection row is read, the
+contact's ``holder`` is that row's custody claimant -- the current holder, again
+opaque -- so a credential-shaped claimant is never published by this path.
 
 Address and liveness are separate questions.  A **vacant** role is visible (not
 deleted) and an **asleep** holder is still sendable -- the app says "will wake".
@@ -82,9 +96,13 @@ STATE_SUMMARY = "summary"
 STATES = (STATE_ACCEPTED, STATE_SUMMARY)
 
 #: The exact field set of one contact and one liveness record.
+#: ``appointment`` is the one appointment projection's own row for the contact's role
+#: (RS1.10), or ``None`` when no projection was read or it names no such role: the
+#: document is version 2 either way, and the key is present in every contact so a
+#: reader never has to guess whether a holder fact was looked for.
 CONTACT_FIELDS = frozenset({"id", "kind", "role", "parent", "repo", "root_board", "run",
                             "board", "holder", "vacant", "address_valid", "address_error",
-                            "liveness"})
+                            "appointment", "liveness"})
 LIVENESS_FIELDS = frozenset({"state", "last_seen_at"})
 DOCUMENT_FIELDS = frozenset({"version", "generated_at", "contacts"})
 SNAPSHOT_FIELDS = frozenset({"version", "published_at", "roles"})
@@ -354,8 +372,106 @@ def _conflict(role: str, name: str, rivals: list[Any]) -> str:
     if name == "board":
         return (f"role {role!r} is bound to {len(rivals)} boards; "
                 "a conflicting address blocks Send")
+    if name == "appointment":
+        # The rivals are slots, and a slot names a live scope: it is never echoed
+        # here, because a slot of unread provenance can carry a private value.
+        return (f"role {role!r} is appointed in {len(rivals)} scopes at once; "
+                "competing appointments block Send until one of them is reconciled")
     return (f"role {role!r} has {len(rivals)} competing {name} values; routing is "
             "unavailable until one source is retracted")
+
+
+# --------------------------------------------------------------------------- #
+# the appointment projection this directory consumes (RS1.10)
+# --------------------------------------------------------------------------- #
+def _projection():
+    """The one appointment projection module, imported where it is read.
+
+    The directory consumes ``otto.runtime.appointments``' published document -- its
+    ``SCHEMA``, ``VERSION`` and ``ROW_FIELDS`` -- so a holder, a permission or a
+    cleanup fact has exactly one home and no rule is re-implemented here (RS1.10).
+    """
+    from . import appointments as module
+    return module
+
+
+def _read_appointment(row: Any) -> dict[str, Any]:
+    """One projection row, exactly as the projection published it, or refuse.
+
+    The row must **be** the projection's own field set (``ROW_FIELDS``): anything else
+    is another reader's document, and half-reading it would invent a fact -- a row
+    that names only a ``slot`` says nothing about a holder, a permission or a cleanup
+    fact, and this reader never fills one in.  The refusal names no key and no value
+    -- either can be a private identifier (RS1.6).
+    """
+    if not isinstance(row, Mapping):
+        raise DirectoryRefused("an appointment projection row must be a mapping")
+    if set(row) != _projection().ROW_FIELDS:
+        raise DirectoryRefused("an appointment row is not the projection's own field "
+                               "set; this directory reads one projection, not another")
+    return dict(row)
+
+
+def appointment_rows(payload: Any) -> list[dict[str, Any]]:
+    """The rows of one appointment projection document, or refuse (fail closed).
+
+    ``payload`` is exactly what
+    :func:`otto.runtime.appointments.list_appointments` published: this reader
+    accepts the projection's own document and nothing that merely resembles it, so a
+    holder, a permission or a cleanup rule is never re-derived from raw state here
+    (RS1.10).
+    """
+    module = _projection()
+    if not isinstance(payload, Mapping):
+        raise DirectoryRefused("an appointment projection must be a mapping")
+    if payload.get("schema") != module.SCHEMA or payload.get("version") != module.VERSION:
+        raise DirectoryRefused("the appointment projection is not a " + module.SCHEMA
+                               + " document")
+    rows = payload.get("appointments")
+    if not isinstance(rows, list):
+        raise DirectoryRefused("an appointment projection's appointments must be a list")
+    return [_read_appointment(row) for row in rows]
+
+
+def _assignment_of(row: Mapping[str, Any]) -> Mapping[str, Any]:
+    """One projection row's own assignment component, or an empty mapping."""
+    block = row.get("assignment")
+    return block if isinstance(block, Mapping) else {}
+
+
+def _appointment_for(role: str, run: str | None,
+                     rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, list[str]]:
+    """``(row, rivals)``: the projection row that answers for one conversation.
+
+    A row answers for the role it assigns.  A conversation that names a run is
+    answered only by the row whose scope *is* that run, so a role reached in two
+    releases keeps the appointment of its own release and never adopts another's:
+    a row appointed in another scope is a different appointment, not a fallback,
+    and with no row of its own the conversation is unanswered.  Two rows for one
+    role and scope are competing appointments: neither is chosen, and both are
+    named as the conflict (RS1.1).
+    """
+    named = [row for row in rows if _assignment_of(row).get("role") == role]
+    if run:
+        named = [row for row in named if _assignment_of(row).get("scope") == run]
+    if len(named) == 1:
+        return dict(named[0]), []
+    if not named:
+        return None, []
+    return None, [str(row.get("slot") or "") for row in named]
+
+
+def _appointment_holder(row: Mapping[str, Any]) -> str | None:
+    """The current holder one projection row publishes, opaquely.
+
+    Custody is the holder (RS1.2): an appointment alone installs none, and the
+    claimant the projection publishes is already an opaque reference (RS1.6).
+    """
+    custody = row.get("custody")
+    if not isinstance(custody, Mapping):
+        return None
+    claimant = custody.get("claimant")
+    return str(claimant) if claimant else None
 
 
 def _github_route(reader: Any, *, repository: str, issue: int,
@@ -412,7 +528,8 @@ def _slots(rows: Iterable[Assignment]) -> list[list[Assignment]]:
 
 
 def _contact(rows: list[Assignment], *, seen: Mapping[str, Liveness],
-             boards: Any = None) -> dict[str, Any]:
+             boards: Any = None,
+             appointments: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     """One conversation: every row that claims it, joined into one contact."""
     role = rows[0].role
     board, board_rivals = _declared(rows, "board")
@@ -421,10 +538,17 @@ def _contact(rows: list[Assignment], *, seen: Mapping[str, Liveness],
     kind, kind_rivals = _declared(rows, "kind")
     holder, holder_rivals = _declared(rows, "holder", fallback=False)
     run, run_rivals = _declared(rows, "run")
+    appointment, appointment_rivals = ((None, []) if appointments is None
+                                       else _appointment_for(role, run, appointments))
+    if appointment is not None:
+        # The projection is the one holder authority where it speaks: its row is
+        # published as it stands, and the holder it names (custody, opaquely) beats
+        # a declared row -- a binding is not an appointment (RS1.10).
+        holder, holder_rivals = _appointment_holder(appointment), []
     valid, error, board_repo = _address(role, board)
     for name, rivals in (("board", board_rivals), ("repo", repo_rivals), ("run", run_rivals),
                          ("parent", parent_rivals), ("kind", kind_rivals),
-                         ("holder", holder_rivals)):
+                         ("holder", holder_rivals), ("appointment", appointment_rivals)):
         if rivals:
             valid, error = False, _conflict(role, name, rivals)
             break
@@ -457,16 +581,26 @@ def _contact(rows: list[Assignment], *, seen: Mapping[str, Liveness],
         "vacant": holder is None,
         "address_valid": bool(valid),
         "address_error": error,
+        "appointment": appointment,
         "liveness": (seen.get(role) or Liveness()).to_dict(),
     }
 
 
+#: The one sentinel that means *no appointment projection was supplied* (RS1.10).
+#: It is deliberately not ``None``: a caller that hands this reader a document --
+#: ``None`` among them -- gets the projection's own contract or a typed refusal,
+#: never a silent empty join that would look like "this role is unappointed".
+NO_PROJECTION = object()
+
+
 def _directory(rows: Iterable[Assignment], *, liveness: Mapping[str, Liveness] | None = None,
-               generated_at: str | None = None, boards: Any = None) -> dict[str, Any]:
+               generated_at: str | None = None, boards: Any = None,
+               appointments: Any = NO_PROJECTION) -> dict[str, Any]:
     """The one join: normalised rows -> the pinned directory document."""
     generated_at = generated_at or datetime.now(timezone.utc).isoformat().replace("+00:00", "Z")
     seen = dict(liveness or {})
-    contacts = [_contact(slot, seen=seen, boards=boards) for slot in _slots(rows)]
+    read = None if appointments is NO_PROJECTION else appointment_rows(appointments)
+    contacts = [_contact(slot, seen=seen, boards=boards, appointments=read) for slot in _slots(rows)]
     contacts.sort(key=lambda contact: (KINDS.index(contact["kind"]), contact["role"],
                                        contact["run"] or "", contact["root_board"] or ""))
     return {"version": VERSION, "generated_at": generated_at, "contacts": contacts}
@@ -480,7 +614,8 @@ def contact_key(contact: Mapping[str, Any]) -> tuple[str | None, str | None, str
 
 def build_directory(*, bindings: Iterable[Any] = (), assignments: Iterable[Any] = (),
                     liveness: Mapping[str, Liveness] | None = None,
-                    generated_at: str | None = None) -> dict[str, Any]:
+                    generated_at: str | None = None,
+                    appointments: Any = NO_PROJECTION) -> dict[str, Any]:
     """Join comms lines, accepted assignments and optional liveness into the contract.
 
     ``bindings`` is the CL-4a comms-line projection (rows or ``CommsBinding``s) --
@@ -493,16 +628,33 @@ def build_directory(*, bindings: Iterable[Any] = (), assignments: Iterable[Any] 
     different boards are a **conflict** and mark the address invalid rather than
     picking one.  The address is the one declared here; :func:`resolve_contacts`
     additionally verifies it against the current GitHub board.
+
+    ``appointments`` is the one appointment projection
+    (:func:`otto.runtime.appointments.list_appointments`' payload, RS1.10).  Where
+    it names a role, that row *is* the contact's holder, reason, permission and
+    cleanup -- nothing about them is recomputed here -- and a role the projection
+    lists in two scopes is a competing appointment that disables Send rather than
+    one of them being chosen.  A role the projection does not name at all keeps the
+    holder its declared rows give it, because the projection's silence about a role
+    outside the appointment system proves nothing about it.
+
+    Supplying nothing reads no projection (every contact carries ``appointment:
+    null``); supplying anything that is not that one document -- ``None``, another
+    schema, a row that is not the projection's own field set -- is a typed
+    :class:`DirectoryRefused`, so a caller that means to hand over the projection can
+    never be handed a silent empty join instead.
     """
     rows = [_source(binding, state=STATE_SUMMARY) for binding in bindings]
     rows += [_source(assignment, state=STATE_ACCEPTED) for assignment in assignments]
-    return _directory(rows, liveness=liveness, generated_at=generated_at)
+    return _directory(rows, liveness=liveness, generated_at=generated_at,
+                      appointments=appointments)
 
 
 def resolve_contacts(*, boards: Any, channels: Iterable[Any] = (),
                      assignments: Iterable[Any] = (),
                      liveness: Mapping[str, Liveness] | None = None,
-                     generated_at: str | None = None) -> dict[str, Any]:
+                     generated_at: str | None = None,
+                     appointments: Any = NO_PROJECTION) -> dict[str, Any]:
     """HC-3: the one resolver -- channel records, accepted assignments, current
     GitHub boards and observed reach, joined into the pinned directory contract.
 
@@ -511,8 +663,9 @@ def resolve_contacts(*, boards: Any, channels: Iterable[Any] = (),
     ``assignments`` is the accepted assignments and is **authoritative** -- a live
     accepted assignment beats a stale summary, fact by fact (D7).  ``boards`` is the
     injected board reader (``otto.core.board_reader.ConditionalBoardReader``-shaped)
-    whose verified continuation chain decides the *current* board, and ``liveness``
-    is the relay's redacted snapshot.
+    whose verified continuation chain decides the *current* board, ``liveness``
+    is the relay's redacted snapshot and ``appointments`` is the one appointment
+    projection (RS1.10, as :func:`build_directory` reads it).
 
     Each row that names one role and one run is one conversation, keyed
     ``(repo, root_board, run, role)``; rows that name different runs are different
@@ -529,7 +682,8 @@ def resolve_contacts(*, boards: Any, channels: Iterable[Any] = (),
         raise DirectoryRefused("a contact resolver needs the board reader it joins GitHub with")
     rows = [_source(record, state=STATE_SUMMARY) for record in channels]
     rows += [_source(assignment, state=STATE_ACCEPTED) for assignment in assignments]
-    return _directory(rows, liveness=liveness, generated_at=generated_at, boards=boards)
+    return _directory(rows, liveness=liveness, generated_at=generated_at, boards=boards,
+                      appointments=appointments)
 
 
 def sendable(contact: Mapping[str, Any]) -> bool:
@@ -570,6 +724,8 @@ def parse_directory(data: Any) -> dict[str, Any]:
                                    "{state, last_seen_at}")
         if seen["state"] not in LIVENESS_STATES:
             raise DirectoryRefused(f"unknown liveness state {seen['state']!r}")
+        if contact["appointment"] is not None:
+            _read_appointment(contact["appointment"])
     return data
 
 
@@ -580,8 +736,12 @@ def render_directory(directory: Mapping[str, Any]) -> str:
         holder = contact["holder"] or "vacant"
         state = contact["liveness"]["state"]
         flag = "" if contact["address_valid"] else f" [UNSENDABLE: {contact['address_error']}]"
+        # The appointment's own reason, when a projection was read: the read a
+        # contact list cannot show otherwise ("holding", "cleanup-pending", ...).
+        reason = (contact.get("appointment") or {}).get("reason")
         lines.append(f"- {contact['kind']} {contact['role']} -> {holder} "
-                     f"[{state}] {contact['board'] or 'no board'}{flag}")
+                     f"[{state}] {contact['board'] or 'no board'}{flag}"
+                     + (f" ({reason})" if reason else ""))
     return "\n".join(lines) + "\n"
 
 

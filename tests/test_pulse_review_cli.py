@@ -403,7 +403,7 @@ board = "acme/hub#1"
                        "spec": "y" * size}]})
 
     def test_superseded_overflow_is_not_reported_by_later_reads(self):
-        """One budget overflow, republished by the next checked pass of its lineage."""
+        """One budget overflow, carried by the checked pass that follows its lineage."""
         first = self.routes["holder"].binding(self.workspace, "S1")
         # Stage the pending batch first: the pass read next is the published one.
         self.stage_oversized_pass(first)
@@ -414,17 +414,24 @@ board = "acme/hub#1"
         self.post()
         overflowed = writer.decode_reviews(writer.frozen_slot(self.root, first)["body"])
         self.assertTrue(overflowed["receipt"]["history_gap"])
-        self.assertEqual(overflowed["responses"], [])
+        # The read itself still publishes: the answer that belongs to this pass
+        # and fits travels with it, while the oversized prior pass is the gap.
+        self.assertEqual([(answer["pass_id"], answer["did"])
+                          for answer in overflowed["responses"]],
+                         [(staged["id"], "Restored placement")])
         self.assertEqual(self.inspect()["gaps"],
                          [f"Review history coverage incomplete at {self.posts[0].url}"])
-        # The next checked pass carries the staged answer and composes under budget.
+        # The next checked pass continues this lineage and composes under budget.
         self.invoke("pulse", *self.holder[:-1], "S2", "--full")
         self.post(slot="S2")
         second = dict(first, slot="S2")
         repaired = writer.decode_reviews(writer.frozen_slot(self.root, second)["body"])
         self.assertIsNone(repaired["receipt"].get("history_gap"))
-        self.assertEqual([answer["did"] for answer in repaired["responses"]],
-                         ["Restored placement"])
+        # The answer already travelled with S1's own post, so the next read
+        # resends nothing and anchors to that read's exact content instead.
+        self.assertEqual(repaired["responses"], [])
+        self.assertEqual(repaired["receipt"]["checkpoint"],
+                         writer.checkpoint(dict(overflowed, url=self.posts[0].url)))
         # The superseded overflow is no longer reported, so later slots read complete.
         self.assertEqual(self.inspect()["gaps"], [])
         self.invoke("pulse", *self.holder[:-1], "S3", "--full")
@@ -504,6 +511,62 @@ board = "acme/hub#1"
         # A checkpoint on another route cannot retire the holder's unrecovered gap.
         self.assertEqual(self.inspect()["gaps"],
                          [f"Review history coverage incomplete at {self.posts[0].url}"])
+
+    def test_checked_reader_rebuilds_an_anchored_prior_from_its_own_board_post(self):
+        """A published pass travels by reference, and its findings are read back."""
+        from otto.packs.boards.checkin import render_checkin
+        from otto.pulse_review_cli import Observations
+        from otto.pulse_reviews import review_records
+
+        workspace = load_workspace(self.root)
+        routes = _routes(workspace)
+        first_at = datetime(2027, 1, 1, 1, 0, tzinfo=timezone.utc)
+        second_at = first_at + timedelta(hours=1)
+        finding = {"id": "f" * 24, "occurrence": "o", "revision": "r",
+                   "spec": {"target": "task:" + "x" * 900}}
+        first = routes["holder"].binding(workspace, "S1")
+        writer.stage_pass(self.root, first, {"id": "a" * 24, "at": first_at.isoformat(),
+                                            "complete": True, "items": [finding]})
+        opened = writer.freeze(self.root, first, render_checkin(slot="S1", state="ok"))
+        writer.settle(self.root, first, "https://github.com/acme/team/issues/11#issuecomment-99")
+        second = routes["holder"].binding(workspace, "S2")
+        writer.stage_response(self.root, first, {"id": finding["id"], "occurrence": "o",
+                                                "revision": "r", "kind": "fixed",
+                                                "at": first_at.isoformat(), "pass_id": "a" * 24,
+                                                "did": "Restored placement"})
+        writer.stage_pass(self.root, second, {"id": "b" * 24, "at": second_at.isoformat(),
+                                             "complete": True, "items": []})
+        frozen = writer.freeze(self.root, second, render_checkin(slot="S2", state="ok"))
+        decoded = writer.decode_reviews(frozen["body"])
+        prior, = decoded["receipt"]["prior"]
+        self.assertEqual((prior["id"], prior["items"]), ("a" * 24, []))
+        self.assertIn("delivery_ref", prior)
+        self.assertEqual(len(decoded["responses"]), 1)
+        self.assertNotIn("history_gap", decoded["receipt"])
+
+        def status(record, slot, comment_id, at):
+            message = BoardMessage("r1", f"checkin:sample:holder:{slot}", "holder", "supervisor",
+                                   "STATUS", None, record["body"], "h2", "l1")
+            return _Post("acme/team#11", comment_id,
+                         f"https://github.com/acme/team/issues/11#issuecomment-{comment_id}", at,
+                         "holder", "supervisor", "STATUS", "", message.message_id, "",
+                         format_message(message), "holder-bot", False, "r1", True)
+
+        posts = [status(opened, "S1", 99, first_at), status(frozen, "S2", 100, second_at)]
+        observed = Observations(workspace, routes)
+        observed(posts, {"acme/team#11", "acme/team#12"})
+        self.assertEqual(observed.history_gaps, [])
+        records = list(observed.checked_records())
+        carried = next(row for row in records if row["url"] == posts[1].url)
+        rebuilt, = carried["receipt"]["prior"]
+        self.assertEqual((rebuilt["id"], [item["id"] for item in rebuilt["items"]]),
+                         ("a" * 24, [finding["id"]]))
+        passes, responses = review_records(records)
+        delivered = {p.id: p for p in passes}
+        self.assertTrue(delivered["a" * 24].complete)
+        self.assertEqual([item.id for item in delivered["a" * 24].items], [finding["id"]])
+        self.assertEqual([(r.pass_id, r.finding_id) for r in responses],
+                         [("a" * 24, finding["id"])])
 
     def test_retired_pass_requires_independent_checkpoint_readback(self):
         from otto.packs.boards.checkin import render_checkin
