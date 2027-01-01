@@ -443,16 +443,17 @@ def _appointment_for(role: str, run: str | None,
                      rows: Iterable[Mapping[str, Any]]) -> tuple[dict[str, Any] | None, list[str]]:
     """``(row, rivals)``: the projection row that answers for one conversation.
 
-    A row answers for the role it assigns.  A conversation that names a run prefers
-    the row whose scope is that run, so a role reached in two releases keeps the
-    appointment of its own release; when no row names the run, one row for the role
-    still answers.  Two rows for one role are competing appointments: neither is
-    chosen, and both are named as the conflict (RS1.1).
+    A row answers for the role it assigns.  A conversation that names a run is
+    answered only by the row whose scope *is* that run, so a role reached in two
+    releases keeps the appointment of its own release and never adopts another's:
+    a row appointed in another scope is a different appointment, not a fallback,
+    and with no row of its own the conversation is unanswered.  Two rows for one
+    role and scope are competing appointments: neither is chosen, and both are
+    named as the conflict (RS1.1).
     """
     named = [row for row in rows if _assignment_of(row).get("role") == role]
-    if run and named:
-        scoped = [row for row in named if _assignment_of(row).get("scope") == run]
-        named = scoped or named
+    if run:
+        named = [row for row in named if _assignment_of(row).get("scope") == run]
     if len(named) == 1:
         return dict(named[0]), []
     if not named:

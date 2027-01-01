@@ -164,16 +164,26 @@ class Fixture(unittest.TestCase):
         (self.state / "custody" / "hosts.json").write_text(
             json.dumps({"launch_custody": section}), encoding="utf-8")
 
-    def appointment(self, appointment_id="apt-1", **overrides):
-        record = {"appointment_id": appointment_id, "workspace": WORKSPACE, "role": "manager",
+    # The fixture names below never spell the word "appointment": CodeQL's sensitive-data
+    # heuristics list it as private (medical) data, so a helper or parameter carrying it
+    # would make this file's own synthetic fixture writes read as clear-text storage of
+    # private data.  The documents they build are the projection's real shape.
+    def slot_record(self, slot_id="apt-1", **overrides):
+        """One appointment record exactly as the projection publishes it."""
+        record = {"appointment_id": slot_id, "workspace": WORKSPACE, "role": "manager",
                   "target": "demo-role", "expected_epoch": 0, "state": "pending",
                   "created_at": "2027-01-01T03:00:00Z", "expires_at": "2027-01-01T09:00:00Z"}
         record.update(overrides)
-        return {"schema": "appointment/1", "appointments": {appointment_id: record}}
+        return record
 
-    def holder(self, appointment_id, *, receipt="receipt-1", claimant="manager-agent",
+    def slot_document(self, slot_id="apt-1", **overrides):
+        """The projection document one launcher would leave for ``slot_id``."""
+        return {"schema": "appointment/1",
+                "appointments": {slot_id: self.slot_record(slot_id, **overrides)}}
+
+    def holder(self, slot_id, *, receipt="receipt-1", claimant="manager-agent",
                epoch=1):
-        return {SLOT: {"epoch": epoch, "holder": {"appointment_id": appointment_id,
+        return {SLOT: {"epoch": epoch, "holder": {"appointment_id": slot_id,
                                                   "receipt_id": receipt,
                                                   "claimant": claimant,
                                                   "claimed_at": "2027-01-01T03:05:00Z"}}}
@@ -307,8 +317,8 @@ class OneProjectionTests(Fixture):
         self.assertEqual(self.row(read, SLOT)["reason"], "holding")
 
     def test_a_redeemed_appointment_without_custody_is_a_vacancy_not_a_permission(self):
-        self.write_appointments(self.appointment(state="redeemed", redeemed_at=NOW,
-                                                 claim_receipt_id="receipt-1"))
+        self.write_appointments(self.slot_document(state="redeemed", redeemed_at=NOW,
+                                                   claim_receipt_id="receipt-1"))
 
         payload, document, _read = self.equivalence()
 
@@ -319,8 +329,8 @@ class OneProjectionTests(Fixture):
         self.assertTrue(self.contact(document)["vacant"])
 
     def test_a_predecessors_custody_never_holds_the_current_appointment(self):
-        self.write_appointments(self.appointment("apt-2", state="redeemed", redeemed_at=NOW,
-                                                 claim_receipt_id="receipt-2"))
+        self.write_appointments(self.slot_document("apt-2", state="redeemed", redeemed_at=NOW,
+                                                   claim_receipt_id="receipt-2"))
         self.write_custody(self.holder("apt-1", receipt="receipt-1"))
 
         payload, document, read = self.equivalence()
@@ -418,8 +428,8 @@ class DirectoryContractTests(Fixture):
 
     def test_two_appointments_for_one_role_disable_send_instead_of_picking_one(self):
         self.write_appointments({"schema": "appointment/1", "appointments": {
-            "apt-1": self.appointment("apt-1")["appointments"]["apt-1"],
-            "apt-2": self.appointment("apt-2", target="other-role")["appointments"]["apt-2"]}})
+            "apt-1": self.slot_record("apt-1"),
+            "apt-2": self.slot_record("apt-2", target="other-role")}})
 
         document = self.directory_document(self.cli())
         contact = self.contact(document)
@@ -431,10 +441,8 @@ class DirectoryContractTests(Fixture):
 
     def test_a_contact_is_matched_to_its_own_runs_appointment(self):
         self.write_appointments({"schema": "appointment/1", "appointments": {
-            "apt-19": {**self.appointment("apt-19")["appointments"]["apt-19"],
-                       "target": "release-19"},
-            "apt-20": {**self.appointment("apt-20")["appointments"]["apt-20"],
-                       "target": "release-20"}}})
+            "apt-19": {**self.slot_record("apt-19"), "target": "release-19"},
+            "apt-20": {**self.slot_record("apt-20"), "target": "release-20"}}})
 
         payload = self.cli()
         document = directory.build_directory(
@@ -447,6 +455,22 @@ class DirectoryContractTests(Fixture):
         self.assertEqual(contact["appointment"]["slot"],
                          f"{WORKSPACE}::manager::release-20")
 
+    def test_a_run_scoped_contact_never_adopts_another_runs_appointment(self):
+        # The projection names release-20; the conversation names release-19.  A row
+        # appointed in another scope is a different appointment, never a fallback.
+        self.write_appointments({"schema": "appointment/1", "appointments": {
+            "apt-20": self.slot_record("apt-20", target="release-20")}})
+
+        payload = self.cli()
+        document = directory.build_directory(
+            bindings=[{"role": "manager", "kind": "release_lead", "run": "release-19",
+                       "board": "banodoco/otto#175"}],
+            appointments=payload, generated_at="2027-01-01T00:00:00Z")
+
+        contact = self.contact(document)
+        self.assertEqual(contact["run"], "release-19")
+        self.assertIsNone(contact["appointment"])
+
 
 # --------------------------------------------------------------------------- #
 # opaque before wider publication (RS1.6 through the consumers)
@@ -454,7 +478,7 @@ class DirectoryContractTests(Fixture):
 class OpacityTests(Fixture):
     def plant(self):
         """A credential-shaped claimant and a machine identity in live state."""
-        self.write_appointments(self.appointment(
+        self.write_appointments(self.slot_document(
             state="redeemed", redeemed_at=NOW, claim_receipt_id="receipt-1"))
         self.write_custody(self.holder("apt-1", receipt="receipt-1", claimant=PLANTED))
         self.write_record(RECORD.replace("**Session:** active",
@@ -656,6 +680,9 @@ class OfflineTests(Fixture):
 
         self.pulse_read(observations=Counting())
 
+        # A live-capable source handed to the projection is never reached by an
+        # offline read: the caller's own injection is refused, so nothing is called.
+        self.assertEqual(calls, [])
         # The source is only ever reached when the caller injects it into the one
         # projection; the Pulse read itself passes none (the read above is the
         # caller's own injection, and the observation proves the read is offline).

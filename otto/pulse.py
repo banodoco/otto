@@ -2496,6 +2496,10 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
                     and (found := _PR_ERROR.match(error)) and found[1] in outside)
 
     errors, gaps = [error for error in seen.errors if unread(error)], []
+    if seen.appointments_error:
+        # The projection is read on this boundary too (RS1.10); an unreadable one is a
+        # gap the document names, never a silent absence.
+        gaps.append('appointments projection unread: ' + seen.appointments_error)
     moved = set()
     if historical:
         moved = _moved_since(workspace, _kind_patterns(workspace), end)
@@ -2599,6 +2603,7 @@ def _read_report(workspace, *, scope, current, historical, sources, invoke, read
     graph, records, waits = seen.graph, seen.records, seen.waits
     snapshot, stale, inventory = seen.snapshot, seen.stale, seen.inventory
     dispatch, dispatch_error, errors = seen.dispatch, seen.dispatch_error, seen.errors
+    appointments_error = seen.appointments_error
     repo_changes, surface_rows, tips = seen.repo_changes, seen.surface_rows, seen.tips
     surfaces = workspace.config.surfaces
 
@@ -2617,6 +2622,10 @@ def _read_report(workspace, *, scope, current, historical, sources, invoke, read
         records_moved = historical and _touched(
             moved, ('otto.toml', *(p for group in patterns.values() for p in group)))
         gaps = list(effort_gaps)
+        if appointments_error:
+            # The projection is read on this boundary too (RS1.10); an unreadable one
+            # is a gap the document names, never a silent absence.
+            gaps.append(_gap('appointments', 'unavailable', appointments_error))
 
         def unavailable(axis, detail):
             gaps.append(_gap(axis, 'historical_unavailable', detail))
