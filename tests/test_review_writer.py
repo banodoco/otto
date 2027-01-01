@@ -4,8 +4,14 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from otto.packs.boards.reviews import (active_pass, decode_reviews, freeze, history,
-                                      settle, stage_pass, stage_response)
+from otto.packs.boards.reviews import (active_pass, checkpoint, decode_reviews, freeze, history,
+                                      response_deferred, settle, stage_pass, stage_response)
+
+
+def findings(tag, count, size):
+    """One pass's findings, sized through a field the board compact keeps."""
+    return [{'id': f'{tag}-{index}', 'occurrence': 'o', 'revision': tag,
+             'spec': {'target': 'task:' + 'x' * size}} for index in range(count)]
 
 
 class ReviewWriterTests(unittest.TestCase):
@@ -74,6 +80,82 @@ class ReviewWriterTests(unittest.TestCase):
         self.assertIsNone(freeze(root, b2, 'body'))
         stage_pass(root, b2, dict(p, id='p3', items=[{'id': 'f', 'revision': '2'}]))
         self.assertIsNotNone(freeze(root, b2, 'body'))
+
+class HistoryBudgetTests(ReviewWriterTests):
+    def test_anchored_history_travels_by_reference_and_still_carries_its_answers(self):
+        b, root = self.binding, self.root
+        published = []
+        for index, slot in enumerate(('slot-1', 'slot-2', 'slot-3')):
+            binding = dict(b, slot=slot)
+            stage_pass(root, binding, {'id': f'p{index}', 'at': '2026-01-01T00:00:00Z',
+                                       'complete': True, 'items': findings(f'p{index}', 20, 900)})
+            opened = freeze(root, binding, 'body')
+            self.assertLessEqual(len(opened['body'].encode()), 60_000)
+            anchor = f'https://github.com/acme/repo/issues/1#issuecomment-{index}'
+            settle(root, binding, anchor)
+            published.append((opened, anchor, f'p{index}'))
+        # Each published pass is answered only after every earlier slot stopped
+        # accepting work, so the answers are still owed to the board.
+        for index, ident in enumerate(('p0', 'p1', 'p2')):
+            stage_response(root, dict(b, slot=f'slot-{index + 1}'),
+                           {'id': f'f{index}', 'occurrence': 'o', 'revision': ident,
+                            'pass_id': ident, 'did': 'checked'})
+        # One earlier pass never reached the board, so its findings travel with it.
+        local = dict(b, slot='slot-local')
+        stage_pass(root, local, {'id': 'plocal', 'at': '2026-01-01T00:00:00Z', 'complete': True,
+                                 'items': findings('plocal', 2, 20)})
+        stage_response(root, local, {'id': 'flocal', 'occurrence': 'o', 'revision': 'plocal',
+                                     'pass_id': 'plocal', 'did': 'checked'})
+        current = dict(b, slot='slot-current')
+        stage_pass(root, current, {'id': 'pcurrent', 'at': '2026-01-01T00:00:00Z', 'complete': True,
+                                   'items': findings('pcurrent', 2, 20)})
+        frozen = freeze(root, current, 'body')
+        decoded = decode_reviews(frozen['body'])
+        self.assertLessEqual(len(frozen['body'].encode()), 60_000)
+        self.assertEqual(decoded['receipt']['id'], 'pcurrent')
+        self.assertNotIn('history_gap', decoded['receipt'])
+        self.assertEqual([answer['pass_id'] for answer in decoded['responses']],
+                         ['p0', 'p1', 'p2', 'plocal'])
+        prior = {entry['id']: entry for entry in decoded['receipt']['prior']}
+        self.assertEqual(sorted(prior), ['p0', 'p1', 'p2', 'plocal'])
+        for opened, anchor, ident in published:
+            self.assertEqual(prior[ident]['items'], [])
+            self.assertEqual(prior[ident]['delivery_ref'],
+                             checkpoint(dict(decode_reviews(opened['body']), url=anchor)))
+            # The findings themselves are still on the anchored post alone.
+            self.assertEqual(len(decode_reviews(opened['body'])['receipt']['items']), 20)
+        self.assertEqual(len(prior['plocal']['items']), 2)
+
+    def test_oversized_history_still_publishes_the_read_and_the_answers_that_fit(self):
+        b, root = self.binding, self.root
+        stage_pass(root, b, {'id': 'first', 'at': '2026-01-01T00:00:00Z', 'complete': True,
+                             'items': findings('first', 30, 1200)})
+        stage_response(root, b, {'id': 'first-0', 'occurrence': 'o', 'revision': 'first',
+                                 'pass_id': 'first', 'did': 'older'})
+        stage_pass(root, b, {'id': 'second', 'at': '2026-01-01T01:00:00Z', 'complete': True,
+                             'items': findings('second', 1, 20)})
+        oversized = {'id': 'second-huge', 'occurrence': 'o', 'revision': 'second',
+                     'pass_id': 'second', 'did': 'x' * 60_000}
+        fitted = {'id': 'second-0', 'occurrence': 'o', 'revision': 'second',
+                  'pass_id': 'second', 'did': 'checked'}
+        stage_response(root, b, oversized)
+        stage_response(root, b, fitted)
+        frozen = freeze(root, b, 'body')
+        decoded = decode_reviews(frozen['body'])
+        self.assertLessEqual(len(frozen['body'].encode()), 60_000)
+        self.assertEqual(decoded['receipt']['id'], 'second')
+        self.assertEqual(decoded['receipt']['history_gap'],
+                         'review history exceeds the board size budget')
+        self.assertNotIn('prior', decoded['receipt'])
+        self.assertEqual(decoded['responses'], [fitted])
+        settle(root, b, 'https://example.test/1')
+        # The read and its fitting answer are delivered; everything else retries.
+        rows = {row['receipt'].get('id'): row for row in history(root, b)}
+        self.assertTrue(rows['second']['completed'])
+        self.assertFalse(rows['first']['completed'])
+        self.assertTrue(response_deferred(root, b, oversized))
+        self.assertFalse(response_deferred(root, b, fitted))
+
 
 class CheckedCheckinTests(unittest.TestCase):
     def test_checked_send_crash_reconciles_permalink_and_late_answer(self):

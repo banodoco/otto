@@ -227,6 +227,20 @@ def _fingerprint(receipt):
     return _json([compact.get('complete'), items])
 
 
+def _prior_pass(receipt):
+    """One earlier pass as it travels in a later post's ``prior`` list.
+
+    A pass already published at its own immutable locator travels as a
+    ``delivery_ref``: every reader reloads its findings, coverage and binding
+    from that post, so a second copy of ``items`` would only spend the board
+    size budget on bytes nothing reads. An unanchored pass still carries them.
+    """
+    compact = _compact(receipt)
+    if compact.get('delivery_ref'):
+        compact['items'] = []
+    return compact
+
+
 def encode_reviews(binding, receipt, responses):
     payload = {'binding': binding, 'receipt': _compact(receipt), 'responses': responses}
     encoded = base64.urlsafe_b64encode(_json(payload).encode()).decode().rstrip('=')
@@ -366,11 +380,13 @@ def freeze(root, binding, body, *, force=False, preflight=None):
         if anchor and receipt:
             receipt = dict(receipt, checkpoint=anchor)
         if by_id:
-            receipt = dict(receipt, prior=[_compact(p) for p in by_id.values()])
+            receipt = dict(receipt, prior=[_prior_pass(p) for p in by_id.values()])
         composed = _compose(body, binding, receipt, responses)
         if len(composed.encode('utf-8')) > _MAX_BODY:
-            # Leave every unsent response staged so a later checked slot can
-            # retry it. Each already published pass remains at its own anchor.
+            # Publish this read, and settle every answer it can still carry: an
+            # answer that genuinely does not fit stays staged for a later
+            # checked slot, but the slot itself never wedges on the same
+            # backlog. Each already published pass remains at its own anchor.
             current = next((e for e in reversed(entries) if e['kind'] == 'pass'), None)
             if not current:
                 # A deferred answer alone cannot create a synthetic managed pass.
@@ -380,9 +396,23 @@ def freeze(root, binding, body, *, force=False, preflight=None):
             receipt['history_gap'] = 'review history exceeds the board size budget'
             if anchor:
                 receipt['checkpoint'] = anchor
-            entries = [current]
+            answers = [e for e in entries if e['kind'] == 'response']
+            entries, carried = [current], []
             composed = _compose(body, binding, receipt, [])
-            if len(composed.encode('utf-8')) > _MAX_BODY:
+            if len(composed.encode('utf-8')) <= _MAX_BODY:
+                for entry in answers:
+                    if entry['value'].get('pass_id') not in (None, current['value'].get('id')):
+                        continue
+                    carried.append(entry)
+                    attempt = _compose(body, binding, receipt, [e['value'] for e in carried])
+                    if len(attempt.encode('utf-8')) > _MAX_BODY:
+                        carried.pop()
+                        continue
+                    composed = attempt
+                entries += carried
+            else:
+                # Not even this read fits beside the body, so nothing here is
+                # delivered as a settled entry and every staged entry retries.
                 receipt.update(complete=False, items=[])
                 entries = []
                 composed = _compose(body, binding, receipt, [])
