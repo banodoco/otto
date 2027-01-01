@@ -1836,6 +1836,77 @@ test("only a dormant app's run-less queued suite is ignored", async () => {
   assert.equal(payload.github.green_checks_merge, true);
 });
 
+/** The App the broker itself runs as; `id` is the one `SECRET_JSON` carries. */
+const OWN_APP = { id: 424242, slug: "banodoco-otto-lead" };
+/** The run-less suite the App's own `checks: write` opens for itself. */
+const ownSuite = (extra = {}) => ({
+  id: 77, app: OWN_APP, head_sha: SHA, status: "queued", conclusion: null,
+  latest_check_runs_count: 0, ...extra,
+});
+
+test("the broker's own run-less queued suite never blocks a guarded merge", async () => {
+  // RM#22/8275264080: the App's org-wide `checks: write` makes GitHub open a
+  // permanently `queued`, run-less suite of its own on every repository the
+  // installation covers -- including the bases `commitChecks` reads because
+  // they carry no trusted-verdict rule, where no publisher can outrank it. On
+  // banodoco/Steerable-Motion#137 (b025d9b773b3, suite 143634906130) that suite
+  // alone refused a `mergeStateStatus: CLEAN` pull request on an otherwise
+  // green commit.
+  assert.equal(JSON.parse(SECRET_JSON).app_id, String(OWN_APP.id));
+  const { response, payload, stores } = await guarded({
+    checkRuns: [GREEN_RUN],
+    checkSuites: [GREEN_SUITE, ownSuite()],
+  });
+  assert.equal(response.statusCode, 200, response.body);
+  assert.equal(payload.github.state, "merged");
+  assert.equal(payload.github.green_checks_merge, true);
+  assert.equal(mutated(stores), true);
+
+  // The identity is read from the secret already in hand: even with the
+  // reviewer login pinned to the App's own slug -- so a secret naming some
+  // other id still recognises the suite -- no `/app` request is spent on it.
+  const pinned = await guarded({
+    envOverrides: { LEAD_APP_LOGIN: "Banodoco-Otto-Lead[bot]" },
+    secretString: JSON.stringify({ app_id: "999999", private_key: PRIVATE_KEY_PEM }),
+    checkRuns: [GREEN_RUN],
+    checkSuites: [GREEN_SUITE, ownSuite()],
+  });
+  assert.equal(pinned.response.statusCode, 200, pinned.response.body);
+  assert.equal(pinned.payload.github.state, "merged");
+  assert.equal(pinned.stores.githubCalls.some(({ url }) => url === `${API}/app`), false);
+});
+
+test("the own-App exemption never widens past a run-less queued suite", async () => {
+  // A check run GitHub has already attached to the App's own suite id.
+  const attached = { ...GREEN_RUN, id: 2, app: OWN_APP, check_suite: { id: 77 } };
+  const cases = [
+    // Running is never ignorable: the App's next job may still report.
+    { suite: ownSuite({ status: "in_progress" }), retryable: true },
+    // Queued, but GitHub already counts a run inside it.
+    { suite: ownSuite({ latest_check_runs_count: 1 }), retryable: true },
+    // Queued with a zero count, yet a run is attached to that very suite.
+    { suite: ownSuite(), runs: [GREEN_RUN, attached], retryable: true },
+    // Finished red.
+    { suite: ownSuite({ status: "completed", conclusion: "failure" }), retryable: false },
+    // An app nobody has vetted, whatever it is called.
+    { suite: { ...ownSuite(), app: { id: 601234, slug: "some-unvetted-app" } }, retryable: true },
+    // `github-actions` is never ignorable, even with the reviewer login pinned.
+    { suite: { ...ownSuite(), app: ACTIONS }, env: { LEAD_APP_LOGIN: "banodoco-otto-lead" }, retryable: true },
+  ];
+  for (const { suite, runs = [GREEN_RUN], env, retryable } of cases) {
+    const { response, payload, stores } = await guarded({
+      ...(env ? { envOverrides: env } : {}),
+      checkRuns: runs,
+      checkSuites: [GREEN_SUITE, suite],
+    });
+    const context = JSON.stringify(suite) + response.body;
+    assert.equal(response.statusCode, 409, context);
+    assert.equal(payload.error, "checks_not_green", context);
+    assert.equal(payload.retryable, retryable, context);
+    assert.equal(mutated(stores), false, context);
+  }
+});
+
 // GitHub's Checks response does not carry run_attempt; the separate Actions
 // job and workflow records must corroborate it on the pinned commit.
 function actionCheck(id, conclusion, runId = 42, suiteId = 20) {
