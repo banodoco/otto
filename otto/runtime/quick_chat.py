@@ -1189,6 +1189,7 @@ def _envelope(raw: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
               trusted: Iterable[str] = (), bot_logins: Iterable[str] = (),
+              reject_login_only_requests: bool = False,
               run: str = "", session: str = "") -> ThreadEvent:
     """Classify one raw comment into a :class:`ThreadEvent`, failing closed.
 
@@ -1237,7 +1238,8 @@ def _event_of(raw: Mapping[str, Any], *, owner_id: int, seat: str,
             # even when a trusted worker posts it.
             kind, actionable = "context", False
         elif (is_request and to_role == seat and login and not echoed
-              and login in trusted_set and names_this_thread):
+              and not reject_login_only_requests and login in trusted_set
+              and names_this_thread):
             kind, actionable = "coordinator", True
         else:
             kind, actionable = "context", False
@@ -1278,6 +1280,11 @@ def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: 
     """
     repository = binding.repository
     trusted = tuple(getattr(binding.route, "trusted", ()) or ())
+    # Legacy GitHub login trust is not principal attribution. Once receipts are
+    # enabled, no login-only worker request becomes actionable, even if a route
+    # manually lists the author; owner instructions remain numeric-ID based.
+    from ..core.board_receipts import receipt_policy_for_read
+    reject_login_only_requests = receipt_policy_for_read(None) is not None
     deadline = clock() + float(timeout or 0.0)
     while True:
         # The reader is asked for one thread and its answer is then scoped to
@@ -1294,7 +1301,9 @@ def read_next(reader: Any, *, binding: QuickChatBinding, owner_id: int, cursor: 
             # worker addresses ``to: coordinator`` and reaches the seat whatever
             # the route is called, and an owner-only ask never resolves here.
             event = _event_of(raw, owner_id=owner_id, seat=COORDINATOR,
-                              trusted=trusted, run=binding.route.run,
+                              trusted=trusted,
+                              reject_login_only_requests=reject_login_only_requests,
+                              run=binding.route.run,
                               session=binding.route.session)
             if event.comment_id <= cursor:
                 continue

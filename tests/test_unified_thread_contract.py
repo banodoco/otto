@@ -30,6 +30,7 @@ import json
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -572,6 +573,13 @@ class CoordinatorSeatRoutingTests(unittest.TestCase):
         bound = binding(11, trusted=("worker-a",))
         event = read_next(_Reader(scoped([self._request_row("owner")])),
                           binding=bound, owner_id=OWNER_ID)
+        self.assertEqual((event.kind, event.actionable), ("context", False))
+
+    def test_receipt_policy_blocks_a_manually_trusted_worker_login(self):
+        bound = binding(11, trusted=("worker-a",))
+        request = self._request_row(COORDINATOR, login="worker-a")
+        with patch("otto.core.board_receipts.receipt_policy_for_read", return_value=object()):
+            event = read_next(_Reader(scoped([request])), binding=bound, owner_id=OWNER_ID)
         self.assertEqual((event.kind, event.actionable), ("context", False))
 
     def test_the_read_never_touches_the_worker_lease(self):

@@ -122,7 +122,7 @@ class HostSpecTests(unittest.TestCase):
         self.assertIsNone(parse_host_spec(brief(host), role="orchestrator").github_app)
 
     def test_chairman_shared_bot_identity_refused(self):
-        for shared in SHARED_BOT_IDENTITIES:
+        for shared in (*SHARED_BOT_IDENTITIES, "Astrid-Worker-C954B8F9[bot]"):
             host = HOST.replace('github_app = "otto-chairman-bot"', f'github_app = "{shared}"')
             with self.assertRaisesRegex(ValueError, "may not share the fleet identity"):
                 parse_host_spec(brief(host), role="chairman")
@@ -212,6 +212,12 @@ class HandshakeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "binding_id="):
             verify_handshake(self.challenge, self.evidence(posted_comment_body="no fields here"),
                              self.author)
+
+    def test_prefixed_or_duplicate_handshake_token_refused(self):
+        for body in (self.body.replace("nonce=n-1234", "nonce=n-1234evil"),
+                     self.body + " nonce=other"):
+            with self.subTest(body=body), self.assertRaises(ValueError):
+                verify_handshake(self.challenge, self.evidence(posted_comment_body=body), self.author)
 
     def test_observation_before_expiry_inclusive_passes(self):
         verify_handshake(self.challenge, self.evidence(observed_at=self.expires), self.author)

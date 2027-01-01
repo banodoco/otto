@@ -507,10 +507,11 @@ class DispatchPorts:
 
 class HBPort:
     """Adapt HB's existing read/post APIs without adding another transport."""
-    def __init__(self, reader, extra_types, forms):
+    def __init__(self, reader, extra_types, forms, *, receipt_policy=None):
         self.reader = reader
         self.extra_types = frozen(extra_types)
         self.forms = forms
+        self.receipt_policy = receipt_policy
         validate_board_forms(forms, extra_types)
 
     def observe(self, binding):
@@ -520,6 +521,7 @@ class HBPort:
             recipient_role=binding.recipient_role, recipient_session=binding.recipient_session,
             trusted_authors=binding.trusted_authors, extra_types=self.extra_types,
             actionable_types=self.forms.board_types, informational_types={"STATUS", "ACK"} - self.forms.board_types,
+            receipt_policy=self.receipt_policy,
         )
 
     def prepare(self, binding, message, sender):

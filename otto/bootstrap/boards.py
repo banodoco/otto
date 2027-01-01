@@ -17,6 +17,7 @@ from pathlib import Path
 from .. import exits
 from ..config import load_workspace
 from . import board_post
+from .board_receipts import configured_comment_check
 
 def intervention_history(repo: str, issue: int, message, extra_types) -> list:
     """The records already on the board for this repeat's loop, for its write-time check.
@@ -27,22 +28,39 @@ def intervention_history(repo: str, issue: int, message, extra_types) -> list:
     """
     from datetime import datetime
     from .. import gh
-    from ..packs.boards.comms import intervention_history, parse_field_block
+    from ..packs.boards.comms import INTERVENTION_TYPE, intervention_history, parse_field_block
+    from ..packs.boards.boards import BoardFormatError, parse_message
 
     origin = parse_field_block(message.body).get("origin", "").strip("`<>")
     if not origin:
         return []  # a first attempt has no history
     linked = re.fullmatch(
-        r"https://github\.com/([\w.-]+/[\w.-]+)/issues/\d+#issuecomment-(\d+)", origin)
+        r"https://github\.com/([\w.-]+/[\w.-]+)/issues/(\d+)#issuecomment-(\d+)", origin)
+    authenticate = configured_comment_check(extra_types=extra_types)
     comments = []
     try:
         since = ""
         if linked:
-            comments.append(gh.read(f"/repos/{linked[1]}/issues/comments/{linked[2]}"))
-            since = f"since={comments[0]['created_at']}&"
+            original = gh.read(f"/repos/{linked[1]}/issues/comments/{linked[3]}")
+            if authenticate is not None:
+                authenticate(original, f"{linked[1]}#{linked[2]}")
+            comments.append(original)
+            since = f"since={original['created_at']}&"
         page = 1
         while True:
             rows = gh.read(f"/repos/{repo}/issues/{issue}/comments?{since}per_page=100&page={page}")
+            if authenticate is not None:
+                # Only this loop's receipts can change its lifecycle decision.
+                for row in rows:
+                    try:
+                        candidate = parse_message(row.get("body") or "", extra_types=extra_types)
+                    except BoardFormatError:
+                        continue
+                    fields = parse_field_block(candidate.body)
+                    if (candidate.run == message.run and candidate.message_type == INTERVENTION_TYPE
+                            and (row.get("html_url") == origin
+                                 or fields.get("origin", "").strip("`<>") == origin)):
+                        authenticate(row, f"{repo}#{issue}")
             comments.extend(rows)
             if len(rows) < 100:
                 break

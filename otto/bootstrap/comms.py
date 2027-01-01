@@ -528,7 +528,7 @@ def _comms_scope(config, binding):
     return {"roles": roles, "boards": boards}
 
 
-def _comms_records(args):
+def _comms_records(args, *, receipt_policy=None):
     """Every parsed message on the board, with its native ``created_at`` (CL-2).
 
     A recipient-unfiltered read (``otto.packs.boards.boards.read_messages``) over the same
@@ -543,7 +543,7 @@ def _comms_records(args):
     extra_types = workspace.config.board_type_extensions if workspace else None
     return read_messages(default_board_reader(repository=args.repo, cwd=root),
                          repository=args.repo, root_issue=args.issue,
-                         run=args.run, extra_types=extra_types)
+                         run=args.run, extra_types=extra_types, receipt_policy=receipt_policy)
 
 
 def _comms_posted_at(args, message_id, *, records=None):

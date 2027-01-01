@@ -158,6 +158,10 @@ export function validateOtto(config) {
     pathPrepend = Object.freeze(config.pathPrepend.map((p) => requireAbsolute(p, 'pathPrepend entry')))
   }
   if (config.baseline != null && typeof config.baseline !== 'boolean') fail('baseline must be a boolean')
+  const env = requireStringMap(config.env, 'env')
+  if (env && Object.hasOwn(env, 'OTTO_BOARD_RECEIPTS')) {
+    fail('OTTO_BOARD_RECEIPTS must be set by the watcher host')
+  }
 
   return Object.freeze({
     version: 1,
@@ -178,7 +182,7 @@ export function validateOtto(config) {
     board,
     actionableTypes,
     pathPrepend,
-    env: requireStringMap(config.env, 'env'),
+    env,
     ackTimeoutSeconds: requireInt(config.ackTimeoutSeconds, 'ackTimeoutSeconds', 1, 3600, 60),
     startupTimeoutSeconds: requireInt(config.startupTimeoutSeconds, 'startupTimeoutSeconds', 1, 600, 30),
     baseline: config.baseline == null ? true : config.baseline,
@@ -321,6 +325,10 @@ function exitWithin(child, ms) {
  */
 export async function startOtto({ config, sessionId, stateDir, onEvent, onError } = {}) {
   const cfg = validateOtto(config)
+  if (Object.hasOwn(process.env, 'OTTO_BOARD_RECEIPTS') &&
+      (Object.keys(cfg.env ?? {}).length || cfg.pathPrepend?.length)) {
+    fail('Receipt-verifying watchers require the host environment and executable search path')
+  }
   if (typeof sessionId !== 'string' || !UUID.test(sessionId)) {
     fail('sessionId must be the native OMP session UUID')
   }

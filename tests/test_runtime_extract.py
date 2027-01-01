@@ -690,6 +690,19 @@ class LeadDigestTests(unittest.TestCase):
         self.assertEqual(summary["dispatcher_cost_usd"], 2.0)
         self.assertEqual(summary["dispatcher_failing"], ["beta"])
 
+    def test_receipt_policy_keeps_only_owner_asks_actionable(self):
+        dedicated = _comment(92, "from: worker\nto: otto-lead\ntype: REQUEST\n\ndedicated ask",
+                             login="otto-chairman[bot]")
+        owner = _comment(93, "please decide", login="peteromalley")
+        with patch.object(digest_mod, "receipt_policy_for_read", return_value=object()):
+            asks, other, counts = digest_mod.split_comments(
+                {"banodoco/otto#174": [dedicated, owner]}, moment=NOW, hours=3,
+                header_parser=parse_board_header, bot_check=lambda _comment: False,
+                owner_handle="peteromalley")
+        self.assertEqual({row["comment_id"] for row in asks}, {93})
+        self.assertEqual({row["comment_id"] for row in other}, {92})
+        self.assertEqual(counts["asks"], 1)
+
     def test_a_missing_supervisor_ledger_is_never_silently_green(self):
         # A named-but-absent ledger supervises no lane at all, so
         # ``dispatcher_failing`` is empty. The loop's M4 must not read that as

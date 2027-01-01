@@ -1,0 +1,136 @@
+{
+  "account": "111122223333",
+  "region": "us-east-1",
+  "writer": "scratch-v1",
+  "table": "sample-control",
+  "audit_bucket": "sample-audit",
+  "code": {
+    "S3Bucket": "sample-code",
+    "S3Key": "broker.zip",
+    "S3ObjectVersion": "replace-with-version"
+  },
+  "git_layer": "arn:aws:lambda:us-east-1:111122223333:layer:git:1",
+  "workflows": {
+    "arn:aws:iam::111122223333:role/sample-pin-merge": {
+      "repository": "sample-org/project",
+      "repository_id": 700,
+      "repository_owner_id": 100,
+      "ref": "refs/heads/main",
+      "environment": "otto-pin-merge",
+      "job_workflow_ref": "example/otto/.github/workflows/otto-pin-merge.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+    }
+  },
+  "author": {
+    "secret_arn": "arn:aws:secretsmanager:us-east-1:111122223333:secret:sample-author-ABC123",
+    "policy": {
+      "app": {
+        "id": 110,
+        "owner_id": 100,
+        "bot_id": 310,
+        "slug": "sample-author-bot",
+        "installation_ids": [
+          210
+        ],
+        "repository_ids": [
+          700
+        ]
+      },
+      "callers": {
+        "arn:aws:iam::111122223333:role/sample-worker": {
+          "principal": "worker",
+          "hourly_limit": 10,
+          "quota_key": "worker",
+          "repositories": {
+            "sample-org/project": {
+              "repository_id": 700,
+              "account_id": 100,
+              "installation_id": 210,
+              "bases": [
+                "main"
+              ],
+              "head_prefixes": [
+                "task/"
+              ],
+              "merge_method": "squash"
+            }
+          }
+        }
+      }
+    },
+    "secret_version": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  "merge": {
+    "secret_arn": "arn:aws:secretsmanager:us-east-1:111122223333:secret:sample-merge-ABC123",
+    "policy": {
+      "app": {
+        "id": 111,
+        "owner_id": 100,
+        "bot_id": 311,
+        "slug": "sample-merge-bot",
+        "installation_ids": [
+          211
+        ],
+        "repository_ids": [
+          700
+        ]
+      },
+      "callers": {
+        "arn:aws:iam::111122223333:role/sample-lead": {
+          "principal": "lead",
+          "hourly_limit": 10,
+          "quota_key": "lead",
+          "repositories": {
+            "sample-org/project": {
+              "repository_id": 700,
+              "account_id": 100,
+              "installation_id": 211,
+              "bases": [
+                "main"
+              ],
+              "head_prefixes": [
+                "task/"
+              ],
+              "merge_method": "squash",
+              "required_checks": [
+                {
+                  "kind": "check_run",
+                  "name": "unit tests",
+                  "source_id": 510
+                }
+              ]
+            }
+          }
+        },
+        "arn:aws:iam::111122223333:role/sample-pin-merge": {
+          "principal": "pin-merge",
+          "hourly_limit": 10,
+          "quota_key": "pin-merge",
+          "repositories": {
+            "sample-org/project": {
+              "repository_id": 700,
+              "account_id": 100,
+              "installation_id": 211,
+              "bases": [
+                "main"
+              ],
+              "head_prefixes": [
+                "chore/"
+              ],
+              "merge_method": "squash",
+              "author_bot_id": 310,
+              "required_checks": [
+                {
+                  "kind": "check_run",
+                  "name": "unit tests",
+                  "source_id": 510
+                }
+              ]
+            }
+          }
+        }
+      }
+    },
+    "secret_version": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+  },
+  "function_prefix": "sample-scratch-broker"
+}

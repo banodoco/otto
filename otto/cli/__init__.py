@@ -61,6 +61,7 @@ from ..bootstrap import (adherence as adherence_dispatch, board_post, board_watc
                          pulse as pulse_dispatch, routing as routing_dispatch,
                          schedules as schedules_dispatch, schedules_export, task_dispatch,
                          workspace_setup)
+from ..bootstrap.board_receipts import with_board_receipts
 from ..bootstrap.command_tree import DEFAULT_PULSE_VIEWER, DEFAULT_PULSE_WINDOWS, _parser
 from ..bootstrap.workspace_registry import workspace_registry as _workspace_registry
 # Names tests and older callers import from ``otto.cli``; the implementations are
@@ -296,6 +297,7 @@ def _schedule_command(args) -> int:
                                 linux_scheduler=ports.hosts_linux_scheduler())
 
 
+@with_board_receipts
 def main(argv: list[str] | None = None) -> int:
     """Dispatch an Otto command and return its exit status."""
     parser = _parser()

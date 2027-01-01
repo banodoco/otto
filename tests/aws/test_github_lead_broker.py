@@ -62,7 +62,10 @@ OVERLAY = PACKAGE / "gh_lead_overlay.sh"
 # checked for private data. The Node and Python suites are excluded because a
 # test needs a synthetic account id to exercise ARN normalisation, and the
 # value they use is the documentation range.
-DEPLOYABLE = (TEMPLATE, PACKAGE / "index.mjs", OVERLAY, PACKAGE / "README.md")
+V1_SOURCES = ("author_v1.mjs", "aws_v1.mjs", "broker_v1.mjs", "custody_v1.mjs",
+              "github_v1.mjs", "identity_stack.py", "merge_v1.mjs", "publish_v1.mjs")
+DEPLOYABLE = (TEMPLATE, PACKAGE / "index.mjs", OVERLAY, PACKAGE / "README.md",
+              *(PACKAGE / name for name in V1_SOURCES))
 
 # Names that must never appear: they would tie a published file to one
 # organisation, person or product line.
@@ -203,7 +206,9 @@ class NodeBrokerSuiteTests(unittest.TestCase):
     def setUpClass(cls) -> None:
         if shutil.which("node") is None:
             raise unittest.SkipTest("node is required to run the broker proof")
-        cls.result = run(["node", "--test", TAP_REPORTER, str(NODE_SUITE)],
+        # Run the node:test file directly. Nested runners can collapse the
+        # entire suite into one file-level test and lose the case count.
+        cls.result = run(["node", TAP_REPORTER, str(NODE_SUITE)],
                          cwd=str(ROOT))
 
     def counts(self) -> dict:
@@ -223,6 +228,16 @@ class NodeBrokerSuiteTests(unittest.TestCase):
         self.assertGreaterEqual(counts["pass"], 30,
                                 "the broker proof must run its whole matrix")
         self.assertEqual(counts["tests"], counts["pass"])
+
+    def test_identity_brokers(self) -> None:
+        for suite in ("test_broker_v1.mjs", "test_preflight_v1.mjs"):
+            with self.subTest(suite=suite):
+                result = run(["node", TAP_REPORTER, str(PACKAGE / suite)], cwd=str(ROOT))
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                counts = dict(TAP_FOOTER.findall(result.stdout))
+                self.assertGreater(int(counts["pass"]), 0)
+                self.assertEqual(counts["tests"], counts["pass"])
+                self.assertEqual(counts["skipped"], "0")
 
     def test_suite_skips_nothing(self) -> None:
         self.assertEqual(self.counts().get("skipped"), 0, self.result.stdout)
@@ -787,9 +802,9 @@ class PrivacyTests(unittest.TestCase):
 
     def test_the_package_holds_exactly_the_documented_files(self) -> None:
         self.assertEqual(
-            sorted(entry.name for entry in PACKAGE.iterdir()),
-            ["README.md", "gh_lead_overlay.sh", "index.mjs", "template.yaml",
-             "test_lead_broker.mjs"],
+            sorted(entry.name for entry in PACKAGE.iterdir()
+                   if not (entry.is_dir() and entry.name == "__pycache__")),
+            sorted([path.name for path in DEPLOYABLE] + ["test_lead_broker.mjs", "test_broker_v1.mjs", "test_preflight_v1.mjs"]),
         )
 
     def test_every_repository_literal_is_a_placeholder(self) -> None:
@@ -798,7 +813,8 @@ class PrivacyTests(unittest.TestCase):
         # default S3 key prefix; neither names a repository.
         allowed = {"example-org/example-repo", "example-org/other-repo",
                    "other-org/other-repo", "owner/name",
-                   "application/json", "github-lead-broker/audit"}
+                   "application/json", "github-lead-broker/audit",
+                   "owner/repository", "chore/otto-pin-bump"}
         literal = re.compile(r"[\"']([A-Za-z0-9][A-Za-z0-9._-]*/[A-Za-z0-9][A-Za-z0-9._-]*)[\"']")
         for path in DEPLOYABLE:
             for found in sorted(set(literal.findall(path.read_text(encoding="utf-8")))):

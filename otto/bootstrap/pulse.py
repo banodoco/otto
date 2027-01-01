@@ -58,6 +58,7 @@ def board_codec(workspace, *, findings=None, review_reader=None):
     from ..pulse_events import BoardCodec, PostEvidence
     from ..runtime.lead_digest import comment_entry
     from ..runtime.schedules import derive_routes
+    from .board_receipts import configured_comment_check
 
     reported = set()
 
@@ -104,7 +105,10 @@ def board_codec(workspace, *, findings=None, review_reader=None):
     return BoardCodec(comment_entry, parse_field_block, continuation_link,
                       RESOLUTION_MESSAGE_TYPES, derive_routes, parse_intervention, waiting,
                       lambda body: PostEvidence(**post_evidence(body)), checkin=parse_pulse,
-                      review_reader=review_reader, review_parents=parents)
+                      review_reader=review_reader, review_parents=parents,
+                      authenticate=configured_comment_check(
+                          cwd=getattr(workspace, "root", None),
+                          extra_types=workspace.config.board_type_extensions))
 
 
 def _report_malformed_findings(findings, progress, *, all_findings=False):

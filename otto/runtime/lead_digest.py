@@ -30,6 +30,7 @@ from ..core.git_result import git_result
 from ..core.observations import CONFLICTING, MERGEABLE, UNKNOWN, merge_state
 from ..policies import BranchPolicySet, claimants
 from ..repos import RepositoryRegistry, UnlistedRepository
+from ..core.board_receipts import receipt_policy_for_read
 from ..task_events import (REF_PREFIX, TaskEventError, live_task_states,
                            overlay_task_rows)
 
@@ -371,6 +372,10 @@ def split_comments(
     """``(asks, other, counts)`` for every comment created inside the window."""
     asks: list[dict] = []
     other: list[dict] = []
+    # This digest consumes raw GitHub comments and classifies asks by login and
+    # envelope alone. With receipt policy enabled, only the configured owner
+    # handle remains actionable; worker requests lack receipt-backed identity.
+    owner_only_asks = receipt_policy_for_read(None) is not None
     counts = {"comments_scanned": 0, "comments_in_window": 0, "asks": 0, "other": 0,
               "prose": 0, "bots": 0}
     for board, comments in board_comments.items():
@@ -389,7 +394,10 @@ def split_comments(
             counts["comments_in_window"] += 1
             if not entry["structured"]:
                 counts["prose"] += 1
-            if entry.pop("ask"):
+            ask = entry.pop("ask")
+            if ask and owner_only_asks and not _is_owner(entry["author"], owner_handle):
+                ask = False
+            if ask:
                 asks.append(entry)
                 counts["asks"] += 1
             else:
