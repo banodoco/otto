@@ -31,7 +31,7 @@ call site) is tracked in the card; this module exports the seams it consumes.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
@@ -159,6 +159,27 @@ def effective_wake(persisted_decision: str) -> bool:
 
 #: The opening line of a check-in preface: the terminal machine line, at column one.
 _CHECK_IN_PREFACE = re.compile(r"^check-in:[ \t]")
+#: The fields that make a paragraph the message envelope rather than a preface,
+#: read by ``otto.pulse_events`` on the same rule to find the body after it.
+_ENVELOPE_FIELDS = frozenset({"from", "to", "type"})
+
+
+def _field_block(lines: Iterable[str]) -> dict[str, str]:
+    """The leading ``name: value`` block of ``lines``, ending at the first blank line.
+
+    An ``@``-prefixed line is a reserved marker (the witness, or the declared
+    ``@body-fields`` form) and only the first occurrence of a name is kept, on the
+    same rule as ``otto.packs.boards.boards.validate_body_form``."""
+    fields: dict[str, str] = {}
+    for line in lines:
+        if not line.strip():
+            break
+        name, sep, value = line.partition(":")
+        name = name.strip()
+        if not sep or name.startswith("@"):
+            continue
+        fields.setdefault(name, value.strip())
+    return fields
 
 
 def checkin_preface_end(body: str) -> int:
@@ -172,14 +193,22 @@ def checkin_preface_end(body: str) -> int:
     itself. Prose is never a preface: the first line must be a ``check-in:``
     line at column one, and the paragraph must be closed by the blank line that
     opens the envelope.
-    """
+
+    A post may also carry that line and its envelope in **one** paragraph, with
+    no blank line between them -- the shape a terminal check-in is posted in. The
+    opening paragraph then *is* the envelope, so ``0`` is returned and the block
+    is read from the top, exactly as an unprefaced post's is. A run of blank
+    lines closes the preface and opens the envelope at once, and ``0`` is
+    likewise returned when the remainder is blank: there, as on an unprefaced
+    post, the opening paragraph is the block and nothing follows it."""
     lines = (body or "").splitlines()
     if not lines or not _CHECK_IN_PREFACE.match(lines[0]):
         return 0
-    for index, line in enumerate(lines[1:], 1):
-        if not line.strip():
-            return index + 1
-    return 0
+    end = next((index for index, line in enumerate(lines[1:], 1) if not line.strip()), None)
+    if end is None or _ENVELOPE_FIELDS <= _field_block(lines[1:end]).keys():
+        return 0
+    start = next((index for index in range(end, len(lines)) if lines[index].strip()), None)
+    return start if start is not None else 0
 
 
 def parse_field_block(body: str) -> dict[str, str]:
@@ -191,16 +220,7 @@ def parse_field_block(body: str) -> dict[str, str]:
     kept. A ``check-in:`` preface ahead of the block (:func:`checkin_preface_end`)
     is skipped, so the envelope it precedes is read as the message header it is."""
     text = body or ""
-    fields: dict[str, str] = {}
-    for line in text.splitlines()[checkin_preface_end(text):]:
-        if not line.strip():
-            break
-        name, sep, value = line.partition(":")
-        name = name.strip()
-        if not sep or name.startswith("@"):
-            continue
-        fields.setdefault(name, value.strip())
-    return fields
+    return _field_block(text.splitlines()[checkin_preface_end(text):])
 
 
 def validate_escalation(line, *, fields, owner_role: str = OWNER_ROLE) -> list[str]:

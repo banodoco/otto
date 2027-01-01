@@ -1610,8 +1610,9 @@ class PostEvidence:
 
 #: The fields a paragraph of a posted body must carry to be its message envelope.
 _ENVELOPE_FIELDS = frozenset({'from', 'to', 'type'})
-#: The blank line separating two paragraphs of a posted body.
-_PARAGRAPH = re.compile(r'\n[ \t\r]*\n')
+#: Two paragraphs of a posted body, separated by blank lines: the run of blank or
+#: whitespace-only lines between them is one separator, however long it is.
+_PARAGRAPH = re.compile(r'\n(?:[ \t\r]*\n)+')
 
 
 def _post_body(fields_of: Callable[[str], dict[str, str]], text: str) -> str:

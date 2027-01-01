@@ -24,7 +24,7 @@ from otto import effects
 from otto.packs.boards import boards
 from otto.packs.boards.boards import BoardMessage, DeliveryOutcome, NoBoardAdapter, RecipientState, validate_body_form, wake_decision
 from otto.packs.boards.checkin import lint_flow_lines, parse_flow, render_flow
-from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, validate_escalation
+from otto.packs.boards.comms import GATE_CLEARED, GATE_PENDING, GATE_UNKNOWN, INTERRUPT, QUEUE, CommsError, checkin_preface_end, effective_wake, escalation_skeleton, evaluate_gate, evaluate_recorded_gates, gate_report, line_interrupt, lint_authored_request, parse_field_block, parse_witness, plan_checkin, plan_dive_record, plan_send, recorded_gates_for, render_checkin, render_receipt, render_witness, reply_deadline, require_log_home, validate_escalation
 from otto.config import load_workspace
 from otto.packs.boards.correspondence import BLOCKED, LineResolution, binding_for_session, reroute_chain
 
@@ -221,6 +221,42 @@ class CommsReceiptTests(unittest.TestCase):
         # Ordinary prose after the preface carries no envelope, and the block still
         # ends at the blank line that opened it: a later paragraph's fields are never read.
         self.assertEqual(parse_field_block(f"{line}\nsubagents: 0\n\nnothing to report\n\nblocked: x"), {})
+
+    def test_parse_field_block_reads_a_contiguous_check_in_envelope(self):
+        # The live shape of banodoco/otto#590#issuecomment-8279297608: the terminal
+        # check-in line, its ``subagents:`` count and the envelope share ONE paragraph,
+        # with no blank line before ``from:``, so that paragraph *is* the envelope.
+        line = ("check-in: ok | slot=s@2027-01-01T13:16:00Z | did=3 | blocked=0 | ack=none"
+                " | next=2027-01-01T13:46Z")
+        body = (f"{line}\nsubagents: 2\n- role=worker-a session=i-1\nrun: r19-portable-generation\n"
+                "message_id: m-1\nfrom: alpha-orchestrator\nfrom_session: i-0eb4\nto: otto-lead\n"
+                "type: STATUS\n\nRIGHT: nothing held.")
+        self.assertEqual(checkin_preface_end(body), 0)
+        fields = parse_field_block(body)
+        self.assertEqual({name: fields[name] for name in ("run", "message_id", "from", "from_session",
+                                                          "to", "type")},
+                         {"run": "r19-portable-generation", "message_id": "m-1",
+                          "from": "alpha-orchestrator", "from_session": "i-0eb4",
+                          "to": "otto-lead", "type": "STATUS"})
+        self.assertNotIn("RIGHT", fields)
+
+    def test_parse_field_block_skips_a_run_of_blank_lines_after_a_preface(self):
+        line = ("check-in: ok | slot=s@2027-01-01T13:16:00Z | did=3 | blocked=0 | ack=none"
+                " | next=2027-01-01T13:46Z")
+        envelope = ("run: r19-portable-generation\nmessage_id: m-1\nfrom: alpha-orchestrator\n"
+                    "to: otto-lead\ntype: STATUS")
+        expected = {"run": "r19-portable-generation", "message_id": "m-1",
+                    "from": "alpha-orchestrator", "to": "otto-lead", "type": "STATUS"}
+        for gap in ("\n\n", "\n\n\n", "\n \n\t\n"):
+            with self.subTest(gap=gap):
+                self.assertEqual(parse_field_block(f"{line}\nsubagents: 0{gap}{envelope}{gap}prose"),
+                                 expected)
+        # Nothing but blank lines after the preface: no envelope to open, so the block
+        # is read from the top exactly as an unprefaced post reads it.
+        self.assertEqual(checkin_preface_end(f"{line}\nsubagents: 0\n\n\n"), 0)
+        self.assertEqual(parse_field_block(f"{line}\nsubagents: 0\n\n\n"),
+                         {"check-in": "ok | slot=s@2027-01-01T13:16:00Z | did=3 | blocked=0"
+                                      " | ack=none | next=2027-01-01T13:46Z", "subagents": "0"})
 
     def test_declared_body_form_tolerates_the_witness_marker(self):
         extra = {"NOTE": "A note type.\n@body-fields: what, why"}

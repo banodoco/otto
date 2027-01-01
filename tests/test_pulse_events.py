@@ -354,6 +354,12 @@ def checkin_first(line, *, sender='alpha-orchestrator', subagents='subagents: 0'
     return f'{line}\n{subagents}\n\n{message(sender, "STATUS", body, **envelope)}'
 
 
+def checkin_contiguous(line, *, sender='alpha-orchestrator', subagents='subagents: 0',
+                       body='RIGHT: nothing held.', **envelope):
+    """A post carrying its check-in preface and its envelope in ONE paragraph (RM#22)."""
+    return f'{line}\n{subagents}\n{message(sender, "STATUS", body, **envelope)}'
+
+
 class Reader:
     """A budgeted GitHub GET over canned boards and pull requests."""
 
@@ -929,6 +935,77 @@ class Collected(unittest.TestCase):
                 self.assertEqual((entry['from'], entry['to'], entry['type'], entry['structured']),
                                  ('alpha-orchestrator', 'otto-lead', 'STATUS', True))
                 self.assertEqual(entry['summary'], 'RIGHT: nothing held.')
+
+    def test_a_contiguous_check_in_and_envelope_in_one_paragraph_is_read_as_that_post(self):
+        # Live on banodoco/otto#590#issuecomment-8279297608: no blank line separates the
+        # terminal check-in line, its subagents count and ``from:``/``to:``/``type:``, so
+        # the opening paragraph *is* the envelope and the body follows the separator after it.
+        line = ('check-in: ok | slot=c3adf0709206@2027-01-01T13:16:00Z | did=3 | blocked=0'
+                ' | ack=8281486843 | next=2027-01-01T13:46Z')
+        bullets = ('subagents: 2\n- role=portable-generation-worker session=i-0eb425a4'
+                   '\n- role=docs-worker session=i-0eb425a5')
+        # The live opening paragraph verbatim: the envelope fields, then ``subagents:``,
+        # closed by the blank line before the message itself.
+        live = ('check-in: ok | slot=c3adf0709206@2027-01-01T10:44:00Z | did=8 | blocked=1'
+                ' | ack=8278655643 | next=2027-01-01T11:45Z\n'
+                'run: otto-organisations-2026-12\nmessage_id: ra-orch-status-20270101T1145Z\n'
+                'from: runtime-and-allocation-orchestrator\nfrom_session: i-0a04cbb936d0732fe\n'
+                'to: otto-lead\nto_session: i-0b1e795f122534611\ncc: chairman; owner\ntype: STATUS\n'
+                'reply_to: 8278655643\nactivity: active\nsubagents: 0\n\n'
+                '**ACK `#590/8278655643`** Both ordered items are discharged below.')
+        rights = checkin_contiguous(line, subagents='subagents: 0', run='r19-portable-generation',
+                                    message_id='m-1', reply_to='8280457038',
+                                    **{'from_session': 'i-0eb425a4'}, body='RIGHT: nothing held.')
+        with_bullets = checkin_contiguous(line, subagents=bullets, run='r19-portable-generation',
+                                          message_id='m-1', reply_to='8280457038',
+                                          **{'from_session': 'i-0eb425a4'}, body='RIGHT: nothing held.')
+        cases = (('subagents: 0', rights, 'alpha-orchestrator', 0, 'RIGHT: nothing held.'),
+                 ('bullets', with_bullets, 'alpha-orchestrator', 0, 'RIGHT: nothing held.'),
+                 ('live #590', live, 'runtime-and-allocation-orchestrator', 1,
+                  '**ACK `#590/8278655643`** Both ordered items are discharged below.'))
+        for label, body, sender, blocked, message_body in cases:
+            with self.subTest(case=label):
+                fields = parse_field_block(body)
+                self.assertEqual((fields['from'], fields['to'], fields['type']),
+                                 (sender, 'otto-lead', 'STATUS'))
+                self.assertEqual(parse_pulse(body)['blocked'], blocked)
+                header = CODEC.header(body)
+                self.assertEqual((header['from_role'], header['to_role'], header['msg_type']),
+                                 (sender, 'otto-lead', 'STATUS'))
+                self.assertEqual(header['body'], message_body)
+                entry = comment_entry(post(8279297608, 1, body), board='org/app#10', moment=END,
+                                      header_parser=CODEC.header)
+                self.assertEqual((entry['from'], entry['to'], entry['type'], entry['structured']),
+                                 (sender, 'otto-lead', 'STATUS', True))
+                self.assertEqual(entry['summary'],
+                                 message_body.replace('**', '').replace('`', ''))
+
+    def test_a_run_of_blank_lines_between_preface_envelope_and_body_parses_cleanly(self):
+        # A post whose paragraphs are separated by more than one blank line -- or by
+        # whitespace-only lines -- still reads its envelope as the header and never a
+        # leading blank line as part of the message body.
+        line = ('check-in: ok | slot=c3adf0709206@2027-01-01T13:16:00Z | did=3 | blocked=0'
+                ' | ack=8281486843 | next=2027-01-01T13:46Z')
+        envelope = ('run: r19-portable-generation\nmessage_id: m-1\nfrom: alpha-orchestrator\n'
+                    'to: otto-lead\ntype: STATUS')
+        for gap in ('\n\n', '\n\n\n', '\n \n\t\r\n'):
+            cases = (('preface, envelope', f'{line}\nsubagents: 0{gap}{envelope}{gap}RIGHT: nothing held.'),
+                     # The same run after an opening paragraph that already *is* the envelope.
+                     ('contiguous', f'{line}\nsubagents: 0\n{envelope}{gap}RIGHT: nothing held.'))
+            for label, body in cases:
+                with self.subTest(gap=gap, shape=label):
+                    fields = parse_field_block(body)
+                    self.assertEqual((fields['from'], fields['to'], fields['type']),
+                                     ('alpha-orchestrator', 'otto-lead', 'STATUS'))
+                    self.assertEqual(parse_pulse(body)['blocked'], 0)
+                    header = CODEC.header(body)
+                    self.assertEqual((header['from_role'], header['to_role'], header['msg_type']),
+                                     ('alpha-orchestrator', 'otto-lead', 'STATUS'))
+                    self.assertEqual(header['body'], 'RIGHT: nothing held.')
+                    entry = comment_entry(post(8279297609, 1, body), board='org/app#10', moment=END,
+                                          header_parser=CODEC.header)
+                    self.assertEqual((entry['structured'], entry['summary']),
+                                     (True, 'RIGHT: nothing held.'))
 
     def test_a_check_in_preface_never_makes_prose_a_post(self):
         line = 'check-in: ok | slot=s@2027-01-01T13:16:00Z | did=1 | blocked=0 | ack=none | next=none'
