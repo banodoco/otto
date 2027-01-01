@@ -2266,6 +2266,55 @@ def _local_files(root, ref):
     return changed
 
 
+#: RS1.10: the roles one record declares -- the ``*-orchestrator|dispatcher|manager``
+#: names its ``Orchestrator`` field carries.  One pattern, so the accountability
+#: projection and the appointment projection agree on what a scope declares.
+_DECLARED_ROLE = re.compile(r'(?<![\w-])([\w-]+-(?:orchestrator|dispatcher|manager))\b')
+
+
+def declared_roles(record):
+    """The roles one workspace record declares, in the record's own order."""
+    return tuple(_DECLARED_ROLE.findall(record.fields.get('Orchestrator') or ''))
+
+
+def declared_references(records):
+    """The ``role@kind:name`` references this workspace's own records declare (RS1.10).
+
+    A project or lane record that names a role declares that role for its own scope, so
+    the appointment projection renders a declared but unappointed scope with its blocker
+    instead of dropping it from the read.  Sorted and deduplicated, so two reads of one
+    workspace name the same slots.
+    """
+    return tuple(sorted({f'{role}@{record.ref.kind}:{record.ref.id}'
+                         for record in records
+                         if record.ref.kind in ('project', 'lane')
+                         for role in declared_roles(record)}))
+
+
+def read_appointments(workspace, *, at=None, declared=(), observations=None):
+    """The one appointment projection for ``workspace`` at ``at`` (RS1.10).
+
+    Read through the composition root's declared port -- the same boundary ``otto.cli``
+    reads it through -- so Pulse, the CLI and the Contact Directory render one
+    projection from ``otto.runtime.appointments``, and no permission, assignment or
+    cleanup rule is copied into this module.  ``observations`` is that projection's own
+    host-fact seam, passed straight through rather than re-declared: a caller with an
+    independent source hands it to the one projection, and :func:`_observe_sources`
+    passes none, so a Pulse read stays offline.  Read-only and never live: the read
+    makes zero provider calls and writes nothing.
+
+    The workspace's own declared name (``Workspace.name``, the name a launch records
+    in its slot) is the identity the declared references are read at, so a slot this
+    reader names is the slot the projection and the launcher name -- never the
+    checkout directory's basename by accident.
+    """
+    from .bootstrap.ports import runtime_appointments
+    return runtime_appointments().list_appointments(workspace=workspace.root,
+                                                    workspace_name=workspace.name,
+                                                    declared=declared, observations=observations,
+                                                    now=at)
+
+
 def _observe_sources(workspace, *, scope, end, since, historical, sources, invoke, read, dates,
                      contracts, progress, dispatched, control_since=None, folds=None):
     """The graph, task inventory, surface rows and repository changes from ``since``;
@@ -2294,7 +2343,24 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
         except (KeyError, OSError, RuntimeError, ValueError) as exc:
             return None, f'dispatch snapshot unavailable: {exc}'
 
+    def appointments(when):
+        """``(projection, error)``: the one appointment projection at ``when`` (RS1.10).
+
+        Read through the declared port beside the dispatch reader, so a read exposes
+        the same payload the CLI and the directory read.  A historical read cannot
+        reconstruct who held a role at that instant, so it says so instead of passing
+        today's holders off as that instant's.
+        """
+        if historical:
+            return None, 'a historical read cannot reconstruct the appointment projection'
+        try:
+            return read_appointments(workspace, at=when,
+                                     declared=declared_references(records)), None
+        except (OSError, RuntimeError, ValueError) as exc:
+            return None, f'appointments projection unavailable: {exc}'
+
     live, dispatch_error = dispatch(end)
+    appointment_projection, appointments_error = appointments(end)
     # A live-only reader cannot establish an earlier instant: its task and holder
     # state is today's, so only its scope membership is used.
     stale = bool(live and historical and live.identity.observed_at != end)
@@ -2370,6 +2436,7 @@ def _observe_sources(workspace, *, scope, end, since, historical, sources, invok
     return SimpleNamespace(
         graph=graph, records=records, waits=waits, live=live, snapshot=snapshot, stale=stale,
         inventory=inventory, dispatch=dispatch, dispatch_error=dispatch_error, errors=errors,
+        appointments=appointment_projection, appointments_error=appointments_error,
         repo_changes=repo_changes, surface_rows=surface_rows, tips=tips, joins=joins,
         policies=policies, closed_pulls=closed_pulls)
 
@@ -2500,8 +2567,7 @@ def _read_document(workspace, *, scope, end, windows, viewer, historical, source
             if record.ref.kind not in ('project', 'lane'):
                 continue
             fields = record.fields
-            roles = tuple(re.findall(r'(?<![\w-])([\w-]+-(?:orchestrator|dispatcher|manager))\b',
-                                     fields.get('Orchestrator') or ''))
+            roles = declared_roles(record)
             declared[str(record.ref)] = AccountabilityRecord(
                 record.status, record_category(workspace, record), fields, str(record.source.path),
                 roles, fields.get('Board') or '')
