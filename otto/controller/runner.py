@@ -73,6 +73,7 @@ __all__ = [
     "ControllerRunner",
     "ShellLauncher",
     "RecoveryPlan",
+    "RecoveryRun",
     "MAX_IN_FLIGHT",
     "DEFAULT_MAX_IN_FLIGHT",
     "DEFAULT_LAUNCH_TIMEOUT_S",
@@ -543,16 +544,24 @@ class RecoveryPlan:
     """One bounded recovery pass, read-only.
 
     ``unclaimed`` is every due, unheld ``(schedule_id, slot)`` in the window,
-    newest first, so the scan always reaches the window's time boundary;
-    ``page`` is the bounded attempt set. ``complete`` is true only when the whole
-    window was attempted — a partial scan therefore reports ``complete=False``
-    and advances no completeness watermark.
+    newest first — or oldest first for a replay — so the scan always reaches the
+    window's time boundary; ``page`` is the bounded attempt set. ``complete`` is
+    true only when the whole window was attempted — a partial scan therefore
+    reports ``complete=False`` and advances no completeness watermark.
+
+    ``before_cut_line`` names the occurrences at or before the frozen handoff
+    instant: they are never scanned for attempts and never touched. ``skipped``
+    counts, by fence state, the occurrences this pass deliberately left alone.
     """
 
     since: str
     until: str
     unclaimed: tuple[tuple[str, str], ...] = ()
     page: tuple[tuple[str, str], ...] = ()
+    mode: str = "reconcile"
+    cut_line: str | None = None
+    before_cut_line: tuple[tuple[str, str], ...] = ()
+    skipped: Mapping[str, int] = field(default_factory=dict)
 
     @property
     def scanned(self) -> int:
@@ -561,6 +570,41 @@ class RecoveryPlan:
     @property
     def complete(self) -> bool:
         return len(self.page) == len(self.unclaimed)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "mode": self.mode,
+            "since": self.since,
+            "until": self.until,
+            "cut_line": self.cut_line,
+            "scanned": self.scanned,
+            "attempted": len(self.page),
+            "complete": self.complete,
+            "before_cut_line": [f"{schedule_id}@{slot}" for schedule_id, slot in self.before_cut_line],
+            "skipped": dict(self.skipped),
+        }
+
+
+@dataclass(frozen=True)
+class RecoveryRun:
+    """One operator-requested recovery pass: the plan it scanned and what it did.
+
+    ``plan.complete`` is the honest answer to "was the whole requested window
+    attempted" — a bounded page over a wider window reports ``complete=False``
+    and advances no watermark, so a partial scan can never be read as a finished
+    one. ``decisions`` holds one entry per attempt, in the order they were made.
+    """
+
+    plan: RecoveryPlan
+    decisions: tuple[Decision, ...] = ()
+
+    @property
+    def attempted(self) -> int:
+        return len(self.decisions)
+
+    def to_dict(self) -> dict[str, Any]:
+        return {**self.plan.to_dict(),
+                "results": [decision.to_dict() for decision in self.decisions]}
 
 
 def _notify_wanted(notify_on: Any, returncode: int) -> bool:
@@ -1057,23 +1101,49 @@ class ControllerRunner:
             decisions.extend(job.result() for job in batch)
         return decisions
 
-    def _unclaimed_window(self, since: datetime | str, now: datetime | str | None,
-                          live_jobs: Iterable[str]) -> tuple[
-                              datetime, datetime, list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]]]:
-        """Every due, unheld slot in ``(since, now]``, newest first.
+    def _recovery_scan(self, since: datetime | str, now: datetime | str | None,
+                       live_jobs: Iterable[str], *, cut_line: datetime | str | None = None,
+                       order: str = "newest", selected: Iterable[str] | None = None) -> tuple[
+                           datetime, list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]],
+                           list[tuple[str, str]], dict[str, int]]:
+        """Every due occurrence in ``(since, now]``, classified, in ``order``.
 
-        The scan reaches the window's time boundary; only the *attempts* are
-        bounded by the caller. A slot is left out of the window when it is named
-        in ``live_jobs`` (``<schedule_id>@<canonical_utc_slot>``) or the fence
-        records it as spent — a live or already-run slot is never re-tried.
+        The scan always reaches the window's time boundary — *only the attempts*
+        are bounded by the caller, never the read. An occurrence is left out of
+        ``unclaimed`` when it is named in ``live_jobs``
+        (``<schedule_id>@<canonical_utc_slot>``), when the fence already holds it
+        as spent (``reserved``/``dispatched``/``completed``/``failed``/
+        ``ambiguous`` — an unresolved reservation belongs to its holder and is
+        never re-tried, and a spent slot is never re-launched), or when it is not
+        in ``selected``. ``deferred_no_launch`` carrying its own
+        ``no_launch_evidence`` is the one touched row that is retryable, and it
+        is retried with that evidence.
+
+        ``cut_line`` — the frozen handoff instant — is absolute: every occurrence
+        at or before it is returned untouched in the second list and is never
+        scanned for attempts, whatever window the operator asked for. The third
+        value counts, by fence state, what the scan deliberately left alone.
         """
+        if order not in ("oldest", "newest"):
+            raise ControllerRefused(f"unknown recovery order {order!r}")
         moment = _parse_ts(now) or self._clock()
-        start = _parse_ts(since)
-        if start is None:
+        requested = _parse_ts(since)
+        if requested is None:
             raise ControllerRefused(f"since {since!r} is not an instant")
-        seen = set(live_jobs)
+        cut = _parse_ts(cut_line)
+        start = max(requested, cut) if cut is not None else requested
+        wanted = None if selected is None else set(selected)
+        live = set(live_jobs)
+        seen = set(live)
+        before_cut_line: list[tuple[str, str]] = []
         unclaimed: list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]] = []
+        skipped: dict[str, int] = {}
         for spec in self.schedules:
+            if wanted is not None and spec.schedule_id not in wanted:
+                continue
+            if cut is not None:
+                before_cut_line.extend((spec.schedule_id, slot)
+                                       for slot in spec.due_slots(requested, cut))
             slots = spec.due_slots(start, moment)
             if not slots:
                 continue
@@ -1081,6 +1151,8 @@ class ControllerRunner:
             for slot in slots:
                 key = ScheduleSlotKey(spec.schedule_id, slot)
                 if key.name in seen:
+                    if key.name in live:
+                        skipped["live"] = skipped.get("live", 0) + 1
                     continue
                 seen.add(key.name)
                 row = fence.reservation(key)
@@ -1088,11 +1160,16 @@ class ControllerRunner:
                     unclaimed.append((slot, spec, None))
                 elif row.state == DEFERRED_NO_LAUNCH and row.no_launch_evidence:
                     unclaimed.append((slot, spec, row.no_launch_evidence))
-        unclaimed.sort(key=lambda item: item[0], reverse=True)
-        return start, moment, unclaimed
+                else:
+                    skipped[row.state] = skipped.get(row.state, 0) + 1
+        unclaimed.sort(key=lambda item: item[0], reverse=order == "newest")
+        return moment, unclaimed, before_cut_line, skipped
 
     def recovery_plan(self, since: datetime | str, now: datetime | str | None = None, *,
-                      live_jobs: Iterable[str] = (), max_slots: int = 10) -> "RecoveryPlan":
+                      live_jobs: Iterable[str] = (), max_slots: int = 10,
+                      cut_line: datetime | str | None = None, order: str = "newest",
+                      mode: str = "reconcile",
+                      selected: Iterable[str] | None = None) -> "RecoveryPlan":
         """The read-only shape of one bounded recovery pass.
 
         ``unclaimed`` is the whole window (the scan reaches the boundary);
@@ -1100,14 +1177,28 @@ class ControllerRunner:
         unclaimed slot is attempted, so a partial scan reports ``complete=False``
         and advances no completeness watermark.
         """
+        return self._recovery_pass(
+            since, now, live_jobs, max_slots=max_slots, cut_line=cut_line, order=order,
+            mode=mode, selected=selected)[0]
+
+    def _recovery_pass(self, since: datetime | str, now: datetime | str | None,
+                       live_jobs: Iterable[str], *, max_slots: int,
+                       cut_line: datetime | str | None, order: str, mode: str,
+                       selected: Iterable[str] | None) -> tuple[
+                           "RecoveryPlan", list[tuple[str, ScheduleSpec, Mapping[str, Any] | None]]]:
+        """One scan, both halves of it: the plan and the page it will attempt."""
         if max_slots < 1:
             raise ControllerRefused("max_slots must be at least 1")
-        start, moment, unclaimed = self._unclaimed_window(since, now, live_jobs)
+        moment, unclaimed, before_cut_line, skipped = self._recovery_scan(
+            since, now, live_jobs, cut_line=cut_line, order=order, selected=selected)
         page = unclaimed[:max_slots]
-        return RecoveryPlan(
-            since=_iso(start), until=_iso(moment),
+        plan = RecoveryPlan(
+            since=_iso(_parse_ts(since)), until=_iso(moment), mode=mode,
+            cut_line=_iso(_parse_ts(cut_line)) if cut_line is not None else None,
             unclaimed=tuple((spec.schedule_id, slot) for slot, spec, _e in unclaimed),
-            page=tuple((spec.schedule_id, slot) for slot, spec, _e in page))
+            page=tuple((spec.schedule_id, slot) for slot, spec, _e in page),
+            before_cut_line=tuple(before_cut_line), skipped=dict(skipped))
+        return plan, page
 
     def reconcile_unclaimed_slots(self, since: datetime | str,
                                   now: datetime | str | None = None, *,
@@ -1123,14 +1214,38 @@ class ControllerRunner:
         the rest wait for the next cycle, and :meth:`recovery_plan` reports
         whether the window was fully attempted.
         """
-        if max_slots < 1:
-            raise ControllerRefused("max_slots must be at least 1")
-        start, moment, unclaimed = self._unclaimed_window(since, now, live_jobs)
-        if not unclaimed:
-            return []
+        return list(self.run_recovery(since, now, live_jobs=live_jobs,
+                                      max_slots=max_slots).decisions)
+
+    def run_recovery(self, since: datetime | str, now: datetime | str | None = None, *,
+                     live_jobs: Iterable[str] = (), max_slots: int = 10,
+                     cut_line: datetime | str | None = None, order: str = "newest",
+                     mode: str = "reconcile",
+                     selected: Iterable[str] | None = None) -> "RecoveryRun":
+        """One operator-requested recovery pass: scan the window, attempt one page.
+
+        This is the *operator* recovery path, not the ordinary tick. It never
+        collapses the window into one owed occurrence: every due occurrence in
+        ``(since, now]`` is classified by the shared scan, and ``order`` decides
+        which end of the window the bounded page is taken from — ``oldest`` for a
+        replay in canonical order, ``newest`` for a reconciliation that retries
+        the freshest unclaimed debt first. A pass whose page is smaller than the
+        window reports ``complete=False``; nothing here advances a watermark, so
+        the next call resumes from what the fence records rather than from local
+        state.
+        """
+        plan, page = self._recovery_pass(since, now, live_jobs, max_slots=max_slots,
+                                         cut_line=cut_line, order=order, mode=mode,
+                                         selected=selected)
+        if not page:
+            return RecoveryRun(plan=plan)
+        start, moment = _parse_ts(plan.since), _parse_ts(plan.until)
         pulse = self._pulse(int(max(0.0, (moment - start).total_seconds())))
-        return [self._consider(spec, slot, pulse, moment, no_launch_evidence=evidence)
-                for slot, spec, evidence in unclaimed[:max_slots]]
+        # Serialized like the startup pass: successive slots of one schedule and
+        # every path to one target are attempted one at a time, never in parallel.
+        return RecoveryRun(plan=plan, decisions=tuple(
+            self._consider(spec, slot, pulse, moment, no_launch_evidence=evidence)
+            for slot, spec, evidence in page))
 
     def fence_for(self, schedule_id: str):
         if self.mode == "shadow":

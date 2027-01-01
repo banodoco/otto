@@ -25,13 +25,16 @@ from typing import Any, Callable, Mapping
 from ..core import tool_readiness as readiness
 from .cas import ControllerGit, ControllerRefused, canonical_utc_slot
 from .fence import AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, FAILED, RESERVED, ScheduleSlotKey
-from .runner import (ControllerRunner, ScheduleSpec, ShellLauncher, _flag_value, _iso,
-                     _notification, _parse_ts, job_id_for)
+from .runner import (ControllerRunner, RecoveryRun, ScheduleSpec, ShellLauncher, _flag_value,
+                     _iso, _notification, _parse_ts, job_id_for)
 
 CONTROL_REF = "refs/otto/coordination/controller"
 TICK_SECONDS = 30
 RETRY_SECONDS = 60
 COOLDOWN_SECONDS = 180
+#: How many occurrences one operator recovery pass attempts when the operator
+#: names no bound. The scan is never bounded this way — only the attempts are.
+RECOVERY_PAGE = 10
 _JOB_ID = re.compile(r"[0-9a-f]{32}")
 _COMMAND_ID = re.compile(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}")
 
@@ -651,11 +654,79 @@ class ControllerService:
             time.sleep(max(0, TICK_SECONDS - (time.monotonic() - start)))
 
 
+def load_handoff(root: str | os.PathLike[str] | None = None) -> dict:
+    """The frozen cutover handoff, read strictly.
+
+    One reader for every live path — the foreground service and an operator
+    recovery pass — so both resolve the same file and both see the same cut line.
+    A handoff without a ``frozen_at`` is refused rather than read as "no cut
+    line at all".
+    """
+    base = Path(root or os.environ.get("OTTO_CONTROLLER_STATE_DIR", "/var/lib/otto-controller"))
+    path = Path(os.environ.get("OTTO_CONTROLLER_HANDOFF", base / "handoff.json"))
+    handoff = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(handoff, dict) or not handoff.get("frozen_at"):
+        raise ControllerRefused(f"{path} carries no frozen_at cut line")
+    return handoff
+
+
+def live_job_names(runner: ControllerRunner) -> tuple[str, ...]:
+    """The slots the control ref currently holds in flight, read-only.
+
+    A recovery pass must not race the foreground writer: a slot the service has
+    already admitted is *its* attempt, whatever this pass would make of the
+    fence. An unreadable control ref is a refusal, never an empty set — reading
+    "I know of no live job" out of a ref that could not be read is exactly the
+    silent success this recovery path exists to remove.
+    """
+    control = ControllerGit(runner.fence.remote, ref=CONTROL_REF)
+    try:
+        sha, blobs = control.read_tree()
+    finally:
+        control.close()
+    if sha is None:
+        return ()
+    try:
+        active = json.loads(blobs["control.json"])["active"]
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ControllerRefused(f"control ref is unreadable: {type(exc).__name__}") from exc
+    if not isinstance(active, dict):
+        raise ControllerRefused("control ref carries no active map")
+    return tuple(f"{sid}@{job['slot']}" for sid, job in sorted(active.items())
+                 if isinstance(job, dict) and job.get("slot"))
+
+
+def run_recovery(runner: ControllerRunner, *, since, mode: str,
+                 page: int = RECOVERY_PAGE, selected=None) -> RecoveryRun:
+    """One operator-requested, bounded recovery pass over the frozen handoff.
+
+    ``--replay-since`` scans the requested window in canonical order and
+    ``--reconcile`` retries its unclaimed slots newest first; both are bounded to
+    ``page`` attempts, both reach the window's time boundary before deciding
+    anything, and neither may cross the handoff's frozen cut line. The ordinary
+    tick is *not* this path: that is :func:`serve`, which admits one owed
+    occurrence per schedule through the control ref and may legitimately coalesce
+    a backlog.
+    """
+    if mode not in ("replay", "reconcile"):
+        raise ControllerRefused(f"unknown recovery mode {mode!r}")
+    if int(page) < 1:
+        raise ControllerRefused("a recovery page needs at least one attempt")
+    # The live launch surface is the reviewed invocation set, exactly as the
+    # foreground service enforces it: an operator mode may not widen it.
+    for spec in runner.schedules:
+        if spec.enabled:
+            spec.adapter_argv()
+    handoff = load_handoff()
+    return runner.run_recovery(
+        since, cut_line=canonical_utc_slot(handoff["frozen_at"]),
+        live_jobs=live_job_names(runner), max_slots=int(page), selected=selected,
+        order="oldest" if mode == "replay" else "newest", mode=mode)
+
+
 def serve(runner: ControllerRunner, *, max_ticks: int | None = None, selected=None,
           since=None, resolution=None) -> list[dict]:
-    root = Path(os.environ.get("OTTO_CONTROLLER_STATE_DIR", "/var/lib/otto-controller"))
-    path = Path(os.environ.get("OTTO_CONTROLLER_HANDOFF", root / "handoff.json"))
-    service = ControllerService(runner, json.loads(path.read_text(encoding="utf-8")))
+    service = ControllerService(runner, load_handoff())
     try:
         if max_ticks is not None:
             return service.replay(max_ticks, selected=selected, since=since, resolution=resolution)
