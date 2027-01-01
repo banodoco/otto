@@ -17,7 +17,8 @@ from unittest.mock import patch
 
 from otto import cli
 from otto.config import load_workspace
-from otto.packs.boards.boards import BoardMessage, format_message, parse_message
+from otto.packs.boards.boards import (BoardFormatError, BoardMessage, format_message,
+                                      parse_message)
 from otto.packs.boards import reviews as writer
 from otto.pulse_events import ChildRow, Concern, PulseV2, _Post
 from otto.pulse_review_cli import _routes
@@ -429,6 +430,44 @@ board = "acme/hub#1"
             cold([previous, current], {"acme/team#11", "acme/team#12"})
             self.assertEqual(len(cold.records), 1)
             self.assertTrue(cold.history_gaps)
+
+    def malformed_check_in(self):
+        """A valid check-in beside the same post with a header the codec refuses."""
+        self.invoke("pulse", *self.holder, "--full")
+        self.post()
+        valid = self.posts[0]
+        body = valid.body.replace("type: STATUS\n", "type: STATUS\nactivity: blocked\n")
+        self.assertRaises(BoardFormatError, parse_message, body)
+        malformed = valid._replace(
+            comment_id=4242, url="https://github.com/acme/team/issues/11#issuecomment-4242",
+            body=body)
+        return malformed, valid
+
+    def test_unparseable_check_in_is_named_and_the_rest_of_the_history_is_returned(self):
+        from otto.pulse_review_cli import Observations
+
+        malformed, valid = self.malformed_check_in()
+        observed = Observations(load_workspace(self.root), self.routes)
+        observed([malformed, valid], {"acme/team#11", "acme/team#12"})
+        self.assertEqual([record["url"] for record in observed.records], [valid.url])
+        self.assertEqual(
+            observed.history_gaps,
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+
+    def test_reviews_reports_the_unparseable_check_in_instead_of_dropping_it(self):
+        malformed, valid = self.malformed_check_in()
+        self.posts[:] = [malformed, valid]
+        view = self.inspect("pending")
+        self.assertEqual(
+            view["gaps"],
+            [f"Malformed check-in at {malformed.url} (comment 4242): "
+             "unknown activity 'blocked': expected one of active, waiting, idle"])
+        self.assertEqual([report["assignment"] for report in view["reports"]],
+                         ["holder", "supervisor"])
+        self.assertEqual(view["reports"][0]["posted_at"], valid.at.isoformat())
+        self.assertIn("#issuecomment-4242", self.invoke("pulse", "--for", "supervisor",
+                                                        "--reviews", "pending"))
 
     def test_retry_of_answer_in_frozen_status_is_not_deferred(self):
         self.invoke("pulse", *self.holder, "--full")

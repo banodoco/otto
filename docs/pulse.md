@@ -275,6 +275,13 @@ checked sender needs its existing poster and send store. It publishes one
 STATUS with changed answers. An unchanged pass may finish silently. A staged
 answer or a failed post cannot prove publication.
 
+The check-in line may carry one optional header, `activity:`, valid only on a
+`type: STATUS` post and exactly `active`, `waiting` or `idle` (`ACTIVITY_VALUES`
+in `otto/core/board_codec.py`). Any other value, or that field on another post
+type, is a parse failure: `otto pulse --reviews` keeps every other post and
+reports the rejected one as a gap — a `GAP` line naming its comment URL, id and
+parse error — instead of dropping it in silence.
+
 If the STATUS was already frozen or the slot closed silently, `pulse respond`
 labels a late answer as staged for a later STATUS (`"deferred": true` in JSON).
 Do not repost the closed slot. Check the receipt at the next managed check-in
