@@ -2624,8 +2624,12 @@ def _read_report(workspace, *, scope, current, historical, sources, invoke, read
         gaps = list(effort_gaps)
         if appointments_error:
             # The projection is read on this boundary too (RS1.10); an unreadable one
-            # is a gap the document names, never a silent absence.
-            gaps.append(_gap('appointments', 'unavailable', appointments_error))
+            # is a gap the document names, never a silent absence.  An instant the
+            # records cannot reconstruct is a historical gap, exactly as flow and
+            # attribution word it, never a live read's coverage error.
+            gaps.append(_gap('appointments',
+                             'historical_unavailable' if historical else 'unavailable',
+                             appointments_error))
 
         def unavailable(axis, detail):
             gaps.append(_gap(axis, 'historical_unavailable', detail))
