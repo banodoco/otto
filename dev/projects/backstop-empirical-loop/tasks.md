@@ -2,7 +2,7 @@
 
 [Plan](plan.md) · [Inputs](inputs.md)
 
-Active project pack. `BL-1`, `BL-2` and `BL-3` are independent and may run in parallel under their own holders; `RS1` reads the three as one artifact before anything is activated; `BL-4` and `BL-5` are the serial tail. The owner's explicit GO, the exact base (`067ed0f2`), the fleet pin and the decided `BL-D1`–`BL-D3` are recorded in [inputs.md](inputs.md#run-start); `RS1` round 1 returned `HOLD`, so `BL-4` waits for the same stop to re-verify `ACCEPT`. Routing (`backstop_judge`) and schedule bindings live in `peteromallet/otto-hub`, never in Core's `dev/model-routing.yaml`.
+Active project pack. `BL-1`, `BL-2` and `BL-3` are merged and ticked on `refs/otto/tasks/backstop-empirical-loop` (`6d3ce4d1`); `RS1` reads the three as one artifact before anything is activated; `BL-4` and `BL-5` are the serial tail. The owner's explicit GO, the exact base (`067ed0f2`), the fleet pin and the decided `BL-D1`–`BL-D3` are recorded in [inputs.md](inputs.md#run-start); `BL-4` waits for `RS1` to record `ACCEPT` over the merged `BL-1`–`BL-3` artifact. Routing (`backstop_judge`) and schedule bindings live in `peteromallet/otto-hub`, never in Core's `dev/model-routing.yaml`.
 
 **Task ids:** BL-1, BL-2, BL-3, RS1, BL-4 and BL-5.
 
