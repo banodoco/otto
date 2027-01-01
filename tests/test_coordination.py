@@ -15,6 +15,10 @@ order the card names it:
 * a conditional-push conflict (a CAS mismatch, including a lost custody take)
   refuses rather than overwrites;
 * a spent delivery ID is recorded once and re-read without a second host signal;
+* a route's durable cursor -- the run and the last handled message/comment id --
+  is read back after a simulated host move, a replay handles nothing twice, a
+  rewind and a stale expectation are refused, and a malformed cursor refuses in
+  the seam's own vocabulary;
 * a lease or ``READY`` count is never read from, or written to, an issue comment;
 * a record carrying a machine identity is refused, not read.
 
@@ -24,6 +28,7 @@ disposable local bare repository: no network, no credential and no AWS call.
 
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 import tempfile
@@ -35,6 +40,7 @@ from unittest import mock
 from otto.coordination import (
     CUSTODY_ROLE,
     CUSTODY_TTL_SECONDS,
+    DEFAULT_BLOB,
     DEFAULT_REF,
     SCHEMA,
     CoordinationConflict,
@@ -255,6 +261,121 @@ class ReceiptTestCase(CoordinationTestCase):
         self.store().record_delivery("delivery-1", now=1000.0)
         self.store().record_delivery("delivery-2", now=1000.0)
         self.assertEqual(self.store().read().receipts, ("delivery-1", "delivery-2"))
+
+
+class CursorTestCase(CoordinationTestCase):
+    OTHER_ROUTE = "chatgpt-orchestrator"
+    RUN = "run-1"
+
+    def test_a_cursor_is_readable_after_a_simulated_host_move(self):
+        store = self.store()
+        advanced = store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        self.assertEqual((advanced.run, advanced.position), (self.RUN, 41))
+        # A fresh store is a new process on a new host with no local state: the
+        # board position comes back from the configured remote alone.
+        recovered = self.store().cursor(ROLE)
+        self.assertEqual((recovered.run, recovered.position), (self.RUN, 41))
+        self.assertEqual(self.store().read().cursors[ROLE].position, 41)
+
+    def test_a_replayed_advance_is_idempotent_and_handles_nothing_twice(self):
+        store = self.store()
+        first = store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        replayed = store.advance_cursor(ROLE, run=self.RUN, position=41, now=1001.0)
+        self.assertEqual(replayed, first)
+        # One handled position, in one record, written once: a replay is neither a
+        # second handling nor an error.
+        self.assertEqual(len(store.read().cursors), 1)
+        self.assertEqual(store.read().generation, 1)
+
+    def test_a_replayed_advance_that_lost_the_push_never_handles_a_message_twice(self):
+        winner, loser = self.store(), self.store()
+        winner.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        # ``loser`` read the ref before that write and only then advanced, so its
+        # push leases on a ref that has moved: the CAS is lost -- and a lost push
+        # asking for a position already handled is read back, never re-applied.
+        with mock.patch.object(loser, "_load", return_value=(None, CoordinationDocument())):
+            settled = loser.advance_cursor(ROLE, run=self.RUN, position=41, now=1001.0)
+        self.assertEqual((settled.run, settled.position), (self.RUN, 41))
+        self.assertEqual(winner.read().generation, 1)
+
+    def test_a_cursor_never_rewinds(self):
+        store = self.store()
+        store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        with self.assertRaises(CoordinationRefused) as caught:
+            store.advance_cursor(ROLE, run=self.RUN, position=40, now=1001.0)
+        self.assertIn("41", str(caught.exception))
+        self.assertIn("40", str(caught.exception))
+        # The refused advance changed nothing: the recorded position stands.
+        self.assertEqual(store.cursor(ROLE).position, 41)
+        self.assertEqual(store.read().generation, 1)
+
+    def test_a_stale_expected_position_refuses_rather_than_overwrites(self):
+        stale, store = self.store(), self.store()
+        store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        # ``stale`` read position 40, then this writer carried the ref to 42: the
+        # expectation no longer matches, so the advance is a conflict, not a write.
+        store.advance_cursor(ROLE, run=self.RUN, position=42, now=1001.0)
+        with self.assertRaises(CoordinationConflict):
+            stale.advance_cursor(ROLE, run=self.RUN, position=43, now=1002.0, expected=40)
+        self.assertEqual(store.cursor(ROLE).position, 42)
+
+    def test_a_concurrent_advance_loses_the_conditional_push_rather_than_overwriting(self):
+        winner, loser = self.store(), self.store()
+        winner.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        with mock.patch.object(loser, "_load", return_value=(None, CoordinationDocument())):
+            with self.assertRaises(CoordinationConflict):
+                loser.advance_cursor(ROLE, run=self.RUN, position=43, now=1001.0)
+        self.assertEqual(winner.cursor(ROLE).position, 41)
+        self.assertEqual(winner.read().generation, 1)
+
+    def test_an_unadvanced_route_reads_as_never_advanced(self):
+        # An empty document -- no ref at all -- answers "never advanced", not an error.
+        self.assertIsNone(self.store().cursor(ROLE))
+        store = self.store()
+        store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        store.advance_cursor(self.OTHER_ROUTE, run="run-2", position=7, now=1001.0)
+        # Two routes, two keys, one document: neither position is the other's.
+        self.assertIsNone(self.store().cursor("never-advanced-route"))
+        self.assertEqual(self.store().cursor(ROLE).position, 41)
+        self.assertEqual(self.store().cursor(self.OTHER_ROUTE).position, 7)
+        self.assertEqual(len(self.store().read().cursors), 2)
+
+    def test_a_document_written_before_the_cursor_existed_still_parses(self):
+        store = self.store()
+        store.acquire_claim(ROLE, "session:one", "acct", "wake-1", now=1000.0)
+        legacy = store.read().to_dict()
+        del legacy["cursors"]                 # the document exactly as WR-2 wrote it
+        store.write_raw({DEFAULT_BLOB: json.dumps(legacy, sort_keys=True).encode("utf-8")},
+                        expected=self.remote_sha())
+        recovered = self.store()
+        self.assertEqual(dict(recovered.read().cursors), {})
+        self.assertEqual(recovered.read().claims[ROLE].session, "session:one")
+        self.assertIsNone(recovered.cursor(ROLE))
+        # And a legacy document takes its first advance like any other.
+        self.assertEqual(recovered.advance_cursor(ROLE, run=self.RUN, position=41,
+                                                 now=1001.0).position, 41)
+        self.assertEqual(self.store().cursor(ROLE).position, 41)
+
+    def test_a_malformed_cursor_is_refused_in_the_seam_vocabulary(self):
+        store = self.store()
+        for route, kwargs in (("", {"run": self.RUN, "position": 41}),
+                              (ROLE, {"run": "", "position": 41}),
+                              (ROLE, {"run": self.RUN, "position": 0}),
+                              (ROLE, {"run": self.RUN, "position": "41"}),
+                              (ROLE, {"run": self.RUN, "position": True})):
+            with self.assertRaises(CoordinationRefused):
+                store.advance_cursor(route, now=1000.0, **kwargs)
+        self.assertIsNone(self.remote_sha())   # nothing was written, not even a ref
+        self.assertEqual(store.read().generation, 0)
+
+    def test_a_document_cursor_mismatched_with_its_key_is_refused(self):
+        store = self.store()
+        store.advance_cursor(ROLE, run=self.RUN, position=41, now=1000.0)
+        raw = store.read().to_dict()
+        raw["cursors"] = {self.OTHER_ROUTE: raw["cursors"][ROLE]}
+        with self.assertRaises(CoordinationRefused) as caught:
+            CoordinationDocument.from_dict(raw)
+        self.assertIn("names route", str(caught.exception))
 
 
 class BoundaryTestCase(CoordinationTestCase):
