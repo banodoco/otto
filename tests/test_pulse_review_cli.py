@@ -123,7 +123,7 @@ class ManagedReviewTests(unittest.TestCase):
     def inspect(self, mode="all"):
         return json.loads(self.invoke("pulse", "--for", "supervisor", "--reviews", mode, "--json"))
 
-    def post(self):
+    def post(self, slot="S1"):
         body = []
         # Each published STATUS gets a distinct permanent GitHub comment.
         comment_id = 99 + len(self.posts)
@@ -137,7 +137,7 @@ class ManagedReviewTests(unittest.TestCase):
                 patch("otto.effects.logical_board_comment", side_effect=effect), \
                 patch("otto.effects.Effect") as adapter:
             adapter.confirmed_result.return_value = {"url": url}
-            self.invoke(*self.checkin)
+            self.invoke(*[slot if part == "S1" else part for part in self.checkin])
         self.assertEqual(len(body), 1)
         message = parse_message(body[0])
         self.assertEqual(message.to_session, "l1")
@@ -394,6 +394,123 @@ board = "acme/hub#1"
             "pass_id": first_receipt["id"], "id": item["id"],
         }))
         self.assertIsNone(writer.decode_reviews(frozen["body"] + "\n<!-- pulse-reviews-v2: e30 -->"))
+
+    def stage_oversized_pass(self, binding, size=60_000):
+        """Stage one pending pass whose composed batch exceeds the board budget."""
+        writer.stage_pass(self.root, binding, {
+            "id": "f" * 24, "at": self.now().isoformat(), "complete": True,
+            "items": [{"id": "e" * 24, "revision": "r1", "occurrence": "o1",
+                       "spec": "y" * size}]})
+
+    def test_superseded_overflow_is_not_reported_by_later_reads(self):
+        """One budget overflow, carried by the checked pass that follows its lineage."""
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        # Stage the pending batch first: the pass read next is the published one.
+        self.stage_oversized_pass(first)
+        self.invoke("pulse", *self.holder, "--full")
+        staged = writer.active_pass(self.root, first)
+        writer.stage_response(self.root, first, {
+            "id": staged["items"][0]["id"], "pass_id": staged["id"], "did": "Restored placement"})
+        self.post()
+        overflowed = writer.decode_reviews(writer.frozen_slot(self.root, first)["body"])
+        self.assertTrue(overflowed["receipt"]["history_gap"])
+        # The read itself still publishes: the answer that belongs to this pass
+        # and fits travels with it, while the oversized prior pass is the gap.
+        self.assertEqual([(answer["pass_id"], answer["did"])
+                          for answer in overflowed["responses"]],
+                         [(staged["id"], "Restored placement")])
+        self.assertEqual(self.inspect()["gaps"],
+                         [f"Review history coverage incomplete at {self.posts[0].url}"])
+        # The next checked pass continues this lineage and composes under budget.
+        self.invoke("pulse", *self.holder[:-1], "S2", "--full")
+        self.post(slot="S2")
+        second = dict(first, slot="S2")
+        repaired = writer.decode_reviews(writer.frozen_slot(self.root, second)["body"])
+        self.assertIsNone(repaired["receipt"].get("history_gap"))
+        # The answer already travelled with S1's own post, so the next read
+        # resends nothing and anchors to that read's exact content instead.
+        self.assertEqual(repaired["responses"], [])
+        self.assertEqual(repaired["receipt"]["checkpoint"],
+                         writer.checkpoint(dict(overflowed, url=self.posts[0].url)))
+        # The superseded overflow is no longer reported, so later slots read complete.
+        self.assertEqual(self.inspect()["gaps"], [])
+        self.invoke("pulse", *self.holder[:-1], "S3", "--full")
+        self.assertIs(writer.active_pass(self.root, dict(first, slot="S3"))["complete"], True)
+
+    def test_unrecovered_overflow_keeps_reporting_and_reading_incomplete(self):
+        """A gap clears only where a later pass carried the dropped work forward."""
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        self.stage_oversized_pass(first)
+        self.invoke("pulse", *self.holder, "--full")
+        staged = writer.active_pass(self.root, first)
+        writer.stage_response(self.root, first, {
+            "id": staged["items"][0]["id"], "pass_id": staged["id"], "did": "Restored placement"})
+        self.post()
+        # S2 carries that answer, so the first overflow is superseded from here on.
+        self.invoke("pulse", *self.holder[:-1], "S2", "--full")
+        self.post(slot="S2")
+        # S3 overflows on an answer that cannot fit, and that answer stays staged.
+        self.invoke("pulse", *self.holder[:-1], "S3", "--full")
+        third = dict(first, slot="S3")
+        pending = writer.active_pass(self.root, third)
+        writer.stage_response(self.root, third, {
+            "id": pending["items"][0]["id"], "pass_id": pending["id"], "did": "x" * 60_000})
+        self.post(slot="S3")
+        overflowed = writer.decode_reviews(writer.frozen_slot(self.root, third)["body"])
+        self.assertTrue(overflowed["receipt"]["history_gap"])
+        self.assertEqual(overflowed["responses"], [])
+        self.assertEqual(self.inspect()["gaps"],
+                         [f"Review history coverage incomplete at {self.posts[2].url}"])
+        self.invoke("pulse", *self.holder[:-1], "S4", "--full")
+        self.assertIs(writer.active_pass(self.root, dict(first, slot="S4"))["complete"], False)
+
+    def publish_route_pass(self, role, slot, comment_id):
+        """Publish one clean checked pass for a route of its own verified lineage."""
+        from otto.packs.boards.checkin import render_checkin
+
+        route = self.routes[role]
+        binding = route.binding(self.workspace, slot)
+        writer.stage_pass(self.root, binding, {
+            "id": hashlib.sha256(f"{role}:{slot}".encode()).hexdigest()[:24],
+            "at": self.now().isoformat(), "complete": True,
+            "items": [{"id": hashlib.sha256(f"finding:{role}:{slot}".encode()).hexdigest()[:24],
+                       "revision": "r1", "occurrence": "o1"}]})
+        frozen = writer.freeze(self.root, binding, render_checkin(slot=slot, state="ok"))
+        url = (f"https://github.com/{route.repo}/issues/{route.issue}"
+               f"#issuecomment-{comment_id}")
+        writer.settle(self.root, binding, url)
+        message = BoardMessage(route.mailbox_run,
+                               f"checkin:{self.workspace.config.name}:{route.assignment}:{slot}",
+                               route.assignment, route.assignment, "STATUS", None,
+                               frozen["body"], from_session=route.session, to_session=route.session)
+        self.posts.append(_Post(f"{route.repo}#{route.issue}", comment_id, url, self.now(),
+                                route.assignment, route.assignment, "STATUS", "",
+                                message.message_id, "", format_message(message),
+                                route.trusted[0], False, route.mailbox_run, True))
+
+    def test_another_routes_checkpoint_never_retires_an_unrecovered_gap(self):
+        """A gap is only carried forward by the gapped pass's own verified lineage."""
+        first = self.routes["holder"].binding(self.workspace, "S1")
+        self.stage_oversized_pass(first)
+        self.invoke("pulse", *self.holder, "--full")
+        staged = writer.active_pass(self.root, first)
+        writer.stage_response(self.root, first, {
+            "id": staged["items"][0]["id"], "pass_id": staged["id"], "did": "Restored placement"})
+        self.post()
+        overflowed = writer.decode_reviews(writer.frozen_slot(self.root, first)["body"])
+        self.assertTrue(overflowed["receipt"]["history_gap"])
+        # The supervisor route publishes two clean passes of its own chain; the
+        # second is anchored to the first. Neither carried the holder's answer.
+        self.publish_route_pass("supervisor", "S1", 201)
+        self.publish_route_pass("supervisor", "S2", 202)
+        supervisor = self.routes["supervisor"].binding(self.workspace, "S2")
+        anchored = writer.decode_reviews(writer.frozen_slot(self.root, supervisor)["body"])
+        self.assertIsNone(anchored["receipt"].get("history_gap"))
+        self.assertEqual(anchored["receipt"]["checkpoint"]["url"],
+                         "https://github.com/acme/team/issues/12#issuecomment-201")
+        # A checkpoint on another route cannot retire the holder's unrecovered gap.
+        self.assertEqual(self.inspect()["gaps"],
+                         [f"Review history coverage incomplete at {self.posts[0].url}"])
 
     def test_checked_reader_rebuilds_an_anchored_prior_from_its_own_board_post(self):
         """A published pass travels by reference, and its findings are read back."""
