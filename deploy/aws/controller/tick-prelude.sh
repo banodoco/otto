@@ -1260,7 +1260,7 @@ astrid_checkout() {
         :
     elif otto_pin_installed "$ASTRID_PINNED" "$PIN"; then
         say "otto pin $PIN is installed"
-    elif astrid_repin && otto_pin_installed "$ASTRID_PINNED" "$PIN"; then
+    elif astrid_repin "$PIN" && otto_pin_installed "$ASTRID_PINNED" "$PIN"; then
         say "re-pinned the otto interpreter"
     elif otto_install_pin "$ASTRID_CHECKOUT" "$ASTRID_PINNED" "$PIN" &&
          otto_pin_installed "$ASTRID_PINNED" "$PIN"; then
@@ -1271,6 +1271,20 @@ astrid_checkout() {
     else
         fault "the astrid checkout could not install the otto pin $PIN"
     fi
+    # ...and the interpreter is judged **here**, never before the install above.
+    astrid_pin_drift
+}
+
+# The commit the checkout's own ``otto.toml`` declares — astrid-dev's pin file, at the
+# checkout root — or nothing when it declares none or cannot be read. One home for
+# "what this checkout itself says", so the setup script below and the drift check can
+# never disagree about it.
+astrid_local_pin() {  # <checkout>
+    local pin
+    [ -f "$1/otto.toml" ] || return 0
+    ensure_toml_python || return 0
+    pin="$(otto_pin_grep < "$1/otto.toml")" || return 0
+    printf '%s' "$pin"
 }
 
 # astrid-dev's own installer, run on its own pinned interpreter.
@@ -1282,24 +1296,50 @@ astrid_checkout() {
 # every pin move — the fault two live hosts raised once astrid-dev#5566 pinned
 # `156893cab11f`. The ``PATH`` prefix is the activation the setup's own header asks
 # for, and the very directory the wake exports to its shell below.
-astrid_repin() {
+#
+# It installs **the pin the checkout's own ``otto.toml`` names** — it takes no pin of
+# its own — so it is run for ``<pin>`` only while that file declares ``<pin>``. On a
+# checkout a wake left parked on a diverged ``records/*`` branch the local file is
+# stale (the ``CHECKOUT_STALE`` fault below), so the setup would spend a whole pip
+# install on the old commit and the caller would then repeat it for the real pin: the
+# two live hosts that burned exactly that (``banodoco/astrid-dev#5141``, ``#5678``).
+# When the file declares anything else, say so and decline; the direct
+# ``otto_install_pin`` installs the pin ``origin/main`` names.
+astrid_repin() {  # <pin>
+    local local_pin
     [ -x "$ASTRID_CHECKOUT/env/otto-setup.sh" ] || return 1
+    local_pin="$(astrid_local_pin "$ASTRID_CHECKOUT")"
+    if [ "$local_pin" != "$1" ]; then
+        say "not running $ASTRID_CHECKOUT/env/otto-setup.sh: its otto.toml pins ${local_pin:-nothing}, not ${1:-nothing}"
+        return 1
+    fi
     (cd "$ASTRID_CHECKOUT" &&
      PATH="$ASTRID_PINNED/bin:$PATH" bash env/otto-setup.sh) >&2
 }
 
+#: ``origin/main``'s own pin, as read by ``astrid_check_behind_origin`` — the commit
+#: ``$ASTRID_PINNED`` is then judged against, once ``astrid_checkout`` has tried to
+#: install it. Empty when ``origin/main`` could not be read, and on a checkout that
+#: fast-forwarded (there the pin in ``$PIN`` *is* ``origin/main``'s).
+ASTRID_ORIGIN_PIN=""
+
 # When ``pull --ff-only`` could not fast-forward, the checkout is behind (or
 # diverged from) ``origin/main`` and its **local** ``otto.toml`` is then stale, so
 # the green path above would be a lie. Compare what ``origin/main`` actually pins
-# against the checkout's own pin and against the interpreter that is installed, and
-# raise an explicit fault — never a fake match — so a host left behind by a dirty
-# tree cannot silently run an old Otto. ``CHECKOUT_STALE`` names the checkout being
-# out of date; ``PIN_DRIFT`` names the interpreter not matching the remote pin.
+# against the checkout's own pin and raise ``CHECKOUT_STALE`` — the fault about the
+# *checkout* — for a host whose local file names another commit; never a fake match,
+# so a host left behind by a dirty tree cannot silently run an old Otto. It also keeps
+# ``origin/main``'s pin in ``ASTRID_ORIGIN_PIN`` for ``astrid_pin_drift``.
+#
+# ``PIN_DRIFT`` is deliberately **not** raised here. It is a verdict about
+# ``$ASTRID_PINNED``, and this runs *before* ``astrid_checkout`` has installed
+# ``origin/main``'s pin — so it accused a host of drift the very next lines converged,
+# and the ``PRELUDE_FAULT`` it left behind then withdrew the ``ready`` proof that host
+# had really earned (``banodoco/astrid-dev#5141``, ``#5678``, ``RM#22``).
 astrid_check_behind_origin() {
     local head_pin="" origin_pin=""
     if otto_fetch_main "$ASTRID_CHECKOUT" && ensure_toml_python; then
-        [ -f "$ASTRID_CHECKOUT/otto.toml" ] &&
-            head_pin="$(otto_pin_grep < "$ASTRID_CHECKOUT/otto.toml")"
+        head_pin="$(astrid_local_pin "$ASTRID_CHECKOUT")"
         origin_pin="$(git -C "$ASTRID_CHECKOUT" show FETCH_HEAD:otto.toml 2>/dev/null \
             | otto_pin_grep)"
     fi
@@ -1310,12 +1350,21 @@ astrid_check_behind_origin() {
         say "could not verify origin/main in $ASTRID_CHECKOUT to check the pin"
         return
     fi
+    ASTRID_ORIGIN_PIN="$origin_pin"
     if [ "$origin_pin" != "$head_pin" ]; then
         fault "CHECKOUT_STALE: $ASTRID_CHECKOUT is behind origin/main (pin ${head_pin:-none} -> $origin_pin)"
     fi
-    if ! otto_pin_installed "$ASTRID_PINNED" "$origin_pin"; then
-        fault "PIN_DRIFT: origin/main pins $origin_pin but $ASTRID_PINNED has not installed it"
-    fi
+}
+
+# The interpreter verdict, asked **once**, after ``astrid_checkout`` has tried to
+# install ``origin/main``'s pin: is ``$ASTRID_PINNED`` really holding the commit
+# ``origin/main`` names? A host that converged — the ordinary ``records/*`` residue —
+# answers yes and reports nothing beyond whatever the checkout itself was faulted for;
+# only one that still does not have it fails closed.
+astrid_pin_drift() {
+    [ -n "$ASTRID_ORIGIN_PIN" ] || return 0
+    otto_pin_installed "$ASTRID_PINNED" "$ASTRID_ORIGIN_PIN" && return 0
+    fault "PIN_DRIFT: origin/main pins $ASTRID_ORIGIN_PIN but $ASTRID_PINNED has not installed it"
 }
 
 # An expired dispatch permit an earlier turn left behind (`permit-*-turn1.json`)
