@@ -15,7 +15,7 @@
 
 **Estimate:** Nine delivery cards and two independent review stops. Re-estimate after AP-1 identifies the remaining provider work.
 
-**Waiting on:** `AP-2` only. The pack is **active** on [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (board [#175](https://github.com/banodoco/otto/issues/175)) under the owner's activation ruling ([`#174/8246032658`](https://github.com/banodoco/otto/issues/174#issuecomment-8246032658), 31 December 2026): `AP-1` is delivered ([#1309](https://github.com/banodoco/otto/pull/1309), `a0ecb3cb`) and `AP-2` is dispatched. Fleet changes and live AWS qualification keep their separate gates in [inputs](inputs.md#owner-decisions); `AP-D2` stays open.
+**Waiting on:** [the `RS1` remediation rows](tasks.md) `RS1.1`–`RS1.10`, which gate `AP-3`/`AP-3a` and `AP-4`. The pack is **active** on [Transitions and dispatch](../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md) (board [#175](https://github.com/banodoco/otto/issues/175)) under the owner's activation ruling ([`#174/8246032658`](https://github.com/banodoco/otto/issues/174#issuecomment-8246032658), 31 December 2026): `AP-1` is delivered ([#1309](https://github.com/banodoco/otto/pull/1309), `a0ecb3cb`) and `AP-2` is delivered ([#1363](https://github.com/banodoco/otto/pull/1363), merged 31 December 2026), whose `RS1` review returned `HOLD` with the ten remediation rows ([#1368](https://github.com/banodoco/otto/pull/1368)). Fleet changes and live AWS qualification keep their separate gates in [inputs](inputs.md#owner-decisions); `AP-D2` stays open.
 
 ## Outcome and scope
 
