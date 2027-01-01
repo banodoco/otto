@@ -8,8 +8,8 @@ covers the declaration and the image layer that is validated against it:
   locally (``dedicated`` isolation, no capability, no Git LFS, no setup
   command, a three-hour check-in);
 * an undeclared capability, a privileged or multi-line setup command, a
-  foreign isolation and a malformed check-in are refused with the authored
-  location;
+  foreign isolation, a malformed check-in and a warm window that is not a
+  whole number of minutes are refused with the authored location;
 * no cloud identifier can be declared, so a checkout stays publishable;
 * ``deploy/aws/image/image.py`` validates a profile's capability layers
   against exactly this schema — never a second list — and refuses an unknown,
@@ -74,6 +74,12 @@ class RuntimeDeclarationTests(unittest.TestCase):
             self.load(extra)
         return caught.exception
 
+    def line_of(self, text: str, marker: str) -> int:
+        """The one-based authored line where ``marker`` starts, for the location."""
+
+        return next(index for index, line in enumerate(text.splitlines(), start=1)
+                    if line.startswith(marker))
+
     def test_absent_block_resolves_the_documented_defaults(self):
         workspace = self.load()
         self.assertEqual(workspace.runtime.isolation, DEFAULT_ISOLATION)
@@ -81,6 +87,7 @@ class RuntimeDeclarationTests(unittest.TestCase):
         self.assertEqual(workspace.runtime.capabilities, ())
         self.assertFalse(workspace.runtime.git_lfs)
         self.assertIsNone(workspace.runtime.setup_cmd)
+        self.assertIsNone(workspace.runtime.warm_minutes)
         self.assertEqual(workspace.orchestration.check_in, DEFAULT_CHECK_IN)
         self.assertEqual(workspace.orchestration.check_in, "3h")
 
@@ -149,6 +156,33 @@ check_in = "30m"
     def test_git_lfs_must_be_a_boolean(self):
         error = self.refused('\n[runtime]\ngit_lfs = "yes"\n')
         self.assertIn("must be a boolean", error.message)
+
+    def test_a_declared_warm_window_is_retained(self):
+        # WR-9: the one declaration of how long an idle host stays warm, and
+        # zero is a declared window that keeps nothing warm rather than an
+        # absent one.
+        declared = self.load("\n[runtime]\nwarm_minutes = 20\n").runtime
+        self.assertEqual(declared.warm_minutes, 20)
+        self.assertEqual(self.load("\n[runtime]\nwarm_minutes = 0\n").runtime.warm_minutes, 0)
+        workspace = self.load('\n[runtime]\nwarm_minutes = 20\nisolation = "shared"\n')
+        self.assertEqual(workspace.runtime.warm_minutes, 20)
+        self.assertEqual(workspace.runtime.isolation, "shared")
+
+    def test_a_malformed_warm_window_is_refused_at_its_own_line(self):
+        for value in ('"20"', "20.5", "true", '["20"]', '"20\\n30"'):
+            with self.subTest(value=value):
+                extra = f"\n[runtime]\nwarm_minutes = {value}\n"
+                error = self.refused(extra)
+                self.assertIn("runtime.warm_minutes must be an integer", error.message)
+                self.assertEqual(str(error.source.path), "otto.toml")
+                self.assertEqual(error.source.line, self.line_of(BASE + extra, "warm_minutes"))
+
+    def test_a_negative_warm_window_is_refused_at_its_own_line(self):
+        extra = "\n[runtime]\nwarm_minutes = -5\n"
+        error = self.refused(extra)
+        self.assertIn("runtime.warm_minutes must not be negative", error.message)
+        self.assertEqual(str(error.source.path), "otto.toml")
+        self.assertEqual(error.source.line, self.line_of(BASE + extra, "warm_minutes"))
 
     def test_check_in_must_be_a_duration(self):
         for value in ("3 hours", "0h", "h", "-1h"):
@@ -259,6 +293,15 @@ class RuntimePreflightTests(unittest.TestCase):
         preflight = preflight_runtime(self.load())
         self.assertEqual(preflight.repositories.refs, ())
         self.assertIsNone(preflight.runtime.setup_cmd)
+        self.assertIsNone(preflight.runtime.warm_minutes)
+
+    def test_the_declared_window_rides_on_the_runtime_the_preflight_returns(self):
+        workspace = self.declared(
+            '\n[runtime]\nsetup_cmd = "make setup"\nwarm_minutes = 20\n')
+        preflight = preflight_runtime(workspace, ["acme/app"])
+        self.assertIsInstance(preflight.runtime, RuntimeConfig)
+        self.assertEqual(preflight.runtime.warm_minutes, 20)
+        self.assertEqual(preflight.require("acme/app"), "acme/app")
 
     def test_a_bare_string_repositories_argument_is_refused(self):
         # A bare "acme/app" is iterable character-by-character; refuse the misuse
