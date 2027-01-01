@@ -1608,6 +1608,26 @@ class PostEvidence:
     did_refs: tuple[str, ...] = ()
 
 
+#: The fields a paragraph of a posted body must carry to be its message envelope.
+_ENVELOPE_FIELDS = frozenset({'from', 'to', 'type'})
+#: The blank line separating two paragraphs of a posted body.
+_PARAGRAPH = re.compile(r'\n[ \t\r]*\n')
+
+
+def _post_body(fields_of: Callable[[str], dict[str, str]], text: str) -> str:
+    """``text`` from just past the paragraph carrying its message envelope.
+
+    That paragraph is the first one whose ``from``/``to``/``type`` header
+    ``fields_of`` reads, so a ``check-in:`` preface ahead of it (RM#22) is part
+    of neither the header nor the body. ``''`` when no paragraph carries one:
+    then there is no envelope to read a body after.
+    """
+    separator = _PARAGRAPH.search(text)
+    if separator and not _ENVELOPE_FIELDS <= fields_of(text[:separator.start()]).keys():
+        separator = _PARAGRAPH.search(text, separator.end())
+    return text[separator.end():] if separator else ''
+
+
 @dataclass(frozen=True)
 class BoardCodec:
     """The board parsers, bound by the caller as the adherence record and task types are.
@@ -1637,14 +1657,18 @@ class BoardCodec:
     review_parents: Callable | None = None
 
     def header(self, body: str) -> dict | None:
-        """The ``header_parser`` ``entry`` takes; ``None`` for prose."""
+        """The ``header_parser`` ``entry`` takes; ``None`` for prose.
+
+        The returned ``body`` is what follows the message envelope -- never the
+        envelope itself, and never a ``check-in:`` preface ahead of it -- so a
+        caller reads the message body, not the header block naming the roles.
+        """
         text = body.lstrip('\n')
         fields = self.fields(text)
-        if not {'from', 'to', 'type'} <= fields.keys():
+        if not _ENVELOPE_FIELDS <= fields.keys():
             return None
-        _, *rest = re.split(r'\n[ \t\r]*\n', text, maxsplit=1)
         return dict(from_role=fields['from'], to_role=fields['to'], msg_type=fields['type'],
-                    body=''.join(rest))
+                    body=_post_body(self.fields, text))
 
 
 def age_text(seconds) -> str:

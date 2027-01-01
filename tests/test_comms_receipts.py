@@ -198,6 +198,30 @@ class CommsReceiptTests(unittest.TestCase):
         body = render_witness("lead", QUEUE) + "\nblocked: x\ntried: y\n\nprose"
         self.assertEqual(parse_field_block(body), {"blocked": "x", "tried": "y"})
 
+    def test_parse_field_block_reads_past_a_check_in_preface(self):
+        # RM#22: the terminal check-in line, with the ``subagents:`` count and its
+        # bullets beside it, may stand as the post's own first paragraph.
+        line = ("check-in: ok | slot=s@2027-01-01T13:16:00Z | did=3 | blocked=0 | ack=none"
+                " | next=2027-01-01T13:46Z")
+        envelope = ("run: r19-portable-generation\nmessage_id: m-1\nfrom: alpha-orchestrator\n"
+                    "from_session: i-0eb4\nto: otto-lead\ntype: STATUS")
+        prefaces = (f"{line}\nsubagents: 0",
+                    f"{line}\nsubagents: 2\n- role=worker-a session=i-1\n- role=worker-b session=i-2")
+        for preface in prefaces:
+            with self.subTest(preface=preface):
+                self.assertEqual(
+                    parse_field_block(f"{preface}\n\n{envelope}\n\nRIGHT: nothing held."),
+                    {"run": "r19-portable-generation", "message_id": "m-1",
+                     "from": "alpha-orchestrator", "from_session": "i-0eb4",
+                     "to": "otto-lead", "type": "STATUS"})
+
+    def test_parse_field_block_reads_only_the_paragraph_after_a_check_in_preface(self):
+        line = ("check-in: ok | slot=s@2027-01-01T13:16:00Z | did=3 | blocked=0 | ack=none"
+                " | next=2027-01-01T13:46Z")
+        # Ordinary prose after the preface carries no envelope, and the block still
+        # ends at the blank line that opened it: a later paragraph's fields are never read.
+        self.assertEqual(parse_field_block(f"{line}\nsubagents: 0\n\nnothing to report\n\nblocked: x"), {})
+
     def test_declared_body_form_tolerates_the_witness_marker(self):
         extra = {"NOTE": "A note type.\n@body-fields: what, why"}
         message = BoardMessage(

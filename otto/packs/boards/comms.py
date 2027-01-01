@@ -157,15 +157,42 @@ def effective_wake(persisted_decision: str) -> bool:
     return persisted_decision == INTERRUPT
 
 
+#: The opening line of a check-in preface: the terminal machine line, at column one.
+_CHECK_IN_PREFACE = re.compile(r"^check-in:[ \t]")
+
+
+def checkin_preface_end(body: str) -> int:
+    """How many lines of ``body`` a leading ``check-in:`` preface runs to; ``0`` without one.
+
+    A posted body may open with the terminal check-in line -- with the
+    ``subagents:`` count and its ``- role=...`` bullets beside it -- as a
+    paragraph of its own, ahead of the message envelope (RM#22). That paragraph
+    is a check-in, not a message header, so the envelope readers start after it
+    while :func:`otto.packs.boards.checkin.parse_checkin` still reads the line
+    itself. Prose is never a preface: the first line must be a ``check-in:``
+    line at column one, and the paragraph must be closed by the blank line that
+    opens the envelope.
+    """
+    lines = (body or "").splitlines()
+    if not lines or not _CHECK_IN_PREFACE.match(lines[0]):
+        return 0
+    for index, line in enumerate(lines[1:], 1):
+        if not line.strip():
+            return index + 1
+    return 0
+
+
 def parse_field_block(body: str) -> dict[str, str]:
     """The leading ``name: value`` block of a posted body, ignoring markers.
 
     Mirrors ``otto.packs.boards.boards.validate_body_form``: the block ends at the first
     blank line, an ``@``-prefixed line is a reserved marker (the witness, or the
     declared ``@body-fields`` form), and only the first occurrence of a name is
-    kept."""
+    kept. A ``check-in:`` preface ahead of the block (:func:`checkin_preface_end`)
+    is skipped, so the envelope it precedes is read as the message header it is."""
+    text = body or ""
     fields: dict[str, str] = {}
-    for line in (body or "").splitlines():
+    for line in text.splitlines()[checkin_preface_end(text):]:
         if not line.strip():
             break
         name, sep, value = line.partition(":")

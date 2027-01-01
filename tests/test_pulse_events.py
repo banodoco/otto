@@ -348,6 +348,12 @@ def message(sender, kind, body, *, reply_to='none', message_id='', run='fixture'
     return '\n'.join(head) + '\n\n' + body
 
 
+def checkin_first(line, *, sender='alpha-orchestrator', subagents='subagents: 0',
+                  body='RIGHT: nothing held.', **envelope):
+    """A post opening with the terminal check-in preface, ahead of its envelope (RM#22)."""
+    return f'{line}\n{subagents}\n\n{message(sender, "STATUS", body, **envelope)}'
+
+
 class Reader:
     """A budgeted GitHub GET over canned boards and pull requests."""
 
@@ -896,6 +902,70 @@ class Collected(unittest.TestCase):
         # The reporter's own zero closes its aggregate, never its explicit BLOCKED or another run's gate.
         self.assertEqual(blocks(gate, zero), [('Needs a host', False), ('check-in: ok | blocked=6', True),
                                               ('blocked on gate X', False)])
+
+    def test_a_check_in_preface_ahead_of_the_envelope_is_read_as_that_post(self):
+        line = ('check-in: ok | slot=c3adf0709206@2027-01-01T13:16:00Z | did=3 | blocked=0'
+                ' | ack=8281486843 | next=2027-01-01T13:46Z')
+        bullets = ('subagents: 2\n- role=portable-generation-worker session=i-0eb425a4'
+                   '\n- role=docs-worker session=i-0eb425a5')
+        for subagents in ('subagents: 0', bullets):
+            with self.subTest(subagents=subagents):
+                body = checkin_first(line, subagents=subagents, run='r19-portable-generation',
+                                     message_id='m-1', reply_to='8280457038',
+                                     **{'from_session': 'i-0eb425a4', 'to_session': 'i-0b1e795f'},
+                                     body='RIGHT: nothing held.\nresolved: 8280457038')
+                fields = parse_field_block(body)
+                self.assertEqual((fields['from'], fields['to'], fields['type']),
+                                 ('alpha-orchestrator', 'otto-lead', 'STATUS'))
+                self.assertEqual((fields['run'], fields['from_session'], fields['reply_to']),
+                                 ('r19-portable-generation', 'i-0eb425a4', '8280457038'))
+                self.assertEqual(parse_pulse(body)['blocked'], 0)
+                header = CODEC.header(body)
+                self.assertEqual((header['from_role'], header['to_role'], header['msg_type']),
+                                 ('alpha-orchestrator', 'otto-lead', 'STATUS'))
+                self.assertEqual(header['body'], 'RIGHT: nothing held.\nresolved: 8280457038')
+                entry = comment_entry(post(8181904773, 1, body), board='org/app#10', moment=END,
+                                      header_parser=CODEC.header)
+                self.assertEqual((entry['from'], entry['to'], entry['type'], entry['structured']),
+                                 ('alpha-orchestrator', 'otto-lead', 'STATUS', True))
+                self.assertEqual(entry['summary'], 'RIGHT: nothing held.')
+
+    def test_a_check_in_preface_never_makes_prose_a_post(self):
+        line = 'check-in: ok | slot=s@2027-01-01T13:16:00Z | did=1 | blocked=0 | ack=none | next=none'
+        prose = f'{line}\nsubagents: 0\n\nNothing to report; prose and nothing else.'
+        buried = 'Ordinary prose first.\n\nfrom: alpha-orchestrator\nto: otto-lead\ntype: STATUS\n'
+        partial = (f'{line}\nsubagents: 0\n\nNothing to report.\n'
+                   'from: alpha-orchestrator\nto: otto-lead\n')
+        for body in (prose, buried, partial):
+            with self.subTest(body=body):
+                self.assertIsNone(CODEC.header(body))
+        entry = comment_entry(post(8181904774, 1, prose), board='org/app#10', moment=END,
+                              header_parser=CODEC.header)
+        self.assertEqual((entry['type'], entry['structured']), ('PROSE', False))
+
+    def test_a_check_in_first_status_closes_the_aggregate_it_reports_zero_blocks_for(self):
+        held = post(1, 9, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=2', run='r19'))
+        zero = post(2, 8, checkin_first('check-in: ok | blocked=0', run='r19'))
+        open_graph, open_events = self.collect(Reader({10: [held]}))
+        [item] = open_events.blockers
+        self.assertEqual((item.author, item.resolved), ('alpha-orchestrator', False))
+        self.assertRegex(render_pulse(build_pulse(open_graph, end=END, events=open_events,
+                                                  viewer='alpha-orchestrator')), r'Blockers\s+1 open')
+        scope_graph, events = self.collect(Reader({10: [held, zero]}))
+        [item] = events.blockers
+        self.assertEqual((item.author, item.resolved, item.resolved_by),
+                         ('alpha-orchestrator', True, 'alpha-orchestrator'))
+        self.assertRegex(render_pulse(build_pulse(scope_graph, end=END, events=events,
+                                                  viewer='alpha-orchestrator')), r'Blockers\s+0 open')
+
+    def test_a_check_in_first_status_states_recovery_for_the_role_its_envelope_names(self):
+        blocked = post(8192962331, 5, message('alpha-orchestrator', 'BLOCKED', 'Needs a host',
+                                              message_id='b1'))
+        closing = post(2, 4, checkin_first('check-in: ok | blocked=0 | did=1',
+                                           body='The host landed.\nresolved: b1'))
+        [item] = self.collect(Reader({10: [blocked, closing]}))[1].blockers
+        self.assertEqual((item.author, item.resolved, item.resolved_by),
+                         ('alpha-orchestrator', True, 'alpha-orchestrator'))
 
     def test_a_partial_resolution_keeps_the_aggregate_open_with_its_remaining_count(self):
         boards = {10: [post(1, 9, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6')),
