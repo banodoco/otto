@@ -17,7 +17,7 @@
 
 **Waiting on:** nothing for the minimum `HC-3` contact resolver — offline fixtures only. Its sole prerequisite `HC-2` is ticked (see [inputs](inputs.md#reconciled-findings-hc-2)) and `D3` already carries its strict interim rule for shared-login display, so it needs no live send, staging, AWS or Hub-write credential. Only `HC-4d` and the production release wait — on **live Hub write access, a private Railway staging project and the owner's production go**. The owner's ruling on shared-login display is still pending and blocks no offline work.
 
-**Serial:** task:otto-hub-chat/HC-4c.2 — one writer owns the chat integration until its supplier lands: open [PR #1222](https://github.com/banodoco/otto/pull/1222) still modifies six files under `otto/runtime/`, `otto/runtime/quick_chat.py` among them, so no `HC-4c.2` slice may start while that reservation is in force, and `HC-4c.4`/`HC-4c.5` consume the one P4-2a adapter it releases.
+**Serial:** task:otto-hub-chat/HC-4c.2 — one writer owns the chat integration until its supplier lands: [PR #1222](https://github.com/banodoco/otto/pull/1222) reserves **four named files** (`otto/cli/__init__.py`, `otto/runtime/quick_chat.py`, `otto/wake.py`, `tests/test_unified_thread_contract.py`), and the Lead confirmed that set unchanged at head `cc971e8a` ([#590/8278655643](https://github.com/banodoco/otto/issues/590#issuecomment-8278655643), under the owner's [#590/8238388433](https://github.com/banodoco/otto/issues/590#issuecomment-8238388433) item 5), so an `HC-4c.2` slice proceeds **strictly outside** those four paths; `HC-4c.4`/`HC-4c.5` consume the one P4-2a adapter it releases.
 
 ## Outcome and scope
 
