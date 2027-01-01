@@ -35,7 +35,13 @@ Design rules, in order:
   ``stop`` it issues through the injected driver, reachable only through
   :func:`stop_owned_instance`. It is never issued from a cleanup path, a
   ``finally`` block or an exception handler, so a failed boot cannot stop a
-  host and no code path stops one "on the way out".
+  host and no code path stops one "on the way out". A workspace may declare
+  ``[runtime].warm_minutes``: :class:`WarmWindow` is then the one comparison
+  that withholds that stop while an idle host is still inside the declared
+  window, so the next wake reuses it. The window is read through the one
+  configuration loader (``otto/config.py``, never a second one), it never
+  chooses a host, and a workspace that declares nothing keeps today's
+  behaviour exactly.
 * **Hooks, not forks.** SR-3, SR-4 and RT-2 to RT-4 stay owned by
   ``fleet-operations``. This seam declares one named hook per contract in
   :data:`FLEET_HOOKS`, calls the implementation its owner supplies, and
@@ -143,6 +149,7 @@ __all__ = [
     "WakeSeam",
     "WakeTarget",
     "WakeUnresolved",
+    "WarmWindow",
     "acknowledge_checkpoint",
     "add_arguments",
     "board_tail",
@@ -787,9 +794,53 @@ def ownership_from_driver(driver: Any, *, operation_id: str,
         reassigned=reassigned)
 
 
+@dataclass(frozen=True)
+class WarmWindow:
+    """The workspace's declared reuse window for an idle host (WR-9).
+
+    One declaration -- ``[runtime].warm_minutes``, read by the one loader in
+    ``otto/config.py`` -- and one comparison, which is the whole of the
+    decision: a host whose last activity is still inside the window is left
+    running so the next wake reuses it, and a host whose window has elapsed
+    stops through the path that already exists.
+
+    ``None`` is a workspace that declared nothing. It never covers a host, so a
+    caller that passes no declared window keeps today's behaviour exactly: the
+    stop is issued. A negative window is refused rather than read, so no
+    declaration can run backwards.
+    """
+
+    minutes: float | None = None
+
+    def __post_init__(self) -> None:
+        if self.minutes is None:
+            return
+        if _number(self.minutes, "warm_minutes") < 0:
+            raise WakeRefused("a warm window cannot be negative")
+
+    @property
+    def seconds(self) -> float:
+        """The window in seconds; a workspace that declared none has none."""
+
+        return 0.0 if self.minutes is None else self.minutes * 60.0
+
+    def covers(self, *, idle_since: float, now: float) -> bool:
+        """True while an idle host is still inside the declared window.
+
+        ``idle_since`` is the instant the host was last handed work -- the wake
+        that took its lease, or that lease's last renewal -- so the window runs
+        from the last wake the host served. Total over its inputs: nothing
+        declared is never inside, so the caller stops.
+        """
+
+        if self.minutes is None:
+            return False
+        return _number(now, "now") - _number(idle_since, "idle_since") < self.seconds
+
+
 def stop_owned_instance(*, driver: Any, lease_store: LeaseStore, lease: Lease, ack: Any,
                         ownership: ExclusiveOwnership, reason: str,
-                        now: float) -> dict[str, Any]:
+                        now: float, warm: WarmWindow | None = None) -> dict[str, Any]:
     """Stop the one host this wake owns. The seam's only effect.
 
     Ordered gates, all of which must pass: the lease is still current and live
@@ -798,6 +849,15 @@ def stop_owned_instance(*, driver: Any, lease_store: LeaseStore, lease: Lease, a
     reassigned. The driver is then asked to stop exactly the resource its own
     record names, so an identity the caller got wrong refuses there too. A
     caller that never reaches this function never stops a host.
+
+    A workspace that declared ``[runtime].warm_minutes`` passes that window as
+    ``warm``. The gates run first and unchanged, and the window then decides
+    only *whether* the stop is issued for the idle host this caller already
+    owns: inside the window the driver is not touched at all and the host is
+    left warm for the next wake to reuse, and at or past the window the stop
+    above runs. The window never names a host, never widens what may be acted
+    on, and -- in the ``None`` a workspace that declared nothing passes -- is
+    no window at all, so that caller keeps today's behaviour exactly.
 
     A definite refusal raises :class:`WakeRefused`; a stop that was *asked for*
     but never read back raises :class:`WakeUnresolved`, so a lost reply is
@@ -809,6 +869,10 @@ def stop_owned_instance(*, driver: Any, lease_store: LeaseStore, lease: Lease, a
     now = _number(now, "now")
     lease_store.authorise(lease, now=now)
     ownership.verify()
+    if warm is not None and warm.covers(idle_since=lease.acquired_at, now=now):
+        return {"kept_warm": True, "operation_id": ownership.operation_id,
+                "instance_id": ownership.instance_id,
+                "warm_until": lease.acquired_at + warm.seconds}
     try:
         receipt = driver.stop(ownership.operation_id, reason=reason,
                               expected_resource_id=ownership.resource_id)
@@ -1109,7 +1173,8 @@ class WakeSeam:
                  trusted_senders: Sequence[str] = (), secret: str | bytes | None = None,
                  ttl_seconds: float = DEFAULT_TTL_SECONDS,
                  hooks: DeclaredHooks | None = None, renderer: Any = None,
-                 journal_reader: Any = None, clock=time.time) -> None:
+                 journal_reader: Any = None, warm_minutes: float | None = None,
+                 clock=time.time) -> None:
         trusted = tuple(str(sender).strip() for sender in (trusted_senders or ())
                         if str(sender).strip())
         if not trusted:
@@ -1123,6 +1188,10 @@ class WakeSeam:
         self.ttl_seconds = _number(ttl_seconds, "ttl_seconds")
         if self.ttl_seconds <= 0:
             raise WakeRefused("a lease needs a positive TTL")
+        #: The workspace's declared ``[runtime].warm_minutes``, resolved by the
+        #: one configuration loader; absent, the window is empty and ``exit``
+        #: stops the host exactly as it always has.
+        self.warm = WarmWindow(warm_minutes)
         self.hooks = hooks or DeclaredHooks()
         self.clock = clock
         #: Optional read-only collaborators. ``renderer(request)`` returns a
@@ -1188,10 +1257,17 @@ class WakeSeam:
 
     def exit(self, wake: Wake, *, ack: Any, ownership: ExclusiveOwnership, driver: Any,
              reason: str = "wake-role terminal exit", now: float | None = None) -> dict[str, Any]:
-        """Stop the one owned instance through #502's driver, or refuse."""
+        """Stop the one owned instance through #502's driver, or keep it warm.
+
+        The declared warm window is the only thing this seam reads into the
+        stop: inside it the host is left running for the next wake to reuse and
+        the driver is never touched, and at or past it the stop runs with every
+        gate unchanged. A seam built without a declared window stops exactly as
+        it did before.
+        """
         return stop_owned_instance(driver=driver, lease_store=self.leases, lease=wake.lease,
                                    ack=ack, ownership=ownership, reason=reason,
-                                   now=self._now(now))
+                                   now=self._now(now), warm=self.warm)
 
     # -- internals --------------------------------------------------------
     def _now(self, now: float | None) -> float:
@@ -1978,6 +2054,24 @@ def add_arguments(commands) -> None:
     wake.add_argument("--json", action="store_true", help="print the record as JSON")
 
 
+def declared_warm_window(root: Path) -> WarmWindow:
+    """The ``[runtime].warm_minutes`` the workspace at ``root`` declares, if any.
+
+    Read through the one configuration loader, and only for a root that
+    declares a workspace at all: a directory with no ``otto.toml`` declares no
+    window, so ``--exit`` keeps the behaviour it has today. The loader is
+    imported on use, so the seam above still imports no workspace.
+    """
+
+    declaration = Path(root) / "otto.toml"
+    if not declaration.is_file():
+        return WarmWindow()
+    from .config import load_workspace
+
+    workspace = load_workspace(Path(root), validate_registrations=False)
+    return WarmWindow(workspace.runtime.warm_minutes)
+
+
 def _now_from_args(args) -> float:
     if args.at in (None, ""):
         return time.time()
@@ -2095,10 +2189,15 @@ def _exit(args) -> int:
                                       expected_instance=cluster)
     receipt = stop_owned_instance(driver=driver, lease_store=LeaseStore(args.lease_store),
                                   lease=lease, ack=ack, ownership=ownership,
-                                  reason=args.reason, now=now)
+                                  reason=args.reason, now=now,
+                                  warm=declared_warm_window(args.root))
     if args.json:
         print(json.dumps({"ack": ack.to_dict(), "ownership": ownership.to_dict(),
                           "receipt": receipt}, indent=2, sort_keys=True))
+    elif receipt.get("kept_warm"):
+        print(f"acknowledged {ack.checkpoint_ref} at sequence {ack.sequence}; "
+              f"kept {ownership.instance_id} warm for operation {ownership.operation_id} "
+              f"until {receipt['warm_until']:.0f}")
     else:
         print(f"acknowledged {ack.checkpoint_ref} at sequence {ack.sequence}; "
               f"stopped {ownership.instance_id} for operation {ownership.operation_id}")
