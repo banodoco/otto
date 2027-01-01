@@ -710,6 +710,28 @@ class Viewer(Case):
         self.assertEqual((status, out.getvalue()), (2, ''))
         self.assertIn("unknown role 'bogus'", err.getvalue())
 
+    def test_empty_lane_graph_names_workspace_root_and_scope_counts_on_unknown_role(self):
+        empty = ScopeGraph(
+            'workspace:' + self.workspace.name,
+            {'release:r1': ()},
+            {},
+            {'project:p1': ()},
+            {},
+            {},
+        )
+        with self.assertRaises(UnknownViewer) as raised:
+            resolve_viewer(self.workspace, empty, {}, _board_codec(self.workspace),
+                           'timeline-integration-orchestrator')
+        detail = str(raised.exception)
+        self.assertIn('none declared;', detail)
+        self.assertIn(f'workspace={self.workspace.name}', detail)
+        self.assertIn(f'root={self.workspace.root}', detail)
+        self.assertIn('releases=1 lanes=0 projects=1', detail)
+        with self.assertRaises(UnknownViewer) as populated:
+            self.resolve('gamma-orchestrator')
+        self.assertIn('(alpha, beta)', str(populated.exception))
+        self.assertNotIn('none declared', str(populated.exception))
+
 
 class BoardType(unittest.TestCase):
     BODY = ('on: lane:alpha\nstall: silent\ndo: restart it\nexpect: pr:org/app#5\n'
