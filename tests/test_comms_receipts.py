@@ -1733,5 +1733,83 @@ when = "status reports to the lead"
         self.assertEqual(seen["binding"], (expected.resolve(), "fixture-poster"))
 
 
+class SendSessionRoutingTests(unittest.TestCase):
+    """AF-D1 RC-2: ``comms send`` resolves the recipient session for the codec.
+
+    ``run`` built its ``BoardMessage`` with ``to_session`` hardcoded ``None``, so
+    ``board_codec`` refused every send -- ``missing board header field
+    'to_session' for session routing`` -- before a single provider call. The
+    resolution keys off the **resolved recipient role**, not the line's raw
+    ``to`` spelling: ``plan_send`` returns the sender's own role for a line that
+    resolves back to it (``to = "self"``), and the concrete recipient role for
+    anyone else. These drive the real ``run()`` send path and prove the produced
+    envelope parses back unchanged through the real codec.
+    """
+
+    LINES = '''
+[[role.orchestrator.lines]]
+name = "report"
+to = "self"
+purpose = "report"
+tier = "standard"
+when = "status reports to the lead"
+
+[[role.orchestrator.lines]]
+name = "brief-lead"
+to = "lead"
+purpose = "report"
+tier = "standard"
+when = "for a lead-facing brief"
+'''
+
+    def setUp(self):
+        from otto.bootstrap import comms as comms_dispatch
+        from otto.cli import emitter
+
+        scratch = tempfile.TemporaryDirectory()
+        self.addCleanup(scratch.cleanup)
+        self.root = Path(scratch.name).resolve()
+        (self.root / "otto.toml").write_text(BASE + ROLES + self.LINES, encoding="utf-8")
+        (self.root / "body.txt").write_text("decision: d", encoding="utf-8")
+        self.config = load_workspace(self.root, validate_registrations=False).config.comms
+        self.dispatch = comms_dispatch
+        comms_dispatch.wire(emitter)
+
+    def _send_args(self, line_name):
+        return SimpleNamespace(
+            comms_command="send", root=self.root, line_name=line_name, kind="DECISION",
+            body_file=self.root / "body.txt", repo="banodoco/otto", issue=174,
+            run="run-1", actor="orchestrator", actor_session="sess-orch",
+            message_id="orch-1", reply_to=None, for_ask=None, json=False)
+
+    def _run(self, line_name):
+        from otto.packs.boards.boards import format_message, parse_message
+
+        captured = {}
+
+        def fake_post(message, **kwargs):
+            captured["message"] = message
+            return None, {"url": "https://example.test/1"}
+
+        with patch.object(self.dispatch.board_post, "post", side_effect=fake_post):
+            self.assertEqual(
+                self.dispatch.run(self._send_args(line_name), records=lambda probe: ()), 0)
+        message = captured["message"]
+        # The real codec -- not the mocked post -- is what the failing path skipped.
+        self.assertEqual(parse_message(format_message(message)), message)
+        return message
+
+    def test_a_line_resolving_back_to_the_sender_routes_its_own_session(self):
+        message = self._run("report")
+        # ``plan_send`` returns the sender's own role here, never the literal "self".
+        self.assertEqual(message.to_role, "orchestrator")
+        self.assertEqual(message.to_session, "sess-orch")
+
+    def test_a_line_to_another_role_routes_the_broadcast_session(self):
+        message = self._run("brief-lead")
+        self.assertEqual(message.to_role, "lead")
+        self.assertEqual(message.to_session, "all")
+
+
 if __name__ == "__main__":
     unittest.main()
