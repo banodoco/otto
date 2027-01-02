@@ -17,6 +17,7 @@ session = "i-0b1e795f122534611"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "chairman"
+schedule_ids = ["5b951fafd18e", "f7c6888328c3"]
 
 [bindings.runtime-and-allocation-orchestrator]
 role = "orchestrator"
@@ -27,6 +28,7 @@ session = "i-0a04cbb936d0732fe"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"
+schedule_ids = ["c3adf0709206"]
 
 [bindings.transitions-dispatch-orchestrator]
 role = "orchestrator"
@@ -37,6 +39,7 @@ session = "i-01f33dc6a1dc6197b"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"
+schedule_ids = ["cfb0a260561a"]
 
 [bindings.pack-integration-orchestrator]
 role = "orchestrator"
@@ -47,6 +50,7 @@ session = "i-00a3cd7092ab2f65b"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"
+schedule_ids = ["837e6b0154e7"]
 
 [bindings.boards-hosts-orchestrator]
 role = "orchestrator"
@@ -67,6 +71,7 @@ session = "i-001311166f9cebf64"
 generation = 1
 trusted = ["astrid-worker-c954b8f9[bot]"]
 reports_to = "otto-lead"
+schedule_ids = ["882bd2d46d12"]
 
 # The existing Lead ruling is independently actionable after the placement repair.
 # This source proves only an attributable implementation start, never completion.
