@@ -142,7 +142,7 @@ from .pulse_expected import ExpectedDispatchFinding
 from .pulse_claims import BoardClaim, Explanation, extract_board_claims, resolved_ref as _resolved_ref
 from .surfaces import STEPS, Change, instant
 from .task_events import (REF_PREFIX, REVIEWED, TaskEventError, TaskEventStore, is_complete,
-                          project_task_states, workspace_remote)
+                          fold_task_events, project_task_states, workspace_remote)
 
 PULSE_SCHEMA_V2 = 'otto.pulse/2'
 #: The cross-workspace document: one row per workspace, plus its asks and stalls.
@@ -3209,9 +3209,16 @@ class _Points:
         self.restarts = {}
         #: ``(card, instant)`` of every explicit claim, however many a card has.
         self.claims = []
+        #: ``card -> [(instant, accepted)]`` each time its task events opened or accepted it.
+        self.accepting = defaultdict(list)
 
     def release(self, card, at, order):
         self.custody[card].append(('released', (at, order)))
+
+    def accepted_at(self, card, at):
+        """Whether the task events of ``card`` held it accepted at ``at``."""
+        held = [accepted for when, accepted in self.accepting.get(card, ()) if when <= at]
+        return bool(held) and held[-1]
 
     def add(self, card, state, at, evidence, *, pr=None, verdict=None, stands=True,
             reopens=False, order=-1, linked=False):
@@ -3220,7 +3227,9 @@ class _Points:
         if stands:
             self.custody[card].append((state, (at, order)))
         self.every.append((card, state, at, evidence, stands))
-        key = (card, state, verdict, pr if state == 'landed' else None, linked)
+        # Each acceptance is its own row, so a card reopened and accepted again moves twice.
+        key = (card, state, verdict, pr if state == 'landed' else at if state == 'ticked' else None,
+               linked)
         held = self.rows.get(key)
         if held is None or at < held[0]:
             self.rows[key] = (at, evidence, pr)
@@ -3285,9 +3294,8 @@ def _task_events(logs: TaskLogs, plans, points):
     states, read_projects, held = {}, set(), {}
     for plan in sorted(logs.events.keys() & plans):
         read_projects.add('project:' + plan)
-        folded = logs.states[plan]
-        states.update((f'task:{plan}/{task}', state) for task, state in folded.items())
-        for order, event in enumerate(logs.events[plan]):
+        states.update((f'task:{plan}/{task}', state) for task, state in logs.states[plan].items())
+        for order, (event, before, after) in enumerate(fold_task_events(logs.events[plan], {})):
             card, at = f'task:{plan}/{event.task_id}', instant(event.ts)
             if event.kind == 'claim':
                 points.claims.append((card, at))
@@ -3298,8 +3306,11 @@ def _task_events(logs: TaskLogs, plans, points):
                 held[card] = at
             elif event.kind == 'unhold':
                 held.pop(card, None)
-            elif event.kind == 'tick' and folded[event.task_id].done:
+            elif event.kind == 'tick' and after.done and not before.done:
+                points.accepting[card].append((at, True))
                 points.add(card, 'ticked', at, 'task event', order=order)
+            elif event.kind == 'untick' and before.done:
+                points.accepting[card].append((at, False))
             if verdict := (event.meta or {}).get('verdict'):
                 points.add(card, 'reviewed', at, 'task event', order=order,
                            verdict='ACCEPT' if verdict == 'ACCEPT' else 'HOLD')
@@ -3401,7 +3412,9 @@ def _git_ticks(workspace, paths, since, end, points, repository, gaps) -> set[st
             for task, cell in after.items():
                 prior = before.get(task, '')
                 card = f'task:{slug}/{task}'
-                if is_complete(cell) and not is_complete(prior):
+                # A box mirroring a card its task events already accepted is not another acceptance.
+                if (is_complete(cell) and not is_complete(prior)
+                        and not points.accepted_at(card, at)):
                     points.add(card, 'ticked', at, evidence, pr=pr)
                 if REVIEWED.match(cell) and not REVIEWED.match(prior):
                     points.add(card, 'reviewed', at, evidence, pr=pr,
@@ -3763,9 +3776,9 @@ TICKS_UNREAD_GAP = re.compile(r'card ticks unread for \d+ projects: ')
 
 
 def starts_unread_gap(projects) -> str:
-    """The gap naming ``projects`` whose card starts are unread, and no other."""
+    """The gap naming ``projects`` whose card custody is unread, and no other."""
     return (f'task-event refs not on remote for {len(projects)} projects: '
-            f'card starts are unread for {_project_names(projects)}')
+            f'card custody is unread for {_project_names(projects)}')
 
 
 def ticks_unread_gap(projects) -> str:

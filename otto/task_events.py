@@ -93,6 +93,7 @@ __all__ = [
     "releases",
     "is_fix_row",
     "project_task_states",
+    "fold_task_events",
     "live_task_states",
     "overlay_progress",
     "overlay_brief_rows",
@@ -741,6 +742,14 @@ def custody_refusal(state: "TaskState | None", kind: str, holder: str | None) ->
 def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
     """Fold ``events`` in log order; a repeated ``event_id`` counts once."""
     states: dict[str, TaskState] = {}
+    for _ in fold_task_events(events, states):
+        pass
+    return states
+
+
+def fold_task_events(events: Iterable[TaskEvent], states: dict[str, TaskState]):
+    """Fold ``events`` into ``states`` in log order, yielding ``(event, state before, state
+    after)`` of the task each moves; a repeated ``event_id`` is passed over."""
     seen: set[str] = set()
     for event in events:
         if event.event_id in seen:
@@ -787,8 +796,8 @@ def project_task_states(events: Iterable[TaskEvent]) -> dict[str, TaskState]:
         if (event.kind != "tick" and status is not None and status.startswith("[ ]")
                 and not changes.get("done", state.done)):
             changes["status"] = status
-        states[event.task_id] = replace(state, **changes)
-    return states
+        states[event.task_id] = after = replace(state, **changes)
+        yield event, state, after
 
 
 # --------------------------------------------------------------------------- #

@@ -528,6 +528,46 @@ class Collected(unittest.TestCase):
                           widest.cards_ticked, widest.cards_ticked_floor), (0, True, 1, False))
         self.assertEqual(widest.cards_claimed, 1)
 
+    ACCEPTED = '[x] [MERGED](https://github.com/org/app/pull/3)'
+
+    def acceptance(self, event_id, kind, hours):
+        meta = {'status': self.ACCEPTED} if kind == 'tick' else None
+        return TaskEvent(schema_version=1, event_id=event_id, ts=stamp(ago(hours)), plan='a',
+                         task_id='A-2', kind=kind, actor='worker', meta=meta)
+
+    def mirror_checkbox(self, hours):
+        """A commit ticking A-2 in ``tasks.md``, as a reconcile of the task event ref does."""
+        (self.root / 'projects/a/tasks.md').write_text(TABLE.format(
+            f'| A-1 first | — | {self.ACCEPTED} | x |\n| A-2 second | — | {self.ACCEPTED} | x |\n'))
+        git(self.root, 'commit', '-qam', 'reconcile A-2 (#1442)', at=ago(hours))
+
+    def accepted_cards(self, events):
+        """``(A-2 done now, {window: cards A-2 was accepted in})`` over 1h, 3h, 24h and 48h."""
+        scope_graph, collected = self.collect(Reader(), since=END - timedelta(hours=48), task_logs=logs(a=events))
+        result = build_pulse(scope_graph, end=END, events=collected, scope='task:a/A-2',
+                             windows=('1h', '3h', '24h', '48h'))
+        done = next(card.ticked for card in collected.cards if card.id == 'task:a/A-2')
+        return done, {w: c.cards_ticked for w, c in self.windows(result).items()}
+
+    def test_an_acceptance_undone_later_is_still_history_while_the_card_is_open(self):
+        done, ticked = self.accepted_cards([self.acceptance('t', 'tick', 2), self.acceptance('u', 'untick', 0.5)])
+        self.assertFalse(done)
+        self.assertEqual(ticked, {'1h': 0, '3h': 1, '24h': 1, '48h': 1})
+
+    def test_a_card_accepted_again_after_a_reopening_moves_once_and_its_mirrored_box_never(self):
+        self.mirror_checkbox(0.5)
+        done, ticked = self.accepted_cards([
+            self.acceptance('t1', 'tick', 30), self.acceptance('u', 'untick', 4),
+            self.acceptance('t2', 'tick', 2)])
+        self.assertTrue(done)
+        self.assertEqual(ticked, {'1h': 0, '3h': 1, '24h': 1, '48h': 1})
+
+    def test_a_box_mirroring_an_acceptance_already_in_the_task_events_is_not_a_second_one(self):
+        self.mirror_checkbox(2)
+        done, ticked = self.accepted_cards([self.acceptance('t', 'tick', 30)])
+        self.assertTrue(done)
+        self.assertEqual(ticked, {'1h': 0, '3h': 0, '24h': 0, '48h': 1})
+
     def windows(self, result):
         """``{window: counts}`` of the summary the document was read for."""
         return {counts.window: counts for counts in result.summary.windows}
@@ -547,12 +587,12 @@ class Collected(unittest.TestCase):
         b = build_pulse(scope_graph, end=END, events=events, scope='project:b')
         self.assertEqual((b.starts_unread, b.ticks_unread), (('project:b',), ('project:b',)))
         # The gaps are written from those sets, so a zoom never names a project it does not hold.
-        self.assertIn('card starts are unread for a', '\n'.join(a.gaps))
+        self.assertIn('card custody is unread for a', '\n'.join(a.gaps))
         self.assertNotIn('a, b', '\n'.join(a.gaps))
         self.assertFalse([gap for gap in a.gaps if gap.startswith('card ticks unread')])
-        self.assertIn('task-event refs not on remote for 1 projects: card starts are unread for b', b.gaps)
+        self.assertIn('task-event refs not on remote for 1 projects: card custody is unread for b', b.gaps)
         self.assertIn('card ticks unread for 1 projects: b', b.gaps)
-        self.assertIn('task-event refs not on remote for 2 projects: card starts are unread for a, b',
+        self.assertIn('task-event refs not on remote for 2 projects: card custody is unread for a, b',
                       whole.gaps)
         # Sorted, unique, and only said when something is unread.
         emitted = json.loads(whole.to_json())
@@ -1515,7 +1555,7 @@ class Collected(unittest.TestCase):
         self.assertEqual([(p.card, p.state, p.evidence) for p in events.checkpoints],
                          [('A-1', 'ticked', '#3')])
         self.assertIn('task-event refs not on remote for 2 projects: '
-                      'card starts are unread for a, b', events.gaps)
+                      'card custody is unread for a, b', events.gaps)
         counts = rows(build_pulse(scope_graph, end=END, events=events))['lane:alpha'].windows
         self.assertEqual([(c.cards_started, c.cards_ticked) for c in counts],
                          [(0, 0), (0, 1), (0, 1)])

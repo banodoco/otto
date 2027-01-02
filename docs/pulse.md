@@ -854,7 +854,7 @@ shows one start and one landing and **no** acceptance.
 **Coverage is per metric, per window and per scope.** `starts_unread` and `ticks_unread`
 name the projects *inside the scope read* (qualified `project:<slug>`, sorted, each once) whose
 card starts or ticks are not wholly covered; both are absent when the scope is covered. The
-two gaps that name projects (`card starts are unread for …`, `card ticks unread for …`) are
+two gaps that name projects (`card custody is unread for …`, `card ticks unread for …`) are
 written from those sets, so a lane or project zoom never lists a project it does not hold.
 They are diagnostics: they add no `output` gap and never turn a `MOVING` or `JAMMED` row
 `UNKNOWN`.
