@@ -995,21 +995,54 @@ tool_probe() {  # <bin-dir> <root>
 # stdlib, because the wake's `otto` may be the very environment under repair. Exit
 # 0 prints nothing; otherwise the one typed reason code, with exit 3 for "no such
 # profile" (another source may still be configured) and 4 for any real defect.
-sender_profile_check() {  # <assignment> <session|""> <expected-store|"">
-    "$TOML_PY" - "$HOME" "$1" "$2" "$3" "${TICK_PRELUDE_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}" <<'PY'
+sender_profile_check() {  # <assignment> <session|""> <expected-store|""> [workspace-root]
+    "$TOML_PY" - "$HOME" "$1" "$2" "$3" "${TICK_PRELUDE_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}" "${4:-}" <<'PY'
 import os, re, sqlite3, stat, sys, tomllib
 from pathlib import Path
-home, name, session, expected, instance_file = sys.argv[1:6]
+home, name, session, expected, instance_file, ws_root = sys.argv[1:7]
 def refuse(code, status=4):
     print(code)
     sys.exit(status)
 if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
     refuse("SENDER_ASSIGNMENT_INVALID")
-file = Path(home) / ".config" / "otto" / "board-senders" / (name + ".toml")
+senders_dir = Path(home) / ".config" / "otto" / "board-senders"
+file = senders_dir / (name + ".toml")
 try:
     info = file.lstat()
 except FileNotFoundError:
-    refuse("SENDER_PROFILE_MISSING", 3)
+    resolved = None
+    if ws_root:
+        pr = Path(ws_root) / "pulse-reviews.toml"
+        try:
+            if pr.is_file():
+                with pr.open("rb") as stream:
+                    bindings = tomllib.load(stream).get("bindings") or {}
+                if isinstance(bindings, dict) and name not in bindings:
+                    try:
+                        host_id = Path(instance_file).read_text().strip()
+                    except OSError:
+                        host_id = ""
+                    lane_scope = f"lane:{name[:-len('-orchestrator')]}" if name.endswith("-orchestrator") else ""
+                    matches = [
+                        bname for bname, bdata in bindings.items()
+                        if isinstance(bname, str) and isinstance(bdata, dict)
+                        and re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", bname)
+                        and host_id and bdata.get("session") == host_id
+                        and (bdata.get("role") == name or (lane_scope and bdata.get("scope") == lane_scope))
+                    ]
+                    if len(matches) == 1:
+                        resolved = senders_dir / (matches[0] + ".toml")
+        except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+            resolved = None
+    if resolved is None:
+        refuse("SENDER_PROFILE_MISSING", 3)
+    file = resolved
+    try:
+        info = file.lstat()
+    except FileNotFoundError:
+        refuse("SENDER_PROFILE_MISSING", 3)
+    except OSError:
+        refuse("SENDER_PROFILE_UNREADABLE")
 except OSError:
     refuse("SENDER_PROFILE_UNREADABLE")
 def safe(meta):
@@ -1077,8 +1110,8 @@ sender_refusal() {  # <assignment> <reason>
 # is the one other supported source, and with neither the wake is refused here, at
 # second zero. With no assignment named the gate can only check that *some*
 # sender is configured, as before.
-tool_sender() {
-    local store="${OTTO_BOARD_SEND_STORE:-}" profile found=0 assignment="${OTTO_LANE_ROLE:-}" verdict rc=0
+tool_sender() {  # [workspace-root]
+    local ws_root="${1:-}" store="${OTTO_BOARD_SEND_STORE:-}" profile found=0 assignment="${OTTO_LANE_ROLE:-}" verdict rc=0
     TR_SENDER=true TR_SENDER_FAULT=""
     if [ "${TICK_PRELUDE_BOARD_WRITES:-1}" = 0 ]; then
         TR_SENDER=null
@@ -1088,7 +1121,7 @@ tool_sender() {
         if ! ensure_toml_python; then
             TR_SENDER=false TR_SENDER_FAULT="SENDER_PROFILE_UNVERIFIABLE"
         else
-            verdict="$(sender_profile_check "$assignment" "${OTTO_BOARD_SESSION:-}" "$store")" || rc=$?
+            verdict="$(sender_profile_check "$assignment" "${OTTO_BOARD_SESSION:-}" "$store" "$ws_root")" || rc=$?
             if [ "$rc" = 0 ]; then
                 return 0
             elif [ "$rc" = 3 ] && [ -n "$store" ]; then
@@ -1557,7 +1590,7 @@ if [ "$MODE" = "astrid" ]; then
         PIN="" PIN_STATE=absent
     fi
     tool_probe "$ASTRID_PINNED/bin" "$astrid_root"
-    tool_sender
+    tool_sender "$astrid_root"
     tool_report "$PIN" "$PIN_STATE" "$astrid_root"
     quarantine_expired_permits
     if [ -d "$ASTRID_CHECKOUT" ]; then
@@ -1669,7 +1702,7 @@ else
     # An executable that works but is not the pin (the previous environment after
     # a failed install) is kept and flagged; one that does not work is refused.
     tool_probe "$otto_bin_dir" "$otto_ws"
-    tool_sender
+    tool_sender "$otto_ws"
     otto_usable=1
     [ -n "$TR_FUNC" ] && otto_usable=0
     if [ -n "$otto_bin_dir" ] && [ "$otto_pin_state" != absent ] && [ "$otto_usable" = 0 ]; then

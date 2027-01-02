@@ -344,6 +344,27 @@ class Step0Tests(TickCase):
         hostile = tick.step0_lines(workspace="otto", release_prefix=PREFIX, role="x; rm -rf ~")[1]
         self.assertNotIn("OTTO_LANE_ROLE", hostile)
 
+    def test_render_wake_prompt_and_request_prefer_concrete_board_assignment_over_generic_role(self):
+        prompt = tick.render_wake_prompt(
+            role="orchestrator", assignment="portable-generation-orchestrator",
+            target="banodoco/astrid-dev#4080", host=HOST, workspace="astrid-dev",
+            lane="portable-generation", slot=SLOT, model="m/x", route=None,
+            brief_sha256="b" * 64, reference_docs=[], event_comment_ids=[],
+            deep=False, minutes=25, fault_board="banodoco/astrid-dev#4080",
+            release_prefix=PREFIX)
+        self.assertIn("OTTO_LANE_ROLE=portable-generation-orchestrator bash $P/tick-prelude.sh astrid", prompt)
+        self.assertIn("# Wake: orchestrator on banodoco/astrid-dev#4080", prompt)
+        # Request resolves --assignment > $OTTO_OWNER > --role.
+        base = ["--host", HOST, "--role", "lead", "--target", "banodoco/otto#174"]
+        from_env = tick.Request(tick.build_parser().parse_args(base), {"OTTO_OWNER": "otto-lead"})
+        self.assertEqual((from_env.role, from_env.assignment), ("lead", "otto-lead"))
+        from_flag = tick.Request(
+            tick.build_parser().parse_args([*base, "--assignment", "release-19-lead"]),
+            {"OTTO_OWNER": "otto-lead"})
+        self.assertEqual((from_flag.role, from_flag.assignment), ("lead", "release-19-lead"))
+        fallback = tick.Request(tick.build_parser().parse_args(base), {})
+        self.assertEqual((fallback.role, fallback.assignment), ("lead", "lead"))
+
     def test_a_floating_or_foreign_prefix_is_refused(self):
         for bad in ("s3://b/workspace/otto-controller/releases/latest",
                     "s3://b/workspace/otto-controller/releases/main",
@@ -1918,6 +1939,28 @@ class ToolReadinessShellTests(unittest.TestCase):
         self.assertEqual((ready["status"], ready["fault"], ready["sender_ready"]), ("ready", None, True))
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertNotIn("PRELAUNCH_REFUSAL", done.stderr)
+
+    def test_pulse_reviews_binding_resolves_host_profile_for_generic_role_or_lane_owner_alias(self):
+        (self.checkout / "dev" / "pulse-reviews.toml").write_text(
+            '[bindings.fleet-orchestrator]\n'
+            'role = "orchestrator"\n'
+            'scope = "lane:fleet-operations"\n'
+            'session = "i-0abc"\n'
+        )
+        self.enrol("other-assignment")
+        self.enrol("fleet-orchestrator")
+        for token in ("orchestrator", "fleet-operations-orchestrator"):
+            with self.subTest(token=token):
+                done = self.prelude(**self.sender_env(token))
+                ready = self.readiness(done)
+                self.assertEqual((ready["status"], ready["fault"], ready["sender_ready"]),
+                                 ("ready", None, True))
+                self.assertEqual(done.returncode, 0, done.stderr)
+                self.assertNotIn("PRELAUNCH_REFUSAL", done.stderr)
+        # An unrelated assignment still fails closed even with pulse-reviews.toml present.
+        denied = self.prelude(**self.sender_env("lead"))
+        self.assertEqual(self.readiness(denied)["fault"], "SENDER_PROFILE_MISSING")
+        self.assertEqual(denied.returncode, 1)
 
     def test_a_profile_that_is_unsafe_foreign_or_without_its_journal_is_refused_at_second_zero(self):
         cases = {

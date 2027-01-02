@@ -110,7 +110,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "45a0e80fa838ffdb8b5ad80196dc4a5b8a2f6afb17c3a51dc1e6a7652378b430"
+TICK_PRELUDE_SHA256 = "48a992d8534bcb33f21085778cecd2339bddb6df364d3e3f0dcaca29da1b73be"
 
 #: A board-sender assignment name, as ``otto.engine.board_sender`` accepts one.
 _ASSIGNMENT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*")
@@ -348,6 +348,7 @@ def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | No
                        brief_sha256: str, reference_docs: Sequence[str],
                        event_comment_ids: Sequence[int], deep: bool, minutes: int,
                        fault_board: str, release_prefix: str,
+                       assignment: str | None = None,
                        limit: int = PROMPT_LIMIT_BYTES) -> str:
     """The pointer-first wake prompt, never truncated: it fits ``limit`` or refuses.
 
@@ -374,7 +375,7 @@ def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | No
         "scope": f"Read first: {docs}",
         "contract": "\n".join([
             "## Post-launch actions",
-            *step0_lines(workspace=workspace, release_prefix=release_prefix, role=role),
+            *step0_lines(workspace=workspace, release_prefix=release_prefix, role=assignment or role),
             "**1. Turn-1 CLAIM/STATUS.**",
             f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
             "**2. Check-in.** First line of the message body (after the run:… header block "
@@ -730,6 +731,12 @@ class Request:
         self.env = env
         self.host = str(args.host or "").strip()
         self.role = str(args.role or "").strip().lower()
+        raw_assignment = str(getattr(args, "assignment", None) or "").strip()
+        self.explicit_assignment = raw_assignment or None
+        env_owner = str(env.get("OTTO_OWNER") or "").strip()
+        self.assignment = (raw_assignment
+                           or (env_owner if _ASSIGNMENT.fullmatch(env_owner) else "")
+                           or self.role)
         self.target = str(args.target or "").strip()
         self.workspace = str(args.workspace or "").strip() or None
         self.lane = str(args.lane or "").strip() or None
@@ -778,6 +785,8 @@ class Request:
             raise UsageError("--target must look like owner/repo#N")
         if not self.adopt_only and not _ROLE.fullmatch(self.role):
             raise UsageError("--role must be a lowercase role name")
+        if self.explicit_assignment and not _ASSIGNMENT.fullmatch(self.explicit_assignment):
+            raise UsageError("--assignment must be a plain board-sender assignment name")
         if self.workspace and not _NAME.fullmatch(self.workspace):
             raise UsageError("--workspace must be a plain workspace name")
         if self.lane and not _NAME.fullmatch(self.lane):
@@ -803,6 +812,8 @@ def build_parser() -> argparse.ArgumentParser:
         "Run one scheduled wake on one fleet host and print one JSON receipt."))
     parser.add_argument("--host", required=True, help="EC2 instance id of the target host")
     parser.add_argument("--role", default="", help="the role this wake runs as")
+    parser.add_argument("--assignment",
+                        help="board-sender assignment name for Step 0 (default: $OTTO_OWNER, else --role)")
     parser.add_argument("--target", required=True, help="board the wake answers: owner/repo#N")
     parser.add_argument("--workspace", help="wake workspace: astrid[-dev] enters its checkout; "
                         "any other name selects repo mode")
@@ -992,7 +1003,8 @@ class Tick:
             slot=slot, model=model, route=None if q.model else binding.get("role"),
             brief_sha256=rendered["brief_sha256"], reference_docs=docs,
             event_comment_ids=q.event_comment_ids, deep=q.deep, minutes=minutes,
-            fault_board=q.fault_board, release_prefix=q.release_prefix)
+            fault_board=q.fault_board, release_prefix=q.release_prefix,
+            assignment=q.assignment)
         meta = {
             "model": model, "route": None if q.model else binding.get("role"),
             "routing_sha256": (routing or {}).get("sha256"),
