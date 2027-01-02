@@ -89,7 +89,7 @@ from deploy.aws.driver.ec2_fleet_transport import (
 )
 from otto import adherence as adherence_mod
 from otto.bootstrap.composition import compose
-from otto.core.tool_readiness import TOOL_READINESS_MAX_AGE
+from otto.core.tool_readiness import RUN_ON_FIELDS, TOOL_READINESS_MAX_AGE, digest as tool_digest
 from otto.packs.boards.checkin import CHECK_IN, parse_checkin
 from otto.runtime import allocation as allocation_mod
 from otto.runtime import brief as brief_mod
@@ -596,7 +596,8 @@ def unknown_tool_readiness(host: str, slot: str | None, now: datetime, fault: st
     """The shared ``tool_readiness`` of a wake nobody proved anything about."""
     return {"status": "unknown", "host": host, "slot": slot, "declared_pin": None,
             "observed_pin": None, "executable": None, "workspace_root": None,
-            "sender_ready": None, "fault": fault, "checked_at": utc_stamp(now)}
+            "sender_ready": None, "fault": fault, "checked_at": utc_stamp(now),
+            "otto_skills_revision": None, "astrid_skills_revision": None, "omp_job_sha256": None}
 
 
 def _bounded_text(value: Any) -> str | None | bool:
@@ -644,8 +645,11 @@ def parse_tool_readiness(text: str, *, host: str, slot: str | None, now: datetim
     explicit_failure = status == "failed" or sender is False
     if checked > now or (now - checked > TOOL_READINESS_MAX_AGE and not explicit_failure):
         return unknown_tool_readiness(host, slot, now, "TOOL_READINESS_STALE")
+    # What the wake ran on is evidence, not a verdict: a malformed or absent value
+    # (an older worker omits them) is dropped to ``None`` and never demotes the record.
+    run_on = {key: tool_digest(raw.get(key)) for key in RUN_ON_FIELDS}
     result = {"status": status, "host": host, "slot": slot, **fields,
-              "sender_ready": sender, "checked_at": raw["checked_at"]}
+              "sender_ready": sender, "checked_at": raw["checked_at"], **run_on}
     if status == "ready":
         if sender is False:
             result.update(status="failed", fault=result["fault"] or "SENDER_NOT_READY")

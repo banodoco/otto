@@ -1045,13 +1045,71 @@ class ToolReadinessTests(TickCase):
         self.assertEqual(ready["observed_pin"], self.PIN)
         self.assertEqual(set(ready), {"status", "host", "slot", "declared_pin", "observed_pin",
                                       "executable", "workspace_root", "sender_ready", "fault",
-                                      "checked_at"})
+                                      "checked_at", "otto_skills_revision",
+                                      "astrid_skills_revision", "omp_job_sha256"})
         self.assertEqual(receipt["adherence"]["delivery"], "healthy")
         self.assertTrue(receipt["adherence"]["tool_ready"])
         ticks, _ = adherence.read_ticks(self.state)
         detail = json.loads(ticks[0].detail)
         self.assertEqual(detail["tool_readiness"], ready)
         self.assertEqual(detail["delivery"], "healthy")
+
+    RUN_ON = {"otto_skills_revision": "1" * 40, "astrid_skills_revision": "2" * 40,
+              "omp_job_sha256": "3" * 64}
+
+    def published_row(self, receipt: dict) -> dict:
+        """The schedule row a wake's receipt becomes in the ``status.json`` put to S3."""
+        from otto.controller.runner import _iso, tool_readiness_of
+        from otto.controller.service import ControllerService
+        observe = importlib.import_module("deploy.aws.controller.observe")
+        finished = datetime.now(timezone.utc)
+        held = tool_readiness_of(receipt, host=HOST, slot=SLOT, checked_at=finished)
+        state = {"pending": {}, "delivered": {}, "schedules": {"otto-lead-1h": {}}}
+        ControllerService._record_status(state, "otto-lead-1h", {
+            "status": "ok", "finished_at": _iso(finished), "tool_readiness": held})
+        puts = []
+        with tempfile.TemporaryDirectory() as directory:
+            observe.publish({
+                "complete": True, "tick_at": _iso(finished), "holder": "controller",
+                "schedules": [{"name": "otto-lead-1h", "enabled": True, "role": "lead", "host": HOST,
+                               "last_run_at": _iso(finished), "last_status": "ok",
+                               "tool_readiness": state["schedules"]["otto-lead-1h"].get("tool_readiness")}]},
+                directory=directory, env={}, now=finished,
+                put=lambda key, body, timeout: puts.append((key, json.loads(body))))
+        (key, status), = [put for put in puts if put[0].endswith("status/status.json")]
+        return status["schedules"][0]["tool_readiness"]
+
+    def test_the_prelude_marker_keys_are_exactly_what_the_test_marker_emits(self):
+        prelude = (BUNDLE / "tick-prelude.sh").read_text()
+        emitted = re.search(r"json=\"\$\(printf '(\{.*?\})' \\", prelude).group(1)
+        self.assertEqual(set(re.findall(r'"(\w+)":', emitted)),
+                         set(json.loads(self.marker().split("JSON ", 1)[1])) | set(self.RUN_ON))
+
+    def test_what_the_wake_ran_on_survives_from_the_worker_line_to_the_s3_status(self):
+        receipt = self.wake(self.marker(**self.RUN_ON))
+        self.assertEqual({key: receipt["tool_readiness"][key] for key in self.RUN_ON}, self.RUN_ON)
+        published = self.published_row(receipt)
+        self.assertEqual({key: published[key] for key in self.RUN_ON}, self.RUN_ON)
+        self.assertEqual((published["status"], published["host"]), ("ready", HOST))
+
+    def test_malformed_or_oversized_run_on_values_are_dropped_and_never_demote_the_wake(self):
+        for bad in ("not-a-hash", "3" * 63, "3" * 65, "g" * 64, "3" * 5000, 12, ["3" * 64],
+                    "ghp_" + "z" * 36):
+            with self.subTest(bad=bad if len(str(bad)) < 80 else "oversized"):
+                self.state = self.tmp / f"state-{abs(hash(str(bad)))}"   # a fresh wake each time
+                receipt = self.wake(self.marker(**{key: bad for key in self.RUN_ON}))
+                published = self.published_row(receipt)
+                for held in (receipt["tool_readiness"], published):
+                    self.assertEqual(held["status"], "ready")
+                    self.assertEqual([held[key] for key in self.RUN_ON], [None] * 3)
+                self.assertEqual(receipt["adherence"]["delivery"], "healthy")
+
+    def test_an_older_worker_that_omits_them_is_still_a_valid_ready_proof(self):
+        receipt = self.wake(self.marker())
+        self.assertEqual(receipt["tool_readiness"]["status"], "ready")
+        published = self.published_row(receipt)
+        self.assertEqual(published["status"], "ready")
+        self.assertEqual([published[key] for key in self.RUN_ON], [None] * 3)
 
     def test_a_green_exit_never_recovers_a_failed_proof(self):
         receipt = self.wake(self.marker(status="failed", observed_pin=None, fault="PIN_DRIFT,PULSE_UNAVAILABLE"))

@@ -21,6 +21,14 @@ and Pulse all read one vocabulary:
     ``True`` | ``False`` | ``None``. ``False`` is a fault on its own.
 ``fault``
     A bounded, non-secret code or reason, never stdout and never a token.
+``otto_skills_revision`` / ``astrid_skills_revision``
+    The checkout revision each skills sync last installed on the host (its stamp),
+    which is not the checkout's HEAD when a sync was skipped. ``None`` = not stamped.
+``omp_job_sha256``
+    The SHA-256 of the worker-side ``omp-job`` the host holds. ``None`` = not present.
+    These three are *evidence of what the wake ran on*: a value that is not a
+    lowercase hex revision or digest is dropped to ``None``, never published, and
+    none of them ever changes a record's status. Workers that predate them omit them.
 ``checked_at``
     An ISO-8601 UTC instant. A record older than the cadence, or from the
     future, is *stale* and therefore ``unknown``.
@@ -49,10 +57,12 @@ __all__ = [
     "FIELDS",
     "MAX_FAULT",
     "MAX_TEXT",
+    "RUN_ON_FIELDS",
     "STATUSES",
     "TOOL_READINESS_MAX_AGE",
     "ToolReadiness",
     "classify",
+    "digest",
     "fault_message",
     "fault_reason",
     "is_failed",
@@ -73,11 +83,15 @@ MAX_TEXT = 200
 MAX_FAULT = 200
 #: A proof older than the slowest scheduled cadence no longer speaks for *now*.
 TOOL_READINESS_MAX_AGE = timedelta(hours=1)
+#: What the wake ran on: two skills revisions and the worker-side ``omp-job`` digest.
+RUN_ON_FIELDS = ("otto_skills_revision", "astrid_skills_revision", "omp_job_sha256")
 #: The wire contract, in order. Nothing outside this tuple is carried.
 FIELDS = ("status", "host", "slot", "declared_pin", "observed_pin", "executable",
-          "workspace_root", "sender_ready", "fault", "checked_at")
+          "workspace_root", "sender_ready", "fault", "checked_at", *RUN_ON_FIELDS)
 
 _PIN = re.compile(r"[0-9a-f]{40}")
+#: A git revision (SHA-1 or SHA-256 object name) or a SHA-256 file digest.
+_DIGEST = re.compile(r"[0-9a-f]{40}|[0-9a-f]{64}")
 #: Anything that looks like a credential is dropped rather than published.
 _SECRET = re.compile(
     r"(?:gh[pousr]_[A-Za-z0-9]{8,}|github_pat_[A-Za-z0-9_]{8,}|xox[abprs]-[A-Za-z0-9-]{8,}"
@@ -99,6 +113,12 @@ def _text(value: Any, limit: int = MAX_TEXT) -> str | None:
 def _pin(value: Any) -> str | None:
     text = value.strip().lower() if isinstance(value, str) else ""
     return text if _PIN.fullmatch(text) else None
+
+
+def digest(value: Any) -> str | None:
+    """A lowercase 40- or 64-hex revision or digest, or ``None`` for anything else."""
+    text = value.strip().lower() if isinstance(value, str) and len(value) <= 128 else ""
+    return text if _DIGEST.fullmatch(text) else None
 
 
 def _boolean(value: Any) -> bool | None:
@@ -127,7 +147,8 @@ def _stamp(value: Any) -> str | None:
 def record(*, status: Any = "unknown", host: Any = None, slot: Any = None,
            declared_pin: Any = None, observed_pin: Any = None, executable: Any = None,
            workspace_root: Any = None, sender_ready: Any = None, fault: Any = None,
-           checked_at: Any = None) -> dict[str, Any]:
+           checked_at: Any = None, otto_skills_revision: Any = None,
+           astrid_skills_revision: Any = None, omp_job_sha256: Any = None) -> dict[str, Any]:
     """The canonical bounded record. An unrecognised status reads ``unknown``."""
     clean = _text(status, 16)
     return {
@@ -141,6 +162,9 @@ def record(*, status: Any = "unknown", host: Any = None, slot: Any = None,
         "sender_ready": _boolean(sender_ready),
         "fault": _text(fault),
         "checked_at": _stamp(checked_at),
+        "otto_skills_revision": digest(otto_skills_revision),
+        "astrid_skills_revision": digest(astrid_skills_revision),
+        "omp_job_sha256": digest(omp_job_sha256),
     }
 
 
@@ -164,7 +188,10 @@ def sanitize(value: Any, *, host: Any = None, slot: Any = None,
         workspace_root=source.get("workspace_root"),
         sender_ready=source.get("sender_ready"),
         fault=source.get("fault"),
-        checked_at=source.get("checked_at") if source.get("checked_at") is not None else checked_at)
+        checked_at=source.get("checked_at") if source.get("checked_at") is not None else checked_at,
+        otto_skills_revision=source.get("otto_skills_revision"),
+        astrid_skills_revision=source.get("astrid_skills_revision"),
+        omp_job_sha256=source.get("omp_job_sha256"))
 
 
 def missing(*, host: Any = None, slot: Any = None, checked_at: Any = None,
@@ -332,6 +359,9 @@ class ToolReadiness:
     sender_ready: bool | None = None
     fault: str | None = None
     checked_at: datetime | None = None
+    otto_skills_revision: str | None = None
+    astrid_skills_revision: str | None = None
+    omp_job_sha256: str | None = None
 
     def __post_init__(self):
         if self.status not in STATUSES:
@@ -354,7 +384,10 @@ class ToolReadiness:
             declared_pin=clean["declared_pin"], observed_pin=clean["observed_pin"],
             executable=clean["executable"], workspace_root=clean["workspace_root"],
             sender_ready=clean["sender_ready"], fault=clean["fault"],
-            checked_at=_moment(clean["checked_at"]))
+            checked_at=_moment(clean["checked_at"]),
+            otto_skills_revision=clean["otto_skills_revision"],
+            astrid_skills_revision=clean["astrid_skills_revision"],
+            omp_job_sha256=clean["omp_job_sha256"])
 
     def as_dict(self) -> dict[str, Any]:
         return record(**{field.name: getattr(self, field.name) for field in fields(self)})
