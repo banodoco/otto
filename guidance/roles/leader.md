@@ -23,6 +23,10 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 ## Responsibility
 
+**The result you owe.** Check every due lane result on the release branch or in the product. If it is missing, clear the blocker or replace the silent Orchestrator now. Second miss: machinery goes to the Chairman, anything else to the Initiative Lead.
+
+[Merged, deployed and exit 0 don't count](../workstreams/check-in.md#the-result-you-owe).
+
 For a release, agree the lane split with the owner and use the [Lead check-in](../workstreams/release-lane-delivery.md#lead-check-in) to resolve cross-lane dependencies and verify the result.
 
 This check-in is bound from [Release and lane delivery](../workstreams/release-lane-delivery.md); a workspace still running a pinned execution bootstrap keeps that bootstrap in force until SW-7's retirement conditions are met, and neither bootstrap is retired nor a caller switched before then.

@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Check the running controller, a real worker slot and the last delivered message, not the deploy log. If one is wrong, repair it or roll it back now. Second miss, or no authority: bring the owner one decision.
+
+[Merged, deployed and exit 0 don't count](../workstreams/check-in.md#the-result-you-owe).
+
 Keep portfolio work flowing: clear systemic blocks, then prompt Leads to feed or drain.
 
 Own the shared machinery every Lead stands on: Otto core, the AWS fleet, dispatch, host adapters and the shared relay, plus the cross-repo procedures a lane cannot repair locally. The Chairman sits strictly above every workspace and rules on no product or UX question inside one. Fix a shared bug at its one authoritative home instead of letting each lane carry its own patch. Audit adherence across all Leads and lanes from machine-derived evidence, and keep the portfolio control plane declarative.

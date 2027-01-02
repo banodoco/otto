@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Check that each due handoff was accepted and each workspace runs the Otto it pins. If not, give it to one named Lead now. If that Lead stays silent past the reply-by, ask the Chairman for a replacement.
+
+[Merged, deployed and exit 0 don't count](../workstreams/check-in.md#the-result-you-owe).
+
 Own the workspace above one or more Release Leads: one front door for intake, the shared plumbing every release stands on, qualification coordination, and the cross-release carries a single Release Lead cannot settle alone. Where one release is active this is the workspace's Lead with no layer added; where two or more run concurrently it sits above one Release Lead per release, and the operating rules — the bounded programme sweep and its intake cap, the daily zoom-out, the anti-shadow-PM timeout and the two-proposal owner queue — are [Programme triage](../workstreams/programme-triage.md). This role owns no release's lanes; it keeps the releases coherent with each other and with the owner's direction.
 
 ## Authority

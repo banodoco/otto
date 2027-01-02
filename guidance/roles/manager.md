@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Check every due worker result yourself, at its target. If it is missing or wrong, confirm the old attempt has stopped, then rebrief or replace the worker now. Second miss: hand it to the Orchestrator.
+
+[Merged, deployed and exit 0 don't count](../workstreams/check-in.md#the-result-you-owe).
+
 Deliver the engineering quality of the assigned outcome.
 
 ## Authority

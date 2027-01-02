@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Check every due lane result on the release branch or in the product. If it is missing, clear the blocker or replace the silent Orchestrator now. Second miss: machinery goes to the Chairman, anything else to the Initiative Lead.
+
+[Merged, deployed and exit 0 don't count](../shared/workstreams/check-in.md#the-result-you-owe).
+
 Lead an Otto release across lanes and verify the outcome the owner accepted.
 
 ## Taking this role
