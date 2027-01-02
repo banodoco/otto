@@ -1424,6 +1424,28 @@ class GitHub {
   }
 
   /**
+   * The commit at the tip of one branch, read from the ref itself.
+   *
+   * `pull.base.sha` is GitHub's cached copy of this value and can still name
+   * the commit the branch held minutes ago, so the base a merge is pinned to is
+   * read here instead. The ref GitHub echoes and the object type must be the
+   * ones asked for, so a substituted or non-commit ref is refused rather than
+   * read as a tip.
+   *
+   * @param {string} repository
+   * @param {string} branch
+   * @returns {Promise<string>}
+   */
+  async branchTip(repository, branch) {
+    const path = `/repos/${repository}/git/ref/heads/${branch.split("/").map(encodeURIComponent).join("/")}`;
+    const body = await this.rest("GET", path, { token: this.token });
+    if (body?.ref !== `refs/heads/${branch}` || body?.object?.type !== "commit" || !SHA_PATTERN.test(body?.object?.sha ?? "")) {
+      throw new Refusal(502, "github_error", "GitHub did not return the base branch tip commit");
+    }
+    return body.object.sha;
+  }
+
+  /**
    * Every check run named exactly `name` on one commit, all attempts, from any
    * publisher. The caller decides which publisher it trusts.
    *
@@ -2337,16 +2359,25 @@ export function createHandler(deps) {
       const guarded =
         request.operation === "approve_and_automerge" && !verdictRule && baseAllowed(lead.green_check_bases, baseRef);
       const pinnedMerge = guarded || verdictRule !== null;
+      // The base this merge is pinned to is the branch's live tip, read from
+      // the ref: `pull.base.sha` is GitHub's cached copy and can lag the branch
+      // by minutes, which is how a merge lands on a verdict that was issued for
+      // a base the branch had already left.
+      if (pinnedMerge) baseSha = await github.branchTip(request.repo, baseRef);
       let verdictBinding = null;
-      /** Read the live candidate and the trusted verdict for it; refuses with a structured reason. */
-      const readVerdict = async (live, treeSha) => {
+      /**
+       * Read the live candidate and the trusted verdict for it; refuses with a
+       * structured reason. `liveBaseSha` is the branch's live tip, never
+       * `live.base.sha`: GitHub serves that field from a cache, and a verdict
+       * must be bound to the commit the branch actually holds.
+       */
+      const readVerdict = async (live, treeSha, liveBaseSha) => {
         const headRepo = live?.head?.repo?.full_name;
         if (typeof headRepo !== "string" || headRepo === "") {
           throw new Refusal(502, "github_error", "GitHub did not return the pull request head repository");
         }
-        const liveBaseSha = live?.base?.sha;
         if (!SHA_PATTERN.test(liveBaseSha ?? "")) {
-          throw new Refusal(502, "github_error", "GitHub did not return the pull request base commit");
+          throw new Refusal(502, "github_error", "GitHub did not return the base branch tip commit");
         }
         if (live?.draft !== false) {
           throw new Refusal(409, "draft_pull_request", "a draft pull request cannot be landed; run ready_pr first", {
@@ -2381,7 +2412,7 @@ export function createHandler(deps) {
       };
       if (verdictRule) {
         const headTree = await github.gitCommit(request.repo, request.expectedHeadSha);
-        verdictBinding = await readVerdict(pull, headTree.tree);
+        verdictBinding = await readVerdict(pull, headTree.tree, baseSha);
         verdictBinding.treeSha = headTree.tree;
       } else if (guarded) {
         const checks = await github.commitChecks(request.repo, request.expectedHeadSha);
@@ -2480,22 +2511,26 @@ export function createHandler(deps) {
         let mergeNow = false;
         if (pinnedMerge) {
           // Nothing to queue on: the checks were read green above. The merge
-          // pins only the head, so the base is read again here and the base
-          // commit is compared, not just its name: a base that moved under the
-          // pull request after its checks were read must stop the merge.
+          // pins only the head, so the base is read again here -- both GitHub's
+          // cached copy of it on the pull request and the branch's live tip --
+          // and the base commit is compared, not just its name: a base that
+          // moved under the pull request after its checks were read must stop
+          // the merge, even while GitHub's cache still names the old commit.
           try {
             const fresh = await github.pull(request.repo, request.pullNumber);
+            const freshTip = await github.branchTip(request.repo, baseRef);
             mergeNow =
               fresh?.state === "open" &&
               fresh?.head?.sha === request.expectedHeadSha &&
               fresh?.base?.ref === baseRef &&
               typeof baseSha === "string" &&
-              fresh?.base?.sha === baseSha;
+              fresh?.base?.sha === baseSha &&
+              freshTip === baseSha;
             if (mergeNow && verdictBinding) {
               // The same candidate, re-read: repository of the head, draft flag,
               // mergeability and the trusted verdict itself (a superseding red run
               // or a moved base withdraws it), right before the pinned merge.
-              const again = await readVerdict(fresh, verdictBinding.treeSha);
+              const again = await readVerdict(fresh, verdictBinding.treeSha, freshTip);
               mergeNow = again.headRepo === verdictBinding.headRepo &&
                 again.run.id >= verdictBinding.run.id;
               // The run read last is the operative one: a newer valid run that

@@ -279,7 +279,8 @@ verdict republished under the current policy is evidence again. Its
 landing-verdict/v1|repo=<owner/repo>|pr=<n>|base_ref=<ref>|base=<B>|head=<H>|tree=<T>
 ```
 
-for the live pull request, base commit `B`, head `H` and head tree `T`. Anything
+for the live pull request, base commit `B` — the base branch's **live tip**, never
+GitHub's cached `pull.base.sha` — head `H` and head tree `T`. Anything
 else is a structured refusal, with `verdict.reason`, the run's `evidence_url` and
 an `owner` hint:
 
@@ -295,11 +296,12 @@ an `owner` hint:
 Then it approves and merges with a **synchronous REST merge pinned to the head
 SHA** (`PUT /pulls/{n}/merge`, `sha: <H>`); `enablePullRequestAutoMerge` is never
 used on this path, so it also works on a repository with `allow_auto_merge`
-disabled. Immediately before that merge the pull request and the verdict are read
-again; a moved base, a draft, a different head repository or a withdrawn verdict
-stops it (`502 automerge_failed`, review kept). After it, the merge commit is read
-back: its tree must be `T` and, for `MERGE`, its parents exactly `[B, H]`; if not,
-the response is `502 merge_verification_failed` with `merge_sha`. A success
+disabled. Immediately before that merge the pull request, the base branch's tip and
+the verdict are read again; a moved base, a draft, a different head repository or
+a withdrawn verdict stops it (`502 automerge_failed`, review kept). After it, the
+merge commit is read back: its tree must be `T` and, for `MERGE`, its parents
+exactly `[B, H]`; if not, the response is `502 merge_verification_failed` with
+`merge_sha`. A success
 reports `landing_verdict_merge: true` and a `landing_verdict` block (check, App,
 run id, evidence URL, tree, base, merge parents), which is also written to the
 completion audit object. The broker issues this verdict check no authority beyond
