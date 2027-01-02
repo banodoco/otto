@@ -1,0 +1,240 @@
+{
+  "schema": "otto.pulse-resolution-example/1",
+  "id": "res-1-incident",
+  "title": "one lane: forty supplier waits, a transient flag, a sibling board, an explicit block, a reply, the owner's recovery, and one green pull request only the owner can move",
+  "purpose": "RES-1's frozen example of a resolution row. Every message file is a complete board envelope exactly as it is posted, and every identifier below is stable and replayable. It restates no rule; it fixes the rows a resolution row has to keep and the rows today's readers still lose.",
+  "workspace": "workspace:w",
+  "release": "release:r",
+  "boards": {
+    "acme/app#7": [
+      "lane:alpha"
+    ],
+    "acme/app#8": [
+      "lane:beta"
+    ]
+  },
+  "roles": {
+    "alpha-lead": [
+      "lane:alpha"
+    ],
+    "alpha-orchestrator": [
+      "lane:alpha"
+    ],
+    "beta-lead": [
+      "lane:beta"
+    ]
+  },
+  "run": "res-1",
+  "sibling_run": "res-1-sibling",
+  "scope": "lane:alpha",
+  "sibling_scope": "lane:beta",
+  "project": "project:deploy",
+  "sibling_project": "project:other",
+  "owner": "peteromallet",
+  "boards_read": [
+    "acme/app#7",
+    "acme/app#8"
+  ],
+  "waits": {
+    "count": 40,
+    "topics": [
+      "deploy",
+      "relay",
+      "wait-01",
+      "wait-02",
+      "wait-03",
+      "wait-04",
+      "wait-05",
+      "wait-06",
+      "wait-07",
+      "wait-08",
+      "wait-09",
+      "wait-10",
+      "wait-11",
+      "wait-12",
+      "wait-13",
+      "wait-14",
+      "wait-15",
+      "wait-16",
+      "wait-17",
+      "wait-18",
+      "wait-19",
+      "wait-20",
+      "wait-21",
+      "wait-22",
+      "wait-23",
+      "wait-24",
+      "wait-25",
+      "wait-26",
+      "wait-27",
+      "wait-28",
+      "wait-29",
+      "wait-30",
+      "wait-31",
+      "wait-32",
+      "wait-33",
+      "wait-34",
+      "wait-35",
+      "wait-36",
+      "wait-37",
+      "wait-38"
+    ],
+    "shared_pull_topics": [
+      "deploy",
+      "relay"
+    ],
+    "first_due": "2026-12-30T14:00Z",
+    "restated_due": "2026-12-31T12:00Z"
+  },
+  "transient": {
+    "topic": "warmup",
+    "ref": "res-1:acme/app#7:warmup",
+    "message": "ri-02",
+    "at": "2026-12-30T08:05Z",
+    "why": "one idle flag from a second session of the lane, re-stated by no later ledger and named by no resolved: line, so no source retains it once its own report is a day old"
+  },
+  "sibling": {
+    "topics": [
+      "publish",
+      "catalogue",
+      "handover"
+    ],
+    "board": "acme/app#8",
+    "scope": "lane:beta",
+    "why": "a sibling board read in the same window: its waits are real and must not be counted as this lane's"
+  },
+  "block": {
+    "message": "ri-04",
+    "reply": "ri-05",
+    "recovery": "ri-07",
+    "why": "an explicit BLOCKED addressed to the owner survives an acknowledgement and closes only on the recovery it names"
+  },
+  "pull_request": {
+    "id": "acme/app#44",
+    "number": 44,
+    "title": "bump the shared base pin",
+    "requested_reviewer": "peteromallet",
+    "checks": "SUCCESS",
+    "asked_by": "ri-06"
+  },
+  "landed": {
+    "id": "acme/app#43",
+    "at": "2026-12-30T07:00Z",
+    "note": "a landing on the same lane, a different pull request: it cannot release a wait on #44"
+  },
+  "ends": {
+    "first": "2026-12-30T10:00Z",
+    "later": "2026-12-31T09:10Z"
+  },
+  "comment_url": "https://github.com/acme/app/issues/7#issuecomment-{comment_id}",
+  "sibling_comment_url": "https://github.com/acme/app/issues/8#issuecomment-{comment_id}",
+  "messages": [
+    {
+      "id": "ri-01",
+      "file": "01-lane-ledger.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100001,
+      "at": "2026-12-30T08:00Z",
+      "kind": "lane-ledger",
+      "role": "alpha-lead"
+    },
+    {
+      "id": "ri-02",
+      "file": "02-transient-flag.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100002,
+      "at": "2026-12-30T08:05Z",
+      "kind": "transient-flag",
+      "role": "alpha-orchestrator"
+    },
+    {
+      "id": "ri-03",
+      "file": "03-sibling-ledger.txt",
+      "board": "acme/app#8",
+      "comment_id": 9100003,
+      "at": "2026-12-30T08:20Z",
+      "kind": "sibling-ledger",
+      "role": "beta-lead",
+      "run": "res-1-sibling"
+    },
+    {
+      "id": "ri-04",
+      "file": "04-explicit-block.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100004,
+      "at": "2026-12-30T08:30Z",
+      "kind": "explicit-block",
+      "role": "alpha-orchestrator",
+      "summary": "the lane cannot publish its own STATUS while the shared base pin cannot be moved"
+    },
+    {
+      "id": "ri-05",
+      "file": "05-reply.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100005,
+      "at": "2026-12-30T08:45Z",
+      "kind": "reply",
+      "role": "alpha-lead"
+    },
+    {
+      "id": "ri-06",
+      "file": "06-owner-request.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100006,
+      "at": "2026-12-30T09:00Z",
+      "kind": "owner-request",
+      "role": "alpha-lead"
+    },
+    {
+      "id": "ri-07",
+      "file": "07-owner-recovery.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100007,
+      "at": "2026-12-30T09:30Z",
+      "kind": "owner-recovery",
+      "role": "owner",
+      "author": "peteromallet"
+    },
+    {
+      "id": "ri-08",
+      "file": "08-lane-ledger-restated.txt",
+      "board": "acme/app#7",
+      "comment_id": 9100008,
+      "at": "2026-12-31T09:00Z",
+      "kind": "lane-ledger-restated",
+      "role": "alpha-lead"
+    }
+  ],
+  "recorded_gaps": [
+    {
+      "row": "the forty-first authorised wait, with its scope, topic, due and evidence revision",
+      "today": "otto/pulse.py:OBLIGATIONS_LISTED trims the list to 40 and the only trace is the gap text '1 further obligations on a supplier not listed'",
+      "owner": "RES-2",
+      "status": "expected failure in tests/test_pulse_resolutions.py:RecordedGaps"
+    },
+    {
+      "row": "one total for the waits of one read, from the concerns and the obligations alike",
+      "today": "otto/pulse_concerns.py:91 carries 41 provisional concerns while otto/pulse.py:_obligations lists 40, with no field reconciling them",
+      "owner": "RES-2",
+      "status": "expected failure in tests/test_pulse_resolutions.py:RecordedGaps"
+    },
+    {
+      "row": "a reference for a provisional concern the display folded, kept by the checked receipt",
+      "today": "otto/pulse_review_cli.py:929 folds before the pass is written and otto/packs/boards/reviews.py:_compact keeps only what it is handed, so the folded row has no row, no handle and no history_gap",
+      "owner": "RES-3",
+      "status": "pinned green by tests/test_pulse_resolutions.py:ReviewReduction"
+    },
+    {
+      "row": "the due time an owner ask was asked for, with the report that carries it",
+      "today": "otto/pulse_events.py:_post_asks reads `expect` from the post's leading field block, which stops at the envelope's blank line, so the ask falls back to 'answer the request' and carries no deadline",
+      "owner": "RES-2",
+      "status": "expected failure in tests/test_pulse_resolutions.py:RecordedGaps"
+    },
+    {
+      "row": "notice of an interval a transient flag left no source for",
+      "today": "a day after its one report the flag is gone from the claims, the concerns, the obligations and `dropped`, and no gap or note names it",
+      "owner": "RES-3",
+      "status": "expected failure in tests/test_pulse_resolutions.py:RecordedGaps"
+    }
+  ]
+}

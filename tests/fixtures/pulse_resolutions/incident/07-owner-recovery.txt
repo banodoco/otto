@@ -1,0 +1,17 @@
+run: res-1
+message_id: ri-07
+from: owner
+from_session: res-1-owner-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: active
+generation: 1
+
+check-in: ok | slot=owner@2026-12-30T09:30Z | did=1 | blocked=0 | ack=none | next=none
+resolved: ri-04
+RIGHT: bumped the shared base pin at 09:28Z; the lane may publish its own STATUS again
+WRONG: none
+NOW: the lane resumes its own reporting | expect the lane's own next slot
+LAST: none | first wake

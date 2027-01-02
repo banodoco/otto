@@ -1,0 +1,20 @@
+run: res-1-sibling
+message_id: ri-03
+from: beta-lead
+from_session: res-1-beta-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: waiting
+generation: 1
+
+check-in: blocked | slot=beta-lead@2026-12-30T08:20Z | did=3 | blocked=3 | ack=none | next=2026-12-30T09:20Z
+gate: acme/app#8 three supplier waits of this board's own; no other lane's work is named here
+RIGHT: read the three open loop lines from this board's own ledger
+WRONG: none
+NOW: holding them until each supplier moves | expect the suppliers' artifacts
+LAST: none | first wake
+LOOP: acme/app#8:publish | PENDING | owner=beta-lead | expect=publish fixed@2026-12-30T14:00Z
+LOOP: acme/app#8:catalogue | PENDING | owner=beta-lead | expect=catalogue fixed@2026-12-30T14:00Z
+LOOP: acme/app#8:handover | PENDING | owner=beta-lead | expect=handover fixed@2026-12-30T14:00Z

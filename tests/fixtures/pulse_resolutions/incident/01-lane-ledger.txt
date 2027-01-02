@@ -1,0 +1,57 @@
+run: res-1
+message_id: ri-01
+from: alpha-lead
+from_session: res-1-lead-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: waiting
+generation: 1
+
+check-in: blocked | slot=alpha-lead@2026-12-30T08:00Z | did=40 | blocked=40 | ack=none | next=2026-12-30T09:00Z
+gate: acme/app#7 the lane holds forty supplier waits; nothing independent is startable
+RIGHT: read the forty open loop lines from my own ledger and the pinned base
+WRONG: the lane's own STATUS cannot publish while the base pin is unmoved
+NOW: holding every wait until its own supplier moves | expect the suppliers' artifacts
+LAST: none | first wake
+LOOP: acme/app#7:deploy | PENDING | owner=alpha-lead | receipt=https://github.com/acme/app/pull/44 | expect=acme/app#44 merged@2026-12-30T14:00Z
+LOOP: acme/app#7:relay | PENDING | owner=alpha-lead | receipt=https://github.com/acme/app/pull/44 | expect=acme/app#44 merged@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-01 | PENDING | owner=alpha-lead | expect=wait-01 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-02 | PENDING | owner=alpha-lead | expect=wait-02 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-03 | PENDING | owner=alpha-lead | expect=wait-03 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-04 | PENDING | owner=alpha-lead | expect=wait-04 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-05 | PENDING | owner=alpha-lead | expect=wait-05 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-06 | PENDING | owner=alpha-lead | expect=wait-06 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-07 | PENDING | owner=alpha-lead | expect=wait-07 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-08 | PENDING | owner=alpha-lead | expect=wait-08 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-09 | PENDING | owner=alpha-lead | expect=wait-09 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-10 | PENDING | owner=alpha-lead | expect=wait-10 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-11 | PENDING | owner=alpha-lead | expect=wait-11 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-12 | PENDING | owner=alpha-lead | expect=wait-12 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-13 | PENDING | owner=alpha-lead | expect=wait-13 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-14 | PENDING | owner=alpha-lead | expect=wait-14 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-15 | PENDING | owner=alpha-lead | expect=wait-15 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-16 | PENDING | owner=alpha-lead | expect=wait-16 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-17 | PENDING | owner=alpha-lead | expect=wait-17 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-18 | PENDING | owner=alpha-lead | expect=wait-18 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-19 | PENDING | owner=alpha-lead | expect=wait-19 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-20 | PENDING | owner=alpha-lead | expect=wait-20 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-21 | PENDING | owner=alpha-lead | expect=wait-21 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-22 | PENDING | owner=alpha-lead | expect=wait-22 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-23 | PENDING | owner=alpha-lead | expect=wait-23 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-24 | PENDING | owner=alpha-lead | expect=wait-24 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-25 | PENDING | owner=alpha-lead | expect=wait-25 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-26 | PENDING | owner=alpha-lead | expect=wait-26 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-27 | PENDING | owner=alpha-lead | expect=wait-27 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-28 | PENDING | owner=alpha-lead | expect=wait-28 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-29 | PENDING | owner=alpha-lead | expect=wait-29 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-30 | PENDING | owner=alpha-lead | expect=wait-30 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-31 | PENDING | owner=alpha-lead | expect=wait-31 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-32 | PENDING | owner=alpha-lead | expect=wait-32 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-33 | PENDING | owner=alpha-lead | expect=wait-33 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-34 | PENDING | owner=alpha-lead | expect=wait-34 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-35 | PENDING | owner=alpha-lead | expect=wait-35 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-36 | PENDING | owner=alpha-lead | expect=wait-36 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-37 | PENDING | owner=alpha-lead | expect=wait-37 fixed@2026-12-30T14:00Z
+LOOP: acme/app#7:wait-38 | PENDING | owner=alpha-lead | expect=wait-38 fixed@2026-12-30T14:00Z

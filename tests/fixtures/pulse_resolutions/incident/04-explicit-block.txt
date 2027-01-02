@@ -1,0 +1,12 @@
+run: res-1
+message_id: ri-04
+from: alpha-orchestrator
+from_session: res-1-orch-1
+to: owner
+to_session: res-1-owner-1
+type: BLOCKED
+reply_to: none
+generation: 1
+
+blocked: the lane cannot publish its own STATUS while the shared base pin cannot be moved
+ask: the owner rules on the pin bump; hold acme/app#41:deploy until the ruling lands
