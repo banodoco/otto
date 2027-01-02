@@ -76,9 +76,7 @@ Read **all** returned comments, including your own account's; route by `run`, by
 
 Transport, bots, polling, labels and release freezing are workspace policy, not part of Otto's message format. For separate Codex Cloud sessions, follow the agreed check-in cadence to reconcile GitHub evidence and recover stalled sessions; a GitHub comment or timer alone **cannot wake** an idle Codex Cloud chat. Do not promise unattended progress without a verified resume mechanism.
 
-The one contract, stated once in [check-in](check-in.md#the-reporting-contract) and repeated verbatim:
-
-**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+The one reporting rule — silent pulses and their receipts, a `DEEP` never suppressed for lack of change, the idle line, the interrupt that always goes through, nonnegative counts and evidence below the line — has **one home**, [the reporting contract](check-in.md#the-reporting-contract). This page cites it rather than restating it, so a change to the rule is a change in one place.
 
 For fresh-packet dispatch, **post one hourly STATUS** on your board ([rules](check-in.md#report-by-role)): `acted on:` and `cursor:` lines, then a line per open packet with state, session, latest evidence (or no change) and next action. That STATUS, with `cursor:` your last processed comment, is the live record of handoffs and sessions; the Lead copies it to `run.md`.
 

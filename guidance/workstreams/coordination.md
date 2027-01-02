@@ -59,9 +59,7 @@ message once, to one addressee; follow [boards](boards.md#message-format) for id
 and replay. Use [check-in](check-in.md#report-by-role) for continuing versus milestone
 reporting.
 
-The one contract, stated once in [check-in](check-in.md#the-reporting-contract) and repeated verbatim:
-
-**One reporting rule.** An unchanged pulse is **silent** and prints its **receipt**; a scheduled `DEEP` is **never** suppressed for lack of change; an **idle** wake records an **idle line**; a **mandatory interrupt always goes through**; counts are **nonnegative integers**; and evidence attaches **below the line**, so a line that carries none still parses and reads as **incomplete coverage**, never as invented evidence.
+The one reporting rule — silent pulses and their receipts, a `DEEP` never suppressed for lack of change, the idle line, the interrupt that always goes through, nonnegative counts and evidence below the line — has **one home**, [the reporting contract](check-in.md#the-reporting-contract). This page cites it rather than restating it, so a change to the rule is a change in one place.
 
 ## Record decisions
 
