@@ -1438,6 +1438,114 @@ class GateFactsTests(unittest.TestCase):
         self.assertEqual(definers, ["correspondence.py"])
 
 
+class PredecessorSelectionTests(unittest.TestCase):
+    """RC-1: the comparison reads the latest record of the authorized run.
+
+    The records come through the **real board read** (``read_messages`` over a
+    transport carrying the board's own comments), so the chain the selector walks
+    is the one ``otto comms check-in`` posts against: an old ``idle`` followed by
+    a newer ``blocked``, with the exclusion cases beside it.
+    """
+
+    REPOSITORY = "banodoco/otto"
+    ISSUE = 174
+    RUN = "run-1"
+    ROLE = "lead"
+    IDENTITY = "lead"
+    OLD_IDLE = render_checkin(state="idle", slot="s@2026-12-22T18:00Z",
+                              next_at="2026-12-22T19:00Z")
+    NEWER_BLOCKED = (render_checkin(state="blocked", slot="s@2026-12-22T20:00Z", blocked=1,
+                                    next_at="2026-12-22T21:00Z")
+                     + "\ngate: banodoco/otto#935\n")
+
+    def comment(self, comment_id, run, body, *, message_type="STATUS", role=None):
+        """One board comment as the transport returns it."""
+        from otto.packs.boards.boards import format_message
+
+        return {"id": comment_id, "created_at": "2026-12-22T18:00:00Z",
+                "user": {"login": "sender"},
+                "body": format_message(BoardMessage(
+                    run=run, message_id=f"m-{comment_id}", from_role=role or self.ROLE,
+                    to_role=self.ROLE, message_type=message_type, reply_to=None, body=body))}
+
+    def read(self, *comments):
+        """The board's records, in chain order, as the check-in verb reads them."""
+        from otto.packs.boards.boards import read_messages
+
+        case = self
+
+        class Transport:
+            def get_issue(self, repository, issue):
+                case.assertEqual((repository, issue), (case.REPOSITORY, case.ISSUE))
+                return {"comments": len(comments), "body": ""}
+
+            def get_comments_page(self, repository, issue, page):
+                case.assertEqual((repository, issue, page),
+                                 (case.REPOSITORY, case.ISSUE, 1))
+                return list(comments)
+
+        return read_messages(Transport(), repository=self.REPOSITORY,
+                             root_issue=self.ISSUE, run=self.RUN)
+
+    def plan(self, records, *, slot="s@2026-12-22T21:00Z"):
+        """The idle pulse being planned against ``records``."""
+        return plan_checkin(records, workspace="sample", role=self.ROLE, slot=slot,
+                            fields={"state": "idle", "slot": slot, "did": 0, "blocked": 0,
+                                    "ack": "none", "next": "2026-12-22T22:00Z"},
+                            body="", run=self.RUN, identity=self.IDENTITY)
+
+    def test_the_newer_blocked_record_is_the_predecessor_not_the_old_idle(self):
+        """The old ``idle`` can no longer evaluate the wrong gates.
+
+        Board order is old ``idle`` -> newer ``blocked``, and the pulse being
+        planned is idle again: reading the **first** match would compare it with
+        the old idle, stay silent, and evaluate that record's (empty) gates.
+        """
+        records = self.read(self.comment(101, self.RUN, self.OLD_IDLE),
+                            self.comment(102, self.RUN, self.NEWER_BLOCKED))
+        plan = self.plan(records)
+        self.assertTrue(plan.post, plan.reason)
+        self.assertEqual(plan.gate_facts, ("banodoco/otto#935",))
+        self.assertEqual(recorded_gates_for(records, role=self.ROLE, run=self.RUN,
+                                            identity=self.IDENTITY),
+                         ("banodoco/otto#935",))
+
+    def test_a_predecessor_line_from_another_run_is_not_compared(self):
+        records = self.read(self.comment(101, "run-2", self.NEWER_BLOCKED))
+        self.assertEqual(recorded_gates_for(records, role=self.ROLE, run=self.RUN,
+                                            identity=self.IDENTITY), ())
+        self.assertEqual(self.plan(records).gate_facts, ())
+
+    def test_a_non_status_record_whose_body_parses_is_not_the_routine_predecessor(self):
+        """A ``REQUEST`` carrying a check-in line is not the routine predecessor."""
+        records = self.read(self.comment(101, self.RUN, self.NEWER_BLOCKED,
+                                        message_type="REQUEST"))
+        self.assertEqual(recorded_gates_for(records, role=self.ROLE, run=self.RUN,
+                                            identity=self.IDENTITY), ())
+
+    def test_a_malformed_predecessor_line_yields_no_comparison(self):
+        records = self.read(self.comment(
+            101, self.RUN,
+            "check-in: state=idle slot=oops did=zero blocked=0 ack=none next=none"))
+        self.assertEqual(recorded_gates_for(records, role=self.ROLE, run=self.RUN), ())
+        # No comparison at all -- not a crash, and not an empty board read.
+        self.assertTrue(self.plan(records).post)
+
+    def test_a_raising_read_propagates_instead_of_posting(self):
+        from otto.packs.boards.boards import read_messages
+
+        class Transport:
+            def get_issue(self, repository, issue):
+                return {"comments": 1, "body": ""}
+
+            def get_comments_page(self, repository, issue, page):
+                raise boards.BoardReadError("board read failed")
+
+        with self.assertRaises(boards.BoardReadError):
+            self.plan(read_messages(Transport(), repository=self.REPOSITORY,
+                                    root_issue=self.ISSUE, run=self.RUN))
+
+
 class CommsSenderEffectTests(unittest.TestCase):
     """The comms write path posts a fresh id, reconciles an identical one, and
     resolves a provisioned host sender profile with no environment pair.
