@@ -602,7 +602,7 @@ class ShippedDocumentsTests(unittest.TestCase):
         self.assertEqual(files, {"__init__.py", "client.py", "ec2_cli.py",
                                  "ec2_fleet_transport.py", "ec2_task_driver.py",
                                  "ec2_parity.py", "errors.py", "job_store.py",
-                                 "ledger.py", "model.py",
+                                 "ledger.py", "model.py", "omp-job.py", "omp_setup.py",
                                  "transport.py", "README.md"})
 
     def test_core_reads_no_operator_path_or_credential(self):
