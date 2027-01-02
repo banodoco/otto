@@ -165,15 +165,51 @@ Resources:
               runCommand:
                 - |
                   exec /usr/bin/python3 -I - <<'PYTHON'
-                  import base64, os, re, select, signal, subprocess, sys, time
-                  def main():
+                  import base64, json, os, re, select, signal, subprocess, sys, time
+                  HOME = "/home/ec2-user"
+                  RUNTIME = "/etc/profile.d/omp-runtime.sh"
+                  DROP = dict(user="ec2-user", group="ec2-user", extra_groups=[])
+                  # The outer deadline is Minutes * 60 from the start of this command. omp-job gets that
+                  # budget less MARGIN, so it can finalize and upload before the process group is killed.
+                  MARGIN = 300
+                  # omp-job refuses to start with less than this. A shorter budget fails closed here.
+                  MIN_JOB = 60
+                  TAIL = 6000
+                  REPLY = 5500
+                  SECRETS = (
+                      re.compile(r"(?i)(?:ABSK|AIza|AQ\.|AKIA|ASIA|github_pat_|gh[pousr]_|sk-|ms-|wk-|ak-)[\w+/=.-]{12,}"),
+                      re.compile(r"(?i)(?:authorization|password|api[_-]?key|token|secret)\s*[:=]\s*\S+"))
+                  NAME = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9_.-]{0,119}")
+                  def redact(raw, limit):
+                      text = raw.decode("utf-8", "ignore")
+                      if len(raw) >= TAIL:
+                          text = text.split("\n", 1)[-1]  # the first line may start inside a secret
+                      for pattern in SECRETS:
+                          text = pattern.sub("[redacted]", text)
+                      return text[-limit:]
+                  def artifacts(job):
+                      """Names and sizes under the job's $OMP_OUT. Never reads a file or follows a link."""
+                      found = []
+                      try:
+                          with os.scandir(HOME + "/.omp/jobs/" + job + "/out") as entries:
+                              for entry in entries:
+                                  if entry.is_file(follow_symlinks=False) and NAME.fullmatch(entry.name):
+                                      found.append((entry.name, entry.stat(follow_symlinks=False).st_size))
+                      except OSError:
+                          pass
+                      found.sort()
+                      return dict(count=len(found), bytes=sum(size for _, size in found), names=[name for name, _ in found[:10]])
+                  def run(st, tails):
                       job, model, where, tools, minutes, payload = [
                           os.environ["SSM_" + k] for k in ("Job", "Model", "Workspace", "Tools", "Minutes", "Payload")]
                       data = base64.b64decode(payload, validate=True)
                       if not (re.fullmatch("[0-9a-f]{32}", job) and 10 <= int(minutes) <= 120
                               and 0 < len(data) <= 3000 and b"\0" not in data):
+                          st["outcome"] = "invalid"
                           return 64
-                      deadline = time.monotonic() + int(minutes) * 60
+                      started = time.monotonic()
+                      deadline = started + int(minutes) * 60
+                      st.update(minutes=int(minutes), margin_seconds=MARGIN)
                       # Legacy hosts can still carry an omp-autostop boot timer armed
                       # before this job started. Stop it, never power the host off here.
                       try:
@@ -182,24 +218,33 @@ Resources:
                                          timeout=15, check=False)
                       except OSError:
                           pass
-                      home = "/home/ec2-user"
-                      executable = home + "/.local/bin/omp-job"
+                      executable = HOME + "/.local/bin/omp-job"
+                      def inner():
+                          return int(deadline - time.monotonic()) - MARGIN
                       while not os.path.isfile(executable) or not os.access(executable, os.X_OK):
-                          if time.monotonic() >= deadline:
-                              return 124
+                          if inner() < MIN_JOB:
+                              break
                           time.sleep(3)
+                      budget = inner()
+                      st["budget_seconds"] = budget
+                      if budget < MIN_JOB or not os.access(executable, os.X_OK):
+                          # One authorized deadline: no budget left after the margin means no job.
+                          st["outcome"] = "budget"
+                          return 75
+                      now = time.time()
                       # Drop privileges before touching the user script. No input is evaluated.
-                      env = dict(HOME=home, USER="ec2-user", LOGNAME="ec2-user", LANG="C.UTF-8",
-                                 PATH="/usr/local/bin:/usr/bin:/bin:/snap/bin")
+                      env = dict(HOME=HOME, USER="ec2-user", LOGNAME="ec2-user", LANG="C.UTF-8",
+                                 PATH="/usr/local/bin:/usr/bin:/bin:/snap/bin",
+                                 OMP_JOB_TIMEOUT=str(budget),
+                                 OMP_JOB_DEADLINE_EPOCH=str(int(now) + budget),
+                                 OMP_JOB_OUTER_DEADLINE_EPOCH=str(int(now + deadline - time.monotonic())))
                       cmd = ["/bin/bash", "--noprofile", "--norc", "-c",
-                             'set -e; . /etc/profile.d/omp-runtime.sh; exec "$@"',
-                             "omp-run", executable, model, where, tools, job]
-                      child = subprocess.Popen(cmd, user="ec2-user", group="ec2-user", extra_groups=[],
-                                               cwd=home, env=env, umask=0o077, stdin=subprocess.PIPE,
-                                               stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                             'set -e; . "$1"; shift; exec "$@"',
+                             "omp-run", RUNTIME, executable, model, where, tools, job]
+                      child = subprocess.Popen(cmd, **DROP, cwd=HOME, env=env, umask=0o077, stdin=subprocess.PIPE,
+                                               stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                                start_new_session=True)
                       timed_out = False
-                      tail = b""
                       try:
                           try:
                               child.stdin.write(data)
@@ -210,18 +255,19 @@ Resources:
                                   child.stdin.close()
                               except OSError:
                                   pass
-                          fd = child.stdout.fileno()
-                          while True:
+                          pipes = {child.stdout.fileno(): "out", child.stderr.fileno(): "err"}
+                          while pipes:
                               remaining = deadline - time.monotonic()
                               if remaining <= 0:
                                   timed_out = True
                                   break
-                              if not select.select([fd], [], [], min(remaining, 5.0))[0]:
-                                  continue
-                              block = os.read(fd, 8192)
-                              if not block:
-                                  break
-                              tail = (tail + block)[-6000:]
+                              for fd in select.select(list(pipes), [], [], min(remaining, 5.0))[0]:
+                                  block = os.read(fd, 8192)
+                                  if not block:
+                                      del pipes[fd]
+                                      continue
+                                  name = pipes[fd]
+                                  tails[name] = (tails[name] + block)[-TAIL:]
                           if timed_out:
                               # Kill the whole process group so nothing outlives the job.
                               # This wrapper never powers the instance off.
@@ -231,20 +277,42 @@ Resources:
                               except subprocess.TimeoutExpired:
                                   os.killpg(child.pid, signal.SIGKILL)
                                   child.wait()
+                              st["outcome"] = "timeout"
                               return 124
                           code = child.wait()
                       finally:
                           child.stdout.close()
+                          child.stderr.close()
                           if child.poll() is None:
                               os.killpg(child.pid, signal.SIGKILL)
                               child.wait()
-                      if code == 0:
-                          sys.stdout.buffer.write(tail.decode("utf-8", "ignore").encode())
+                      st["outcome"] = "ok" if code == 0 else "failed"
                       return code if 0 <= code <= 255 else 1
-                  try:
+                  def main():
+                      st = dict(schema=1, job=os.environ.get("SSM_Job", ""), outcome="error")
+                      tails = dict(out=b"", err=b"")
+                      began = time.monotonic()
+                      try:
+                          code = run(st, tails)
+                      except Exception as error:
+                          st["error"] = type(error).__name__
+                          code = 70
+                      # Every exit, not only success: the exit code, a redacted stderr tail and what the job left.
+                      st.update(exit=code, elapsed_seconds=int(time.monotonic() - began))
+                      try:
+                          st["artifacts"] = artifacts(st["job"]) if re.fullmatch("[0-9a-f]{32}", st["job"]) else None
+                          if code != 0:
+                              st["stderr"] = redact(tails["err"], 1500)
+                          out = redact(tails["out"], REPLY) if tails["out"] else ""
+                          if out and not out.endswith("\n"):
+                              out += "\n"
+                          sys.stdout.write(out + "OMP_JOB_RECEIPT " + json.dumps(st, sort_keys=True, separators=(",", ":")) + "\n")
+                          sys.stdout.flush()
+                      except Exception:
+                          pass
+                      return code
+                  if __name__ == "__main__":
                       sys.exit(main())
-                  except Exception:
-                      sys.exit(70)
                   PYTHON
   ControllerRole:
     Type: AWS::IAM::Role
