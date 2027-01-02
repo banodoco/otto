@@ -33,9 +33,9 @@
 
 **Review rounds:** Under [standing approval #1215](https://github.com/banodoco/otto/pull/1215), register [one `RS1` and one `R`](../../../scripts/review-stops.toml) **separately, before the project records**, so the guard can read the declaration from its trusted base. `RS1` is the contract checkpoint on the cards and the check-in wire rules, taken before the composer is built; `R` closes over the combined head. One independent `review` round each, on route `review`, uncounted and capped one per stop, with linked verdicts and blocking findings resolved before proceeding. The advisory route-`T` read above consumes no round. No reset, no extra delivery round and no second reviewer.
 
-**Run start:** Pending. No run is authorized. Next: the Lead confirms the placement request on [#174](https://github.com/banodoco/otto/issues/174) and the two custodial routings in [plan.md](plan.md#interfaces-and-handoff), then records a separate authorized start with source and dependency revisions, assignment, limits, routes and proof venue before dispatch.
+**Run start:** Authorized. The owner's ruling of 2 January 2027 ([`#174/8268746789`](https://github.com/banodoco/otto/issues/174#issuecomment-8268746789); lane copy [`#590/8306008697`](https://github.com/banodoco/otto/issues/590#issuecomment-8306008697)) places the pack in **runtime-and-allocation** ([#590](https://github.com/banodoco/otto/issues/590)) with `runtime-and-allocation-orchestrator` (`i-0a04cbb936d0732fe`) as accountable holder, and the Lead confirmed both custodial routings of [plan.md](plan.md#interfaces-and-handoff) on 2 January 2027 ([`#590/8306637926`](https://github.com/banodoco/otto/issues/590#issuecomment-8306637926)). `RC-1` and `RC-2` start from base `221c79e2` (`origin/main`, the merge of [#1450](https://github.com/banodoco/otto/pull/1450)) on branches `runtime-and-allocation/rc-1` (route `N`) and `runtime-and-allocation/rc-2` (route `X`); limits and proof venue are the card rows. `RC-1` is landed ([#1452](https://github.com/banodoco/otto/pull/1452), merged `c5eb1e50`); `RC-3` follows the `RS1` checkpoint, which reads `RC-1` and `RC-2` as one contract; `R` closes the combined head. No host, schedule or spend change.
 
-**Phase:** planning
+**Phase:** delivery
 
 ## Owner decisions
 
