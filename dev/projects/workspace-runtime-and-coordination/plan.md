@@ -18,7 +18,9 @@
 
 **Estimate:** TBD — size WR-1 first and re-estimate from its measured floor.
 
-**Waiting on:** `omp-controller` supervisor and socket on `i-0a04` (or an alternate-host ruling on [#1328](https://github.com/banodoco/otto/issues/1328)) for `WR-8` step 4 and `WR-9` slice 4 before `R`. Completed on `main` under [lane #590](https://github.com/banodoco/otto/issues/590): `WR-1`–`WR-7` and `WR-9` slices 1–3.
+**Waiting on:** `WR-8` step 4 and `WR-9` slice 4 — the `omp-controller` supervisor and socket on `i-0a04`, or an alternate-host ruling on [#1328](https://github.com/banodoco/otto/issues/1328) — and then `R`. Completed on `main` under [lane #590](https://github.com/banodoco/otto/issues/590): `WR-1`–`WR-7` and `WR-9` slices 1–3.
+
+**Next action:** who follows up the reviewed work and what happens next. `otto-lead`, with `chairman`, carries the `omp-controller` supervisor/socket ruling on [#1328](https://github.com/banodoco/otto/issues/1328) (arm it on `i-0a04`, or rule that `WR-8` step 4 runs elsewhere); `runtime-and-allocation-orchestrator` carries the `WR-8` and `WR-9` card holds and the lane ledger on [#590](https://github.com/banodoco/otto/issues/590); `R` is the receiver for the integrated nine-card candidate and starts only once `WR-8` and `WR-9` land.
 
 ## Outcome and scope
 
