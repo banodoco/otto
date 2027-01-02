@@ -17,7 +17,7 @@
 
 **Waiting on:** `HC-4`'s live clause waits on **Hub write access with a user-authorized owner identity** — the App broker reads private `peteromallet/otto-hub` but reports `permissions.push=false` ([#590/8260077915](https://github.com/banodoco/otto/issues/590#issuecomment-8260077915)), so the one owner-authenticated addressed request `HC-4` must post cannot be sent yet; the same gate holds `HC-4d`, `HC-5`, `HC-7` and `HC-8` ([inputs](inputs.md#reconciled-findings-hc-2)). The minimum `HC-3` contact resolver no longer waits — [PR #1389](https://github.com/banodoco/otto/pull/1389) `48aae8eb` is merged and ticked on `refs/otto/tasks/otto-hub-chat`. The owner's ruling on shared-login display is still pending and blocks no offline work.
 
-**Serial:** none — the `#1222`-grounded serial block is retired: `HC-4c.2` landed as [PR #1435](https://github.com/banodoco/otto/pull/1435) `4eadba01` and is ticked on `refs/otto/tasks/otto-hub-chat` (`dbd21175`), so no card waits behind it. The one P4-2a adapter it released feeds `HC-4c.4`/`HC-4c.5`.
+**Serial:** `HC-4c.4` — both `HC-4c.4` and `HC-4c.5` are ordered behind one head, and the next action waits on `banodoco/otto#1222`, whose head still carries all four reserved paths (`otto/wake.py`, `otto/runtime/quick_chat.py`, `otto/cli/__init__.py`, `tests/test_unified_thread_contract.py`), so starting either now would be a competing writer. `HC-4c.2`'s own block retired when it landed as [PR #1435](https://github.com/banodoco/otto/pull/1435) `4eadba01` and was ticked on `refs/otto/tasks/otto-hub-chat` (`dbd21175`); the P4-2a adapter it released feeds them.
 
 ## Outcome and scope
 
