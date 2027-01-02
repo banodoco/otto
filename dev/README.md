@@ -12,6 +12,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 <!-- Generated view: now; sources: otto.toml, project plan.md and inputs.md files. Do not edit. -->
 ### Active projects
 
+- [Action-first role check-ins](projects/action-first-role-checkins/plan.md)
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
 - [Backstop empirical loop](projects/backstop-empirical-loop/plan.md)
 - [Comms lines and CLI](projects/comms-lines-and-cli/plan.md)
@@ -26,6 +27,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Headless runtime and relay boundary](projects/p4-headless-runtime-and-relay-boundary/plan.md)
 - [Fast Pulse and shared GitHub reads](projects/pulse-read-performance/plan.md)
 - [Pulse recovery and verified outcomes](projects/pulse-recovery/plan.md)
+- [Pulse resolutions](projects/pulse-resolutions/plan.md)
 - [Role appointments across local and AWS hosts](projects/role-appointments/plan.md)
 - [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)
@@ -37,7 +39,6 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 
 ### Open decisions
 
-- [Action-first role check-ins](projects/action-first-role-checkins/inputs.md#owner-decisions): &#42;&#42;AF-D1&#42;&#42; — Accept the scope and choose the pack's placement and holder after the Lead's recommendation. The pack proposes the boards-and-hosts lane &#40;&#91;&#35;176&#93;&#40;https://github.com/banodoco/otto/issues/176&#41;&#41;, which is paused; the lane brief's &#96;includes-project&#96; relation is the only membership record and is written there, not here. Prefer that lane if its capacity and shared readers permit; otherwise queue behind its next release and keep this pack's own review allowance, which is already independent of it. — actor owner, blocks project:action-first-role-checkins, status open
 - [Actor agenda](projects/actor-agenda/inputs.md#owner-decisions): &#42;&#42;AG-D1 — Lane inclusion &#40;Astra Finding &#35;4&#41;.&#42;&#42; Options: record this pack on the &#91;transitions and dispatch&#93;&#40;../../releases/dispatch-mechanism/briefs/transitions-and-dispatch.md&#41; lane &#40;&#96;&#35;175&#96;&#41; with its own &#96;includes-project&#96; row and a place in "Projects and order" &#40;recommended — the lane already delivered &#96;TD-6b&#96;, which this pack stands on, and its holder already runs the board&#41;, or leave it unallocated in the queued backlog until a later release of the dispatch mechanism claims it, or place it on the &#91;boards and hosts&#93;&#40;../../releases/dispatch-mechanism/briefs/boards-and-hosts.md&#41; lane beside the &#96;&#35;610&#96; &#96;OC-3&#96; reader. Recommendation: &#96;transitions-and-dispatch&#96; &#40;&#96;&#35;175&#96;&#41;; the pack sits above both readers, so only the lane whose board owns &#96;TD-6b&#96; should carry its cards. &#42;&#42;Pending&#42;&#42; — and deliberately not pre-empted by this planning record.
 - [Actor agenda](projects/actor-agenda/inputs.md#owner-decisions): &#42;&#42;AG-D2 — Nothing stored for an obligation.&#42;&#42; Options: derive every obligation on each read from charges plus triggers and store nothing &#40;recommended — one source of truth, no drift, no cache invalidation&#41;, or materialise a durable obligation ledger with reconciliation. Recommendation: derive on read; keep the golden fixtures as the only recorded expectations. &#42;&#42;Pending.&#42;&#42;
 - [Actor agenda](projects/actor-agenda/inputs.md#owner-decisions): &#42;&#42;AG-D3 — &#96;otto discharge&#96; stays a drafting seam.&#42;&#42; Options: keep &#96;otto discharge&#96; unable to clear anything, at most drafting evidence through the checked routing path and reconciling under the same operation marker &#40;recommended — a clear is a decision, not a comment&#41;, or let a guarded reply clear an obligation when it looks complete. Recommendation: drafting only; the authoritative predicate clears. &#42;&#42;Pending.&#42;&#42;

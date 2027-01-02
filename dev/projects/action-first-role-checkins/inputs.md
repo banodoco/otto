@@ -39,7 +39,7 @@
 
 ## Owner decisions
 
-- [ ] [actor: owner, blocks: project:action-first-role-checkins, status: open] **AF-D1** — Accept the scope and choose the pack's placement and holder after the Lead's recommendation. The pack proposes the boards-and-hosts lane ([#176](https://github.com/banodoco/otto/issues/176)), which is paused; the lane brief's `includes-project` relation is the only membership record and is written there, not here. Prefer that lane if its capacity and shared readers permit; otherwise queue behind its next release and keep this pack's own review allowance, which is already independent of it.
+- [x] [actor: owner, blocks: project:action-first-role-checkins, status: resolved] **AF-D1** — Accept the scope and choose the pack's placement and holder after the Lead's recommendation. **Resolved** by the owner's ruling of 2 January 2027 ([`#590/8306008697`](https://github.com/banodoco/otto/issues/590#issuecomment-8306008697)): the pack is placed in the **runtime-and-allocation** lane ([#590](https://github.com/banodoco/otto/issues/590)) with `runtime-and-allocation-orchestrator` as accountable holder, not the paused boards-and-hosts lane ([#176](https://github.com/banodoco/otto/issues/176)); the lane brief's `includes-project` relation is the only membership record and is written there, not here. The pack keeps its own standing review allowance ([`#1215`](https://github.com/banodoco/otto/issues/1215)), which is independent of the lane.
 
 ## Source identities
 

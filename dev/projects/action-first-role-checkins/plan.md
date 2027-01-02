@@ -2,20 +2,20 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-action-first-role-checkins; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
 <!-- block:delivery-links:end -->
 
 **Project:** Action-first role check-ins
 
 **Goal:** Every role's page opens with one short action-first card, so a session reads six lines and acts in the same pass — and the check-in it posts afterwards reports what the system did, why it could not act, and who it woke.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned. The proposed home is the boards-and-hosts lane ([#176](https://github.com/banodoco/otto/issues/176)) — **proposed, not recorded**: the lane brief's `includes-project` relation is the only membership record for a pack, it is not written by this pack, and the lane is paused. The placement request goes to the Lead on [#174](https://github.com/banodoco/otto/issues/174), recorded as the pack's one open owner decision ([AF-D1](inputs.md#owner-decisions)).
+**Owner:** `runtime-and-allocation-orchestrator` on [#590](https://github.com/banodoco/otto/issues/590), placed by the owner's ruling of 2 January 2027 ([`#590/8306008697`](https://github.com/banodoco/otto/issues/590#issuecomment-8306008697), [AF-D1](inputs.md#owner-decisions)). The lane brief's `includes-project` relation is the only membership record for a pack, and the lane declares it; this pack writes no lane record of its own.
 
 **Estimate:** Three build cards, one contract checkpoint and one closing review. `RC-1` is a bounded selector change that ships alone; `RC-2` is seven role-page cards, one two-line sender fix, one custodied deletion set and one agent test; `RC-3` is one composer function with six inline edge cases. The honest floor is `RC-1` → `RS1` → `RC-3` → `R`, with `RC-2` running beside `RC-1`.
 
-**Waiting on:** The Lead's confirmation of two custodial boundaries — the shared writer of [`_comms_check_in`](../../../otto/bootstrap/comms.py) against `RES-4` (from `pulse-resolutions`), and permission to amend `BC-2` in the [comms-lines and CLI pack](../comms-lines-and-cli/tasks.md) — plus the owner's placement ruling on [AF-D1](inputs.md#owner-decisions). Both `#1400` and `peteromallet/otto-hub#67` are already merged and consumed ([§Interfaces and handoff](#interfaces-and-handoff)).
+**Waiting on:** Nothing before a start: the same ruling records that no question is outstanding with the Lead or the owner. The two custodial boundaries stay as [§Interfaces and handoff](#interfaces-and-handoff) records them — `RC-3` lands first on the shared [`_comms_check_in`](../../../otto/bootstrap/comms.py) writer and `RES-4` brings the newer base in by merging it at its own `GO`, and `RC-2`'s `BC-2` amendment stays recorded in the [comms-lines and CLI pack](../comms-lines-and-cli/tasks.md). Both `#1400` and `peteromallet/otto-hub#67` are already merged and consumed ([§Interfaces and handoff](#interfaces-and-handoff)).
 
 ## Outcome and scope
 
