@@ -22,7 +22,7 @@ from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
 from otto.pulse_render import render_pulse
 from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle, TaskLogs,
-                               collect_pulse_events)
+                               _is_stale_holder, collect_pulse_events)
 from otto.task_events import TaskEvent, project_task_states
 from otto.runtime.lead_digest import comment_entry
 from otto.runtime.schedules import derive_routes
@@ -909,6 +909,35 @@ class Collected(unittest.TestCase):
         self.assertEqual(blocks(gate, zero), [('Needs a host', False), ('check-in: ok | blocked=6', True),
                                               ('blocked on gate X', False)])
 
+    def test_an_aggregate_raised_by_legacy_prose_closes_and_refreshes_from_the_same_host(self):
+        # ``from_session`` a host states about itself: the fleet's legacy label spells the
+        # instance id inside prose, and the canonical label is the bare id. One host is one
+        # holder, so its own later check-in is not read as a session it has moved past.
+        legacy = 'omp-fleet worker i-0a04cbb936d0732fe (no public session URL)'
+        canonical = 'i-0a04cbb936d0732fe'
+        raised = post(1, 6, message('alpha-orchestrator', 'STATUS', 'check-in: ok | blocked=6',
+                                    **{'from_session': legacy}))
+
+        def zero(number, session):
+            return post(number, 5, message('alpha-orchestrator', 'STATUS',
+                                           'check-in: ok | blocked=0',
+                                           **{'from_session': session}))
+
+        # One host, spelled two ways, is one holder: its own zero closes the aggregate.
+        [item] = self.collect(Reader({10: [raised, zero(2, canonical)]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved, item.resolved_by),
+                         ('check-in: ok | blocked=6', True, 'alpha-orchestrator'))
+        # Another host is another holder: its zero closes nothing.
+        [item] = self.collect(Reader({10: [raised, zero(3, 'i-0b1e795f122534611')]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved, item.resolved_by),
+                         ('check-in: ok | blocked=6', False, None))
+        # The same host's later raised check-in refreshes the aggregate it already owns.
+        refreshed = post(4, 4, message('alpha-orchestrator', 'STATUS',
+                                       'check-in: ok | blocked=9\nblocked on the spare host',
+                                       **{'from_session': canonical}))
+        [item] = self.collect(Reader({10: [raised, refreshed]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved), ('blocked on the spare host', False))
+
     def test_a_check_in_preface_ahead_of_the_envelope_is_read_as_that_post(self):
         line = ('check-in: ok | slot=c3adf0709206@2027-01-01T13:16:00Z | did=3 | blocked=0'
                 ' | ack=8281486843 | next=2027-01-01T13:46Z')
@@ -1649,6 +1678,57 @@ class SettledRecords(unittest.TestCase):
         self.assertTrue(any('state=all' in path for path in self.reader.paths))
         self.assertEqual([gap for gap in result.gaps if 'promotion of' in gap], [])
         self.assertIn('no adherence record', result.gaps)
+
+
+class HolderIdentity(unittest.TestCase):
+    """RM#22/8294355333: one host is one holder, however its ``from_session`` is spelled.
+
+    A legacy label names its host in prose beside the instance id; the canonical label is
+    the bare id. Custody the board shows is the host, so the two spellings of one instance
+    must read as one holder, while another host, a label naming two hosts or a session that
+    names no EC2 host at all is a different holder.
+    """
+
+    LEGACY = 'omp-fleet worker i-0a04cbb936d0732fe (no public session URL)'
+    CANONICAL = 'i-0a04cbb936d0732fe'
+    RIVAL = 'i-0b1e795f122534611'
+
+    def stale(self, held, claimed, *, held_generation='', claimed_generation=''):
+        return _is_stale_holder(mock.Mock(session=claimed, generation=claimed_generation),
+                                {'session': held, 'generation': held_generation})
+
+    def test_one_host_spelled_as_legacy_prose_and_as_its_instance_id_is_one_holder(self):
+        for held, claimed in ((self.LEGACY, self.CANONICAL), (self.CANONICAL, self.LEGACY),
+                              (self.CANONICAL.upper(), self.CANONICAL),
+                              (f'{self.CANONICAL}\n', self.CANONICAL)):
+            with self.subTest(held=held, claimed=claimed):
+                self.assertFalse(self.stale(held, claimed))
+
+    def test_another_host_or_a_session_naming_no_instance_id_is_another_holder(self):
+        for held, claimed in ((self.CANONICAL, self.RIVAL),
+                              (f'{self.CANONICAL} and {self.RIVAL}', self.CANONICAL),
+                              (self.CANONICAL, f'{self.CANONICAL} and {self.RIVAL}'),
+                              ('s-2', 's-3'), ('omp-fleet worker', self.CANONICAL)):
+            with self.subTest(held=held, claimed=claimed):
+                self.assertTrue(self.stale(held, claimed))
+
+    def test_a_stated_generation_still_decides_before_the_session_does(self):
+        # A holder's older generation is past whatever session speaks for it, and a newer
+        # one is not, however the sessions compare.
+        self.assertTrue(self.stale(self.CANONICAL, self.RIVAL,
+                                   held_generation='9', claimed_generation='7'))
+        self.assertFalse(self.stale(self.CANONICAL, self.RIVAL,
+                                    held_generation='5', claimed_generation='7'))
+        # Equal generations state no move, so the session decides -- as one host, not two.
+        self.assertTrue(self.stale(self.CANONICAL, self.RIVAL,
+                                   held_generation='7', claimed_generation='7'))
+        self.assertFalse(self.stale(self.LEGACY, self.CANONICAL,
+                                    held_generation='7', claimed_generation='7'))
+
+    def test_a_side_naming_no_session_at_all_is_no_holder_to_be_stale_against(self):
+        for held, claimed in (('', self.CANONICAL), (self.CANONICAL, ''), ('', '')):
+            with self.subTest(held=held, claimed=claimed):
+                self.assertFalse(self.stale(held, claimed))
 
 
 if __name__ == '__main__':
