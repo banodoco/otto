@@ -842,8 +842,8 @@ different evidence, and are never added together:
 
 | Count | What it is | Read from |
 | --- | --- | --- |
-| `cards_started` | **Observed movement**: distinct cards whose *earliest* start evidence falls in the window — a task-event `claim`, a `did-ref: … started`, a board `GO`, a pushed branch or an opened pull request. | task events, board posts, repositories |
-| `cards_claimed` | **Custody**: distinct cards with an explicit `claim` task event in the window, counted *before* each card is reduced to its earliest start, so a claim made today still counts when an older `GO` made the card's start yesterday. A claim is a declaration of custody, never proof that work ran. | task event logs only |
+| `cards_started` | **Linked execution, a lower bound**: distinct cards whose *first* task branch or opened pull request falls in the window. A claim, a board `GO`, an `ADMIT START` line or a `did-ref` is custody or permission, never a start, so the count is always `≥N` (`cards_started_floor`) and is `–` only for a scope that holds no project. | repositories |
+| `cards_claimed` | **Custody**: distinct cards with an explicit `claim` task event in the window, counted per card, whenever its branch or pull request started. A claim is a declaration of custody, never proof that work ran. | task event logs only |
 | `cards_ticked` | **Acceptance**: distinct cards ticked in the window, from the record or its task events. | task tables, task events |
 
 `cards_landed` is a merge. A merge implies neither a start nor an acceptance: a card that
@@ -858,6 +858,18 @@ two gaps that name projects (`card starts are unread for …`, `card ticks unrea
 written from those sets, so a lane or project zoom never lists a project it does not hold.
 They are diagnostics: they add no `output` gap and never turn a `MOVING` or `JAMMED` row
 `UNKNOWN`.
+
+`cards_started` is read from repositories, not from the event logs, so it is judged by the
+rule above and not by the coverage list below, which applies to `cards_ticked` and `cards_claimed`.
+
+**`progress`** is `done` of `total` cards of a row's projects, each counted once, from the
+task tables (Astrid's `Progress` cells and Otto's checkbox or event-ref status alike): a card
+is done only when its own status is a ticked box, so a review stop whose `HOLD` is cleared by
+ticked fix rows releases its dependents without counting as done. Removed cards are in neither
+number. The JSON row carries `{done, total, pct, partial}` (`pct` is one decimal, rounded half up,
+`null` with no cards; `partial` says a project had no readable table); the page prints
+`2/4 (50.0%) · completed 1h/3h 0/1`, the windowed part being `cards_ticked`. A portfolio row
+carries `tasks_done` and `tasks_total`.
 
 Each window is judged on its own evidence:
 

@@ -76,7 +76,7 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, INTERVE
                            NO_ACTION, OVERDUE, PORTFOLIO_SCHEMA, PULSE_SCHEMA_V2, STALLED_STATES,
                            STATES, WORKED_SHOWN, PulseV2, acting_known, age_text, bottleneck_order,
                            intervention_order, intervention_phrase, intervention_urgency, login,
-                           obligation_order)
+                           obligation_order, progress_text)
 from .surfaces import STEPS
 
 #: No rendered line may exceed this many columns.
@@ -281,6 +281,19 @@ def _card_value(counts, key, floor=False):
 def _card_series(row, key, floor=False):
     """One card figure per window, in the document's order."""
     return tuple(_card_value(counts, key, floor) for counts in row.get('windows') or ())
+
+
+def _progress_field(doc, row) -> str:
+    """``2/4 (50.0%) · completed 1h/3h 0/1``: cards accepted of all, and per window.
+
+    ``''`` for a row that carries no ``progress``, so an older document prints nothing new.
+    """
+    progress = row.get('progress')
+    if not progress:
+        return ''
+    windows = '/'.join(_windows(doc))
+    return (f'{progress_text(progress)} \u00b7 completed {windows} '
+            f'{_compact(_card_series(row, "cards_ticked"))}')
 
 
 def _series(row, key):
@@ -1639,6 +1652,8 @@ def _summary_block(doc, *, merged=True):
                         + f'   {landed}'
                           f' · ticked {_card_value(widest, "cards_ticked")}'
                         + _claimed_text(summary)))
+    if progress := _progress_field(doc, summary):
+        lines.append(_field('Progress', progress))
     lines.append(_field('Review verdicts',
                         f"ACCEPT {' / '.join(_series(summary, 'verdicts_accept'))}"
                         f" · HOLD {' / '.join(_series(summary, 'verdicts_hold'))}"))
@@ -2247,6 +2262,8 @@ def _row_detail(doc, row, full, indent):
     if row.get('landed_for_others'):
         others = ' '.join(_short_ref(ref) for ref in row['landed_for_others'])
         entries.append((_DETAIL, _clip(f'{indent}  landed for others: {others}'), 'landed-for-others'))
+    if progress := _progress_field(doc, row):
+        entries.append((_DETAIL, _clip(f'{indent}  progress {progress}'), 'progress'))
     entries.extend((_DETAIL, line, 'card') for line in _card_lines(doc, row, full, indent + '  '))
     return entries
 
@@ -2423,9 +2440,11 @@ def _project_detail(doc, row):
     """What the columns cannot carry: cards started and the verdicts the window returned."""
     widest = row.get('windows')[-1] if row.get('windows') else {}
     partial = bool(widest.get('partial'))
+    progress = _progress_field(doc, row)
     return _clip(f'      started {_compact(_card_series(row, "cards_started"))}'
                  f'   ACCEPT {_value(widest.get("verdicts_accept"), partial)}'
-                 f' · HOLD {_value(widest.get("verdicts_hold"), partial)}')
+                 f' · HOLD {_value(widest.get("verdicts_hold"), partial)}'
+                 + (f' · {progress}' if progress else ''))
 
 
 def _open_entries(doc, full, actions):

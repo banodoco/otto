@@ -21,8 +21,8 @@ from otto.packs.delivery import dispatch_types
 from otto.packs.delivery.dispatch_types import ScopeGraph, workspace_scope_graph
 from otto.pulse import build_pulse, read_pulse
 from otto.pulse_render import render_pulse
-from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, PulseEventsBundle, TaskLogs,
-                               _is_stale_holder, collect_pulse_events)
+from otto.pulse_events import (STATE_LOOKBACK, AskItem, BoardCodec, CardProgress, PulseEventsBundle,
+                               TaskLogs, _is_stale_holder, collect_pulse_events, progress_text)
 from otto.task_events import TaskEvent, project_task_states
 from otto.runtime.lead_digest import comment_entry
 from otto.runtime.schedules import derive_routes
@@ -462,15 +462,17 @@ class Collected(unittest.TestCase):
     def test_a_queued_project_without_progress_leaves_the_other_ticks_as_a_floor(self):
         self.assert_ticks_survive_an_unread_project(3, QUEUED)
 
-    def test_a_wholly_covered_scope_reads_an_exact_zero(self):
+    def test_a_wholly_covered_scope_reads_an_exact_zero_tick_and_a_floor_of_zero_starts(self):
         scope_graph, events = self.collect(Reader(), task_logs=logs(a=[], b=[]))
         result = build_pulse(scope_graph, '1h', end=END, events=events)
         [window] = json.loads(result.to_json())['summary']['windows']
         self.assertEqual((window['cards_started'], window['cards_ticked']), (0, 0))
-        self.assertNotIn('cards_started_floor', window)
+        # No branch or pull request is linked, and that proves only a lower bound of starts.
+        self.assertTrue(window['cards_started_floor'])
         self.assertNotIn('cards_ticked_floor', window)
-        self.assertNotIn('\u2265', next(line for line in render_pulse(result).splitlines()
-                                        if line.startswith('Cards started')))
+        line = next(line for line in render_pulse(result).splitlines() if line.startswith('Cards started'))
+        self.assertRegex(line, r'Cards started\s+\u22650\b')
+        self.assertIn('ticked 0', line)
 
     def test_ticks_no_project_records_are_unread_and_never_zero(self):
         self.commit_table('a', FIVE_COLUMNS.replace('B-1', 'A-1'))
@@ -481,20 +483,30 @@ class Collected(unittest.TestCase):
                          {(None, False)})
         self.assertIn('ticked \u2013', render_pulse(result))
 
-    def test_starts_can_be_a_floor_while_ticks_are_exact(self):
+    def test_a_go_post_is_permission_and_starts_nothing(self):
         boards = {10: [post(1, 3, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
         scope_graph, events = self.collect(Reader(boards))
         result = build_pulse(scope_graph, end=END, events=events)
         widest = result.summary.windows[-1]
         self.assertEqual((widest.cards_started, widest.cards_started_floor,
-                          widest.cards_ticked, widest.cards_ticked_floor), (1, True, 1, False))
+                          widest.cards_ticked, widest.cards_ticked_floor), (0, True, 1, False))
         self.assertFalse(result.started_known)
         line = next(line for line in render_pulse(result).splitlines()
                     if line.startswith('Cards started'))
-        self.assertIn('\u22651', line)
+        self.assertIn('\u22650', line)
         self.assertIn('ticked 1', line)
+        # The card is still read as in hand: custody is what the GO tells.
+        self.assertEqual(rows(result)['lane:alpha'].in_progress_card_ids, ('task:a/A-2',))
 
-    def test_ticks_can_be_a_floor_while_starts_are_exact(self):
+    def test_a_board_admit_start_line_is_not_a_start(self):
+        admit = message('alpha-orchestrator', 'STATUS', 'ADMIT START [1] A-2\n\ntask: A-2')
+        boards = {10: [post(1, 1, admit)]}
+        scope_graph, events = self.collect(Reader(boards), task_logs=logs(a=[], b=[]))
+        result = build_pulse(scope_graph, '3h', end=END, events=events, scope='project:a')
+        self.assertEqual([(c.cards_started, c.cards_started_floor) for c in result.summary.windows],
+                         [(0, True)])
+
+    def test_ticks_can_be_a_floor_while_starts_are_a_floor_of_zero(self):
         self.commit_table('b', QUEUED)
         git(self.temp, 'clone', '-q', '--depth', '1', f'file://{self.root}', 'shallow')
         scope_graph, events = self.collect(Reader(), root=self.temp / 'shallow',
@@ -502,7 +514,7 @@ class Collected(unittest.TestCase):
         result = build_pulse(scope_graph, end=END, events=events)
         widest = result.summary.windows[-1]
         self.assertEqual((widest.cards_started, widest.cards_started_floor,
-                          widest.cards_ticked, widest.cards_ticked_floor), (0, False, 0, True))
+                          widest.cards_ticked, widest.cards_ticked_floor), (0, True, 0, True))
         self.assertTrue(result.started_known)
 
     def test_a_project_publishing_events_keeps_the_ticks_its_progress_column_records(self):
@@ -511,8 +523,10 @@ class Collected(unittest.TestCase):
         scope_graph, events = self.collect(Reader(), task_logs=logs(a=[claim]))
         result = build_pulse(scope_graph, end=END, events=events, scope='project:a')
         widest = result.summary.windows[-1]
+        # The claim is custody: it starts nothing, so the only start is the floor of zero.
         self.assertEqual((widest.cards_started, widest.cards_started_floor,
-                          widest.cards_ticked, widest.cards_ticked_floor), (1, False, 1, False))
+                          widest.cards_ticked, widest.cards_ticked_floor), (0, True, 1, False))
+        self.assertEqual(widest.cards_claimed, 1)
 
     def windows(self, result):
         """``{window: counts}`` of the summary the document was read for."""
@@ -557,29 +571,29 @@ class Collected(unittest.TestCase):
         self.assertFalse(any(counts.partial for counts in rows(result)['lane:alpha'].windows))
         self.assertTrue(all(counts.window in ('1h', '3h', '24h') for counts in result.summary.windows))
 
-    def test_each_window_is_judged_on_its_own_evidence(self):
-        # B's starts are unread and its only start is two hours old: the 3h window found it
-        # (a floor), the 1h window could not have, so it reads unread rather than ``≥0``.
-        boards = {20: [post(1, 2, message('beta-orchestrator', 'GO', 'task: B-1'))]}
-        scope_graph, events = self.collect(Reader(boards), task_logs=logs(a=[]))
-        result = build_pulse(scope_graph, end=END, events=events, scope='project:b',
-                             windows=('1h', '3h'))
+    def test_each_window_counts_the_first_linked_pull_request_inside_it(self):
+        # B-1's pull request opened two hours ago, its GO three: only the pull request is a
+        # start, so the 1h window holds none and the 3h window one, each a lower bound.
+        boards = {20: [post(1, 3, message('beta-orchestrator', 'GO', 'task: B-1'))]}
+        opened = review(9, 2, scope='task:b/B-1')
+        scope_graph, events = self.collect(Reader(boards), changes=[opened], task_logs=logs(a=[]))
+        result = build_pulse(scope_graph, end=END, events=events, changes=[opened],
+                             scope='project:b', windows=('1h', '3h'))
         by_window = self.windows(result)
-        self.assertEqual((by_window['1h'].cards_started, by_window['1h'].cards_started_floor), (None, False))
+        self.assertEqual((by_window['1h'].cards_started, by_window['1h'].cards_started_floor), (0, True))
         self.assertEqual((by_window['3h'].cards_started, by_window['3h'].cards_started_floor), (1, True))
         line = next(line for line in render_pulse(result).splitlines() if line.startswith('Cards started'))
-        self.assertRegex(line, r'Cards started\s+\u2013\s+\u22651\b')
+        self.assertRegex(line, r'Cards started\s+\u22650\s+\u22651\b')
 
-    def test_an_explicit_claim_hidden_by_an_earlier_go_is_still_claimed(self):
+    def test_an_explicit_claim_and_an_earlier_go_are_custody_and_start_nothing(self):
         boards = {10: [post(1, 5, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
         scope_graph, events = self.collect(Reader(boards), task_logs=logs(a=[self.claim('A-2', 2)], b=[]))
         result = build_pulse(scope_graph, end=END, events=events, scope='project:a',
                              windows=('3h', '24h'))
         narrow, wide = self.windows(result)['3h'], self.windows(result)['24h']
-        # Started is observed movement, kept at the earliest checkpoint (the GO, five hours old);
-        # claimed is custody, counted from the event before that reduction. Never summed.
+        # Claimed is custody, counted from the event; neither it nor the GO is a start.
         self.assertEqual((narrow.cards_started, narrow.cards_claimed), (0, 1))
-        self.assertEqual((wide.cards_started, wide.cards_claimed), (1, 1))
+        self.assertEqual((wide.cards_started, wide.cards_claimed), (0, 1))
         self.assertEqual((narrow.cards_claimed_floor, wide.cards_claimed_floor), (False, False))
         line = next(line for line in render_pulse(result).splitlines() if line.startswith('Cards started'))
         self.assertIn('claimed 1/1', line)
@@ -650,7 +664,7 @@ class Collected(unittest.TestCase):
                          {'started', 'landed'})
         self.assertNotIn('ticked', {point.state for point in result.checkpoints if point.card == 'A-2'})
 
-    def test_an_earlier_go_beats_the_pull_request_open_but_the_merge_is_still_its_own_landing(self):
+    def test_an_earlier_go_does_not_hide_the_pull_request_start_and_the_merge_is_its_own_landing(self):
         boards = {10: [post(1, 5, message('alpha-orchestrator', 'GO', 'task: A-2'))]}
         opened, landed = review(7, 0.8, scope='task:a/A-2'), merged(7, 0.5, scope='task:a/A-2')
         scope_graph, events = self.collect(Reader(boards), changes=[opened, landed],
@@ -658,10 +672,12 @@ class Collected(unittest.TestCase):
         result = build_pulse(scope_graph, end=END, events=events, changes=[opened, landed],
                              scope='project:a', windows=('1h', '24h'))
         hour, day = self.windows(result)['1h'], self.windows(result)['24h']
-        self.assertEqual((hour.cards_started, hour.cards_landed, hour.cards_ticked), (0, 1, 0))
+        self.assertEqual((hour.cards_started, hour.cards_landed, hour.cards_ticked), (1, 1, 0))
         self.assertEqual((day.cards_started, day.cards_landed), (1, 1))
         started = [point for point in result.checkpoints if point.card == 'A-2' and point.state == 'started']
-        self.assertEqual([point.at for point in started], [ago(5).isoformat()])
+        # The GO stays the card's custody row; only the pull request is a counted start.
+        self.assertEqual([(point.at, point.linked) for point in started],
+                         [(ago(5).isoformat(), False), (ago(0.8).isoformat(), True)])
 
     def test_a_shallow_history_floors_the_ticks_a_full_one_reads_exactly(self):
         git(self.temp, 'clone', '-q', '--depth', '1', f'file://{self.root}', 'shallow')
@@ -1422,7 +1438,7 @@ class Collected(unittest.TestCase):
             with self.subTest(window=window):
                 result = build_pulse(scope_graph, window, end=END, events=events)
                 self.assertEqual(rows(result)['lane:alpha'].in_progress_card_ids, ('task:a/A-2',))
-                self.assertEqual(rows(result)['lane:alpha'].windows[0].cards_started, None)
+                self.assertEqual(rows(result)['lane:alpha'].windows[0].cards_started, 0)
                 self.assertFalse(result.started_known)
                 evidence = [p.evidence for p in result.checkpoints if p.card == 'A-2']
                 self.assertEqual(evidence, ['GO on #10'])
@@ -1502,7 +1518,7 @@ class Collected(unittest.TestCase):
                       'card starts are unread for a, b', events.gaps)
         counts = rows(build_pulse(scope_graph, end=END, events=events))['lane:alpha'].windows
         self.assertEqual([(c.cards_started, c.cards_ticked) for c in counts],
-                         [(None, 0), (None, 1), (None, 1)])
+                         [(0, 0), (0, 1), (0, 1)])
 
         git(self.temp, 'clone', '-q', '--depth', '1', f'file://{self.root}', 'shallow')
         scope_graph, events = self.collect(Reader(), root=self.temp / 'shallow')
@@ -1739,6 +1755,68 @@ class SettledRecords(unittest.TestCase):
         self.assertTrue(any('state=all' in path for path in self.reader.paths))
         self.assertEqual([gap for gap in result.gaps if 'promotion of' in gap], [])
         self.assertIn('no adherence record', result.gaps)
+
+
+ASTRID_TABLE = (
+    '| Task / outcome | Route | Depends on | Scope | Focused proof | Progress |\n'
+    '| --- | --- | --- | --- | --- | --- |\n'
+    '| B-1 build | worker | — | x | proof | [x] merged on release/19 @ a368effed (PR org/app#7) |\n'
+    '| B-2 review stop | worker | B-1 | x | proof | [ ] [HOLD 1/1](https://example.invalid/report) |\n'
+    '| B-2.1 fix | worker | B-2 | x | proof | [x] merged on release/19 @ b479fffe (PR org/app#8) |\n'
+    '| B-3 next | worker | B-2 | x | proof | [ ] |\n')
+
+
+class TaskProgress(unittest.TestCase):
+    """``progress`` is cards accepted of all cards, from either table format, once in Pulse."""
+
+    def read(self, scope=None, astrid_table=ASTRID_TABLE):
+        temp = TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        root = Path(temp.name)
+        fixture(root)
+        (root / 'projects/b/tasks.md').write_text(astrid_table)
+        git(root, 'commit', '-qam', 'astrid table', at=ago(1))
+        workspace = load_workspace(root)
+        return read_pulse(workspace, scope=scope, end=END, sources=workspace_scope_graph(workspace),
+                          invoke=None, read=Reader({}, []), dates=lambda _, shas: {},
+                          adherence=adherence, contracts=dispatch_types, control_dir=temp.name,
+                          board_codec=CODEC)
+
+    def test_a_card_that_only_releases_its_dependents_is_not_accepted(self):
+        summary = self.read('project:b').summary
+        # B-1 and the fix B-2.1 are ticked. The held review stop B-2 releases B-3 through its
+        # ticked fix row but its own box is still open, so it is in the total and not done.
+        self.assertEqual(summary.progress, CardProgress(2, 4, 50.0))
+        self.assertEqual(json.loads(self.read('project:b').to_json())['summary']['progress'],
+                         {'done': 2, 'total': 4, 'pct': 50.0, 'partial': False})
+
+    def test_otto_checkboxes_and_astrid_progress_cells_roll_up_once_to_every_scope(self):
+        # Project a is the Otto table (A-1 ticked, A-2 open); project b the Astrid one.
+        self.assertEqual(self.read('project:a').summary.progress, CardProgress(1, 2, 50.0))
+        result = self.read()
+        self.assertEqual(result.summary.progress, CardProgress(3, 6, 50.0))
+        self.assertEqual({scope: row.progress for scope, row in rows(result).items()
+                          if scope.startswith('lane:')},
+                         {'lane:alpha': CardProgress(1, 2, 50.0), 'lane:beta': CardProgress(2, 4, 50.0)})
+        self.assertRegex(render_pulse(result, full=True),
+                         r'Progress\s+3/6 \(50\.0%\) \u00b7 completed 1h/3h/24h ')
+
+    def test_tasks_completed_read_one_figure_per_window(self):
+        # A-1 was ticked two hours ago; B-1 and B-2.1 an hour ago; the held B-2 is not accepted.
+        self.assertEqual([w.cards_ticked for w in self.read('project:a').summary.windows], [0, 1, 1])
+        summary = self.read('project:b').summary
+        self.assertEqual([w.cards_ticked for w in summary.windows], [2, 2, 2])
+        self.assertRegex(render_pulse(self.read('project:b'), full=True),
+                         r'Progress\s+2/4 \(50\.0%\) \u00b7 completed 1h/3h/24h 2/2/2')
+
+    def test_an_unreadable_table_leaves_progress_unread_and_the_rest_partial(self):
+        # A blank line cuts the header from its rows: the table is refused, not read as empty.
+        cut = ASTRID_TABLE.replace('| --- | --- | --- | --- | --- | --- |\n',
+                                   '| --- | --- | --- | --- | --- | --- |\n\n', 1)
+        self.assertIsNone(self.read('project:b', astrid_table=cut).summary.progress)
+        partial = self.read(astrid_table=cut).summary.progress
+        self.assertEqual(partial, CardProgress(1, 2, 50.0, partial=True))
+        self.assertEqual(progress_text(partial), '\u22651/2 (50.0%)')
 
 
 class HolderIdentity(unittest.TestCase):

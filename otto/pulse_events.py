@@ -74,10 +74,16 @@ Document rules:
   once) inside the document's scope whose card starts or ticks were not wholly covered, so
   a count over them is at best a floor; they are absent when the scope is covered. A gap
   about them names only these, never a project outside the scope.
-* ``started_known`` is ``False`` when card starts were not observed for every
-  project the document covers, so its summary's ``cards_started`` is a lower bound or,
-  where nothing could observe a start, null; ``omitted`` counts the rows
-  :meth:`PulseV2.to_json` dropped, per table.
+* ``started_known`` is ``False`` when card custody (claims) was not observed for every
+  project the document covers, so its summary's ``in_progress_cards`` is a lower bound;
+  ``omitted`` counts the rows :meth:`PulseV2.to_json` dropped, per table.
+* A window's ``cards_started`` counts a card only from the first task branch or pull
+  request linked to it. A claim, a ``GO``, an ``ADMIT START`` line or a ``did-ref`` is
+  custody or permission, never execution, so the count is always a lower bound
+  (``cards_started_floor``) and reads ``null`` only when the scope holds no project.
+* A row's ``progress`` (:class:`CardProgress`) is ``done`` of ``total`` cards, counting a
+  card done only once its own status is a ticked box; a card that merely releases a
+  dependent is not. It is omitted where no task table of the scope was read.
 * ``host_tooling`` is the *other* answer about the host ``host_healthy`` observes: the
   tooling on it, ``ready``, ``failed`` or ``unknown``, and absent when the read carried
   no readiness record. A reachable, running host with failed tooling is still
@@ -100,7 +106,7 @@ Document rules:
   absent is "nothing to say or not computed" and never a counted zero: a row's
   ``flow`` (:class:`CardFlow`) and ``bottleneck_ids``; a window's
   ``merged_direct``, ``cards_started_floor``, ``cards_ticked_floor``, ``cards_claimed``
-  and ``cards_claimed_floor``; a change row's
+  and ``cards_claimed_floor``; a row's ``progress``; a change row's
   ``landing``; an open row's :class:`OpenPull`
   keys; and the document's :data:`OPTIONAL_DOCUMENT_KEYS`.
 * ``bottlenecks`` says what a scope's movement hides. It is its own axis and
@@ -290,6 +296,10 @@ class CardCheckpoint:
     pr: str | None = None
     verdict: str | None = None
     workspace: str = ''
+    #: On a ``started`` row: it is the first task branch or pull request linked to the card,
+    #: the only evidence a window's ``cards_started`` counts. A claim, ``GO`` or ``did-ref``
+    #: row is custody, never linked. Omitted from the JSON while ``False``.
+    linked: bool = False
 
 
 @dataclass(frozen=True)
@@ -644,7 +654,8 @@ class WindowCounts:
     count is one nothing could observe. Each window is judged on its own evidence, so
     a narrow window nothing in it could count reads ``None`` where a wider one that
     found a hit reads a floor. ``cards_claimed`` is custody (a ``claim`` event), apart
-    from ``cards_started`` (observed movement) and ``cards_ticked`` (acceptance).
+    from ``cards_started`` (the first linked task branch or pull request, always a
+    lower bound) and ``cards_ticked`` (acceptance).
     """
 
     window: str
@@ -672,6 +683,41 @@ class WindowCounts:
     def __post_init__(self):
         if not 0 <= self.merged_direct <= self.merged_product:
             raise ValueError(f'{self.window}: merged_direct is not a part of merged_product')
+
+
+@dataclass(frozen=True)
+class CardProgress:
+    """``done`` of ``total`` cards of a scope, each counted once.
+
+    A card is done only when its own status is a ticked box: releasing a dependent
+    (a consumed ``HOLD`` whose fix rows are ticked) is not acceptance. Removed cards
+    are in neither number. ``pct`` is ``done / total`` to one decimal, rounded half
+    up from the integers, and ``None`` with no cards. ``partial`` marks that a
+    project of the scope had no readable task table, so both numbers leave it out.
+    """
+
+    done: int
+    total: int
+    pct: float | None = None
+    partial: bool = False
+
+    def __post_init__(self):
+        if not 0 <= self.done <= self.total:
+            raise ValueError(f'progress {self.done}/{self.total}: done is not a part of total')
+
+    @classmethod
+    def of(cls, done: int, total: int, partial: bool = False) -> 'CardProgress':
+        tenths = (2000 * done + total) // (2 * total) if total else None
+        return cls(done, total, None if tenths is None else tenths / 10, partial)
+
+
+def progress_text(progress) -> str:
+    """``2/4 (50.0%)``; ``0/0`` with no cards; ``≥`` when a project was unread. Takes a
+    :class:`CardProgress` or its JSON object."""
+    get = progress.get if isinstance(progress, dict) else lambda key: getattr(progress, key)
+    pct = get('pct')
+    text = f"{get('done')}/{get('total')}" + ('' if pct is None else f' ({pct:.1f}%)')
+    return f'\u2265{text}' if get('partial') else text
 
 
 @dataclass(frozen=True)
@@ -710,11 +756,13 @@ class ChildRow:
     #: ``affected_scopes``. A row's own ``state`` never reads them, so a lane that merged
     #: lately stays ``MOVING`` while an unresolved dependency still shows here.
     obligation_ids: tuple[str, ...] = ()
+    #: Cards done of all, from the task tables; ``None`` where no table was read.
+    progress: CardProgress | None = None
 
 
 #: Row and ask keys emitted only when they say something.
 _OPTIONAL_ROW_KEYS = ('overdue_jams', 'waiting_projects_count', 'heard_read', 'flow',
-                      'bottleneck_ids', 'obligation_ids')
+                      'bottleneck_ids', 'obligation_ids', 'progress')
 
 
 def _drop_unsaid(row):
@@ -949,6 +997,9 @@ class PulseV2:
                     *document['interventions'], *document['bottlenecks']):
             if not row['workspace']:
                 del row['workspace']
+        for row in document['checkpoints']:
+            if not row['linked']:
+                del row['linked']
         for row in document['interventions']:
             for key in ('claimant', 'attempt_deadline'):
                 if not row[key]:
@@ -1069,6 +1120,9 @@ class PortfolioWorkspaceRow:
     error: str = ''
     board: str = ''
     boards_unread: int | None = 0
+    #: Its summary's ``progress``: cards done of all, ``None`` where no task table was read.
+    tasks_done: int | None = None
+    tasks_total: int | None = None
 
 
 @dataclass(frozen=True)
@@ -1125,6 +1179,9 @@ class PortfolioDocument:
         A stall row names only the bottlenecks this document lists for its workspace.
         """
         document = dict(schema=PORTFOLIO_SCHEMA, **asdict(self))
+        for row in document['workspaces']:
+            if row['tasks_total'] is None:
+                del row['tasks_done'], row['tasks_total']
         listed = {(row['workspace'], row['id']) for row in document['bottlenecks']}
         for row in document['stalls']:
             if not row.get('flow'):
@@ -3157,13 +3214,13 @@ class _Points:
         self.custody[card].append(('released', (at, order)))
 
     def add(self, card, state, at, evidence, *, pr=None, verdict=None, stands=True,
-            reopens=False, order=-1):
+            reopens=False, order=-1, linked=False):
         if reopens:
             self.restarts[card] = max((at, order), self.restarts.get(card, (at, order)))
         if stands:
             self.custody[card].append((state, (at, order)))
         self.every.append((card, state, at, evidence, stands))
-        key = (card, state, verdict, pr if state == 'landed' else None)
+        key = (card, state, verdict, pr if state == 'landed' else None, linked)
         held = self.rows.get(key)
         if held is None or at < held[0]:
             self.rows[key] = (at, evidence, pr)
@@ -3594,7 +3651,7 @@ def _change_points(changes, known, opened, points):
                 continue
             if change.step == 'in-review' and change.id in opened:
                 evidence = f'open PR #{number}'
-            points.add(card, 'started', change.at, evidence, pr=pr, stands=stands)
+            points.add(card, 'started', change.at, evidence, pr=pr, stands=stands, linked=True)
         elif not change.promoted:
             if change.role == 'deliverable':
                 points.add(card, 'landed', change.at, evidence, pr=pr)
@@ -4332,19 +4389,21 @@ def collect_pulse_events(workspace, *, graph, changes, since: datetime, end: dat
     running = {card.id for card in cards if card.state in ('in_progress', 'in_review')}
     by_id = {*merged, *pulls}
 
-    def checkpoint(card, state, at, evidence, pr, verdict):
+    def checkpoint(card, state, at, evidence, pr, verdict, linked=False):
         return CardCheckpoint(card=card.partition('/')[2], project='project:' + card[5:].partition('/')[0],
                               state=state, evidence=evidence, at=at.isoformat(),
-                              pr=pr if pr in by_id else None, verdict=verdict, workspace=name)
+                              pr=pr if pr in by_id else None, verdict=verdict, workspace=name,
+                              linked=linked)
 
-    checkpoints = [checkpoint(card, state, at, evidence, pr, verdict)
-                   for (card, state, verdict, _), (at, evidence, pr) in points.rows.items()
+    checkpoints = [checkpoint(card, state, at, evidence, pr, verdict, linked)
+                   for (card, state, verdict, _, linked), (at, evidence, pr) in points.rows.items()
                    if card in known and at < end and (since <= at or card in running)]
     for card in cards:
         if card.state != 'in_review':
             continue
         for draft, key in reviewing[card.id]:
-            row = checkpoint(card.id, 'started', pulls[key]['since'], f'open PR #{_number(key)}', key, None)
+            row = checkpoint(card.id, 'started', pulls[key]['since'], f'open PR #{_number(key)}', key, None,
+                             linked=True)
             if not draft and row not in checkpoints:
                 checkpoints.append(row)
     checkpoints.sort(key=lambda row: (row.at, row.project, row.card, row.state))

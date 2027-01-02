@@ -16,7 +16,7 @@ from otto.pulse import duration
 from otto.pulse_events import (BOTTLENECK_KINDS, CARD_STATES, CHANGE_ROW_KEYS, CHECKPOINT_STATES,
                                OPTIONAL_DOCUMENT_KEYS, PORTFOLIO_SCHEMA, REVIEW_STATES, SCOPE_KINDS,
                                STATES, VERDICTS, AskItem, BlockerItem, Bottleneck, BranchCheck,
-                               CardCheckpoint, CardFlow, CardRow, CheckContext, ChildRow, Concern,
+                               CardCheckpoint, CardFlow, CardProgress, CardRow, CheckContext, ChildRow, Concern,
                                Dependency, InterventionRow, JoinRecord, Obligation, OpenPull,
                                PortfolioDocument, PortfolioWorkspaceRow, PulseV2, StaleWait,
                                UnownedScope, WindowCounts, _blockers, _Declared, _Post,
@@ -56,6 +56,8 @@ def child(row):
     values['windows'] = tuple(WindowCounts(**counts) for counts in row['windows'])
     if 'flow' in row:
         values['flow'] = CardFlow(**tupled(row['flow'], 'unread_projects'))
+    if 'progress' in row:
+        values['progress'] = CardProgress(**row['progress'])
     return ChildRow(**values)
 
 
@@ -268,8 +270,10 @@ class PulseV2Contract(unittest.TestCase):
                                 if since <= instant(p['at']) < end and card_id(p) in row['card_ids']]
                         for state in ('started', 'landed', 'ticked'):
                             if counts[f'cards_{state}'] is not None:
+                                # A start is counted only from the branch or pull request linked to it.
                                 self.assertEqual(counts[f'cards_{state}'], len(
-                                    {card_id(p) for p in seen if p['state'] == state}), state)
+                                    {card_id(p) for p in seen if p['state'] == state
+                                     and (state != 'started' or p.get('linked'))}), state)
                         for verdict in VERDICTS:
                             self.assertEqual(counts[f'verdicts_{verdict.lower()}'],
                                              sum(p['verdict'] == verdict for p in seen), verdict)
@@ -286,13 +290,6 @@ class PulseV2Contract(unittest.TestCase):
                     self.assertIsNone(row['jammed_by'])
                 for row in document['open_prs']:
                     self.assertIn(row['review_state'], REVIEW_STATES)
-
-    def test_started_known_reads_the_summarys_own_coverage(self):
-        for zoom, document in SAMPLE.items():
-            with self.subTest(zoom=zoom):
-                unknown = [counts for counts in document['summary']['windows']
-                           if counts['cards_started'] is None or counts.get('cards_started_floor')]
-                self.assertEqual(document['started_known'], not unknown)
 
     def test_an_ask_names_its_lead_and_the_watchers_beyond_it(self):
         for zoom, document in SAMPLE.items():
@@ -335,7 +332,7 @@ class PulseV2Contract(unittest.TestCase):
         self.assertEqual([field.name for field in fields(PortfolioWorkspaceRow)],
                          ['workspace', 'repo', 'status', 'verdict', 'merged_product', 'merged_records',
                           'open_prs', 'asks_for_viewer', 'stalls', 'pieces_active', 'error', 'board',
-                          'boards_unread'])
+                          'boards_unread', 'tasks_done', 'tasks_total'])
         self.assertEqual([field.name for field in fields(PortfolioDocument)],
                          ['as_of', 'read_s', 'windows', 'viewer', 'complete', 'workspaces', 'asks',
                           'stalls', 'gaps', 'omitted', 'inboxes_unread', 'watching',

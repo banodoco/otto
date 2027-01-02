@@ -19,7 +19,8 @@ from unittest import mock
 from otto import cli, gh, templates
 from otto.config import load_workspace
 from otto.packs.delivery.dispatch_types import workspace_scope_graph
-from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, ChildRow, Dependency, Drag,
+from otto.pulse_events import (NO_ACTION, AskItem, Bottleneck, BranchCheck, CardProgress, ChildRow,
+                               Dependency, Drag,
                                InterventionRow, Obligation, ProofRow, PulseV2, UnknownViewer,
                                WindowCounts, age_text)
 from otto import pulse_portfolio as portfolio
@@ -503,7 +504,8 @@ def child(scope, state, action='', bottleneck_ids=()):
 
 def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
            interventions=lambda name: (), unread=0, state='QUIET', bottlenecks=lambda name: (),
-           bases=lambda name: (), shown=None, obligations=lambda name: (), tooling=lambda name: None):
+           bases=lambda name: (), shown=None, obligations=lambda name: (), tooling=lambda name: None,
+           progress=lambda name: None):
     """A member reader answering from fixtures, as the workspace named by its checkout.
 
     ``bottlenecks`` is the member's own table; ``shown`` the ids its row names, ``None``
@@ -518,7 +520,7 @@ def reader(asks=lambda name: (), children=lambda name: (), gaps=lambda name: (),
             scope=f'workspace:{name}', generated_at=end.isoformat(), windows=windows,
             summary=ChildRow(scope=f'workspace:{name}', kind='workspace', parent=None,
                              state=state, windows=counts(1), open_prs=2, wakes=None,
-                             last_heard_s=None, bottleneck_ids=named),
+                             last_heard_s=None, bottleneck_ids=named, progress=progress(name)),
             children=tuple(children(name)), asks=tuple(asks(name)), gaps=tuple(gaps(name)),
             interventions=tuple(interventions(name)), boards_unread=unread,
             bottlenecks=listed, base_checks=tuple(bases(name)), obligations=tuple(obligations(name)),
@@ -602,6 +604,20 @@ class CombineTests(Fixture):
              found['hub'].asks_for_viewer), (2, 2, 0))
         shown, = [row for row in result.document.asks if row['subject'] == 'ship it']
         self.assertEqual(shown['workspace'], 'beta')
+
+    def test_each_workspace_row_carries_the_cards_it_has_done_and_the_hub_adds_them_up(self):
+        self.members('alpha', 'beta')
+        done = {'alpha': CardProgress.of(3, 4), 'beta': None}
+        result = self.read(read_member=reader(progress=done.get))
+        found = rows(result)
+        self.assertEqual([(found[n].tasks_done, found[n].tasks_total) for n in ('alpha', 'beta')],
+                         [(3, 4), (None, None)])
+        emitted = {row['workspace']: row for row in json.loads(portfolio.portfolio_json(result.document))['workspaces']}
+        self.assertEqual((emitted['alpha']['tasks_done'], emitted['alpha']['tasks_total']), (3, 4))
+        self.assertNotIn('tasks_done', emitted['beta'])
+        text = portfolio.render_portfolio(result)
+        self.assertIn(' \u00b7 done 3/4', text)
+        self.assertRegex(text, r'alpha\s.*done 3/4')
 
     def test_a_viewer_one_member_does_not_declare_is_still_read_there(self):
         self.members('alpha', 'beta')
