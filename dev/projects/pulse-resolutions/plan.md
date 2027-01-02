@@ -2,20 +2,20 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-project-pulse-resolutions; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../strategy.md) · No lane declared
+[Strategy](../../strategy.md) · [Organisations from Otto](../../releases/organisations.md) (active) → [Runtime and allocation](../../releases/organisations/briefs/runtime-and-allocation.md) (running)
 <!-- block:delivery-links:end -->
 
 **Project:** Pulse resolutions
 
 **Goal:** Give each holder one checklist showing what Pulse flagged, who owes the next move, what they tried and which check proved the problem went away.
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** `runtime-and-allocation-orchestrator` on [#590](https://github.com/banodoco/otto/issues/590), placed by the owner's ruling of 2 January 2027 ([`#590/8306008697`](https://github.com/banodoco/otto/issues/590#issuecomment-8306008697)).
 
 **Estimate:** Four delivery cards and two independent review stops. Re-estimate after the first replay measures how much history already survives.
 
-**Waiting on:** Lead placement recommendation, owner decision on scope and hourly coverage, then a separate run start.
+**Waiting on:** `RES-1` may start. `RES-2`–`RES-4` stay held until `RES-1` is accepted **and** the custody transfer for `otto/pulse_events.py`, `otto/pulse.py`, `otto/pulse_review_cli.py`, `otto/pulse_review_sources.py`, `otto/pulse_reviews.py` and `otto/packs/boards/reviews.py` is recorded on [#590](https://github.com/banodoco/otto/issues/590); [#1243](https://github.com/banodoco/otto/issues/1243) keeps single-writer custody until then, and its park is unchanged.
 
 [Evidence and decisions](inputs.md) · [Task cards](tasks.md) · [Source and proof map](sources.md)
 

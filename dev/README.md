@@ -12,6 +12,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 <!-- Generated view: now; sources: otto.toml, project plan.md and inputs.md files. Do not edit. -->
 ### Active projects
 
+- [Action-first role check-ins](projects/action-first-role-checkins/plan.md)
 - [Agent hosts and boards](projects/agent-hosts-and-boards/plan.md)
 - [Backstop empirical loop](projects/backstop-empirical-loop/plan.md)
 - [Comms lines and CLI](projects/comms-lines-and-cli/plan.md)
@@ -26,6 +27,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Headless runtime and relay boundary](projects/p4-headless-runtime-and-relay-boundary/plan.md)
 - [Fast Pulse and shared GitHub reads](projects/pulse-read-performance/plan.md)
 - [Pulse recovery and verified outcomes](projects/pulse-recovery/plan.md)
+- [Pulse resolutions](projects/pulse-resolutions/plan.md)
 - [Role appointments across local and AWS hosts](projects/role-appointments/plan.md)
 - [Shared GitHub reads](projects/shared-github-reads/plan.md)
 - [Software development template](projects/software-development-template/plan.md)

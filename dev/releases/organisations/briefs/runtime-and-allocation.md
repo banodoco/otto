@@ -2,7 +2,7 @@
 
 <!-- block:delivery-links:start -->
 <!-- Generated view: delivery-links-lane-runtime-and-allocation; sources: release, lane and project records. Do not edit. -->
-[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [Declarable roles, check-ins and reminders](../../../projects/unified-role-schedules/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
+[Strategy](../../../strategy.md) · [Organisations from Otto](../../organisations.md) (active) · [Action-first role check-ins](../../../projects/action-first-role-checkins/plan.md) · [Model allocation and cross-workspace transfer](../../../projects/model-allocation-and-transfer/plan.md) · [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [Pulse resolutions](../../../projects/pulse-resolutions/plan.md) · [Declarable roles, check-ins and reminders](../../../projects/unified-role-schedules/plan.md) · [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md)
 <!-- block:delivery-links:end -->
 
 **Lane:** runtime-and-allocation
@@ -41,6 +41,8 @@ Two projects deliver this. **[Model allocation and cross-workspace transfer](../
 | [Workspace runtime and coordination](../../../projects/workspace-runtime-and-coordination/plan.md) · [tasks](../../../projects/workspace-runtime-and-coordination/tasks.md) | [PR #583](https://github.com/banodoco/otto/pull/583) landed the plan. WR-1 supplies the runtime contract. Its RS1 review gates both WR-2 and WR-4. WR-3 and WR-5 can proceed independently on their own assignments. R requires all nine cards. | `runtime-and-allocation/<card>` from main |
 | [Otto Hub Chat](../../../projects/otto-hub-chat/plan.md) · [tasks](../../../projects/otto-hub-chat/tasks.md) | Lead placement [#590/7936723963](https://github.com/banodoco/otto/issues/590#issuecomment-7936723963) (recorded here per [inputs](../../../projects/otto-hub-chat/inputs.md#reconciled-findings-hc-2)). `HC-4b.1`–`HC-4b.6` landed and `HC-1`/`RS1`/`RS2`/`HC-2` are reconciled; `HC-4c.1` and `HC-4c.3` are Otto-side and proceed now, as does the **minimum `HC-3`** offline contact resolver (`HC-2` ticked, no live credential required). Only the live-release cards wait on grants (Hub write/PR, AWS staging, private Railway, coordinator identity) and on the `P4-2` coordination adapter (`HC-4c.2`). | `runtime-and-allocation/<card>` from main |
 | [Declarable roles, check-ins and reminders](../../../projects/unified-role-schedules/plan.md) · [tasks](../../../projects/unified-role-schedules/tasks.md) | **Active — `URS-1` dispatching.** The owner's placement ruling ([`#174/8246032658`](https://github.com/banodoco/otto/issues/174#issuecomment-8246032658), 31 December 2026) decides `URS-D1` (the next eligible pull inside `WIP ≤ 8`, no displacement) and the recommended `URS-D2` defaults. `URS-2` to `URS-4` wait on `URS-D4`, `URS-D3` and `URS-D5`; schedule-reader custody is reconciled against `WR-4` and `HC-4b.5` before either is edited. | `runtime-and-allocation/<card>` from main |
+| [Action-first role check-ins](../../../projects/action-first-role-checkins/plan.md) · [tasks](../../../projects/action-first-role-checkins/tasks.md) | **Placed — `RC-1` and `RC-2` ready.** The owner's ruling of 2 January 2027 ([`#590/8306008697`](https://github.com/banodoco/otto/issues/590#issuecomment-8306008697)) places the pack here and records that nothing further is awaited before a start. `RC-1` and `RC-2` start independently; `RS1` gates `RC-3`, which owns the one composer writer; `R` closes over the combined head. `#176` stays paused. | `runtime-and-allocation/<card>` from main |
+| [Pulse resolutions](../../../projects/pulse-resolutions/plan.md) · [tasks](../../../projects/pulse-resolutions/tasks.md) | **Placed — `RES-1` only.** The same ruling places the pack here and allows `RES-1` (isolated fixture plus its `RS1` review) to start. `RES-2` to `RES-4` stay held until `RES-1` is accepted and the custody transfer for the six Pulse and reviews modules is recorded on [#590](https://github.com/banodoco/otto/issues/590); [#1243](https://github.com/banodoco/otto/issues/1243) keeps single-writer custody and its park until then. | `runtime-and-allocation/<card>` from main |
 
 **Branch policy:** `direct-to-main` — each card opens its own PR to `main` from an isolated `runtime-and-allocation/<card>` branch, cut from current `main`. A card writes no other branch. Integration takes each accepted, reviewed card from its PR.
 
@@ -58,6 +60,8 @@ The cards in each project's tasks table are the queue. Do not copy them here.
 - [Model allocation and cross-workspace transfer tasks](../../../projects/model-allocation-and-transfer/tasks.md)
 - [Workspace runtime and coordination tasks](../../../projects/workspace-runtime-and-coordination/tasks.md)
 - [Otto Hub Chat tasks](../../../projects/otto-hub-chat/tasks.md)
+- [Action-first role check-ins tasks](../../../projects/action-first-role-checkins/tasks.md)
+- [Pulse resolutions tasks](../../../projects/pulse-resolutions/tasks.md)
 
 ## Changing a plan
 
@@ -117,3 +121,5 @@ The lane's host and `:45` window are declared once, above. Reading this brief or
 | includes-project | project:workspace-runtime-and-coordination | included |
 | includes-project | project:otto-hub-chat | included |
 | includes-project | project:unified-role-schedules | included |
+| includes-project | project:action-first-role-checkins | included |
+| includes-project | project:pulse-resolutions | included |
