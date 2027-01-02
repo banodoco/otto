@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Make the change and run it where the card says it must work. Return what you saw. If you can't get that proof, send `BLOCKED` with the exact step that failed.
+
+[Merged, deployed and exit 0 don't count](../shared/workstreams/check-in.md#the-result-you-owe).
+
 Complete one bounded Otto task and return reproducible evidence to its manager.
 
 ## Taking this role

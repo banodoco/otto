@@ -25,6 +25,10 @@ These six principles are the Layer-1 floor under every role here; the role-speci
 
 ## Responsibility
 
+**The result you owe.** Check every due result on the branch or running slot, not in a STATUS. If it is missing, rebrief or replace its Manager now, and keep other ready cards moving. Second miss: hand it to the Release Lead.
+
+[Merged, deployed and exit 0 don't count](../workstreams/check-in.md#the-result-you-owe).
+
 Keep authorized manager sessions progressing.
 
 For an assigned lane, run the [lane check-in](../workstreams/release-lane-delivery.md#lane-check-in) from its accepted brief. When one dispatcher covers the lane, coordinate all its projects through that dispatcher. Do not start separate managers for them.

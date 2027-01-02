@@ -34,6 +34,14 @@ The one contract, stated here and repeated verbatim in [coordination](coordinati
 
 The `check-in:` grammar (`otto/checkin.py`, the authority for the line) carries no evidence field, so a legacy line with nothing below it parses unchanged and its coverage reads **incomplete** — a reader never invents the missing evidence. The clauses are elaborated below: silence in [Fast Pulse and Deep Dive](#fast-pulse-and-deep-dive), the idle line in [Labeled-line rules](#labeled-line-rules), and counts and evidence in [Where STATUS is written](#where-status-is-written-and-how-the-four-labels-read).
 
+## The result you owe
+
+You are done when you have seen the result working where it is used. Merged, deployed and exit 0 don't count. If you can't check it, it isn't proven.
+
+If your result, or one owed by the level directly below you, is missing when due, act before you post: change the method or the holder, and keep the original due time. On a second miss, the level above takes it over. You hold it until they accept.
+
+Each role's own line is on its page: [Worker](../roles/worker.md), [Manager](../roles/manager.md), [Orchestrator](../roles/orchestrator.md), [Lead](../roles/leader.md), [Initiative Lead](../roles/initiative-lead.md), [Chairman](../roles/chairman.md), [Backstop](../roles/mr-backstop.md).
+
 ## Report by role
 
 Leads, orchestrators, managers and the [Chairman](../roles/chairman.md) post one STATUS on their own board at their [check-in cadence](../settings.md#check-in-cadence) when something changed, within the [status size](../settings.md#status-size); an unchanged Fast Pulse posts nothing — with a loop open it reposts the ledger only when a loop changes or comes due, or the 12-hour repost is owed ([closed-loop carry-over](#closed-loop-carry-over)). It lists what was acted on since the last update, replacing standalone ACKs. Packets and bounded workers post only milestones: early STATUS, READY-*, BLOCKED and DONE as applicable to their assignment. Post each message once under [routing](coordination.md#message-routing). For packet status fields follow [boards](boards.md#check-ins-and-liveness). The Chairman's own board carries its flow decisions and machinery findings, not a lane's delivery; the [meta check-in](chairman-meta-checkin.md) is the pass, this report is its record.
@@ -113,9 +121,9 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 | An action that is still `due` | Someone is on it. Leave it alone. |
 | `SILENT`, `DARK`, `JAMMED` or an open block, with `NO RECORDED ACTION` | If it is yours, [route the repair](#own-the-outcome-delegate-the-engineering) in this pass. An action you finish now needs no post; if the repair will outlast this pass, launch it, then post one `INTERVENTION`. |
 | `LATE`, or `fix landed … still …`, for the first time | If it is yours, change what is being done or who does it, then replace the record. |
-| The same after a replacement | Escalate one level. |
+| The same after a replacement | The level above takes it over. |
 | `STALE WAIT` | Correct the record it names, **yourself and in this pass** — a one-line `plan.md` fix is a tiny records pull request you open, never a request bounced to the owner. |
-| Your own `expect` has newly expired without proof, even if the scope is moving | Change holder or method; on a second miss escalate. Only if the new action is launched, outlasts this pass, has a supported proof (`pr:`, `closed:`, or `card:`) and has no current intervention, post one `INTERVENTION` (one record per distinct action, full `owner/repo#N` for PRs, keep the 12h intervention deadline distinct from longer loop promises) and link it below `LOOP:`. Otherwise carry or replace the existing record. |
+| Your own `expect` has newly expired without proof, even if the scope is moving | Change holder or method and keep the original due time; on a second miss the level above takes it over ([the result you owe](#the-result-you-owe)). Only if the new action is launched, outlasts this pass, has a supported proof (`pr:`, `closed:`, or `card:`) and has no current intervention, post one `INTERVENTION` (one record per distinct action, full `owner/repo#N` for PRs, keep the 12h intervention deadline distinct from longer loop promises) and link it below `LOOP:`. Otherwise carry or replace the existing record. |
 | A loud `BOTTLENECKS` line | It is advice, not a stall, and the scope above it may read `MOVING` — [act on the entry it names](#act-on-a-bottleneck) if the move is yours. |
 | `MOVING`, `IDLE`, `QUIET`, `GATED`, `DRY` or `WORKED` | Post no `INTERVENTION`, unless the same row lists a loud `BOTTLENECKS` entry you own — then [act on that bottleneck](#act-on-a-bottleneck). Dispatch ready work as usual. |
 
@@ -133,7 +141,7 @@ Keep the default windows: a narrower `--window` also hides older asks and interv
 
 **Escalate** with one `REQUEST` that links the record, sent one level up, or to the Chairman for machinery. Add a `LOOP:` line with `owner=` that role. The `LOOP:` line is what puts it under their `NEEDS YOU`; a `REQUEST` alone does not. They take over by replacing the record.
 
-**Moved deadlines.** The original due time is never moved or replaced: it stays on record beside every later one ([fixed time](#own-the-outcome-delegate-the-engineering)). A new attempt's own deadline needs new evidence, a new holder or a new method. Setting a second one without any of them is a second miss: write `RE_STALLED` and escalate. Set `expect` after the holder's next wake, with time to do the work.
+**Moved deadlines.** The original due time is never moved or replaced: it stays on record beside every later one ([fixed time](#own-the-outcome-delegate-the-engineering)). A new attempt's own deadline needs new evidence, a new holder or a new method. Setting a second one without any of them is a second miss: write `RE_STALLED` and the level above takes the work over ([the result you owe](#the-result-you-owe)). Set `expect` after the holder's next wake, with time to do the work.
 
 Never post another `INTERVENTION` to say one is still running or has worked. The pulse shows both.
 
@@ -325,7 +333,7 @@ Start each on its own line, with no bullet or label before it, or the pulse cann
 
 1. **The launcher carries the loop.** The role that launched the unblock carries it **even when someone else must act** — a loop is never handed off by naming a different holder in `owner`. Only a confirmed custody transfer moves it, and then the new holder carries it.
 2. **Only the `expect` artifact closes it.** Partial movement stays `PENDING` with a **new** `expect`; a nudge, a re-ping or a promise is **never** a receipt and never closes a loop.
-3. **First missed `expect` → change holder or mechanism. Second missed `expect` → escalate one level.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the escalation is recorded in the same line.
+3. **First missed `expect` → change holder or mechanism, keeping the original due time. Second missed `expect` → the level above takes it over.** A third nudge on the same loop is never the answer; the state becomes `RE_STALLED` and the change or the takeover is recorded in the same line ([the result you owe](#the-result-you-owe)).
 4. **Omitting an open loop from a ledger you repost counts as `DROPPED`.** A loop you opened and left out of the next full ledger is read as abandoned, not as closed — an unreported loop is a finding against you, and the reader counts loops from the lines, never from the prose.
 
 **Repost cadence.** Repost the **full** `LOOP:` ledger — every open loop in one post, with a `resolved:` line for each one closed — **when a loop changes or comes due, and at least every 12 hours while any loop is open**. A `STATUS` that carries `LOOP:` lines is your whole ledger for that run on that board; a `STATUS` that carries none (an hourly heartbeat, a check-in with nothing to add) leaves the ledger as last posted: it neither closes a loop nor reads as dropping one, each loop keeps its first due time, and an overdue loop stays loud as `LATE` on every read. Pulse reads ledgers up to 24 hours old, so reposting at least every 12 hours means one missed slot never lets a live loop fall out of the read.

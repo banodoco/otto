@@ -7,6 +7,10 @@ skill: true
 
 ## Responsibility
 
+**The result you owe.** Check every due result on the branch or running slot, not in a STATUS. If it is missing, rebrief or replace its Manager now, and keep other ready cards moving. Second miss: hand it to the Release Lead.
+
+[Merged, deployed and exit 0 don't count](../shared/workstreams/check-in.md#the-result-you-owe).
+
 Coordinate Otto projects in one lane and unblock dependencies within the lane brief.
 
 ## Taking this role
