@@ -49,6 +49,7 @@ from otto.hosts.fleet_quota_writer import (
     FleetRequest,
     InjectedCrash,
     ProtectedFleetConfig,
+    RenewalRequest,
     TransferRequest,
     WriterIdentity,
 )
@@ -318,6 +319,15 @@ class Fixture(unittest.TestCase):
         return result
 
     # ----- observation ---------------------------------------------------------------------
+
+    def renewal(self, claim):
+        """A renewal of ``self.alloc`` exactly as recorded, presented by ``claim``."""
+
+        held = self.store.allocation(self.alloc)
+        return RenewalRequest(
+            allocation_id=held.allocation_id, expected_version=held.version, demand=held.demand,
+            identity=held.identity, provider_host_id=held.provider_host_id, holder=held.holder,
+            requester=claim.actor, demand_observed_at=self.clock(), authority_token=claim.token)
 
     def effects(self):
         """Every durable and external effect, so 'nothing happened' is one comparison."""
@@ -1019,6 +1029,7 @@ class PrivilegedOperations(Fixture):
                                                                          authority_token=claim.token)),
                            ("grow_disk", lambda: fleet.reserve_disk_growth(self.alloc, 10, claim.token,
                                                                            actor=claim.actor)),
+                           ("renew", lambda: fleet.renew_lease(self.renewal(claim))),
                            *((("handover", lambda: fleet.record_handover(self.alloc, new_holder=claim.actor,
                                                                          authority_token=claim.token)),)
                              if handover else ())):
@@ -1034,7 +1045,7 @@ class PrivilegedOperations(Fixture):
         self.assertEqual(refused["appoint_lane"], "not-eligible")
         self.assertEqual(refused["approve_dispatcher"], "not-eligible")
         self.assertEqual(refused["close"], "not-eligible")
-        for name in ("stop", "release", "cancel", "grow_disk", "handover"):
+        for name in ("stop", "release", "cancel", "grow_disk", "handover", "renew"):
             self.assertEqual(refused[name], "not-authorised", name)
 
     def test_a_lane_holder_the_ledger_never_named_may_do_none_of_it_either(self):
@@ -1042,10 +1053,13 @@ class PrivilegedOperations(Fixture):
         refused = self.refused(self.orla, limited, handover=False)      # holding is not provisioning
         for name in ("appoint_lane", "approve_dispatcher", "close"):
             self.assertNotIn(refused[name], (None, ""), name)
-        for name in ("stop", "release", "cancel", "grow_disk"):
+        for name in ("stop", "release", "cancel", "grow_disk", "renew"):
             self.assertEqual(refused[name], "not-authorised", name)
         # The Lead, whom the ledger does name, still can.
         self.assertTrue(limited.coordinator.approve_dispatcher(self.rita, "dispatch-1", self.demand).ok)
+        self.clock.advance(60)
+        renewed = limited.fleet.renew_lease(self.renewal(self.rita))
+        self.assertEqual(renewed.allocation.lease_expires_at, self.clock() + renewed.allocation.ask.lease_seconds)
 
     def test_the_cleanup_owner_recorded_on_the_allocation_may_clean_up_and_nothing_more(self):
         self.assign("p2")

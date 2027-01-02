@@ -47,6 +47,7 @@ from otto.hosts.fleet_quota_writer import (
     FleetRequest,
     InjectedCrash,
     ProtectedFleetConfig,
+    RenewalRequest,
     TransferRequest,
     WriterIdentity,
 )
@@ -441,6 +442,149 @@ class ExpiredMachines(Fixture):
         self.provider.set_host(held.provider_host_id, state="terminated", storage_gib=0)
         self.assertTrue(self.one.confirm_released(held.allocation_id, verified_by_provider=True).freed)
         self.launched("p1", attempt="a2", generation=2)
+
+
+class EarlyLeaseRenewal(Fixture):
+    """A lease renews early only inside the signed lifetime, and a refusal changes nothing."""
+
+    def renewal(self, held, **changes):
+        current = self.store.allocation(held.allocation_id)
+        settings = dict(allocation_id=current.allocation_id, expected_version=current.version,
+                        demand=current.demand, identity=current.identity,
+                        provider_host_id=current.provider_host_id, holder=current.holder, requester="lead",
+                        demand_observed_at=self.clock(), authority_token="good")
+        return RenewalRequest(**{**settings, **changes})
+
+    def committed(self):
+        with self.store.transaction(WRITER, self.config.digest) as tx:
+            return tx.committed(self.clock())
+
+    def fingerprint(self, held):
+        """Everything a refused renewal must leave alone."""
+
+        return (self.store.allocation(held.allocation_id), self.events(held), self.committed(),
+                self.held("lane:studio/A"))
+
+    def assertUnchanged(self, held, code, request):
+        before = self.fingerprint(held)
+        self.assertRefused(code, self.one.renew_lease, request)
+        self.assertEqual(self.fingerprint(held), before)
+
+    def test_renewal_reaches_at_most_the_approved_lifetime_and_adds_no_cost_or_capacity(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        cap, committed = held.lifetime_expires_at, self.committed()
+        self.assertEqual(held.lease_expires_at, START + 2 * HOUR)
+        ends = []
+        while self.store.allocation(held.allocation_id).lease_expires_at < cap:
+            self.clock.advance(90 * 60)
+            before = self.store.allocation(held.allocation_id)
+            result = self.one.renew_lease(self.renewal(held))
+            again = result.allocation
+            self.assertEqual(result.previous_expires_at, before.lease_expires_at)
+            self.assertEqual(again.lease_expires_at, min(self.clock() + 2 * HOUR, cap))
+            self.assertEqual(again.version, before.version + 1)
+            self.assertEqual((again.state, again.scope, again.holder, again.storage_gib_reserved,
+                              again.lifetime_expires_at, again.ask), (before.state, before.scope, before.holder,
+                                                                      before.storage_gib_reserved, cap, before.ask))
+            self.assertEqual(self.committed(), committed)
+            self.assertEqual(self.held("lane:studio/A"), 1)
+            ends.append(again.lease_expires_at)
+        self.assertEqual(ends[-1], cap)
+        self.assertTrue(all(end <= cap for end in ends))
+        self.assertEqual(self.events(held).count("lease_renewed"), len(ends))
+        self.clock.advance(60)
+        self.assertUnchanged(held, "lease-at-cap", self.renewal(held))
+        self.assertEqual((self.provider.provision_calls, self.provider.release_calls), (1, 0))
+
+    def test_an_expired_or_over_lifetime_lease_is_never_renewed_and_its_slot_stays_held(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        for advance, code in ((2 * HOUR, "lease-expired"), (6 * HOUR, "lifetime-over")):
+            with self.subTest(code=code):
+                self.clock.advance(advance)
+                self.assertUnchanged(held, code, self.renewal(held))
+                self.assertEqual(self.two.reserve_and_launch(self.request("p2")).code, "ceiling-reached")
+        self.assertEqual(self.store.allocation(held.allocation_id).lease_expires_at, START + 2 * HOUR)
+
+    def test_only_demand_seen_recently_and_not_ahead_of_now_renews(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(HOUR)
+        for seen in (self.clock() - 901, self.clock() + 1, 0):
+            with self.subTest(seen=seen):
+                self.assertUnchanged(held, "stale-demand", self.renewal(held, demand_observed_at=seen))
+        self.assertEqual(self.one.renew_lease(self.renewal(held, demand_observed_at=self.clock() - 900))
+                         .allocation.lease_expires_at, START + 3 * HOUR)
+
+    def test_a_request_must_match_the_recorded_machine_holder_demand_and_generation(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(HOUR)
+        current = self.store.allocation(held.allocation_id)
+        for change in (dict(provider_host_id="i-somewhere-else"), dict(holder="orchestrator"),
+                       dict(demand=DemandKey("studio", "p2", "primary")),
+                       dict(identity=LimitRequest("op-p1", "another-attempt", 1)),
+                       dict(identity=LimitRequest("op-p1", "a1", 0))):
+            with self.subTest(change=change):
+                self.assertUnchanged(held, "renewal-mismatch", self.renewal(held, **change))
+        self.assertEqual(self.store.allocation(held.allocation_id), current)
+
+    def test_a_retired_generation_is_never_renewed(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.one.release_host(held.allocation_id, **LEAD)
+        self.provider.set_host(held.provider_host_id, state="terminated", storage_gib=0)
+        self.assertTrue(self.one.confirm_released(held.allocation_id, verified_by_provider=True).freed)
+        before = (self.store.allocation(held.allocation_id), self.events(held), self.committed())
+        self.assertRefused("generation-terminated", self.one.renew_lease, self.renewal(held))
+        self.assertEqual((self.store.allocation(held.allocation_id), self.events(held), self.committed()), before)
+
+    def test_a_requested_stop_or_a_draining_machine_is_not_renewed(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(HOUR)
+        self.one.stop_host(held.allocation_id, **LEAD)
+        self.assertUnchanged(held, "stop-requested", self.renewal(held))
+        self.provider.set_host(held.provider_host_id, state="stopped")
+        self.one.mark_stopped(held.allocation_id)
+        self.assertUnchanged(held, "wrong-state", self.renewal(held))
+
+    def test_a_revoked_authority_or_paused_starts_refuse_without_a_write(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(HOUR)
+        self.assertUnchanged(held, "not-authorised", self.renewal(held, authority_token="revoked"))
+        self.store.pause_starts(reason="owner hold", actor="owner", now=self.clock())
+        self.assertUnchanged(held, "starts-paused", self.renewal(held))
+        self.store.resume_starts()
+        self.assertEqual(self.one.renew_lease(self.renewal(held)).allocation.lease_expires_at, START + 3 * HOUR)
+
+    def test_a_fenced_writer_cannot_renew(self):
+        self.open(draft(a=1))
+        held = self.launched("p1")
+        self.clock.advance(HOUR)
+        self.store.activate(self.config, SUCCESSOR, self.clock())
+        before = (self.store.allocation(held.allocation_id), self.events(held))
+        self.assertRefused("writer-fenced", self.one.renew_lease, self.renewal(held))
+        self.assertEqual((self.store.allocation(held.allocation_id), self.events(held)), before)
+
+    def test_two_controllers_renewing_one_version_write_once(self):
+        for number in range(8):
+            with self.subTest(round=number):
+                self.provider = FaultInjectingCountingProvider()
+                self.open(draft(a=1), name=f"renew-{number}.db")
+                held = self.launched("p1")
+                self.clock.advance(HOUR)
+                request = self.renewal(held)
+                results = self.race(lambda: self.one.renew_lease(request), lambda: self.two.renew_lease(request))
+                self.assertEqual(sorted(type(result).__name__ for result in results),
+                                 ["FleetQuotaRefused", "LeaseRenewal"])
+                loser = next(result for result in results if isinstance(result, FleetQuotaRefused))
+                self.assertEqual(loser.code, "version-conflict")
+                self.assertEqual(self.events(held).count("lease_renewed"), 1)
+                self.assertEqual(self.store.allocation(held.allocation_id).lease_expires_at, self.clock() + 2 * HOUR)
+                self.assertRefused("version-conflict", self.two.renew_lease, request)
 
 
 class PausedStarts(Fixture):

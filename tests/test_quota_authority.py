@@ -1043,7 +1043,7 @@ class PresentedAppointment(Env):
 
 
 class PrivilegedOperations(Env):
-    PROVISIONING = ("reserve", "appoint_lane", "approve_dispatcher", "expand_storage")
+    PROVISIONING = ("reserve", "appoint_lane", "approve_dispatcher", "expand_storage", "renew")
     CLEANUP = ("cancel", "stop", "release")
 
     def claim(self, actor, scope=LANE_A, **kw):

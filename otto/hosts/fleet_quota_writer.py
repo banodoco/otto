@@ -115,6 +115,9 @@ hour. Past it the slot stays held and only a provider readback can settle it.
 BUSY_TIMEOUT_SECONDS = 30
 """How long one writer waits for another's transaction."""
 
+RENEWAL_DEMAND_FRESH_SECONDS = 900
+"""How old the evidence of demand may be when a lease is renewed early. Evidence dated later than now is never fresh."""
+
 
 # --------------------------------------------------------------------------- #
 # Refusals
@@ -148,6 +151,10 @@ FLEET_REFUSALS: Mapping[str, tuple[str, str]] = MappingProxyType({
     "generation-terminated": ("identity", "Reopen the work under a higher generation."),
     "role-not-allowed": ("authority", "Present the role and level of an appointment that has an allowance."),
     "lease-expired": ("custody", "Do not start new work. Have the cleanup owner settle this machine."),
+    "renewal-mismatch": ("identity", "Renew only the machine, holder, demand and generation the allocation records."),
+    "stale-demand": ("custody", "Renew only on demand seen in the last few minutes. Read the work again first."),
+    "stop-requested": ("custody", "A stop was requested. Do not renew; let the stop settle."),
+    "lease-at-cap": ("policy", "The lease already reaches the approved lifetime. A longer one is the owner's."),
     "growth-pending": ("custody", "Confirm or cancel the disk growth already reserved first."),
     "disk-growth-uncertain": ("custody", "Do not send it again. Confirm it on a provider readback. It stays "
                                          "charged until then."),
@@ -382,7 +389,7 @@ def _unique_keys(pairs: list[tuple[str, object]]) -> dict:
 class AuthorityQuery:
     """One question for the appointment authority: may this actor do this, here, now?
 
-    ``action`` is reserve, cancel, stop, release, grow_disk, handover or transfer.
+    ``action`` is reserve, cancel, stop, release, grow_disk, handover, transfer or renew.
     For a transfer ``scope`` is the destination and ``donor_scope`` the scope
     giving up the machine; the authority must accept both sides. ``assignment``,
     ``role`` and ``role_level`` are the caller's claims: refuse a false one.
@@ -670,6 +677,46 @@ class TransferRequest:
         if self.requester_role is not None:
             _token(self.requester_role, "requester_role")
         _require(self.requester_level in (None, *LEVELS), "invalid-value", "unknown requester level")
+
+
+@dataclass(frozen=True)
+class RenewalRequest:
+    """An early renewal of one inspected allocation's lease, at the version it was inspected at.
+
+    ``demand_observed_at`` dates the caller's evidence that the work is still wanted.
+    ``provider_host_id``, ``holder``, ``demand`` and ``identity`` must be the ones the allocation records.
+    """
+
+    allocation_id: str
+    expected_version: int
+    demand: DemandKey
+    identity: LimitRequest
+    provider_host_id: str
+    holder: str
+    requester: str
+    demand_observed_at: float
+    authority_token: str = field(repr=False)
+    requester_role: str | None = None
+    requester_level: str | None = None
+
+    def __post_init__(self) -> None:
+        for name in ("allocation_id", "provider_host_id", "holder", "requester"):
+            _token(getattr(self, name), name)
+        if self.requester_role is not None:
+            _token(self.requester_role, "requester_role")
+        _require(self.requester_level in (None, *LEVELS), "invalid-value", "unknown requester level")
+        _require(type(self.expected_version) is int and self.expected_version >= 1, "invalid-value",
+                 "expected_version must be a positive integer")
+        _require(type(self.demand_observed_at) in (int, float) and 0 <= self.demand_observed_at < float("inf"),
+                 "invalid-value", "demand_observed_at must be finite epoch seconds")
+
+
+@dataclass(frozen=True)
+class LeaseRenewal:
+    """The allocation as read back after the one write that renewed it. ``previous_expires_at`` is the old lease end."""
+
+    allocation: FleetAllocation
+    previous_expires_at: float
 
 
 @dataclass(frozen=True)
@@ -1742,6 +1789,73 @@ class FleetQuotaWriter:
         self._provider.release_host(current.provider_host_id)
         return current
 
+    def renew_lease(self, request: RenewalRequest) -> LeaseRenewal:
+        """Extend one machine's lease before it ends, and never past its approved lifetime.
+
+        The new end is ``min(now + lease_seconds, lifetime_expires_at)``: the approved
+        lifetime is fixed when the slot is reserved, and the machine-seconds it commits
+        never change, so a renewal adds no time or cost beyond that signed cap. It needs
+        fresh demand, the same machine, holder, demand and generation, no requested stop,
+        an authority that still allows it, and one write at the inspected version. Any
+        refusal, an expired lease included, changes nothing: the slot stays held and
+        only a verified release frees it.
+        """
+
+        inventory = self._provider.list_inventory()
+        with self._transaction() as tx:
+            current, now = tx.require(request.allocation_id), self._clock()
+            ends = self._renewal_allowed(tx, current, request, inventory, now)
+            renewed = tx.update(current.allocation_id, request.expected_version, now, lease_expires_at=ends)
+            tx.append(renewed, "lease_renewed", request.requester, now, previous=current.lease_expires_at,
+                      renewed_until=ends, demand_observed_at=request.demand_observed_at)
+        read = self._store.allocation(request.allocation_id)
+        _require(read.lease_expires_at == ends and read.version == renewed.version, "store-unusable",
+                 f"the renewal of {request.allocation_id} did not read back")
+        return LeaseRenewal(read, current.lease_expires_at)
+
+    def _renewal_allowed(self, tx: FleetTransaction, current: FleetAllocation, request: RenewalRequest,
+                         inventory: InventoryReading, now: float) -> float:
+        """Every condition of an early renewal. Returns the new lease end."""
+
+        role, level = self._presented_role(request.requester, request.requester_role, request.requester_level)
+        self._authorise(AuthorityQuery(
+            "renew", request.requester, request.authority_token, current.demand, current.scope,
+            current.allocation_id, role=role, role_level=level))
+        _allow(current.version == request.expected_version, "version-conflict",
+               f"{current.allocation_id} is at version {current.version}, not {request.expected_version}")
+        identity = request.identity
+        _allow(request.demand == current.demand and request.provider_host_id == current.provider_host_id
+               and request.holder == current.holder
+               and (identity.operation_id, identity.attempt_id) == (current.identity.operation_id,
+                                                                    current.identity.attempt_id)
+               and identity.generation >= current.identity.generation, "renewal-mismatch",
+               f"{current.allocation_id} is held by {current.holder} on {current.provider_host_id} for "
+               f"{current.demand}, not as presented")
+        retired = tx.terminated_generation(current.demand)
+        _allow(identity.generation > retired, "generation-terminated",
+               f"generation {identity.generation} of {current.demand} is retired; {retired} was the last to be released")
+        _allow(current.state == "active", "wrong-state", f"{current.allocation_id} is {current.state}")
+        _allow(tx.last_event(current.allocation_id, "stop_requested") is None, "stop-requested",
+               f"a stop of {current.allocation_id} was requested")
+        _allow(now < current.lifetime_expires_at, "lifetime-over",
+               f"{current.allocation_id}'s approved lifetime has ended; {current.cleanup_owner} must settle it")
+        _allow(current.lease_expires_at is not None and now < current.lease_expires_at, "lease-expired",
+               f"{current.allocation_id}'s lease has ended; {current.cleanup_owner} must settle it")
+        age = now - request.demand_observed_at
+        _allow(0 <= age <= RENEWAL_DEMAND_FRESH_SECONDS, "stale-demand",
+               f"demand was seen {age:g}s ago; it must be at most {RENEWAL_DEMAND_FRESH_SECONDS}s old and not ahead")
+        self._start_allowed(tx, current.scope, inventory, now)
+        cost = self._config.cost_bounds
+        _allow(current.ask.lease_seconds <= cost.max_lease_seconds, "lease-too-long",
+               f"a lease may last {cost.max_lease_seconds} seconds at most")
+        _allow(current.ask.lifetime_seconds <= cost.max_total_lifetime_seconds, "lifetime-too-long",
+               f"a machine may live {cost.max_total_lifetime_seconds} seconds at most")
+        self._affordable(tx, now, inventory)
+        ends = min(now + current.ask.lease_seconds, current.lifetime_expires_at)
+        _allow(ends > current.lease_expires_at, "lease-at-cap",
+               f"{current.allocation_id}'s lease already ends at its approved lifetime")
+        return ends
+
     # ----- custody and disk growth ------------------------------------------------
 
     def record_handover(self, allocation_id: str, *, new_holder: str, authority_token: str,
@@ -2096,6 +2210,6 @@ class FleetQuotaWriter:
 __all__ = ["AppointmentAuthority", "AuthorityQuery", "DiskGrowth", "Ec2TransportAdapterSpec", "FLEET_REFUSALS",
            "FaultInjectingCountingProvider", "FleetAllocation", "FleetDecision", "FleetQuotaRefused",
            "FleetQuotaStore", "FleetQuotaWriter", "FleetRelease", "FleetRequest", "FleetTransaction",
-           "HistoryEvent", "InjectedCrash", "MachineProviderPort", "PROVIDER_CONTRACT",
-           "PROVISION_RETRY_SECONDS", "PortMapping", "ProtectedFleetConfig", "StorageReading",
-           "TransferRequest", "TransferResult", "WriterIdentity"]
+           "HistoryEvent", "InjectedCrash", "LeaseRenewal", "MachineProviderPort", "PROVIDER_CONTRACT",
+           "PROVISION_RETRY_SECONDS", "PortMapping", "ProtectedFleetConfig", "RENEWAL_DEMAND_FRESH_SECONDS",
+           "RenewalRequest", "StorageReading", "TransferRequest", "TransferResult", "WriterIdentity"]
