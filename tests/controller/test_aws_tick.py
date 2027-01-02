@@ -968,6 +968,55 @@ class AdoptOnlyTests(TickCase):
         self.assertEqual(len(fleet.submits), 1)
 
 
+class FleetReceiptTests(unittest.TestCase):
+    """The fleet function hands back the job's bounded ``OMP_JOB_RECEIPT`` on every terminal exit."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        aws = mock.MagicMock()
+        modules = {"boto3": aws, "botocore.config": mock.MagicMock(),
+                   "botocore.exceptions": mock.MagicMock(ClientError=OSError, BotoCoreError=RuntimeError)}
+        env = dict(TEMPLATE="t", DOCUMENT="v1", DOCUMENT_V2="v2", BUCKET="b", TABLE="jobs")
+        with mock.patch.dict(os.environ, env), mock.patch.dict(sys.modules, modules):
+            cls.namespace = runpy.run_path(str(BUNDLE / "fleet_quota_index.py"))
+        cls.ssm = aws.client.return_value
+
+    RAW = {"schema": 1, "job": "e" * 32, "outcome": "budget", "exit": 75, "budget_seconds": 0,
+           "elapsed_seconds": 1, "stderr": "no budget left", "unexpected": "dropped",
+           "artifacts": {"count": 2, "bytes": 30, "names": ["a.txt", "b.txt"], "leak": "x"}}
+
+    def line(self, raw=None) -> str:
+        return "OMP_JOB_RECEIPT " + json.dumps(self.RAW if raw is None else raw) + "\n"
+
+    def test_the_last_receipt_line_is_cut_down_to_its_safe_bounded_fields(self):
+        receipt = self.namespace["receipt"]
+        out = "chatter\n" + self.line({**self.RAW, "exit": 1}) + "more\n" + self.line()
+        self.assertEqual(receipt(out), {
+            "exit_code": 75, "outcome": "budget", "budget_s": 0, "elapsed_s": 1,
+            "stderr_tail": "no budget left",
+            "artifacts": {"count": 2, "bytes": 30, "names": ["a.txt", "b.txt"]}})
+        hostile = {**self.RAW, "exit": 9999, "outcome": "rm -rf", "budget_seconds": "soon",
+                   "stderr": "token: " + "s" * 40, "artifacts": "everything"}
+        self.assertEqual(receipt(self.line(hostile)), {
+            "exit_code": None, "outcome": None, "budget_s": None, "elapsed_s": 1,
+            "stderr_tail": "[Sensitive output withheld]", "artifacts": None})
+        self.assertIsNone(receipt("OMP_JOB_RECEIPT {not json\n"))
+        self.assertIsNone(receipt("no receipt at all\n"))
+
+    def test_a_failed_invocation_returns_its_receipt_though_it_returns_no_stdout(self):
+        glob = self.namespace["result"].__globals__
+        row = {"instance_id": HOST, "command_id": COMMAND}
+        for status, code, expect_stdout in (("Failed", 75, False), ("Success", 0, True)):
+            with self.subTest(status=status), mock.patch.dict(glob, load_job=lambda jid: row):
+                self.ssm.get_command_invocation.return_value = {
+                    "DocumentName": "v2", "DocumentVersion": "1", "InstanceId": HOST, "CommandId": COMMAND,
+                    "Status": status, "ResponseCode": code, "StandardOutputContent": "hi\n" + self.line()}
+                answer = self.namespace["result"]({"instance_id": HOST, "job_id": "e" * 32,
+                                                   "command_id": COMMAND})
+                self.assertEqual(answer["receipt"]["outcome"], "budget")
+                self.assertEqual("stdout" in answer, expect_stdout)
+
+
 class ToolReadinessTests(TickCase):
     """The gate's ``tool_readiness`` line is bound to the wake and never read as healthy by default."""
 
@@ -1049,6 +1098,35 @@ class ToolReadinessTests(TickCase):
                 receipt = self.wake(self.marker(checked_at=stamp))
                 self.assertEqual(receipt["tool_readiness"]["fault"], "TOOL_READINESS_STALE")
                 self.assertEqual(receipt["adherence"]["delivery"], "unverified")
+
+    JOB_RECEIPT = {"exit_code": 75, "outcome": "budget", "budget_s": 0, "elapsed_s": 1,
+                   "stderr_tail": "no budget left after the margin",
+                   "artifacts": {"count": 0, "bytes": 0, "names": []}}
+
+    def failed_wake(self, **terminal) -> dict:
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Failed", "exit_code": 75, **terminal}]
+        code, receipt = self.run_tick(fleet, env=self.env())
+        self.assertEqual((code, receipt["status"]), (3, "failed"))
+        return receipt
+
+    def test_a_failed_exit_keeps_the_jobs_own_receipt_instead_of_reading_as_an_absent_marker(self):
+        receipt = self.failed_wake(receipt=dict(self.JOB_RECEIPT))
+        self.assertEqual(receipt["terminal"]["receipt"], self.JOB_RECEIPT)
+        self.assertEqual((receipt["tool_readiness"]["status"], receipt["tool_readiness"]["fault"]),
+                         ("unknown", "JOB_BUDGET"))
+
+    def test_a_failed_exit_with_no_receipt_is_still_an_absent_marker(self):
+        receipt = self.failed_wake()
+        self.assertNotIn("receipt", receipt["terminal"])
+        self.assertEqual(receipt["tool_readiness"]["fault"], "TOOL_READINESS_ABSENT")
+
+    def test_a_job_receipt_never_replaces_a_fault_the_gate_itself_reported(self):
+        fleet = self.fleet()
+        fleet.poll_script = [{"status": "Failed", "exit_code": 1, "receipt": dict(self.JOB_RECEIPT),
+                              "stdout": self.marker(status="failed", observed_pin=None, fault="PIN_DRIFT")}]
+        code, receipt = self.run_tick(fleet, env=self.env())
+        self.assertEqual(receipt["tool_readiness"]["fault"], "PIN_DRIFT")
 
     URL = "https://bucket.s3.amazonaws.com/workspace/jobs/j/tool-readiness.json?X-Amz-Signature=x"
 
@@ -2166,6 +2244,52 @@ class AstridCheckoutShellTests(unittest.TestCase):
         found = re.findall(r"tick-prelude: TOOL_READINESS_JSON (\{.*\})", evaluated(done))
         assert found, done.stdout
         return json.loads(found[-1])
+
+    def otto_checkout(self) -> tuple[Path, str, str]:
+        """A clean Otto checkout of ``main`` one commit behind its origin: ``(path, behind, ahead)``."""
+        origin = self.tmp / "otto.git"
+        git_do("init", "--quiet", "--bare", "--initial-branch", "main", str(origin))
+        seed = self.tmp / "otto-seed"
+        git_do("clone", "--quiet", str(origin), str(seed))
+        (seed / "dev").mkdir()
+        (seed / "dev" / "otto.toml").write_text("[otto]\n")
+        git_run(seed, "add", "-A")
+        git_run(seed, "commit", "--quiet", "-m", "otto: skills v1")
+        git_run(seed, "push", "--quiet", "origin", "main")
+        checkout = self.tmp / "otto-checkout"
+        git_do("clone", "--quiet", str(origin), str(checkout))
+        behind = git_run(checkout, "rev-parse", "HEAD")
+        (seed / "dev" / "skill.txt").write_text("a newer skill\n")
+        git_run(seed, "add", "-A")
+        git_run(seed, "commit", "--quiet", "-m", "otto: skills v2")
+        git_run(seed, "push", "--quiet", "origin", "main")
+        return checkout, behind, git_run(seed, "rev-parse", "HEAD")
+
+    def skills_wake(self, checkout: Path) -> tuple[subprocess.CompletedProcess, dict]:
+        omp_job = self.home / ".local" / "bin" / "omp-job"
+        omp_job.write_bytes(b"#!/bin/sh\necho the reviewed job runner\n")
+        done = self.prelude(TICK_PRELUDE_OTTO_ROOT=str(checkout),
+                            TICK_PRELUDE_SKILLS_DEST=str(self.home / "skills"),
+                            TICK_PRELUDE_SKILLS_STATE=str(self.home / "skills-state"))
+        return done, self.readiness(done)
+
+    def test_an_astrid_wake_moves_the_otto_checkout_before_building_its_skills_and_reports_both_digests(self):
+        checkout, behind, ahead = self.otto_checkout()
+        self.assertEqual(git_run(checkout, "rev-parse", "HEAD"), behind)
+        done, ready = self.skills_wake(checkout)
+        self.assertEqual(git_run(checkout, "rev-parse", "HEAD"), ahead)
+        self.assertEqual((self.home / "skills-state" / "otto-skills.sha").read_text().strip(), ahead)
+        self.assertEqual(ready["otto_skills_revision"], ahead)
+        self.assertEqual(ready["omp_job_sha256"],
+                         hashlib.sha256((self.home / ".local" / "bin" / "omp-job").read_bytes()).hexdigest())
+
+    def test_a_dirty_otto_checkout_keeps_its_work_and_the_record_names_the_revision_it_really_built(self):
+        checkout, behind, ahead = self.otto_checkout()
+        (checkout / "dev" / "otto.toml").write_text("[otto]\n# wip\n")
+        done, ready = self.skills_wake(checkout)
+        self.assertEqual(git_run(checkout, "rev-parse", "HEAD"), behind)
+        self.assertIn("# wip", (checkout / "dev" / "otto.toml").read_text())
+        self.assertEqual(ready["otto_skills_revision"], behind)
 
     def park_on_records_branch(self) -> None:
         git_run(self.checkout, "checkout", "--quiet", "-b", self.BRANCH)

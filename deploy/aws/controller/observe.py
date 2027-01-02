@@ -39,6 +39,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -59,6 +60,8 @@ BUCKET_ENV = "OTTO_CONTROLLER_BUCKET"
 PREFIX_ENV = "OTTO_CONTROLLER_PREFIX"
 DEFAULT_PREFIX = "workspace/otto-controller"
 STATUS_VERSION = 1
+_RELEASE_NAME = re.compile(r"[0-9a-zA-Z._-]{1,128}")
+_BUNDLE_DIGEST = re.compile(r"[0-9a-f]{64}")
 FLEET_PROJECTION_NAME = "fleet-projection.json"
 FLEET_UPLOADED_NAME = "fleet-owners.uploaded"
 #: ``fleet-owners.json`` is re-uploaded with a fresh ``updated`` stamp this often
@@ -211,11 +214,20 @@ def build_status(payload: Mapping[str, Any], *, published_at: datetime | None = 
         delivery = {k: delivery.get(k) for k in ("status", "pending", "oldest_pending_age_s",
                                                 "degraded_since", "last_error")}
         delivery["last_error"] = notify.redact(delivery["last_error"])[:240] or None
+    release = payload.get("release")
+    if release is not None:
+        if (not isinstance(release, Mapping) or not _RELEASE_NAME.fullmatch(str(release.get("name")))
+                or not _BUNDLE_DIGEST.fullmatch(str(release.get("bundle_sha256")))):
+            raise ObserveRefused("invalid release stamp")
+        release = {"name": release["name"], "bundle_sha256": release["bundle_sha256"]}
     return {
         "version": STATUS_VERSION,
         "tick_at": _iso(tick),
         "published_at": _iso(published_at or _now()),
         "holder": holder,
+        # The release the running controller loaded at startup (service.loaded_release),
+        # never whatever /opt/otto/current points at when this subprocess starts.
+        **({"release": release} if release is not None else {}),
         "schedules": rows,
         "launches": launches,
         "last_dispatch_at": _latest(launches, DISPATCHED),

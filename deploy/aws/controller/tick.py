@@ -110,7 +110,7 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "1283672b6dece040c9ee9f2482c1c32554ae4eec491efee4347e4977acdbb43b"
+TICK_PRELUDE_SHA256 = "45a0e80fa838ffdb8b5ad80196dc4a5b8a2f6afb17c3a51dc1e6a7652378b430"
 
 #: A board-sender assignment name, as ``otto.engine.board_sender`` accepts one.
 _ASSIGNMENT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*")
@@ -1155,8 +1155,13 @@ class Tick:
     def _terminal_summary(self, polled: Mapping[str, Any]) -> dict:
         status = polled.get("status")
         exit_code = polled.get("exit_code")
-        return {"status": status, "exit_code": exit_code,
-                "passed": status == "Success" and exit_code == 0}
+        summary = {"status": status, "exit_code": exit_code,
+                   "passed": status == "Success" and exit_code == 0}
+        # The fleet's bounded ``OMP_JOB_RECEIPT`` fields (exit_code, outcome, budget_s,
+        # elapsed_s, stderr_tail, artifacts), present on failed exits too.
+        if isinstance(polled.get("receipt"), Mapping):
+            summary["receipt"] = dict(polled["receipt"])
+        return summary
 
     def _poll(self, job_id: str, command_id: str, deadline: float) -> tuple[dict | None, str, dict]:
         """``(terminal, why, last)``: poll until a terminal state, errors or the deadline."""
@@ -1219,6 +1224,12 @@ class Tick:
             # tooling cannot speak for a host nobody proved, so it is a fault.
             readiness = {**unknown_tool_readiness(q.host, slot, self.now(), "PRELUDE_MISSING_OR_DRIFTED"),
                          "status": "failed"}
+        job_receipt = terminal.get("receipt")
+        if (isinstance(job_receipt, Mapping) and not terminal.get("passed")
+                and readiness["fault"] == "TOOL_READINESS_ABSENT"):
+            # The job died before the gate could report: say how it ended, not that
+            # a marker was missing.
+            readiness = {**readiness, "fault": f"JOB_{str(job_receipt.get('outcome') or 'failed').upper()}"}
         adherence["tool_readiness"] = readiness
         adherence["tool_ready"] = tool_ready(readiness)
         # A wake that ran is not thereby a healthy delivery: only a proven ready

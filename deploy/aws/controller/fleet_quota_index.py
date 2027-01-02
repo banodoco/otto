@@ -142,6 +142,39 @@ def clean(value, size=6000):
     return text.encode("utf-8", "ignore")[-size:].decode("utf-8", "ignore")
 
 
+def receipt(stdout):
+    """The bounded, safe fields of the job's last ``OMP_JOB_RECEIPT`` line, or None.
+
+    Read from the raw output before ``clean`` trims or withholds it, on every terminal
+    state: a failed job returns no stdout, but its receipt still names why it failed.
+    """
+    for line in reversed(stdout.splitlines()):
+        if not line.startswith("OMP_JOB_RECEIPT "):
+            continue
+        try:
+            raw = json.loads(line[16:])
+        except ValueError:
+            return None
+        if not isinstance(raw, dict):
+            return None
+
+        def count(value, high=10**9):
+            return value if type(value) is int and 0 <= value <= high else None
+
+        files = raw.get("artifacts") if isinstance(raw.get("artifacts"), dict) else {}
+        names = files.get("names") if isinstance(files.get("names"), list) else []
+        out = dict(
+            exit_code=count(raw.get("exit"), 255),
+            outcome=raw.get("outcome") if raw.get("outcome") in (
+                "ok", "failed", "timeout", "budget", "invalid", "error") else None,
+            budget_s=count(raw.get("budget_seconds")), elapsed_s=count(raw.get("elapsed_seconds")),
+            stderr_tail=clean(raw["stderr"], 1500) if isinstance(raw.get("stderr"), str) else None,
+            artifacts=dict(count=count(files.get("count")), bytes=count(files.get("bytes")),
+                           names=[clean(n, 200) for n in names[:10] if isinstance(n, str)]) if files else None)
+        return out
+    return None
+
+
 def result(e):
     iid, jid = e["instance_id"], e["job_id"]
     row = load_job(jid)
@@ -172,8 +205,12 @@ def result(e):
         if lookup:
             answer["lookup"] = "terminal"
         answer["exit_code"] = job.get("ResponseCode", -1)
+        raw_stdout = job.get("StandardOutputContent", "")
+        found = receipt(raw_stdout)
+        if found is not None:
+            answer["receipt"] = found
         if job["Status"] == "Success" and answer["exit_code"] == 0:
-            answer["stdout"] = clean(job.get("StandardOutputContent", ""))
+            answer["stdout"] = clean(raw_stdout)
         else:
             answer["error_code"] = "timeout" if answer["exit_code"] == 124 or job["Status"] == "TimedOut" else "job_failed"
     return answer

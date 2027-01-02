@@ -20,7 +20,7 @@ from otto.controller.fence import (AMBIGUOUS, COMPLETED, DEFERRED_NO_LAUNCH, Git
 from otto.controller.__main__ import build_parser, main as controller_main
 from otto.controller.runner import (DEFAULT_MAX_IN_FLIGHT, MAX_IN_FLIGHT, ControllerRunner, ScheduleSpec,
                                     ShellLauncher, _iso, job_id_for, pulse_command)
-from otto.controller.service import ControllerService, _resolution, _seed
+from otto.controller.service import ControllerService, _resolution, _seed, loaded_release
 
 NOW = datetime(2026, 5, 1, tzinfo=timezone.utc)
 SLOT = _iso(NOW)
@@ -160,6 +160,29 @@ class ServiceTest(ServiceCase):
         self.assertEqual("s4", self.launched[-1])
         self.assertEqual(5, len(self.launched))
         self.assertIn("publish", [c[0] for c in self.calls])
+
+    def test_the_report_names_the_release_loaded_at_startup_even_after_current_is_swapped(self):
+        root = self.root / "opt-otto"
+        for name, digest in (("one", "1" * 64), ("two", "2" * 64)):
+            (root / "releases" / name).mkdir(parents=True)
+            (root / "releases" / name / ".bundle.sha256").write_text(digest + "\n")
+        current = root / "current"
+        current.symlink_to(root / "releases" / "one")
+        with patch("otto.controller.service.loaded_release", lambda: loaded_release(current)):
+            service = self.service([clock_row("s", "h", schedule=_iso(NOW + timedelta(seconds=30)))])
+        first = service.tick()
+        self.assertEqual({"name": "one", "bundle_sha256": "1" * 64}, first["release"])
+        # install.sh swaps the symlink without restarting the unit.
+        swap = root / ".current.tmp"
+        swap.symlink_to(root / "releases" / "two")
+        swap.replace(current)
+        self.clock.advance(30)
+        self.assertEqual("two", loaded_release(current)["name"])
+        self.assertEqual({"name": "one", "bundle_sha256": "1" * 64}, service.tick()["release"])
+
+    def test_a_process_not_started_from_a_staged_release_reports_none(self):
+        self.assertIsNone(loaded_release(self.root))
+        self.assertNotIn("release", self.service([clock_row("s", "h", schedule=_iso(NOW + timedelta(seconds=30)))]).tick())
 
     def test_clock_deep_and_board_share_host_and_empty_poll_is_not_a_wake(self):
         service = self.service([board("a", "host"), clock_row("b", "host"),

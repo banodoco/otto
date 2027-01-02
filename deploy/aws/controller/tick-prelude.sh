@@ -1166,15 +1166,24 @@ tool_report() {  # <declared-pin> <pin-state> <root>
 # (`PRELUDE_FAULT`) rather than leaving a healthy-looking marker on a faulted
 # wake. No verdict at all (the gate died first) writes nothing: absent is unknown.
 tool_marker() {
-    local status="$TOOL_MARK_STATUS" code="$TOOL_MARK_CODE" json
+    local status="$TOOL_MARK_STATUS" code="$TOOL_MARK_CODE" json omp_job_sha="" skills_otto="" skills_astrid=""
     [ -n "$status" ] || return 0
     if [ "$status" = ready ] && [ "$FAULTS" -gt 0 ]; then
         status=failed code="PRELUDE_FAULT"
     fi
-    json="$(printf '{"status":"%s","declared_pin":%s,"observed_pin":%s,"executable":%s,"workspace_root":%s,"sender_ready":%s,"fault":%s,"checked_at":"%s"}' \
+    # What the wake actually runs on: the worker-side `omp-job` this host holds and
+    # the checkout revision each skills sync last installed (its stamp), which is
+    # not the checkout's HEAD when a sync was skipped. Empty = not present.
+    if [ -f "$HOME/.local/bin/omp-job" ]; then
+        omp_job_sha="$(sha256sum "$HOME/.local/bin/omp-job" 2>/dev/null | cut -c1-64)"
+    fi
+    [ -r "${SKILLS_STATE:-/nonexistent}/otto-skills.sha" ] && skills_otto="$(cat "$SKILLS_STATE/otto-skills.sha" 2>/dev/null)"
+    [ -r "${SKILLS_STATE:-/nonexistent}/astrid-skills.sha" ] && skills_astrid="$(cat "$SKILLS_STATE/astrid-skills.sha" 2>/dev/null)"
+    json="$(printf '{"status":"%s","declared_pin":%s,"observed_pin":%s,"executable":%s,"workspace_root":%s,"sender_ready":%s,"fault":%s,"checked_at":"%s","otto_skills_revision":%s,"astrid_skills_revision":%s,"omp_job_sha256":%s}' \
         "$status" "$(tool_json_str "$TOOL_MARK_DECLARED")" "$(tool_json_str "$TOOL_MARK_OBSERVED")" \
         "$(tool_json_str "$TOOL_MARK_EXEC")" "$(tool_json_str "$TOOL_MARK_ROOT")" "$TOOL_MARK_SENDER" \
-        "$(tool_json_str "$code")" "$TOOL_MARK_AT")"
+        "$(tool_json_str "$code")" "$TOOL_MARK_AT" "$(tool_json_str "$skills_otto")" \
+        "$(tool_json_str "$skills_astrid")" "$(tool_json_str "$omp_job_sha")")"
     printf '%s\n' "printf '%s\\n' 'tick-prelude: TOOL_READINESS_JSON $json'"
     # The fleet returns only the final 6,000 bytes of a job's stdout, so on a long
     # job the line above is clipped off. The same JSON, written to the job's own
@@ -1862,6 +1871,10 @@ sync_otto_skills() {
 }
 
 sync_astrid_skills
+# The otto-* skills are built from this checkout, and an Astrid wake only ever
+# pulled the Astrid one: move it first (clean `main` only, as for the pin), or the
+# skills stay frozen at whatever it last held and read back as `cached`.
+[ -n "$OTTO_CHECKOUT" ] && [ -f "$OTTO_CHECKOUT/dev/otto.toml" ] && otto_fast_forward_main "$OTTO_CHECKOUT"
 sync_otto_skills
 say "skills astrid=$SKILLS_ASTRID otto=$SKILLS_OTTO"
 
