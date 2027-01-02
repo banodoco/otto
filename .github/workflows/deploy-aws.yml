@@ -1,0 +1,86 @@
+name: Deploy AWS
+
+# Deploys the CODE of Otto's two AWS Lambdas when `deploy/aws/**` changes on
+# `main`, or on demand from the Actions tab:
+#
+#   github-lead-broker  ->  otto-lead-github-broker  (deploy/aws/github_lead_broker/index.mjs)
+#   host-ops            ->  otto-host-ops             (deploy/aws/host-ops/handler.py)
+#
+# It is a code-only `lambda:UpdateFunctionCode`. It never changes a function's
+# configuration, environment variables (e.g. LeadRoleMapJson) or any
+# CloudFormation stack, so live parameters are preserved; the script verifies
+# that. A change to a `template.yaml` is a stack update and is NOT deployed
+# here. The controller host (otto-controller) is reached over SSM and is not
+# deployed here either.
+#
+# Credentials: GitHub OIDC -> role otto-github-actions-deploy, whose trust
+# policy admits only `repo:banodoco/otto:ref:refs/heads/main`. `id-token: write`
+# is therefore granted to the deploy job alone, which runs only for a push to
+# main or a manual run of main; a pull request gets no AWS credentials at all.
+# The job does not use a GitHub `environment`: that would change the OIDC
+# subject claim and the role would (correctly) refuse it.
+#
+# This file is owned by CODEOWNERS (`/.github/workflows/**`).
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "deploy/aws/**"
+      - ".github/workflows/deploy-aws.yml"
+  pull_request:
+    paths:
+      - "deploy/aws/**"
+      - ".github/workflows/deploy-aws.yml"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Which Lambda to redeploy from main"
+        type: choice
+        options: [all, github-lead-broker, host-ops]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  # No credentials: proves the packages build on every pull request and before
+  # every deploy.
+  package:
+    name: package (dry run)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - run: python3 deploy/aws/deploy_lambda_code.py --check
+
+  deploy:
+    name: deploy (${{ inputs.target || 'all' }})
+    needs: package
+    if: >-
+      github.repository == 'banodoco/otto'
+      && github.ref == 'refs/heads/main'
+      && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    # Two deploys never race; a queued one waits for the running one to finish.
+    concurrency:
+      group: deploy-aws
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
+        with:
+          role-to-assume: arn:aws:iam::406387603844:role/otto-github-actions-deploy
+          aws-region: us-east-1
+      - name: Deploy Lambda code
+        env:
+          TARGET: ${{ inputs.target || 'all' }}
+        run: python3 deploy/aws/deploy_lambda_code.py --target "$TARGET"
