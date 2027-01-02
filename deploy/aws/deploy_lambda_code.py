@@ -1,39 +1,46 @@
 #!/usr/bin/env python3
-"""Deploy the code of Otto's AWS Lambdas from a checkout, safely and verifiably.
+"""Build and deploy the code of Otto's AWS Lambdas, safely and verifiably.
 
 Standard library only; AWS is reached through the ``aws`` CLI (v2) the caller
-already has credentials for. This is what ``.github/workflows/deploy-aws.yml``
-runs after assuming the OIDC deploy role, and what an operator may run by hand.
+already has credentials for. ``.github/workflows/deploy-aws.yml`` runs ``build``
+in a credential-free job and ``deploy`` in a separate job that assumes the OIDC
+deploy role; an operator may run both by hand.
 
 What it deploys
 ---------------
-=====================  =======================  ==============================
-``--target``           Lambda function          Source (``deploy/aws/``)
-=====================  =======================  ==============================
-``github-lead-broker`` ``otto-lead-github-broker``  ``github_lead_broker/index.mjs``
-``host-ops``           ``otto-host-ops``        ``host-ops/handler.py``
-=====================  =======================  ==============================
+=====================  ==========================  ====================================
+``--target``           Lambda function             Source (``deploy/aws/``)
+=====================  ==========================  ====================================
+``github-lead-broker`` ``otto-lead-github-broker`` ``github_lead_broker/index.mjs``
+``host-ops``           ``otto-host-ops``           ``host-ops/handler.py``
+=====================  ==========================  ====================================
 
 It updates **code only** (``lambda:UpdateFunctionCode``). It never touches a
 function's configuration, environment variables, role, Function URL or any
 CloudFormation stack, so live parameters such as ``LeadRoleMapJson`` are
-preserved exactly as they are. A change to ``template.yaml`` (new resource,
-permission, parameter or environment variable) is NOT deployed by this script:
-that is a CloudFormation stack update and needs more than the deploy role may
-do.
+preserved exactly. A change to ``template.yaml`` (new resource, permission,
+parameter or environment variable) is NOT deployed by this script: that is a
+CloudFormation stack update and needs more than the deploy role may do.
 
-Every run, applying or not, builds the same bytes for the same source (fixed
-timestamps, modes and ordering), so the function's ``CodeSha256`` is the SHA-256
-of what is in git. With ``--check`` nothing leaves the machine. Otherwise each
-target:
+``build --out DIST`` writes, for every target, a deterministic zip (fixed
+timestamps, modes and ordering, so ``CodeSha256`` is the SHA-256 of what is in
+git), ``manifest.json`` and a copy of this script. It makes no AWS call.
 
-1. waits for any in-flight update of the function to finish;
-2. reads the live configuration and refuses if its runtime or handler is not
-   the one the template declares (a wrong function is never overwritten);
-3. skips the upload when the live ``CodeSha256`` already equals the new zip;
-4. uploads the zip, waits for the update and reads the configuration back;
-5. fails unless the live ``CodeSha256`` equals the zip, the update reports
-   ``Successful`` and the environment variables are byte-for-byte unchanged.
+``deploy --dist DIST`` needs nothing but ``DIST``. For each target it:
+
+1. re-hashes the zip against the manifest;
+2. waits for any in-flight update of the function to finish;
+3. reads the live function and refuses if its runtime or handler is not the
+   one the template declares (a wrong function is never overwritten);
+4. skips the upload when the live ``CodeSha256`` already equals the zip;
+5. saves the live code to ``--backup-dir`` (checked against the live
+   ``CodeSha256``) - the way back is
+   ``aws lambda update-function-code --function-name F --zip-file fileb://BACKUP.zip``;
+6. uploads the zip guarded by the ``RevisionId`` it read, so a function changed
+   by anyone in between is refused rather than overwritten;
+7. waits, reads the function back and fails unless the live ``CodeSha256``
+   equals the zip, the update reports ``Successful`` and the environment
+   variables are unchanged.
 
 Environment values are compared, never printed.
 """
@@ -45,9 +52,11 @@ import base64
 import hashlib
 import io
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
+import urllib.request
 import zipfile
 from dataclasses import dataclass
 from pathlib import Path
@@ -56,6 +65,7 @@ from typing import Callable, Sequence
 DEFAULT_REGION = "us-east-1"
 ZIP_TIMESTAMP = (1980, 1, 1, 0, 0, 0)
 HERE = Path(__file__).resolve().parent
+MANIFEST = "manifest.json"
 
 
 @dataclass(frozen=True)
@@ -94,6 +104,7 @@ class DeployError(Exception):
 
 
 Runner = Callable[[Sequence[str]], str]
+Downloader = Callable[[str], bytes]
 
 
 def build_zip(directory: Path, files: Sequence[str]) -> bytes:
@@ -115,6 +126,28 @@ def code_sha256(data: bytes) -> str:
     return base64.b64encode(hashlib.sha256(data).digest()).decode("ascii")
 
 
+def build(out: Path, names: Sequence[str], log: Callable[[str], None] = print) -> dict:
+    """Write each target's zip, the manifest and this script into ``out``."""
+
+    out.mkdir(parents=True, exist_ok=True)
+    manifest = {}
+    for name in names:
+        target = TARGETS[name]
+        zipped = build_zip(target.directory, target.files)
+        (out / f"{name}.zip").write_bytes(zipped)
+        manifest[name] = {
+            "function": target.function,
+            "runtime": target.runtime,
+            "handler": target.handler,
+            "zip": f"{name}.zip",
+            "code_sha256": code_sha256(zipped),
+        }
+        log(f"[{name}] built {len(zipped)} bytes, CodeSha256 {manifest[name]['code_sha256']}")
+    (out / MANIFEST).write_text(json.dumps(manifest, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+    shutil.copyfile(Path(__file__).resolve(), out / Path(__file__).name)
+    return manifest
+
+
 def _run(argv: Sequence[str]) -> str:
     done = subprocess.run(argv, capture_output=True, text=True)
     if done.returncode != 0:
@@ -124,13 +157,14 @@ def _run(argv: Sequence[str]) -> str:
     return done.stdout
 
 
-def _lambda(run: Runner, aws: str, region: str, *args: str) -> str:
-    return run([aws, "lambda", *args, "--region", region, "--output", "json"])
+def _download(url: str) -> bytes:
+    with urllib.request.urlopen(url, timeout=60) as response:  # noqa: S310  (HTTPS URL from Lambda)
+        return response.read()
 
 
-def _configuration(run: Runner, aws: str, region: str, function: str) -> dict:
-    return json.loads(_lambda(run, aws, region, "get-function-configuration",
-                              "--function-name", function))
+def _lambda(run: Runner, aws: str, region: str, *args: str) -> dict | str:
+    out = run([aws, "lambda", *args, "--region", region, "--output", "json"])
+    return json.loads(out) if out.strip().startswith(("{", "[")) else out
 
 
 def _env(configuration: dict) -> dict:
@@ -139,34 +173,44 @@ def _env(configuration: dict) -> dict:
 
 def deploy_target(
     name: str,
+    entry: dict,
+    dist: Path,
+    backup_dir: Path,
     *,
-    apply: bool,
     run: Runner = _run,
+    download: Downloader = _download,
     aws: str = "aws",
     region: str = DEFAULT_REGION,
     log: Callable[[str], None] = print,
 ) -> str:
-    """Build (and, with ``apply``, deploy and verify) one target; return its CodeSha256."""
+    """Deploy and verify one built target; return its CodeSha256."""
 
-    target = TARGETS[name]
-    zipped = build_zip(target.directory, target.files)
+    function = entry["function"]
+    if TARGETS[name].function != function:
+        raise DeployError(f"[{name}] manifest names {function}, expected {TARGETS[name].function}")
+    zipped = (dist / entry["zip"]).read_bytes()
     digest = code_sha256(zipped)
-    log(f"[{name}] built {len(zipped)} bytes, CodeSha256 {digest}")
-    if not apply:
-        return digest
+    if digest != entry["code_sha256"]:
+        raise DeployError(f"[{name}] {entry['zip']} does not match its manifest digest")
 
-    function = target.function
-    _lambda(run, aws, region, "wait", "function-updated", "--function-name", function)
-    before = _configuration(run, aws, region, function)
-    if (before.get("Runtime"), before.get("Handler")) != (target.runtime, target.handler):
+    _lambda(run, aws, region, "wait", "function-updated-v2", "--function-name", function)
+    live = _lambda(run, aws, region, "get-function", "--function-name", function)
+    before = live["Configuration"]
+    if (before.get("Runtime"), before.get("Handler")) != (entry["runtime"], entry["handler"]):
         raise DeployError(
             f"[{name}] refusing to overwrite {function}: live runtime/handler "
             f"{before.get('Runtime')}/{before.get('Handler')} is not "
-            f"{target.runtime}/{target.handler}"
+            f"{entry['runtime']}/{entry['handler']}"
         )
     if before.get("CodeSha256") == digest:
         log(f"[{name}] {function} already runs this code; nothing to upload")
         return digest
+
+    backup = download(live["Code"]["Location"])
+    if code_sha256(backup) != before.get("CodeSha256"):
+        raise DeployError(f"[{name}] downloaded backup does not match the live CodeSha256")
+    backup_dir.mkdir(parents=True, exist_ok=True)
+    (backup_dir / f"{function}-{before['CodeSha256'].replace('/', '_')}.zip").write_bytes(backup)
 
     log(f"[{name}] {function}: {before.get('CodeSha256')} -> {digest}")
     with tempfile.TemporaryDirectory() as tmp:
@@ -174,9 +218,10 @@ def deploy_target(
         path.write_bytes(zipped)
         # --query keeps the response (which includes the environment) out of the log.
         _lambda(run, aws, region, "update-function-code", "--function-name", function,
-                "--zip-file", f"fileb://{path}", "--query", "CodeSha256", "--output", "text")
-    _lambda(run, aws, region, "wait", "function-updated", "--function-name", function)
-    after = _configuration(run, aws, region, function)
+                "--zip-file", f"fileb://{path}", "--revision-id", before["RevisionId"],
+                "--query", "CodeSha256", "--output", "text")
+    _lambda(run, aws, region, "wait", "function-updated-v2", "--function-name", function)
+    after = _lambda(run, aws, region, "get-function-configuration", "--function-name", function)
     if after.get("CodeSha256") != digest:
         raise DeployError(f"[{name}] live CodeSha256 {after.get('CodeSha256')} != uploaded {digest}")
     if after.get("LastUpdateStatus") != "Successful":
@@ -189,18 +234,31 @@ def deploy_target(
 
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    parser.add_argument("--target", default="all", choices=["all", *TARGETS])
-    parser.add_argument("--check", action="store_true",
-                        help="build and hash the packages only; make no AWS call")
-    parser.add_argument("--region", default=DEFAULT_REGION)
-    parser.add_argument("--aws-bin", default="aws")
+    sub = parser.add_subparsers(dest="command", required=True)
+    for command in ("build", "deploy"):
+        p = sub.add_parser(command)
+        p.add_argument("--target", default="all", choices=["all", *TARGETS])
+    sub.choices["build"].add_argument("--out", type=Path, required=True)
+    deploy = sub.choices["deploy"]
+    deploy.add_argument("--dist", type=Path, required=True)
+    deploy.add_argument("--backup-dir", type=Path, required=True)
+    deploy.add_argument("--region", default=DEFAULT_REGION)
+    deploy.add_argument("--aws-bin", default="aws")
     args = parser.parse_args(argv)
 
     names = list(TARGETS) if args.target == "all" else [args.target]
+    if args.command == "build":
+        build(args.out, names)
+        return 0
+
+    manifest = json.loads((args.dist / MANIFEST).read_text(encoding="utf-8"))
     failures = []
     for name in names:
         try:
-            deploy_target(name, apply=not args.check, aws=args.aws_bin, region=args.region)
+            if name not in manifest:
+                raise DeployError(f"[{name}] not in {MANIFEST}")
+            deploy_target(name, manifest[name], args.dist, args.backup_dir,
+                          aws=args.aws_bin, region=args.region)
         except DeployError as error:
             print(f"[{name}] FAILED: {error}", file=sys.stderr)
             failures.append(name)

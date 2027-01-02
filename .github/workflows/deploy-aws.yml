@@ -8,17 +8,25 @@ name: Deploy AWS
 #
 # It is a code-only `lambda:UpdateFunctionCode`. It never changes a function's
 # configuration, environment variables (e.g. LeadRoleMapJson) or any
-# CloudFormation stack, so live parameters are preserved; the script verifies
+# CloudFormation stack, so live parameters are preserved; the deployer verifies
 # that. A change to a `template.yaml` is a stack update and is NOT deployed
 # here. The controller host (otto-controller) is reached over SSM and is not
 # deployed here either.
 #
+# Two jobs, so the job that holds AWS credentials never checks out or builds:
+#   build   (contents: read, no AWS)  builds deterministic zips + manifest and
+#           uploads them as one artifact; its sha256 is a job output.
+#   deploy  (id-token: write)         downloads that artifact, verifies the
+#           sha256 against the build job's output, assumes the OIDC role and
+#           uploads. It saves the previous live code as the `otto-lambda-backup`
+#           artifact: roll back with
+#           `aws lambda update-function-code --function-name F --zip-file fileb://BACKUP.zip`.
+#
 # Credentials: GitHub OIDC -> role otto-github-actions-deploy, whose trust
-# policy admits only `repo:banodoco/otto:ref:refs/heads/main`. `id-token: write`
-# is therefore granted to the deploy job alone, which runs only for a push to
-# main or a manual run of main; a pull request gets no AWS credentials at all.
-# The job does not use a GitHub `environment`: that would change the OIDC
-# subject claim and the role would (correctly) refuse it.
+# policy admits only `repo:banodoco/otto:ref:refs/heads/main`. The deploy job
+# runs only for a push to main or a manual run of main; a pull request gets no
+# AWS credentials. The deploy job must NOT use a GitHub `environment`: that
+# changes the OIDC subject claim and the role would (correctly) refuse it.
 #
 # This file is owned by CODEOWNERS (`/.github/workflows/**`).
 
@@ -44,21 +52,33 @@ permissions:
   contents: read
 
 jobs:
-  # No credentials: proves the packages build on every pull request and before
-  # every deploy.
-  package:
-    name: package (dry run)
+  build:
+    name: build
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
           persist-credentials: false
-      - run: python3 deploy/aws/deploy_lambda_code.py --check
+      - name: Build deterministic Lambda packages
+        id: pack
+        run: |
+          set -euo pipefail
+          python3 deploy/aws/deploy_lambda_code.py build --out dist
+          tar -C dist -czf otto-lambda-dist.tgz .
+          echo "sha256=$(sha256sum otto-lambda-dist.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: otto-lambda-dist
+          path: otto-lambda-dist.tgz
+          if-no-files-found: error
+          retention-days: 30
 
   deploy:
     name: deploy
-    needs: package
+    needs: build
     if: >-
       github.repository == 'banodoco/otto'
       && github.ref == 'refs/heads/main'
@@ -73,9 +93,17 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          persist-credentials: false
+          name: otto-lambda-dist
+      - name: Verify the built packages
+        env:
+          EXPECTED_SHA256: ${{ needs.build.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          echo "${EXPECTED_SHA256}  otto-lambda-dist.tgz" | sha256sum --check --strict -
+          mkdir dist
+          tar -C dist -xzf otto-lambda-dist.tgz
       - uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: arn:aws:iam::406387603844:role/otto-github-actions-deploy
@@ -83,4 +111,11 @@ jobs:
       - name: Deploy Lambda code
         env:
           TARGET: ${{ inputs.target || 'all' }}
-        run: python3 deploy/aws/deploy_lambda_code.py --target "$TARGET"
+        run: python3 dist/deploy_lambda_code.py deploy --dist dist --backup-dir backup --target "$TARGET"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: otto-lambda-backup
+          path: backup
+          if-no-files-found: ignore
+          retention-days: 30
