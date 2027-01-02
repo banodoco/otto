@@ -874,14 +874,21 @@ def recorded_gate_facts(text) -> tuple[str, ...]:
     return tuple(parse_evidence(text)["gate"])
 
 
-def recorded_gates_for(records, *, role: str) -> tuple[str, ...]:
-    """The gate facts already recorded on ``role``'s most recent check-in.
+def recorded_gates_for(records, *, role: str, run: str | None = None,
+                       identity: str | None = None) -> tuple[str, ...]:
+    """The gate facts already recorded on the identity's latest routine check-in.
 
     The obligation is read from the record that is **already on the board**, so
     no refused post is required for it to exist; an absent prior line records no
     gate and evaluates to nothing rather than to a guess.
+
+    ``role`` names this check-in's own scope; ``identity`` is the resolved
+    assignment identity the record is authored under (its ``from_role``) and
+    falls back to ``role``; ``run`` is the authorized run. The facts come from
+    the **latest** applicable routine ``STATUS`` in that chain, never from an
+    older line of it and never from another run's.
     """
-    message = _previous_checkin_record(records, role)
+    message = _previous_checkin_record(records, identity or role, run=run)
     if message is None:
         return ()
     return recorded_gate_facts(getattr(message, "body", "") or "")
@@ -937,7 +944,8 @@ def strip_redundant_checkin_line(body: str, line: str) -> str:
 
 
 def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
-                 body: str) -> CheckinPlan:
+                 body: str, run: str | None = None,
+                 identity: str | None = None) -> CheckinPlan:
     """Plan one role's check-in: the line, its deterministic id, and whether it posts.
 
     The message id is namespaced by **workspace, role and slot**
@@ -947,9 +955,12 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     still prints it, so silence can close the slot.
 
     ``records`` is the recipient-unfiltered board read (``otto.packs.boards.boards.read_messages``);
-    the role's previous ``check-in:`` line is found among the records it authored.
-    A read that **failed** must be raised by the caller, never passed here as an
-    empty tuple: an empty tuple means "no prior line", which posts.
+    the role's previous ``check-in:`` line is found among the records it authored
+    -- the **latest** applicable routine ``STATUS`` of the **authorized run**
+    (``run``) and the resolved identity (``identity``, the record's ``from_role``,
+    defaulting to ``role``). A predecessor line from another run is never
+    compared. A read that **failed** must be raised by the caller, never passed
+    here as an empty tuple: an empty tuple means "no prior line", which posts.
 
     ``body`` is the authored prose and its ``did-ref:``/``gate:``/``ask:`` evidence
     below the line, and it is composed **below** the line, so a body that already
@@ -968,6 +979,9 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     through the one shared predicate (:func:`evaluate_recorded_gates`), so the
     obligation is derived from the recorded gate rather than from a refusal.
     """
+    # The identity the record is authored under; a caller that resolves no
+    # separate assignment identity compares within the role's own chain.
+    identity = identity or role
     line_name = f"checkin:{workspace}:{role}:{slot}"
     line = render_checkin_line(fields)
     # A body that already opens with this very line is the same check-in written
@@ -975,7 +989,7 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
     body = strip_redundant_checkin_line(body, line)
     composed = line if not body else f"{line}\n\n{body}"
     current = parse_pulse(composed) or fields
-    previous = _previous_checkin(records, role)
+    previous = _previous_checkin(records, identity, run=run)
     post = not is_unchanged(previous, current)
     # A ledger declaration or resolved receipt is a semantic delta, even when
     # the pulse counters did not move. Quoted examples never open a control.
@@ -983,14 +997,15 @@ def plan_checkin(records, *, workspace: str, role: str, slot: str, fields: dict,
         return {re.sub(r"\s+", " ", line.strip()).casefold()
                 for line in text.splitlines()
                 if re.match(r"^(?:- )?(?:LOOP|resolved):\s*\S", line, re.I)}
-    prior_record = _previous_checkin_record(records, role)
+    prior_record = _previous_checkin_record(records, identity, run=run)
     prior_lines = loop_lines(getattr(prior_record, "body", "") or "")
     if loop_lines(composed) - prior_lines:
         post = True
     reason = None if post else f"unchanged since {previous.get('slot')}"
     return CheckinPlan(post=post, line=line, body=composed,
                        message_id=line_name, reason=reason,
-                       gate_facts=recorded_gates_for(records, role=role))
+                       gate_facts=recorded_gates_for(records, role=role, run=run,
+                                                     identity=identity))
 
 
 def render_checkin_line(fields: dict) -> str:
@@ -1002,28 +1017,48 @@ def render_checkin_line(fields: dict) -> str:
         next_at=fields.get("next"))
 
 
-def _previous_checkin_record(records, role: str):
-    """The role's most recent ``check-in:``-bearing board record, or ``None``.
+def _previous_checkin_record(records, identity: str, *, run: str | None):
+    """The identity's **latest applicable routine ``STATUS``** record on ``run``.
+
+    ``identity`` is the resolved assignment identity the record is authored under
+    (its ``from_role``); ``run`` is the authorized run this check-in is posted
+    under, so a predecessor line from **another run** is never compared. Only a
+    routine ``STATUS`` (:data:`ROUTINE_TYPE`) carrying a parseable ``check-in:``
+    line is a predecessor -- an ``ACK`` or ``REQUEST`` whose body happens to
+    parse is not -- and a malformed line yields no comparison rather than a crash
+    or an empty tuple. The **last** match in chain order wins, so the comparison
+    and the gate evaluation read the latest record rather than an older one.
 
     The record itself is returned (not only its fields) so callers can read the
     evidence lines beneath the line -- the pulse comparison reads the blocker
     identities, and the gate evaluation reads the recorded ``gate:`` facts.
+
+    ``run`` is required, so a caller cannot silently omit the run it holds; an
+    explicit ``None`` states that it resolved no authorized run and compares
+    within the identity's chain alone. A read that **failed** is raised by the
+    caller, never passed here as an empty tuple: an empty tuple means "no prior
+    line", which would post.
     """
+    latest = None
     for message, _created_at in records:
-        if getattr(message, "from_role", None) != role:
+        if getattr(message, "from_role", None) != identity:
+            continue
+        if run is not None and getattr(message, "run", None) != run:
+            continue
+        if getattr(message, "message_type", None) != ROUTINE_TYPE:
             continue
         if parse_pulse(getattr(message, "body", "") or ""):
-            return message
-    return None
+            latest = message
+    return latest
 
 
-def _previous_checkin(records, role: str) -> dict | None:
-    """The role's most recent ``check-in:`` line among the parsed board records.
+def _previous_checkin(records, identity: str, *, run: str | None) -> dict | None:
+    """The identity's latest routine ``check-in:`` line on the authorized run.
 
     The pulse is read with its evidence, so the comparison sees the previous
     blocker identities rather than only the previous count.
     """
-    message = _previous_checkin_record(records, role)
+    message = _previous_checkin_record(records, identity, run=run)
     return None if message is None else parse_pulse(getattr(message, "body", "") or "")
 
 
