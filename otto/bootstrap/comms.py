@@ -118,10 +118,14 @@ def run(args, *, records=None) -> int:
         binding=binding, scope=_comms_scope(config, binding), message_id=args.message_id)
     if args.for_ask:
         _check_for_ask(config, binding, plan, args, records=records)
+    # ``board_codec`` requires the session pair, so the resolved recipient is
+    # supplied exactly as the sibling verbs supply theirs: the sender's own
+    # session for a line that resolves back to it, and ``all`` for anyone else.
+    to_session = args.actor_session if plan.recipient in ("self", args.actor) else "all"
     message = BoardMessage(
         run=args.run, message_id=plan.message_id, from_role=args.actor,
         to_role=plan.recipient, message_type=plan.kind, reply_to=args.reply_to,
-        body=plan.body, from_session=args.actor_session, to_session=None)
+        body=plan.body, from_session=args.actor_session, to_session=to_session)
     workspace = load_workspace(args.root, validate_registrations=False)
     extra_types = workspace.config.board_type_extensions
     check_authored_body(workspace, message, f"{args.repo}#{args.issue}")
