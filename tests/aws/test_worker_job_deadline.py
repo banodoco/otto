@@ -38,7 +38,7 @@ from driver import omp_setup  # noqa: E402
 TEMPLATE = DEPLOY_AWS / "fleet-baseline" / "templates" / "omp-astrid-fleet.yaml"
 JOB_SOURCE = DEPLOY_AWS / "driver" / "omp-job.py"
 JOB = "0123456789abcdef0123456789abcdef"
-SECRET = "ghp_abcdefghijklmnopqrstuvwx"
+CANARY = "ghp_abcdefghijklmnopqrstuvwx"
 
 
 def wrapper_source() -> str:
@@ -131,15 +131,15 @@ class Document(unittest.TestCase):
     def test_a_failed_run_still_reports_its_exit_code_redacted_stderr_and_artifacts(self):
         self.worker(f'mkdir -p "$HOME/.omp/jobs/$4/out"\n'
                     f'echo report > "$HOME/.omp/jobs/$4/out/report.txt"\n'
-                    f'echo "Provider refused. token={SECRET}" >&2\n'
-                    f'echo "partial reply {SECRET}"\n'
+                    f'echo "Provider refused. token={CANARY}" >&2\n'
+                    f'echo "partial reply {CANARY}"\n'
                     "exit 3\n")
         code, output, receipt = self.run_document()
         self.assertEqual(code, 3)
         self.assertEqual((receipt["exit"], receipt["outcome"]), (3, "failed"))
         self.assertIn("Provider refused.", receipt["stderr"])
         self.assertIn("partial reply", output)
-        self.assertNotIn(SECRET, output)
+        self.assertNotIn(CANARY, output)
         self.assertNotIn("token=", receipt["stderr"].replace("[redacted]", ""))
         self.assertEqual(receipt["artifacts"], {"count": 1, "bytes": 7, "names": ["report.txt"]})
 
@@ -255,13 +255,13 @@ class Runner(unittest.TestCase):
         self.assertTrue(395 <= seen["timeout"] <= 400, seen["timeout"])
 
     def test_a_non_zero_exit_returns_the_real_code_a_redacted_stderr_tail_and_uploads_outputs(self):
-        noisy = "x" * 20000 + f"\nquota exceeded token={SECRET}\nlast line"
+        noisy = "x" * 20000 + f"\nquota exceeded token={CANARY}\nlast line"
         code = self.run_job(lambda kwargs: self.result(7, stderr=noisy))
         self.assertEqual(code, 7)
         status = self.statuses[-1][1]
         self.assertIn("exit 7", status)
         self.assertIn("last line", status)
-        self.assertNotIn(SECRET, status + self.stderr.getvalue())
+        self.assertNotIn(CANARY, status + self.stderr.getvalue())
         self.assertIn("last line", self.stderr.getvalue())
         self.assertIn("report.txt", self.uploaded)
         self.assertIn("session.jsonl", self.uploaded)
@@ -273,12 +273,12 @@ class Runner(unittest.TestCase):
 
     def test_a_timeout_reports_its_deadline_and_still_uploads_outputs(self):
         def timed_out(kwargs):
-            raise subprocess.TimeoutExpired(["omp"], kwargs["timeout"], stderr=f"stuck password={SECRET}".encode())
+            raise subprocess.TimeoutExpired(["omp"], kwargs["timeout"], stderr=f"stuck password={CANARY}".encode())
 
         code = self.run_job(timed_out, environment={"OMP_JOB_TIMEOUT": "300"})
         self.assertEqual(code, 124)
         self.assertIn("Timed out after 300 seconds", self.statuses[-1][1])
-        self.assertNotIn(SECRET, self.statuses[-1][1] + self.stderr.getvalue())
+        self.assertNotIn(CANARY, self.statuses[-1][1] + self.stderr.getvalue())
         self.assertIn("report.txt", self.uploaded)
 
     def test_a_successful_run_uploads_once_and_completes(self):
