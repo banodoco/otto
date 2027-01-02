@@ -1,7 +1,7 @@
 """HB-4: board roster and health signals with workspace-settings thresholds."""
 import io
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
@@ -404,6 +404,20 @@ class LiveBoardTests(unittest.TestCase):
 
 
 class FixtureAndCliTests(unittest.TestCase):
+    def test_a_root_that_is_not_a_directory_is_refused_by_name(self):
+        # RM#22/8296591248: a ``--root`` naming no directory would otherwise read as a
+        # workspace declaring no board types, silently dropping the declared types its
+        # posts carry. The read refuses and names the directory instead.
+        with tempfile.TemporaryDirectory() as tmp:
+            missing = Path(tmp) / "dev" / "dev"
+            out, err = io.StringIO(), io.StringIO()
+            with redirect_stdout(out), redirect_stderr(err):
+                code = main(["--root", str(missing), "board", "health", "--json"])
+            self.assertEqual(code, 1)
+            self.assertEqual(out.getvalue(), "")
+            self.assertEqual(err.getvalue().strip(),
+                             f"workspace root is not an existing directory: {missing}")
+
     def write_fixture(self, root, observations):
         path = root / "board.json"
         path.write_text(json.dumps([{

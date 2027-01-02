@@ -2379,6 +2379,11 @@ def _blockers(graph, declared, posts, owners, workspace: str,
     A block addressed to the owner closes on no bot post: on a shared account neither a
     ruling nor the author's own ``from:`` is verified. Of the blocks older than ``floor``
     only those resolved since it, and each author's latest unresolved one, are kept.
+
+    A bot check-in is one post of a recurring series, so it refreshes the open aggregate it
+    already stands in for rather than appending a copy of it: the series is read over every
+    unresolved item, not only the ones a bot post may close, and the block's
+    owner-protection is only ever raised, never lowered.
     """
     items: list[dict] = []
     for post in posts:
@@ -2389,12 +2394,16 @@ def _blockers(graph, declared, posts, owners, workspace: str,
                 item.update(resolved_by=post.role, resolved_at=post.at)
         report = _check_in_report(post.body, checkin) if post.type in ('STATUS', 'ACK') else None
         state, count = report or ('', None)
-        aggregate = next((item for item in open_items if item['kind'] == 'aggregate'
+        # The closing reader keeps the bot/owner filter above, so a bot post never
+        # reconciles an owner block; the check-in reader deliberately does not, so a
+        # bot check-in refreshes that block instead of posting a second copy of it.
+        aggregate = next((item for item in items if item['kind'] == 'aggregate'
                           and (item['board'], item['author'], item['run'])
                           == (post.board, post.role, post.run)
                           and not item['resolved_at']), None)
         if report and count == 0 and state != 'blocked':
-            if aggregate and not post.edited and not _is_stale_holder(post, aggregate):
+            if (aggregate and not (post.bot and aggregate['for_owner'])
+                    and not post.edited and not _is_stale_holder(post, aggregate)):
                 aggregate.update(resolved_by=post.role, resolved_at=post.at)
             continue
         raised = report and (state == 'blocked' or bool(count))
@@ -2409,7 +2418,9 @@ def _blockers(graph, declared, posts, owners, workspace: str,
             if aggregate:
                 if not _is_stale_holder(post, aggregate):
                     aggregate.update(summary=short(summary, SUMMARY_LIMIT),
-                                     session=post.session, generation=post.generation)
+                                     session=post.session, generation=post.generation,
+                                     for_owner=aggregate['for_owner']
+                                     or 'owner' in _addressees(post.to, owners))
                 continue
             kind = 'aggregate'
         else:

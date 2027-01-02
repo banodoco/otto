@@ -342,8 +342,9 @@ def post(number, hours, body, *, author='agent-bot[bot]', association='NONE'):
                 author_association=association)
 
 
-def message(sender, kind, body, *, reply_to='none', message_id='', run='fixture', **envelope):
-    head = [f'run: {run}', f'message_id: {message_id}', f'from: {sender}', 'to: otto-lead',
+def message(sender, kind, body, *, reply_to='none', message_id='', run='fixture',
+            to='otto-lead', **envelope):
+    head = [f'run: {run}', f'message_id: {message_id}', f'from: {sender}', f'to: {to}',
             f'type: {kind}', f'reply_to: {reply_to}', *(f'{name}: {value}' for name, value in envelope.items())]
     return '\n'.join(head) + '\n\n' + body
 
@@ -358,6 +359,22 @@ def checkin_contiguous(line, *, sender='alpha-orchestrator', subagents='subagent
                        body='RIGHT: nothing held.', **envelope):
     """A post carrying its check-in preface and its envelope in ONE paragraph (RM#22)."""
     return f'{line}\n{subagents}\n{message(sender, "STATUS", body, **envelope)}'
+
+
+def bot_checkin(number, hours, line, *, to='owner', run='fixture', from_session=''):
+    """A check-in a shared bot account posts, addressed ``to:`` whoever it names."""
+    envelope = {'run': run}
+    if from_session:
+        envelope.update({'from_session': from_session, 'to_session': from_session})
+    body = message('alpha-orchestrator', 'STATUS', line, to=to, **envelope)
+    return dict(id=number, body=body, created_at=stamp(ago(hours)),
+                user={'login': 'agent-bot[bot]', 'type': 'Bot'}, author_association='NONE')
+
+
+def person_checkin(number, hours, line, *, to='owner', run='fixture'):
+    """The same check-in posted by a person's own account, not by a bot."""
+    return dict(bot_checkin(number, hours, line, to=to, run=run),
+                user={'login': 'agent-bot[bot]'})
 
 
 class Reader:
@@ -937,6 +954,50 @@ class Collected(unittest.TestCase):
                                        **{'from_session': canonical}))
         [item] = self.collect(Reader({10: [raised, refreshed]}))[1].blockers
         self.assertEqual((item.summary, item.resolved), ('blocked on the spare host', False))
+
+    def test_a_bot_check_in_refreshes_the_owner_block_it_already_stands_in_for(self):
+        # RM#22/8295070405: every hourly check-in of one series is one block. The
+        # first raises it, the later two state a newer count -- one of them to the
+        # role itself -- and the series stays one open block carrying the last line.
+        first = bot_checkin(1, 5, 'check-in: blocked | blocked=5')
+        second = bot_checkin(2, 4, 'check-in: ok | blocked=6')
+        third = bot_checkin(3, 3, 'check-in: ok | blocked=7', to='self')
+        [item] = self.collect(Reader({10: [first, second, third]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved, item.opened_at),
+                         ('check-in: ok | blocked=7', False, ago(5).isoformat()))
+
+    def test_a_bot_refresh_never_closes_the_owner_block_it_raised(self):
+        # The bot's own ``blocked=0`` and its own ``resolved:`` line close nothing: an
+        # owner block is not discharged on a shared account, however often it refreshes.
+        raised = bot_checkin(1, 5, 'check-in: blocked | blocked=5')
+        zero = bot_checkin(2, 4, 'check-in: ok | blocked=0', to='self')
+        [item] = self.collect(Reader({10: [raised, zero]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved, item.resolved_by),
+                         ('check-in: blocked | blocked=5', False, None))
+        stated = dict(post(3, 3, message('alpha-orchestrator', 'STATUS', 'resolved: 1')),
+                      user={'login': 'agent-bot[bot]', 'type': 'Bot'})
+        [item] = self.collect(Reader({10: [raised, stated]}))[1].blockers
+        self.assertEqual((item.resolved, item.resolved_by), (False, None))
+
+    def test_a_person_zeroing_or_resolving_the_series_still_closes_it(self):
+        raised = bot_checkin(1, 5, 'check-in: blocked | blocked=5')
+        zero = person_checkin(2, 4, 'check-in: ok | blocked=0', to='self')
+        [item] = self.collect(Reader({10: [raised, zero]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved, item.resolved_by),
+                         ('check-in: blocked | blocked=5', True, 'alpha-orchestrator'))
+        closing = person_checkin(3, 3, 'resolved: 1', to='self')
+        [item] = self.collect(Reader({10: [raised, closing]}))[1].blockers
+        self.assertEqual((item.resolved, item.resolved_by), (True, 'alpha-orchestrator'))
+
+    def test_a_stale_holder_check_in_neither_repeats_nor_overwrites_the_block(self):
+        # A second host of the same role has moved past the block's holder: its check-in
+        # posts no copy of the block and leaves the live holder's summary alone.
+        live = bot_checkin(1, 5, 'check-in: blocked | blocked=5',
+                           from_session='i-0a04cbb936d0732fe')
+        stale = bot_checkin(2, 4, 'check-in: ok | blocked=9',
+                            from_session='i-0b1e795f122534611')
+        [item] = self.collect(Reader({10: [live, stale]}))[1].blockers
+        self.assertEqual((item.summary, item.resolved), ('check-in: blocked | blocked=5', False))
 
     def test_a_check_in_preface_ahead_of_the_envelope_is_read_as_that_post(self):
         line = ('check-in: ok | slot=c3adf0709206@2027-01-01T13:16:00Z | did=3 | blocked=0'

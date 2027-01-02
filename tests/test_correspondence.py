@@ -12,7 +12,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
@@ -379,6 +379,67 @@ class CommandTests(unittest.TestCase):
                          "2026-12-19T12:00:00Z", "--json"])
         self.assertEqual(code, 0)
         self.assertTrue(json.loads(out.getvalue())["all_clear"])
+
+
+class WorkspaceRootTests(unittest.TestCase):
+    """RM#22/8296591248: ``--root`` must name an existing workspace.
+
+    Reading a root that is not a directory as if it declared no board types of its
+    own silently drops the types a workspace declares (``ANSWER`` among them), so a
+    settled assignment reads as still owing a reply. The reader refuses by name
+    instead, and a workspace that does declare the type settles the same fixture.
+    """
+
+    ASK = ("run: campaign\nmessage_id: campaign-1\nfrom: editor\n"
+           "from_session: editor-1\nto: approver\nto_session: approver-1\n"
+           "type: REQUEST\nreply_to: none\n\nMay we publish the crop on Friday?\n")
+    ANSWER = ("run: campaign\nmessage_id: campaign-2\nfrom: approver\n"
+              "from_session: approver-1\nto: editor\nto_session: editor-1\n"
+              "type: ANSWER\nreply_to: campaign-1\n\n"
+              "Friday is approved for the licensed square crop only.\n")
+
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.fixture = self.temp / "campaign.json"
+        self.fixture.write_text(json.dumps([
+            {"segment_issue": 90, "comment_id": 101,
+             "observed_at": "2026-12-17T01:00:00Z", "message": self.ASK},
+            {"segment_issue": 91, "comment_id": 102,
+             "observed_at": "2026-12-17T03:00:00Z", "message": self.ANSWER}]))
+
+    def _workspace(self, declaration):
+        root = self.temp / "ws"
+        root.mkdir()
+        (root / "otto.toml").write_text(declaration, encoding="utf-8")
+        return root
+
+    def run_command(self, argv):
+        out, err = io.StringIO(), io.StringIO()
+        with redirect_stdout(out), redirect_stderr(err):
+            code = main(argv)
+        return code, out.getvalue(), err.getvalue()
+
+    def test_a_declared_answer_type_settles_the_ask_the_fixture_shows(self):
+        root = self._workspace('[boards.types]\nANSWER = "A guarded dispatch answer."\n')
+        code, out, _ = self.run_command(
+            ["--root", str(root), "board", "outstanding", "--fixture", str(self.fixture),
+             "--run", "campaign", "--to", "approver", "--now", "2026-12-19T12:00:00Z",
+             "--json"])
+        report = json.loads(out)
+        self.assertEqual((code, report["coverage"], report["counts"]["needs-reply"],
+                          report["all_clear"]), (0, "complete", 0, True))
+
+    def test_a_root_that_is_not_a_directory_is_refused_by_name(self):
+        missing = self.temp / "ws" / "dev"
+        code, out, err = self.run_command(
+            ["--root", str(missing), "board", "outstanding", "--fixture", str(self.fixture),
+             "--run", "campaign", "--to", "approver", "--json"])
+        self.assertEqual(code, 1)
+        self.assertEqual(out, "")
+        self.assertEqual(err.strip(),
+                         f"workspace root is not an existing directory: {missing}")
 
 
 class LineResolutionTests(unittest.TestCase):
