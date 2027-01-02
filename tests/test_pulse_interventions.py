@@ -206,6 +206,37 @@ class Stalls(Case):
         result = self.pulse(Github({10: [blocked, joined]}, single=merged_pull(5, 0.5)))
         self.assertEqual(self.only(result).still, 'blocked')
 
+    def test_a_checkin_blocked_aggregate_with_matching_loop_credits_the_block(self):
+        due = instant_in(2)
+        body = (
+            f'check-in: ok | slot=alpha@2026-12-27T11:00Z | did=1 | blocked=1 | ack=none | next={due}\n\n'
+            'run: fixture\n'
+            'message_id: s-loop-block\n'
+            'from: alpha-orchestrator\n'
+            'to: otto-lead\n'
+            'type: STATUS\n'
+            'reply_to: none\n\n'
+            'blocked: 1 — owner base wave gates landing\n'
+            f'LOOP: org/app#10:owner-base-wave | PENDING | owner=@owner | receipt={url(3)} '
+            f'| expect=owner-merges-base-wave@{due}\n'
+        )
+        status = linked(3, 1, body, bot=True)
+        result = self.pulse(Github({10: [status]}, single=merged_pull(5, 0.5)))
+        text = render_pulse(result, viewer='alpha-orchestrator', full=True)
+        lines = text.splitlines()
+        at = next(i for i, line in enumerate(lines) if 'owner base wave gates landing' in line)
+        self.assertNotIn('NO RECORDED ACTION', lines[at + 1])
+        self.assertIn('loop (owner)', lines[at + 1])
+        self.assertIn('owner merges base wave', lines[at + 1])
+        # Control: the exact same blocked=1 check-in without any LOOP line still reads NO RECORDED ACTION.
+        bare_body = '\n'.join(line for line in body.splitlines() if not line.startswith('LOOP:')) + '\n'
+        bare_result = self.pulse(Github({10: [linked(4, 1, bare_body, bot=True)]},
+                                        single=merged_pull(5, 0.5)))
+        bare_lines = render_pulse(bare_result, viewer='alpha-orchestrator', full=True).splitlines()
+        bare_at = next(i for i, line in enumerate(bare_lines)
+                       if 'owner base wave gates landing' in line)
+        self.assertIn('NO RECORDED ACTION', bare_lines[bare_at + 1])
+
 
 class Labels(Case):
     def test_a_receipt_nothing_backs_is_only_reported(self):

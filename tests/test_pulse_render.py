@@ -1854,3 +1854,73 @@ class BlockIdentity(unittest.TestCase):
                 self.assertNotIn('no recorded action',
                                  slots(render_pulse(block_document(ref=ref, receipt=receipt)),
                                        'NEEDS YOU'))
+
+    def test_a_matching_loop_ask_credits_an_open_block_when_no_intervention_exists(self):
+        for ref, receipt in ((BLOCK_REF, 'https://github.com/banodoco/otto/pull/900'),
+                             ('banodoco/otto#999', BLOCK_RECEIPT)):
+            with self.subTest(ref=ref, receipt=receipt):
+                doc = block_document(recorded=False)
+                doc['asks'] = [{'id': f'{BLOCK_REF}:owner-wave', 'owners': ('owner',),
+                                'scope': 'lane:fleet-operations', 'subject': 'owner-wave',
+                                'action': 'merge base wave', 'since': None,
+                                'deadline': '2026-12-28T12:41:00+00:00',
+                                'receipt': receipt, 'ref': ref, 'age_s': None}]
+                text = render_pulse(doc, viewer='fleet-orchestrator', full=True)
+                section = block_section(text)
+                self.assertNotIn('NO RECORDED ACTION', '\n'.join(section))
+                self.assertIn('    \u21b3 loop (owner) \u00b7 due 30m \u00b7 merge base wave', section)
+                self.assertNotIn('no recorded action', slots(text, 'NEEDS YOU'))
+
+    def test_non_loop_asks_and_unrelated_loops_never_credit_an_open_block(self):
+        cases = [
+            ('bare post ask (empty id)',
+             {'id': '', 'owners': ('owner',), 'scope': 'lane:fleet-operations',
+              'subject': 'Needs a host', 'action': 'unblock', 'since': None,
+              'deadline': None, 'receipt': BLOCK_RECEIPT, 'ref': BLOCK_REF, 'age_s': 600}),
+            ('unrelated loop ask',
+             {'id': 'banodoco/otto#999:other', 'owners': ('owner',),
+              'scope': 'lane:fleet-operations', 'subject': 'other',
+              'action': 'do something else', 'since': None,
+              'deadline': '2026-12-27T18:30:00+00:00',
+              'receipt': 'https://github.com/banodoco/otto/issues/999#issuecomment-1',
+              'ref': 'banodoco/otto#999', 'age_s': None}),
+        ]
+        for label, ask in cases:
+            with self.subTest(label=label):
+                doc = block_document(recorded=False)
+                doc['asks'] = [ask]
+                text = render_pulse(doc, viewer='fleet-orchestrator', full=True)
+                self.assertIn('    \u21b3 NO RECORDED ACTION', block_section(text))
+                self.assertIn('1 stall below has no recorded action', slots(text, 'NEEDS YOU'))
+
+    def test_multiple_loop_asks_collapse_in_compact_mode_and_expand_in_full(self):
+        doc = block_document(recorded=False)
+        doc['asks'] = [
+            {'id': f'{BLOCK_REF}:first', 'owners': ('owner',),
+             'scope': 'lane:fleet-operations', 'subject': 'first',
+             'action': 'merge base wave', 'since': None,
+             'deadline': '2026-12-28T12:41:00+00:00',
+             'receipt': BLOCK_RECEIPT, 'ref': BLOCK_REF, 'age_s': None},
+            {'id': f'{BLOCK_REF}:second', 'owners': ('chairman',),
+             'scope': 'lane:fleet-operations', 'subject': 'second',
+             'action': 'fix reader', 'since': None,
+             'deadline': '2026-12-28T13:11:00+00:00',
+             'receipt': BLOCK_RECEIPT, 'ref': BLOCK_REF, 'age_s': None},
+        ]
+        compact = block_section(render_pulse(doc, viewer='fleet-orchestrator', full=False))
+        self.assertIn('    \u21b3 loop (owner) \u00b7 due 30m \u00b7 merge base wave (+1 more)', compact)
+        self.assertNotIn('fix reader', '\n'.join(compact))
+        expanded = block_section(render_pulse(doc, viewer='fleet-orchestrator', full=True))
+        self.assertIn('    \u21b3 loop (owner) \u00b7 due 30m \u00b7 merge base wave', expanded)
+        self.assertIn('    \u21b3 loop (chairman) \u00b7 due 1h0m \u00b7 fix reader', expanded)
+
+    def test_intervention_takes_precedence_over_loop_ask_under_open_block(self):
+        doc = block_document(ref=BLOCK_REF, recorded=True)
+        doc['asks'] = [{'id': f'{BLOCK_REF}:owner-wave', 'owners': ('owner',),
+                        'scope': 'lane:fleet-operations', 'subject': 'owner-wave',
+                        'action': 'merge base wave', 'since': None,
+                        'deadline': '2026-12-27T18:30:00+00:00',
+                        'receipt': BLOCK_RECEIPT, 'ref': BLOCK_REF, 'age_s': None}]
+        section = block_section(render_pulse(doc, viewer='fleet-orchestrator', full=True))
+        self.assertIn('    \u21b3 reported 10m ago \u00b7 due 30m \u00b7 restart the dispatcher', section)
+        self.assertNotIn('loop (owner)', '\n'.join(section))

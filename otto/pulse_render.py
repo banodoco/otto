@@ -659,6 +659,15 @@ def _owed_nothing(doc, unread) -> str:
     return f'{unread} \u00b7 {note}' if unread else note
 
 
+def _loop_ask(ask) -> bool:
+    """Whether ``ask`` is a carried ``LOOP:`` obligation rather than a bare post/wait ask.
+
+    Only :func:`otto.pulse_events._loop_asks` assigns a non-empty ``id``; an unaddressed
+    ``BLOCKED`` post's own ``_post_asks`` entry carries no ``id`` and never credits itself.
+    """
+    return bool(_named(ask, 'id'))
+
+
 def _unrecorded_stalls(doc) -> int:
     """Stalls nothing is recorded as acting on: the rows below, then the open blocks.
 
@@ -668,12 +677,14 @@ def _unrecorded_stalls(doc) -> int:
     """
     rows = doc.get('children') or ()
     acted = {key for item in doc.get('interventions') or () for key in _identity_keys(item)}
+    block_acted = acted | {key for ask in doc.get('asks') or () if _loop_ask(ask)
+                           for key in _identity_keys(ask)}
     count = sum(1 for row in rows if row and str(_named(row, 'state', '') or '') in LOUD_STATES
                 and not _named(row, 'action_ids', ())
                 and str(_named(row, 'action', '') or '') in ('', NO_ACTION))
     return count + sum(1 for block in doc.get('blockers') or ()
                        if not _named(block, 'resolved', False)
-                       and not (_identity_keys(block) & acted))
+                       and not (_identity_keys(block) & block_acted))
 
 
 def _named(document, key, default=None):
@@ -1481,7 +1492,9 @@ class _Actions:
 
     def __init__(self, doc, full):
         self.full = full
+        self.as_of = doc.get('generated_at')
         self.rows = {row['id']: row for row in doc.get('interventions') or ()}
+        self.loop_asks = [ask for ask in doc.get('asks') or () if _loop_ask(ask)]
         self.printed = set()
         # Ones naming a listed block or stale wait exactly print there, not under its scope's row.
         blocks = {key for block in doc.get('blockers') or () if not block.get('resolved')
@@ -1543,6 +1556,33 @@ class _Actions:
         if recorded:
             return entries
         return [(_STALL, f'{indent}\u21b3 {self.missing}', 'action')]
+
+    def about_block(self, keys, indent):
+        """What is being done about an open block: an intervention, else matching ``LOOP:`` asks.
+
+        Check-in guidance forbids posting an ``INTERVENTION`` when no ``pr:``/``closed:``/``card:``
+        proof exists and requires carrying a ``LOOP:`` line instead, so a matching loop obligation
+        credits the block rather than leaving it reading ``NO RECORDED ACTION``.
+        """
+        entries, recorded = self.about(lambda item: bool(keys & _identity_keys(item)), indent)
+        if recorded:
+            return entries
+        loops = [ask for ask in self.loop_asks if keys & _identity_keys(ask)]
+        if not loops:
+            return [(_STALL, f'{indent}\u21b3 {self.missing}', 'action')]
+        shown = loops if self.full else loops[:1]
+        extra = len(loops) - len(shown)
+        lines = []
+        for index, ask in enumerate(shown):
+            lead = lead_of(ask)
+            when = _ask_when(ask, self.as_of)
+            action = str(_named(ask, 'action', '') or _named(ask, 'subject', '') or '')
+            who = f'loop ({lead})' if lead else 'loop'
+            tail = f' (+{extra} more)' if extra and index == len(shown) - 1 else ''
+            text = f'{who} \u00b7 {when} \u00b7 {action}{tail}' if action else f'{who} \u00b7 {when}{tail}'
+            priority = _STALL if when.startswith('LATE') else _ACTION
+            lines.append((priority, _clip(f'{indent}\u21b3 {text}'), 'action'))
+        return lines
 
 
 # --- workspace / release / unplaced -------------------------------------------------
@@ -2508,8 +2548,7 @@ def _blocked_entries(doc, full, actions):
         mark = '  [resolved]' if row.get('resolved') else ''
         line = _clip(f'  {_short_ref(row.get("ref"))}  {row.get("scope") or "-"}'
                      f'  {row.get("summary")}{mark}', WIDTH - 2)
-        under = [] if row.get('resolved') else actions.about_stall(
-            lambda item, keys=_identity_keys(row): bool(keys & _identity_keys(item)), '    ')
+        under = [] if row.get('resolved') else actions.about_block(_identity_keys(row), '    ')
         # A block still standing ranks with the stalls, however quiet its row reads.
         group = ('block', index)
         entries.append((_STALL, line, 'block', group))
