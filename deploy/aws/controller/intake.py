@@ -164,6 +164,8 @@ def board(journal, reader, route, self_login, args, *, env=os.environ, clock=tim
           launch=_launch_tick):
     require(route.wake and route.wake_owner == 'controller', 'route is not controller-owned')
     stream = f'board:{route.role}'
+    args = (list(args) if any(a == '--assignment' or a.startswith('--assignment=') for a in args)
+            else ['--assignment', route.role, *args])
     recovering = env.get('OTTO_CONTROLLER_ADOPT_ONLY') == '1'
     if recovering:
         # A journal CAS may have beaten the service's receipt write. Recovery

@@ -231,6 +231,18 @@ class BoardTest(IntakeCase):
         self.assertFalse(self.run_board()[1]['woke'])
         self.assertEqual([], self.launches)
 
+    def test_board_wake_forwards_route_binding_as_tick_assignment(self):
+        seen = []
+        self.journal.update(lambda state: state.cursors.setdefault('board:otto-lead', 4))
+        self.gh.add(8, 11, envelope(11))
+        route = wake.WakeRoute('otto-lead', 'round', 'seat', 1, 'lead-seat', f'{REPO}#8',
+                               trusted=(TRUSTED, 'alice', 'controller'), wake_owner='controller')
+        self.gh.issues[8][-1]['body'] = envelope(11, to='otto-lead', session='lead-seat')
+        intake.board(self.journal, self.reader(), route, 'controller', ['--host', 'i-0abc', '--role', 'lead'],
+                     env=ENV, clock=lambda: self.now,
+                     launch=lambda a, b, c, d: seen.append(a) or (0, None))
+        self.assertEqual(seen, [['--assignment', 'otto-lead', '--host', 'i-0abc', '--role', 'lead']])
+
     def test_controller_alert_embedded_in_trusted_interrupt_is_not_a_wake(self):
         self.gh.add(8, 5, envelope(5).replace('sensitive text', MACHINE_ALERT))
         self.gh.add(8, 6, envelope(6))
