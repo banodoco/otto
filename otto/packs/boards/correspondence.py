@@ -537,6 +537,12 @@ def run_outstanding_command(args):
     from .health import (board_type_extensions, collect_from_board, load_fixture,
                          load_settings)
 
+    root = getattr(args, "root", None)
+    if root is not None and not Path(root).is_dir():
+        # A ``--root`` that does not exist would otherwise be read as a workspace
+        # declaring no board types of its own, silently dropping declared answer
+        # types and reporting a settled assignment as still owing a reply.
+        raise CorrespondenceError(f"workspace root is not an existing directory: {root}")
     settings = load_settings(args.root, settings_file=args.settings)
     extra_types = board_type_extensions(args.root)
     board_repo = None

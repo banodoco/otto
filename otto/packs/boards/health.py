@@ -2879,6 +2879,12 @@ def run_health_command(args):
     expected_run = getattr(args, "run", None)
     if expected_run is not None:
         _validate_run_scope(expected_run)
+    root = getattr(args, "root", None)
+    if root is not None and not Path(root).is_dir():
+        # A ``--root`` that does not exist would otherwise be read as a workspace
+        # declaring no board types of its own, silently dropping the declared
+        # types its boards post with instead of naming the missing directory.
+        raise HealthError(f"workspace root is not an existing directory: {root}")
     settings = load_settings(args.root, settings_file=args.settings)
     extra_types = board_type_extensions(args.root)
     cache_stats = None
