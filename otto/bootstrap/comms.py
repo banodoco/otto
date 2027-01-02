@@ -379,7 +379,8 @@ def _comms_check_in(args, workspace, config, *, records=None) -> int:
     # a transport failure, so it is never passed here as an empty tuple.
     records = records(args)
     plan = plan_checkin(records, workspace=workspace.config.name or "workspace",
-                        role=args.role, slot=args.slot, fields=fields, body=body)
+                        role=args.role, slot=args.slot, fields=fields, body=body,
+                        run=args.run, identity=args.actor)
     from ..pulse_review_cli import review_binding, writer
 
     # Failed passes cannot establish delivery and must leave staged work pending.

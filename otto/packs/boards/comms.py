@@ -1017,7 +1017,7 @@ def render_checkin_line(fields: dict) -> str:
         next_at=fields.get("next"))
 
 
-def _previous_checkin_record(records, identity: str, *, run: str | None = None):
+def _previous_checkin_record(records, identity: str, *, run: str | None):
     """The identity's **latest applicable routine ``STATUS``** record on ``run``.
 
     ``identity`` is the resolved assignment identity the record is authored under
@@ -1033,9 +1033,11 @@ def _previous_checkin_record(records, identity: str, *, run: str | None = None):
     evidence lines beneath the line -- the pulse comparison reads the blocker
     identities, and the gate evaluation reads the recorded ``gate:`` facts.
 
-    ``run=None`` means the caller holds no authorized run to scope the chain by.
-    A read that **failed** is raised by the caller, never passed here as an empty
-    tuple: an empty tuple means "no prior line", which would post.
+    ``run`` is required, so a caller cannot silently omit the run it holds; an
+    explicit ``None`` states that it resolved no authorized run and compares
+    within the identity's chain alone. A read that **failed** is raised by the
+    caller, never passed here as an empty tuple: an empty tuple means "no prior
+    line", which would post.
     """
     latest = None
     for message, _created_at in records:
@@ -1050,7 +1052,7 @@ def _previous_checkin_record(records, identity: str, *, run: str | None = None):
     return latest
 
 
-def _previous_checkin(records, identity: str, *, run: str | None = None) -> dict | None:
+def _previous_checkin(records, identity: str, *, run: str | None) -> dict | None:
     """The identity's latest routine ``check-in:`` line on the authorized run.
 
     The pulse is read with its evidence, so the comparison sees the previous
