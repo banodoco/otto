@@ -156,7 +156,8 @@ def _validate_binary(pack, path):
 
 
 def run_executor(request: Request, *, manifest, approved: ApprovedExecutors, executable,
-                 cwd, authorize: Callable[[], bool], host_env=None) -> Result:
+                 cwd, authorize: Callable[[], bool], host_env=None,
+                 pre_dispatch: Callable[[], bool] | None = None) -> Result:
     """Cold, non-metered invocation. No implicit access to the caller's environment.
 
     Executables and their containing directories must be operator controlled.
@@ -220,6 +221,8 @@ def run_executor(request: Request, *, manifest, approved: ApprovedExecutors, exe
         _validate_binary(pack, binary)
         if authorize() is not True:
             raise ExecutorManifestError("lost authority before dispatch")
+        if pre_dispatch is not None and pre_dispatch() is not True:
+            raise ExecutorManifestError("pre-dispatch check failed")
         process = run_process(argv, cwd=cwd, env=env, stdin=prompt, timeout=request.timeout,
                               grace_seconds=pack.grace_seconds)
     status, final, model, usage = classify_executor_output(pack, process, request.model)

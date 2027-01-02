@@ -175,6 +175,14 @@ class AdmissionPlan:
         return choice
 
 
+def _start_choice(state, facts, holder, lane, pool, manifest):
+    relevant = tuple(sorted({_pool_for(manifest, r) for r in facts.routes}))
+    return AdmissionChoice(state.task, "start", lane, facts.route, pool, holder,
+                           facts.worker_binding, facts.board, facts.repositories, facts.bases,
+                           None, None, state.card.card_digest, state.card.source_digest,
+                           facts.priority, facts.row_order, relevant)
+
+
 def _candidate(snapshot, context, task):
     state = snapshot.tasks[task]
     card = state.card
@@ -229,10 +237,11 @@ def _candidate(snapshot, context, task):
     cov = snapshot.coverage.get(board)
     _require(cov is not None and cov.complete,
              "custody-coverage-unknown", "exact task board is not completely observed")
+    if not resume:
+        return _start_choice(state, facts, holder, lane, pool, manifest)
     relevant = tuple(sorted({_pool_for(manifest, r) for r in facts.routes}))
-    return AdmissionChoice(task, "resume" if resume else "start", lane, route_id, pool, holder,
-                           worker_binding, board, facts.repositories, facts.bases,
-                           state.attempt if resume else None, state.instruction if resume else None,
+    return AdmissionChoice(task, "resume", lane, route_id, pool, holder, worker_binding, board,
+                           facts.repositories, facts.bases, state.attempt, state.instruction,
                            card.card_digest, card.source_digest, facts.priority, facts.row_order, relevant)
 
 
@@ -472,6 +481,15 @@ class CommitResult:
     detail: str
 
 
+def _admission_fingerprint(workspace, run, choice, receipt, budget, manifest, card):
+    identity = {"workspace": workspace, "run": run, "choice": choice, "receipt": receipt,
+                "slot": budget, "config": _config_key(manifest)}
+    note = reservation_note(card) if choice.kind == "start" else ""
+    if note:
+        identity["claim_note"] = note
+    return _hash(identity)
+
+
 def commit_admission(plan, operation_id, capacity_store, *, task=None, ids=None,
                      refresh=None, post_for=None):
     """Serialize a single choice. Never start a worker or resend an old operation.
@@ -496,13 +514,9 @@ def commit_admission(plan, operation_id, capacity_store, *, task=None, ids=None,
                 choice.route, choice.worker_binding, ids.admission_ticket, ids.event_id, "unknown",
                 choice.attempt if choice.kind == "resume" else ids.event_id, expected_board=choice.board)
     budget = plan.context.budget_key(choice.lane)
-    identity = {"workspace": store.binding.workspace, "run": plan.snapshot.identity.run,
-                "choice": choice, "receipt": receipt, "slot": budget,
-                "config": _config_key(plan.context.manifest)}
-    note = reservation_note(plan.snapshot.tasks[choice.task].card) if choice.kind == "start" else ""
-    if note:
-        identity["claim_note"] = note
-    fingerprint = _hash(identity)
+    fingerprint = _admission_fingerprint(
+        store.binding.workspace, plan.snapshot.identity.run, choice, receipt, budget,
+        plan.context.manifest, plan.snapshot.tasks[choice.task].card)
     with store.guard(choice.task) as guard:
         with store.pool_lock(guard, choice.pool, choice.task):
             existing = store.operation(guard, choice.pool, choice.task, operation_id)

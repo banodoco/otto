@@ -54,6 +54,28 @@ def _token(value):
     return isinstance(value, str) and bool(value) and value == value.strip() and value.isprintable()
 
 
+def _digest(value):
+    return isinstance(value, str) and re.fullmatch(r"[0-9a-f]{64}", value) is not None
+
+
+def _launch_ref(value):
+    return _token(value) and not any(c.isspace() for c in value)
+
+
+def _valid_launch(row, receipt):
+    if not isinstance(row, dict) or set(row) != {"request", "binding", "launch_ref", "started"}:
+        return False
+    if not (_digest(row["request"]) and _digest(row["binding"]) and _launch_ref(row["launch_ref"])
+            and receipt.outcome == "confirmed" and receipt.attempt == receipt.expected_event_id):
+        return False
+    started = row["started"]
+    if started is None:
+        return receipt.uncertainty == "launch"
+    return (receipt.uncertainty == "post" and isinstance(started, dict)
+            and set(started) == {"event_id", "digest"}
+            and _launch_ref(started["event_id"]) and _digest(started["digest"]))
+
+
 def _lane(value):
     return value if value.startswith("lane:") else "lane:" + value
 
@@ -453,6 +475,27 @@ class TaskGuard:
         """
         self.check(task)
         self._store._verify_custody(task, snapshot, relevant_pools, resume=resume)
+
+    def record_launch_intent(self, receipt, snapshot, *, holder, board, sender, invocation, ports,
+                             request_digest, launch_ref):
+        """Fence one confirmed worker reservation before any launch effect.
+
+        The trusted launch integration must validate the task's requested
+        action, permit and host separately. This method conveys no spawn
+        authority. True records the first intent; False is an exact readback.
+        """
+        return self._store._launch_intent(
+            self, receipt, snapshot, holder=holder, board=board, sender=sender,
+            invocation=invocation, ports=ports, request_digest=request_digest,
+            launch_ref=launch_ref, confirm=False)
+
+    def confirm_launch_intent(self, receipt, snapshot, *, holder, board, sender, invocation, ports,
+                              request_digest, launch_ref):
+        """Settle only from an exact, freshly verified STARTED event."""
+        return self._store._launch_intent(
+            self, receipt, snapshot, holder=holder, board=board, sender=sender,
+            invocation=invocation, ports=ports, request_digest=request_digest,
+            launch_ref=launch_ref, confirm=True)
 
     def verify_release(self, task, snapshot, relevant_pools, *, holder, attempt,
                        payload, spec, body, board, sender, invocation, ports):
@@ -1103,7 +1146,8 @@ class CapacityStore:
             allocation_ids = set()
             expected_starts = {}
             for op, entry in value["operations"].items():
-                _require(set(entry) == {"receipt", "fingerprint", "kind", "slot"} and
+                required = {"receipt", "fingerprint", "kind", "slot"}
+                _require(required <= set(entry) <= required | {"launch"} and
                          _token(entry["fingerprint"]) and entry["kind"] in {"start", "resume"},
                          "capacity-coverage-unknown", "malformed operation ledger")
                 receipt = CapacityReceipt(**entry["receipt"])
@@ -1116,6 +1160,9 @@ class CapacityStore:
                          receipt.uncertainty in {"post", "launch", "release"} and
                          (receipt.outcome != "confirmed" or receipt.verified_event_link is not None),
                          "capacity-coverage-unknown", "malformed or conflicting allocation receipt")
+                if "launch" in entry:
+                    _require(entry["kind"] == "start" and _valid_launch(entry["launch"], receipt),
+                             "capacity-coverage-unknown", "malformed stored launch intent")
                 allocation_ids.add(receipt.allocation_id)
                 if entry["kind"] == "start" and receipt.outcome != "refused":
                     slot = entry["slot"]
@@ -1174,7 +1221,7 @@ class CapacityStore:
         self._verify_relevant_custody(task, snapshot, relevant_pools)
 
     def _verify_relevant_custody(self, task, snapshot, relevant_pools, *, required_boards=(),
-                                 acceptance_marker=None):
+                                 acceptance_marker=None, launch_allocation=None):
         """Shared pool, revision, frontier and intent checks for every custody path."""
         from .dispatch_state import _receipt_matches
         state = snapshot.tasks[task]
@@ -1223,7 +1270,8 @@ class CapacityStore:
                          e.attempt == event.attempt), None)
                     if _receipt_matches(receipt, event, reservation, pool, snapshot.scope):
                         matches.append(event)
-                _require(len(matches) == 1 and receipt.uncertainty == "post",
+                _require(len(matches) == 1 and (receipt.uncertainty == "post" or
+                         (receipt.uncertainty == "launch" and receipt == launch_allocation)),
                          "custody-conflict", "prior worker allocation intent is unresolved")
                 matched_refs.add(matches[0].ref)
         chatless = self._observe_chatless(task, snapshot)
@@ -1280,7 +1328,8 @@ class CapacityStore:
                  "custody-coverage-unknown", "task custody or possible writer is unresolved")
         return state
 
-    def _held_coverage(self, task, snapshot, state, relevant_pools, board, *, acceptance_marker=None):
+    def _held_coverage(self, task, snapshot, state, relevant_pools, board, *,
+                       acceptance_marker=None, launch_allocation=None):
         # The retained reservation (and any stop/instruction) may be on
         # a different authoritative board than the release destination.
         events = tuple(e for e in snapshot.events if e.task == task)
@@ -1296,7 +1345,7 @@ class CapacityStore:
                          "custody-coverage-unknown", "current custody evidence is absent or ambiguous")
         relevant, matched = self._verify_relevant_custody(
             task, snapshot, relevant_pools, required_boards=boards,
-            acceptance_marker=acceptance_marker)
+            acceptance_marker=acceptance_marker, launch_allocation=launch_allocation)
         if state.reservation.data["binding"] is not None:
             _require(state.reservation.ref in matched and state.allocation_event in matched,
                      "custody-coverage-unknown", "held worker has no exact allocation receipt")
@@ -1311,7 +1360,8 @@ class CapacityStore:
         return relevant, boards, events
 
     def _fresh_held(self, task, expected, relevant_pools, *, holder, attempt, board,
-                    sender, invocation, ports, transfer, acceptance_marker=None):
+                    sender, invocation, ports, transfer, acceptance_marker=None,
+                    launch_allocation=None):
         """The same locked fresh state/coverage comparison for held moves."""
         from .dispatch_admission import _config_key
         from .dispatch_ports import DispatchPorts
@@ -1325,7 +1375,9 @@ class CapacityStore:
         state = self._held_state(task, expected, holder, attempt, transfer=transfer)
         # Materialize the iterable once so both checks cover the same pools.
         relevant_pools = tuple(relevant_pools)
-        pools, names, history = self._held_coverage(task, expected, state, relevant_pools, board, acceptance_marker=acceptance_marker)
+        pools, names, history = self._held_coverage(
+            task, expected, state, relevant_pools, board, acceptance_marker=acceptance_marker,
+            launch_allocation=launch_allocation)
         # Fresh authoritative read under the exact TaskRef guard. Capture
         # the trusted bindings once, using them for read and preflight.
         ports = ports.fresh_for(invocation)
@@ -1342,7 +1394,8 @@ class CapacityStore:
         fresh = read_dispatch(invocation, current_ports)
         current = self._held_state(task, fresh, holder, attempt, transfer=transfer)
         new_pools, new_names, new_history = self._held_coverage(
-            task, fresh, current, relevant_pools, board, acceptance_marker=acceptance_marker)
+            task, fresh, current, relevant_pools, board, acceptance_marker=acceptance_marker,
+            launch_allocation=launch_allocation)
         a, b = expected.identity, fresh.identity
         _require((a.workspace, a.repository, a.run, a.source_sha, a.digests) ==
                  (b.workspace, b.repository, b.run, b.source_sha, b.digests)
@@ -1795,6 +1848,101 @@ class CapacityStore:
             raise CapacityRefusal(exc.code, str(exc)) from exc
         except (OSError, ValueError, TypeError, KeyError, AttributeError) as exc:
             raise CapacityRefusal("custody-coverage-unknown", "cannot verify exact held acceptance") from exc
+
+    def _launch_intent(self, guard, receipt, expected, *, holder, board, sender, invocation, ports,
+                       request_digest, launch_ref, confirm):
+        """Record or reconcile the original start allocation under its custody guard."""
+        from .dispatch_admission import _admission_fingerprint, _start_choice, card_admission
+        from .dispatch_holders import route_admits_start
+        from .dispatch_state import _receipt_matches
+
+        _require(isinstance(receipt, CapacityReceipt) and receipt.outcome == "confirmed"
+                 and receipt.uncertainty in {"post", "launch"}
+                 and receipt.attempt == receipt.expected_event_id
+                 and _digest(request_digest) and _launch_ref(launch_ref),
+                 "launch-binding-unresolved", "confirmed initial allocation and exact launch identity required")
+        task, pool = receipt.task, receipt.pool
+        with self.pool_lock(guard, pool, task):
+            row = self._read(pool)
+            entry = row["operations"].get(receipt.operation_id)
+            _require(entry is not None and entry["kind"] == "start"
+                     and CapacityReceipt(**entry["receipt"]) == receipt,
+                     "stale-admission-plan", "confirmed allocation receipt changed")
+            previous = entry.get("launch")
+            _require(receipt.uncertainty == "post" or previous is not None,
+                     "custody-conflict", "original launch intent is unavailable")
+            _require(not confirm or previous is not None,
+                     "custody-conflict", "no original launch intent to confirm")
+            _, fresh, state, _, _ = self._fresh_held(
+                task, expected, (pool,), holder=holder, attempt=receipt.attempt, board=board,
+                sender=sender, invocation=invocation, ports=ports, transfer=False,
+                launch_allocation=receipt if previous is not None else None)
+            reservation = state.reservation
+            _require(state.lifecycle == "open" and not state.card.progress_closed
+                     and state.card.gate_owner is None and sender in fresh.actors
+                     and sender.key == state.card.dispatcher == reservation.actor
+                     and state.allocation_event == reservation.ref
+                     and reservation.ref.logical_board == board.logical_board
+                     and _receipt_matches(receipt, reservation, reservation, pool, fresh.scope),
+                     "launch-binding-unresolved", "reservation is not the current confirmed worker allocation")
+            facts = card_admission(state.card, self.manifest)
+            route = self.manifest.routes[receipt.route]
+            repository = reservation.data["repository"]
+            _require(facts.project_active and facts.board == board.logical_board
+                     and facts.route == receipt.route and facts.worker_binding == receipt.worker_binding
+                     and repository == facts.repositories[0]
+                     and reservation.data["base"] == facts.bases[repository],
+                     "launch-binding-unresolved", "card launch binding differs from the original reservation")
+            choice = _start_choice(state, facts, holder, receipt.lane, pool, self.manifest)
+            original = replace(receipt, outcome="unknown", verified_event_link=None, uncertainty="post")
+            _require(entry["fingerprint"] == _admission_fingerprint(
+                         self.binding.workspace, fresh.identity.run, choice, original, entry["slot"],
+                         self.manifest, state.card),
+                     "stale-admission-plan", "card or bindings changed since the original admission")
+            binding = _hash({
+                "workspace": fresh.identity.workspace, "run": fresh.identity.run,
+                "project": fresh.scope.project_of(task), "task": task, "attempt": receipt.attempt,
+                "allocation": receipt.allocation_id, "reservation": reservation.evidence.digest,
+                "source": fresh.identity.source_sha, "card": state.card.card_digest,
+                "card_source": state.card.source_digest, "holder": holder.ref,
+                "worker_binding": receipt.worker_binding,
+                "host": route.host, "route": self.binding.route_ids[receipt.route],
+                "account": self.binding.account_ids[route.account],
+                "work": facts.work, "bases": facts.bases,
+            })
+            intent = {"request": request_digest, "binding": binding,
+                      "launch_ref": launch_ref, "started": None}
+            if previous is not None:
+                _require(previous == {**intent, "started": previous["started"]},
+                         "operation-collision", "immutable launch request changed")
+                if not confirm:
+                    return False
+            if confirm:
+                matches = [event for event in fresh.events
+                           if event.ref == state.started and event.kind == "started"
+                           and event.task == task and event.attempt == receipt.attempt
+                           and event.causes == (reservation.ref,)
+                           and event.ref.logical_board == board.logical_board
+                           and event.data["launch_receipt"] == launch_ref]
+                _require(state.phase == "active" and len(matches) == 1,
+                         "launch-unconfirmed", "await exact authoritative STARTED for the original intent")
+                started = matches[0]
+                intent["started"] = {"event_id": started.event_id, "digest": started.evidence.digest}
+                if previous["started"] is not None:
+                    _require(previous == intent,
+                             "operation-collision", "verified STARTED differs from the settled launch")
+                    return False
+                uncertainty = "post"
+            else:
+                _require(state.phase == "unstarted" and state.started is None
+                         and route_admits_start(route, fresh.identity.observed_at),
+                         "custody-conflict", "reservation cannot take a first launch intent")
+                uncertainty = "launch"
+            entry["launch"] = intent
+            entry["receipt"] = _plain(replace(receipt, uncertainty=uncertainty))
+            row["revision"] += 1
+            _publish(self.paths[pool], row)
+            return True
 
     def operation(self, guard, pool, task, operation_id):
         guard.check(task)
