@@ -1,0 +1,67 @@
+{
+  "kind": "offline provider sample",
+  "source": "banodoco/otto@3f416556fbcd005ea70d7d987a98ccf2918030b6",
+  "driver": "scripted Python tests",
+  "model_actor": false,
+  "fixtures": {
+    "issue": {
+      "source": "tests/test_effects.py · RestEffectsTests",
+      "repository": "example/scratch",
+      "issue": {
+        "body": "body\n\nmessage_id: wf2-example",
+        "labels": [
+          {
+            "name": "board"
+          }
+        ],
+        "title": "Board",
+        "number": 1000
+      }
+    },
+    "board": {
+      "source": "tests/test_correspondence.py · CheckedPostTests",
+      "repository": "example/board-repo",
+      "board": 7,
+      "comment": {
+        "id": 500,
+        "body": "run: run-1\nmessage_id: checkin-1\nfrom: worker\nfrom_session: worker-session\nto: manager\nto_session: manager-session\ntype: REQUEST\nreply_to: none\n\ndue check-in\n"
+      }
+    }
+  },
+  "observations": [
+    {
+      "fixture": "issue",
+      "operation": "issues.create",
+      "reply": "unconfirmed",
+      "stored": 1
+    },
+    {
+      "fixture": "issue",
+      "operation": "issues.create",
+      "reply": "no-op",
+      "confirmed_number": "1000",
+      "total_posts": 1
+    },
+    {
+      "fixture": "board",
+      "operation": "comments.create",
+      "confirmed_id": 500,
+      "stored": 1
+    },
+    {
+      "fixture": "board",
+      "operation": "comments.reconcile",
+      "same_reference": true,
+      "total_posts": 1
+    },
+    {
+      "fixture": "board",
+      "operation": "board.outstanding",
+      "actor": "manager",
+      "group": "needs-reply",
+      "message_id": "checkin-1",
+      "same_reference": true
+    }
+  ],
+  "socket_connect_calls": 0
+}
