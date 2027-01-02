@@ -667,21 +667,30 @@ def _unrecorded_stalls(doc) -> int:
     workspace itself rather than a row below it, so it is never one of them.
     """
     rows = doc.get('children') or ()
-    acted = {str(_named(item, field, '') or '') for item in doc.get('interventions') or ()
-             for field in ('ref', 'receipt')}
+    acted = {key for item in doc.get('interventions') or () for key in _identity_keys(item)}
     count = sum(1 for row in rows if row and str(_named(row, 'state', '') or '') in LOUD_STATES
                 and not _named(row, 'action_ids', ())
                 and str(_named(row, 'action', '') or '') in ('', NO_ACTION))
     return count + sum(1 for block in doc.get('blockers') or ()
                        if not _named(block, 'resolved', False)
-                       and str(_named(block, 'receipt', '') or '') not in acted
-                       and str(_named(block, 'ref', '') or '') not in acted)
+                       and not (_identity_keys(block) & acted))
 
 
 def _named(document, key, default=None):
     """One field of a document, whether it was handed over as a mapping or a record."""
     return document.get(key, default) if isinstance(document, Mapping) \
         else getattr(document, key, default)
+
+
+def _identity_keys(record) -> set:
+    """What a block or the intervention naming it is known by: its non-empty ``ref`` and
+    ``receipt``.
+
+    A board reference and the receipt of the comment that posted it name the same block,
+    and either side may offer either, so the two are one identity rather than two
+    spellings a reader has to keep in step.
+    """
+    return {str(_named(record, field, '') or '') for field in ('ref', 'receipt')} - {''}
 
 
 def lead_of(ask) -> str:
@@ -1475,9 +1484,10 @@ class _Actions:
         self.rows = {row['id']: row for row in doc.get('interventions') or ()}
         self.printed = set()
         # Ones naming a listed block or stale wait exactly print there, not under its scope's row.
-        blocks = {b.get('receipt') for b in doc.get('blockers') or () if not b.get('resolved')} - {None, ''}
+        blocks = {key for block in doc.get('blockers') or () if not block.get('resolved')
+                  for key in _identity_keys(block)}
         waits = {(w.get('ref'), w.get('scope')) for w in doc.get('stale_waits') or ()}
-        self.elsewhere = {iid for iid, item in self.rows.items() if item['ref'] in blocks
+        self.elsewhere = {iid for iid, item in self.rows.items() if _identity_keys(item) & blocks
                           or any((item['ref'], scope) in waits for scope in item['on_scopes'])}
         self.missing = NO_ACTION if acting_known(doc.get('boards_unread', 0),
                                                  doc.get('gaps') or ()) else ACTION_UNKNOWN
@@ -2498,9 +2508,8 @@ def _blocked_entries(doc, full, actions):
         mark = '  [resolved]' if row.get('resolved') else ''
         line = _clip(f'  {_short_ref(row.get("ref"))}  {row.get("scope") or "-"}'
                      f'  {row.get("summary")}{mark}', WIDTH - 2)
-        receipt = row.get('receipt')
         under = [] if row.get('resolved') else actions.about_stall(
-            lambda item, ref=receipt: bool(ref) and item['ref'] == ref, '    ')
+            lambda item, keys=_identity_keys(row): bool(keys & _identity_keys(item)), '    ')
         # A block still standing ranks with the stalls, however quiet its row reads.
         group = ('block', index)
         entries.append((_STALL, line, 'block', group))

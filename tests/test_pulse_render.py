@@ -1769,3 +1769,88 @@ class DragRendering(unittest.TestCase):
         self.assertEqual(slots(render_pulse(after), 'Merged product'), slots(render_pulse(before), 'Merged product'))
         self.assertEqual(lines(render_pulse(after))[0], lines(render_pulse(before))[0])
         self.assertEqual(after['summary']['state'], before['summary']['state'])
+
+
+#: RM#22/8293273859: one block, known by its board reference and by the comment that posted it.
+BLOCK_REF = 'banodoco/otto#422'
+BLOCK_RECEIPT = 'https://github.com/banodoco/otto/issues/422#issuecomment-8293273859'
+#: The one intervention acting on it.
+ACTION_ID = 'r19-fleet|https://github.com/banodoco/otto/issues/422#issuecomment-8293273860'
+
+
+def intervention_row(*, ref='', receipt='', **overrides):
+    """One intervention row, as ``build_pulse`` emits it, naming the block however asked."""
+    row = {'id': ACTION_ID, 'run': 'r19-fleet', 'origin': 'origin',
+           'on_scopes': ('lane:fleet-operations',), 'stall': 'waiting on a second host',
+           'do': 'restart the dispatcher', 'launcher': 'fleet-orchestrator',
+           'owner': 'fleet-orchestrator', 'posted_at': '2026-12-27T17:00:00+00:00',
+           'acted_ago_s': 600, 'deadline': None, 'due_in_s': 1800, 'state': 'ACTING',
+           'kind_label': 'reported', 'proofs': (), 'attempt': 1, 'ref': ref, 'receipt': receipt,
+           'workspace': 'workspace:otto-dev', 'edited': False, 'fixed_ago_s': None, 'still': '',
+           'lineage_unknown': False, 'claimant': 'fleet-orchestrator', 'attempt_deadline': None}
+    return {**row, **overrides}
+
+
+def block_document(*, ref='', receipt='', recorded=True):
+    """One open block on ``lane:fleet-operations`` and the intervention naming it.
+
+    ``ref`` and ``receipt`` are the intervention's own fields: either one naming the block
+    is the same block acted on. With ``recorded=False`` nothing is recorded against it.
+    """
+    document = copy('workspace')
+    document['asks'] = []
+    document['children'] = [{**lane('lane:fleet-operations', 'NEEDS YOU'),
+                             'action_ids': (ACTION_ID,)}]
+    document['blockers'] = [{'ref': BLOCK_REF, 'scope': 'lane:fleet-operations',
+                             'summary': 'Hourly blocked status: waiting on a second host',
+                             'author': 'fleet-orchestrator',
+                             'opened_at': '2026-12-27T16:44:00+00:00',
+                             'resolved': False, 'resolved_by': None, 'resolved_at': None,
+                             'receipt': BLOCK_RECEIPT}]
+    document['interventions'] = [intervention_row(ref=ref, receipt=receipt)] if recorded else []
+    return document
+
+
+def block_section(text):
+    """The ``BLOCKED`` section: its header, and each block row with the action under it."""
+    lines_ = lines(text)
+    start = next(index for index, line in enumerate(lines_) if line.startswith('BLOCKED'))
+    end = next((index for index, line in enumerate(lines_[start + 1:], start + 1)
+                if line and not line.startswith(' ')), len(lines_))
+    return lines_[start:end]
+
+
+class BlockIdentity(unittest.TestCase):
+    """RM#22/8293273859: one block, however the lane acting on it names it.
+
+    A board reference and the receipt of the comment that posted the block are one
+    identity, so an intervention naming either is the action recorded against that block:
+    it prints under the block's own row, and never duplicates itself under the acting
+    scope's row or reads as ``NO RECORDED ACTION`` beside it.
+    """
+
+    def test_an_intervention_naming_either_half_of_the_block_prints_under_the_block(self):
+        for ref, receipt in ((BLOCK_REF, 'https://github.com/banodoco/otto/pull/900'),
+                             ('', BLOCK_RECEIPT)):
+            with self.subTest(ref=ref, receipt=receipt):
+                text = render_pulse(block_document(ref=ref, receipt=receipt), full=True)
+                section = block_section(text)
+                self.assertNotIn('NO RECORDED ACTION', '\n'.join(section))
+                self.assertEqual([line for line in section if 'restart the dispatcher' in line],
+                                 ['    \u21b3 reported 10m ago \u00b7 due 30m \u00b7 '
+                                  'restart the dispatcher'], text)
+                # Printed once: under its block, never also under the acting lane's row.
+                self.assertEqual(text.count('restart the dispatcher'), 1, text)
+
+    def test_an_intervention_naming_neither_leaves_the_block_unaddressed(self):
+        section = block_section(render_pulse(block_document(recorded=False), full=True))
+        self.assertIn('    \u21b3 NO RECORDED ACTION', section)
+
+    def test_the_block_acted_on_is_never_counted_among_the_stalls_with_no_action(self):
+        self.assertIn('1 stall below has no recorded action',
+                      slots(render_pulse(block_document(recorded=False)), 'NEEDS YOU'))
+        for ref, receipt in ((BLOCK_REF, ''), ('', BLOCK_RECEIPT)):
+            with self.subTest(ref=ref, receipt=receipt):
+                self.assertNotIn('no recorded action',
+                                 slots(render_pulse(block_document(ref=ref, receipt=receipt)),
+                                       'NEEDS YOU'))

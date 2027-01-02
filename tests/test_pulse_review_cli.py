@@ -911,6 +911,34 @@ trusted = ["human"]
                 patch("otto.pulse_review_cli._recheck_claim"):
             self.invoke("pulse", *self.holder, "--json", "--full")
 
+    def test_a_lane_less_claim_ending_in_the_sentences_own_semicolon_is_this_routes_claim(self):
+        from otto.pulse_review_cli import _confirm_claim, _recheck_claim
+        route = self.pilot_route('schedule_ids = ["c3adf0709206"]')
+        now = self.now()
+        slot = "c3adf0709206@" + now.strftime("%Y-%m-%dT%H:%M:%SZ")
+        stamp = now.isoformat()
+
+        def claim(body, **extra):
+            return {"id": 7, "created_at": stamp, "updated_at": stamp, "body": body,
+                    "user": {"type": "Bot", "login": "holder-bot"}, **extra}
+
+        # A lane-less wake/claim states its identity and then ends the sentence: the
+        # semicolon belongs to the prose, not to ``role@session``.
+        bare = claim(f"CLAIM {route.role}@{route.session};")
+        read = lambda _url: [bare]
+        self.assertEqual(_confirm_claim(route, None, slot, read_source=read), 7)
+        _recheck_claim(route, slot, 7, read_source=read)
+        # One trailing semicolon is all that is forgiven: junk always reads as no claim.
+        for body in (f"CLAIM {route.role}@{route.session};;",
+                     f"CLAIM {route.role}@{route.session};x",
+                     f"CLAIM {route.role}@other;"):
+            with self.subTest(body=body):
+                source = lambda _url, b=body: [claim(b)]
+                with self.assertRaises(ValueError):
+                    _confirm_claim(route, None, slot, read_source=source)
+                with self.assertRaises(ValueError):
+                    _recheck_claim(route, slot, 7, read_source=source)
+
     def test_undeclared_schedule_id_slot_is_rejected_and_fails_closed(self):
         from otto.pulse_review_cli import _slot
         now = self.now()

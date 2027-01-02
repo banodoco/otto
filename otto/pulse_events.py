@@ -2320,13 +2320,34 @@ def _check_in_report(body: str, checkin) -> tuple[str, int | None] | None:
     return head[1] or '', int(count[1]) if count else None
 
 
+#: An EC2 instance id: the host a session label names, however much prose surrounds it.
+_EC2_SESSION = re.compile(r'\bi-[0-9a-f]{8,17}\b', re.IGNORECASE)
+
+
+def _session_identity(session: str) -> str:
+    """``session`` as the host it names: its one EC2 instance id, else the string it is.
+
+    A legacy label (``omp-fleet worker i-0a04cbb936d0732fe (no public session URL)``) and
+    the canonical ``i-0a04cbb936d0732fe`` name the same host, so custody a board shows
+    must read them as one holder. Two ids name nothing in particular and no id is not a
+    host at all, so both are compared as written.
+    """
+    found = {match.lower() for match in _EC2_SESSION.findall(session or '')}
+    return found.pop() if len(found) == 1 else (session or '').strip()
+
+
 def _is_stale_holder(post: _Post, item: dict) -> bool:
-    """Whether ``post`` speaks for ``item``'s role from a session its holder has moved past:
-    an older generation, or another session of the same generation."""
+    """Whether ``post`` speaks for ``item``'s role from a holder it has moved past: an
+    older generation, or another host of the same generation.
+
+    Sessions are compared as the host they name (:func:`_session_identity`), so the one
+    host spelled as legacy prose and as its bare instance id is one holder.
+    """
     held, claimed = item['generation'], post.generation
     if held.isdigit() and claimed.isdigit() and int(claimed) != int(held):
         return int(claimed) < int(held)
-    return bool(item['session'] and post.session and item['session'] != post.session)
+    session, other = _session_identity(item['session']), _session_identity(post.session)
+    return bool(session and other and session != other)
 
 
 def _resolves(post: _Post, item: dict) -> bool:

@@ -977,7 +977,7 @@ def _confirm_claim(route, observations, slot, *, read_source=None):
         created_at = None
     if (gap or not claim or not created_at
             or claim.get("updated_at") != claim.get("created_at")
-            or len(parts) < 2 or parts[1] != f"{route.role}@{route.session}"
+            or len(parts) < 2 or parts[1].removesuffix(";") != f"{route.role}@{route.session}"
             or created_at < instant(slot.partition("@")[2]) - timedelta(minutes=5)
             or ("slot=" in body and f"slot={slot};" not in body)):
         raise ValueError(f"No current, trusted {route.role} claim for this check-in on {board}")
@@ -992,7 +992,7 @@ def _recheck_claim(route, slot, expected, *, read_source=None):
     parts = body.split()
     if (gap or not expected or not claim or expected != claim.get("id")
             or claim.get("updated_at") != claim.get("created_at")
-            or len(parts) < 2 or parts[1] != f"{route.role}@{route.session}"
+            or len(parts) < 2 or parts[1].removesuffix(";") != f"{route.role}@{route.session}"
             or ("slot=" in body and f"slot={slot};" not in body)):
         raise ValueError("The managed claim has expired, changed or cannot be verified")
 
