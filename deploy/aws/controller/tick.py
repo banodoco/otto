@@ -110,7 +110,10 @@ OVERLAY_PIN_FILE = "gh-overlay.sh.sha256"
 #: ``tests/controller/test_aws_tick.py`` asserts it against the file on disk, and
 #: :func:`verify_bundle` re-checks it before every launch, so the pin and the
 #: script it names can never drift apart.
-TICK_PRELUDE_SHA256 = "6e97adea9355f702500a6bbb795f20bb70c71dab717c7f28c590701fc0d8faf0"
+TICK_PRELUDE_SHA256 = "1283672b6dece040c9ee9f2482c1c32554ae4eec491efee4347e4977acdbb43b"
+
+#: A board-sender assignment name, as ``otto.engine.board_sender`` accepts one.
+_ASSIGNMENT = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._-]*")
 
 #: The immutable release prefix both Step 0 files are downloaded from:
 #: ``s3://<bucket>/workspace/otto-controller/releases/<merged-sha>``. A floating
@@ -310,7 +313,7 @@ def verify_bundle(directory: Path | str = BUNDLE_DIR) -> dict[str, str]:
     return {"prelude_sha256": digests[PRELUDE_FILE], "overlay_sha256": digests[OVERLAY_FILE]}
 
 
-def step0_lines(*, workspace: str | None, release_prefix: str) -> list[str]:
+def step0_lines(*, workspace: str | None, release_prefix: str, role: str | None = None) -> list[str]:
     """Step 0: download BOTH files from the one release prefix, verify, then run.
 
     ``tick-prelude.sh`` is checked against :data:`TICK_PRELUDE_SHA256` and
@@ -319,17 +322,20 @@ def step0_lines(*, workspace: str | None, release_prefix: str) -> list[str]:
     fetch or a mismatch prints :data:`PRELUDE_FAULT_MARKER` instead. The gate's
     stdout is captured first (so its exit status survives) and then ``eval``'d,
     because the pinned interpreter, the checkout's cwd and its credential all
-    have to land in *this* shell.
+    have to land in *this* shell. ``role`` is the wake's board assignment: the gate
+    receives it as ``OTTO_LANE_ROLE`` so the sender preflight judges that exact
+    assignment's profile at second zero, never some other assignment's.
     """
     if not RELEASE_PREFIX.fullmatch(release_prefix):
         raise Refused("bad_release_prefix", "expected s3://<bucket>/workspace/otto-controller/releases/<40-hex>")
+    assignment = f"OTTO_LANE_ROLE={role} " if role and _ASSIGNMENT.fullmatch(role) else ""
     return [
         "**0. Pre-admission gate.**",
         (f"R={release_prefix};S={TICK_PRELUDE_SHA256};h()(sha256sum $1|cut -c-64);"
          "v(){ [[ $(h $P/tick-prelude.sh) = $S ]]&&grep -qx G=$(h $P/gh-overlay.sh) $P/tick-prelude.sh;};"
          "{ P=$(mktemp -d)&&chmod 700 $P&&aws s3 cp --quiet $R/tick-prelude.sh $P/"
          "&&aws s3 cp --quiet $R/gh-overlay.sh $P/;} >&2;"
-         f'if v;then E=$(bash $P/tick-prelude.sh {prelude_mode(workspace)});r=$?;eval "$E";(exit $r);'
+         f'if v;then E=$({assignment}bash $P/tick-prelude.sh {prelude_mode(workspace)});r=$?;eval "$E";(exit $r);'
          f"else echo {PRELUDE_FAULT_MARKER};fi"),
     ]
 
@@ -368,7 +374,7 @@ def render_wake_prompt(*, role: str, target: str, host: str, workspace: str | No
         "scope": f"Read first: {docs}",
         "contract": "\n".join([
             "## Post-launch actions",
-            *step0_lines(workspace=workspace, release_prefix=release_prefix),
+            *step0_lines(workspace=workspace, release_prefix=release_prefix, role=role),
             "**1. Turn-1 CLAIM/STATUS.**",
             f'gh issue comment {target} -b "CLAIM {role}@{host} lane={lane_text};"',
             "**2. Check-in.** First line of the message body (after the run:… header block "
