@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
+import time
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -22,6 +23,7 @@ from otto.pulse import _PR_ERROR, _local_files, _proof_changes, build_pulse
 from otto.repos import Repository, RepositoryRegistry
 from otto.surfaces import (PAGE_CAP, Inspections, RestSource, classify, instant,
                            repository_changes)
+from test_gh import SpendingClock
 from test_pulse import logged, read_report as read_pulse
 from test_config import MINIMAL
 from test_dispatch_views import WINDOW, graph
@@ -746,6 +748,72 @@ class BrokerHost(unittest.TestCase):
         self.assertEqual(dates, {BrokeredGh.SHA['pushed']: '2026-12-10T10:30:00Z'})
         self.assertEqual(run.calls.count('graphql'), 1)
         sleep.assert_not_called()
+
+
+class PushedBranches:
+    """A ``gh`` that refuses GraphQL, opens no pull request, and prices each comparison.
+
+    Every ``/compare/`` read advances the clock the comparison pass is measured on
+    (see :class:`test_gh.SpendingClock`), which is how a test spends a comparison
+    budget exactly.
+    """
+
+    def __init__(self, branches, *, step=0.0):
+        self.branches = tuple(branches)
+        self.step = step
+        self.spent = 0.0
+        self.calls = []
+
+    def __call__(self, command, text=''):
+        if command[-1] == 'graphql':
+            self.calls.append('graphql')
+            return subprocess.CompletedProcess(command, 4, '', 'request bodies are not served')
+        self.calls.append(command[-1])
+        if '/compare/' in command[-1]:
+            self.spent += self.step
+        return subprocess.CompletedProcess(
+            [], 0, f'HTTP/2.0 200\n\n{json.dumps(self.rest(command[-1]))}', '')
+
+    def rest(self, endpoint):
+        if '/activity' in endpoint:
+            return [dict(ref=f'refs/heads/{branch}', after=f'{number:040x}', activity_type='push',
+                         timestamp='2026-12-10T10:30:00Z')
+                    for number, branch in enumerate(self.branches, 1)]
+        if '/pulls?state=' in endpoint:
+            return []
+        if '/compare/' in endpoint:
+            return {'ahead_by': 1, 'files': [dict(filename='dev/one.py')]}
+        raise AssertionError(endpoint)
+
+
+class SpentComparisonBudget(unittest.TestCase):
+    """A comparison pass that spends its budget is a gap per branch, never a hang."""
+
+    APP = Repository('org/app', control=('dev/**',))
+    BRANCHES = ('pushed1', 'pushed2', 'pushed3', 'pushed4', 'pushed5')
+
+    def setUp(self):
+        cache = TemporaryDirectory()
+        self.addCleanup(cache.cleanup)
+        patched = mock.patch.dict(os.environ, {'XDG_CACHE_HOME': cache.name})
+        patched.start()
+        self.addCleanup(patched.stop)
+
+    def test_a_spent_budget_gaps_each_uncompared_branch_and_keeps_the_compared_one(self):
+        run = PushedBranches(self.BRANCHES, step=60.0)
+        with mock.patch.object(gh, 'time', SpendingClock(run)), \
+                mock.patch.object(gh, 'MAX_CONCURRENCY', 1):
+            changes, errors = repository_changes(
+                self.APP, partial(gh.read, run=run, scope='test', compare_budget=60.0),
+                dates=tips, since=WINDOW.start, end=WINDOW.end, graph=graph(), proofs={})
+        # The first comparison spent the whole budget; the rest are unread, not hung on.
+        self.assertEqual([(change.branch, change.step) for change in changes],
+                         [('pushed1', 'in-progress')])
+        self.assertEqual([error.split(':', 1)[0] for error in errors],
+                         [f'org/app@{branch}' for branch in self.BRANCHES[1:]])
+        for error in errors:
+            self.assertIn('comparison unread: branch comparison budget exceeded (60s)', error)
+            self.assertIn('scope=', error)
 
 
 class LocalCheckoutReads(unittest.TestCase):

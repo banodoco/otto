@@ -1003,5 +1003,132 @@ class MergeStateTests(GhTestCase):
         self.assertEqual(found, {9: {"merge_state": "conflicting", "check_state": "FAILURE"}})
 
 
+class CompareSeam:
+    """A ``gh`` answering branch comparisons: aliased counts, then REST for the rest.
+
+    ``refuse_graphql`` names a host whose ``gh`` will not send a query at all, so
+    every comparison is read over REST. Each read the seam serves spends ``step``
+    seconds of the comparison budget it is driving (see :class:`SpendingClock`). A
+    refused GraphQL call spends nothing: nothing was read.
+    """
+
+    def __init__(self, *, refuse_graphql=False, step=0.0, ahead=1):
+        self.refuse_graphql = refuse_graphql
+        self.step = step
+        self.ahead = ahead
+        self.spent = 0.0
+        self.queries, self.gets = [], []
+
+    def __call__(self, command, text=""):
+        if command[-1] == "graphql":
+            body = json.loads(text)
+            self.queries.append(body["query"])
+            if self.refuse_graphql:
+                return subprocess.CompletedProcess(command, 4, "", "request bodies are not served")
+            self.spent += self.step
+            found = {f"c{index}": {"compare": {"aheadBy": self.ahead}}
+                     for index in range(len(re.findall(r"\bc\d+: ref\(", body["query"])))}
+            return subprocess.CompletedProcess(
+                command, 0, json.dumps({"data": {"repository": found}}), "")
+        self.gets.append(command[-1])
+        self.spent += self.step
+        head = command[-1].rsplit("...", 1)[1]
+        return subprocess.CompletedProcess(
+            command, 0, "HTTP/2.0 200\n\n" + json.dumps(
+                {"ahead_by": self.ahead, "files": [{"filename": f"dev/{head[:4]}.py"}]}), "")
+
+
+class SpendingClock:
+    """``otto.gh``'s view of ``time``, its monotonic reading advanced by a seam's reads.
+
+    The real module serves every other name, so a patched ``otto.gh.time`` changes
+    nothing but what this test measures. ``step`` on the seam therefore decides,
+    exactly, which read the budget refuses.
+    """
+
+    def __init__(self, seam, start=1000.0):
+        self._seam, self._start = seam, start
+
+    def monotonic(self):
+        return self._start + self._seam.spent
+
+    def __getattr__(self, name):
+        return getattr(time, name)
+
+
+class CompareBudgetTests(GhTestCase):
+    """One wall-clock budget for a whole comparison pass, mirror and API alike."""
+
+    def comparing(self, seam, budget):
+        """``seam``'s batch, with one worker and a clock the seam advances."""
+        for started in (patch.object(gh, "time", SpendingClock(seam)),
+                        patch.object(gh, "MAX_CONCURRENCY", 1)):
+            started.start()
+            self.addCleanup(started.stop)
+        return gh.RepositoryBatch(REPOSITORY, run=seam, scope="test", compare_budget=budget)
+
+    def test_a_comparison_budget_already_spent_refuses_every_branch_without_a_read(self):
+        seam = CompareSeam()
+        batch = self.comparing(seam, 0.0)
+        comparisons = [("main", f"{n:040x}", True) for n in range(1, 4)]
+        self.assertEqual([str(answer) for answer in batch.compare(comparisons)],
+                         ["branch comparison budget exceeded (0s)"] * 3)
+        self.assertEqual([str(answer) for answer in batch._api_compare(comparisons, deadline=0.0)],
+                         ["branch comparison budget exceeded (0s)"] * 3)
+        self.assertEqual((seam.queries, seam.gets), ([], []))
+
+    def test_the_pass_stops_reading_once_its_budget_is_spent_and_keeps_what_it_read(self):
+        seam = CompareSeam(refuse_graphql=True, step=30.0)
+        batch = self.comparing(seam, 60.0)
+        shas = [f"{n:040x}" for n in range(1, 6)]
+        answers = batch.compare([("main", sha, True) for sha in shas])
+        # 30 s a count: the third comparison would start its read past the 60 s budget.
+        self.assertEqual(len(seam.gets), 2)
+        self.assertEqual([isinstance(answer, TimeoutError) for answer in answers],
+                         [False, False, True, True, True])
+        self.assertEqual([answer["files"] for answer in answers[:2]],
+                         [[{"filename": f"dev/{sha[:4]}.py"}] for sha in shas[:2]])
+        self.assertEqual({str(answer) for answer in answers[2:]},
+                         {"branch comparison budget exceeded (60s)"})
+
+    def test_a_spent_budget_dispatches_no_later_batch(self):
+        seam = CompareSeam(step=60.0)
+        batch = self.comparing(seam, 60.0)
+        # Two batches of 25 and 5: the first spends the whole budget, so the second is
+        # reported unread rather than asked.
+        answers = batch.compare([("main", f"{n:040x}", False) for n in range(1, 31)])
+        self.assertEqual((len(seam.queries), len(seam.gets)), (1, 0))
+        self.assertEqual([isinstance(answer, TimeoutError) for answer in answers],
+                         [False] * 25 + [True] * 5)
+
+    def test_a_comparison_already_read_over_rest_is_reused_when_the_budget_runs_out(self):
+        seam = CompareSeam(refuse_graphql=True, step=60.0)
+        sha = "a" * 40
+        answers = self.comparing(seam, 60.0).compare([("main", sha, True)])
+        # The count spent the pass; the file list is the memoized comparison, not a refusal.
+        self.assertEqual(len(seam.gets), 1)
+        self.assertEqual(answers, [{"ahead_by": 1, "files": [{"filename": "dev/aaaa.py"}],
+                                    "truncated": False}])
+
+    def test_a_mirror_read_budget_expiry_never_spends_the_api_budget(self):
+        class Mirror:
+            """A mirror whose own read budget is spent: unread, and asking again cannot help."""
+            def sync(self):
+                return True
+
+            def compare(self, base, head, files, deadline=None):
+                raise gh.git_mirror.MirrorError("mirror read budget spent")
+
+        seam = CompareSeam(refuse_graphql=True)
+        batch = gh.RepositoryBatch(REPOSITORY, run=seam, scope="test", compare_budget=60.0,
+                                   mirror=Mirror())
+        # The mirror's own deadline has already passed; the API phase reads the batch's budget.
+        with patch.object(gh.git_mirror, "read_deadline", lambda: time.monotonic() - 1):
+            answers = batch.compare([("main", "a" * 40, True)])
+        self.assertEqual(answers, [{"ahead_by": 1, "files": [{"filename": "dev/aaaa.py"}],
+                                    "truncated": False}])
+        self.assertEqual(len(seam.gets), 1)
+
+
 if __name__ == "__main__":
     unittest.main()
