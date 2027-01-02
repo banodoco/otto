@@ -361,7 +361,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "74601f11702eb564c1b116300255a309563879a2a41ada20908585dd64836316",
+      "sha256": "6eb53fd287f2edac280f182bd44809363ba8a97e12cffb205927875f4ea5d18b",
       "version": "1"
      },
      "marketing": {
@@ -376,7 +376,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "a0b894e3fd0ec92e2046fbb459f78849f0eca4809637fcfe6c1cbabcdd7eb95a",
+      "sha256": "a73aa2a8a4fc9979e4dc413913c70f8acd8b99216af95dd699d96d892f5b2ece",
       "version": "1"
      }
     },
@@ -491,7 +491,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "5d4e99be7e9a894053ff31d26463923a5262083c2e83b9e89d4a75c40fe0975a",
+      "otto.toml": "8e6ed1454f248ae776dc3d83752d9360fc3056f08be58c28be85aa002d3ac51c",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -560,7 +560,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "82a359d68ee954eba0185ee9758fcce45e321d2fb1711046708c284384e2c2d2",
+      "otto.toml": "a59e13ad6f6ad28d9bbff8d5fc965a708305325e0b7b56a2aa116b0e225a2521",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -1138,7 +1138,7 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-       "guidance/workstreams/backstop-report.md": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
+       "guidance/workstreams/backstop-report.md": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
        "guidance/workstreams/backstop-system-fix.md": "db72a97fb666035f5d5b28704a452e5d2754d186d9876008ff28aa969a153583",
        "guidance/workstreams/backstop-throughput.md": "0ef244a6a82f9faea7f1cb342c03fb7a939a7e8961b6e2046e3bd769c4431450",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
@@ -2424,16 +2424,16 @@
        "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
       },
       {
-       "after": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
-       "after_sha256": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
+       "after": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
+       "after_sha256": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-report.md\n",
         "+++ after/guidance/workstreams/backstop-report.md\n",
-        "@@ -0,0 +1,54 @@\n",
+        "@@ -0,0 +1,56 @@\n",
         "+---\n",
-        "+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.\n",
+        "+description: Give the owner the full lane-by-lane table and one verdict every three hours, under an explicit grant.\n",
         "+skill: true\n",
         "+parent: otto:workstreams/coordination\n",
         "+applies_to: mr-backstop\n",
@@ -2455,20 +2455,22 @@
         "+\n",
         "+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.\n",
         "+\n",
-        "+**Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:\n",
+        "+**Every report carries the same two parts — the full lane table, then the verdict.** No window drops either of them, and nothing replaces the table with a shortened summary: print every column below, for every active lane, in **every declared workspace — both Otto and Astrid**.\n",
         "+\n",
-        "+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs opened / merged 1h / 3h (product · integration · control) | Current status |\n",
-        "+| --- | --- | --- | --- | --- |\n",
-        "+| one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+| Lane / repo | Overall Progress | Tasks started 1h / 3h | Tasks completed 1h / 3h | PRs opened / merged 1h / 3h (product · integration · control) | Current state |\n",
+        "+| --- | --- | --- | --- | --- | --- |\n",
+        "+| one row per active lane, per workspace and repo | `done/total (x.x%)` — Pulse's `progress` | Pulse's `cards_started` | Pulse's `cards_ticked`, accepted-only per window | counts, split product · integration · control | plain English: moving or blocked, with the exact blocker, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+\n",
+        "+**`Overall Progress` — `done/total (x.x%)` — rolls up and is never dropped.** The same Pulse `progress` reading is the lane's progress in this table, in the `1h` and `3h` check-in alike, and in the `7d` Monday synthesis snapshot for each lane ([the empirical loop](backstop-system-fix.md#the-monday-synthesis)); no summary omits it, and none replaces the table with a shorter one or with prose.\n",
         "+\n",
         "+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered. Add the paired score ([the loop](../../docs/self-improving-loop.md)): certified product landings without the owner beside new failures after merge, the last product landing, and exceptions; unread checks are `UNKNOWN`.\n",
         "+\n",
         "+Read the table by five rules:\n",
         "+\n",
-        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.\n",
+        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read. A reading taken over a partly unread card set is a floor and says so: `≥done/total (x.x%)` for progress, `≥N` for a started count.\n",
         "+- **Opened and merged are separate counts, split by product, integration and control.** A direct push, a bare branch or a change described but not merged is not a pull request, and an integration or control merge never counts as product output.\n",
-        "+- **Counts are read, never inferred, and activity is not work.** Board comments, wakes, pulses and check-in posts never enter a count, and a percentage appears only with a real denominator. Report actual card starts and acceptances from the task events, and pull requests from the repository; an unread source prints `UNKNOWN`. The three headline figures — `Overall Progress %`, `Tasks Started` and `Tasks Completed` — are read from Pulse's computed fields for the lane membership and card set they name, never hand-parsed from board prose; where the producer has no events, the gap is reported as the gap rather than as a count.\n",
-        "+- **Started, claimed and accepted are three counts.** `Tasks started` is observed movement (the earliest start evidence in the window); a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.\n",
+        "+- **Counts are read, never inferred, and activity is not work.** Board comments, wakes, pulses and check-in posts never enter a count, and a percentage appears only with a real denominator. Report actual card starts and acceptances from the task events, and pull requests from the repository; an unread source prints `UNKNOWN`. The three headline figures — `Overall Progress %`, `Tasks Started` and `Tasks Completed` — are read from Pulse's computed fields — `progress`, `cards_started`, `cards_ticked` — for the lane membership and card set they name, never hand-parsed from board prose; where the producer has no events, the gap is reported as the gap rather than as a count.\n",
+        "+- **Started, claimed and accepted are three counts.** `Tasks started` is observed movement, read from Pulse's `cards_started` (the earliest start evidence in the window) and printed `≥N` where a card's log was not read; a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.\n",
         "+- **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.\n",
         "+\n",
         "+## Inputs\n",
@@ -2481,11 +2483,11 @@
         "+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.\n",
         "+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.\n",
         "+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.\n",
-        "+5. **An empty window stays compact without losing the report.** Print the lane table — with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
+        "+5. **An empty window stays compact without losing the report.** Print the full lane table — every column, every active lane, both workspaces, with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+One report per granted slot, carrying the lane table and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
+        "+One report per granted slot, carrying the full lane table — every column, every active lane, both workspaces — and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
        ],
        "headings": [
         {
@@ -2496,7 +2498,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "e84389468c9e0fb14ef15e73741a3266001986a05fe7777699280966e033abb7",
+         "after_sha256": "9882b19620d2fda5fbc2339779473a9d628e26837e4b116eb5cb9f8b04af29ec",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
@@ -2510,14 +2512,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "d5917ff14685e950b507ec1624b78397643516ef231c12e544c5850f9646a367",
+         "after_sha256": "e06a09334552a378dcebe043914bf42828e54f7218a6f855b18fee162126f94c",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "3839c0afdfb14b10045ad2f1ef14d468ce8aec3c8ab8d411f12cb384d915cf64",
+         "after_sha256": "0171a4ec285760fe640de1df7ad308f78f5f0d6d6339c7cb781e15b20a64b7aa",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -2528,7 +2530,7 @@
        "key": "guidance/workstreams/backstop-report.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> a77e4ead8fc9); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> fa6afef13633); review the diff and resolve it explicitly"
       },
       {
        "after": "db72a97fb666035f5d5b28704a452e5d2754d186d9876008ff28aa969a153583",
@@ -4699,11 +4701,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-report/.astrid-marketing-generated": {
-       "after": "d2afc993932739f23c4132043088ec242aaf4bd2f455419d363356873bdf575d",
+       "after": "2798f5c8de49c7d9c65a66b03901eae40e3a2d65d771e62623bc2cfe84c8679e",
        "before": null
       },
       ".generated/skills/otto-backstop-report/SKILL.md": {
-       "after": "e2d06830f9eaf409ff4b4c4d8d0c4ab521a5c2e423ff837322d1a480e8aabb52",
+       "after": "9aefb1ba8cef2f0aee35f6a9653d07e45dbe2c2294eb3ee19c770e3fd928044b",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
@@ -4759,7 +4761,7 @@
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ff182f91be33b095c3c4c09e3425e82e1724eeeac74e601dfce36cf914b06066",
+       "after": "9d65d38765dce187922ff8956398d27c012f085dd499ddeefbe372c28de32a93",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
@@ -4815,7 +4817,7 @@
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "36984993ae9822ffdcdb08888a6a539e6b0cff593067f9e4e388233e1d7a53d4",
+       "after": "04e0cfe67ff19cc5ed1dc8330019122896cd6a890ab7550a897bbbc18609045e",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
@@ -4831,7 +4833,7 @@
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "7ac98512431f59122be2f29613f7460de24a29e5b07ec790ea7054dde9167ba8",
+       "after": "f7139f1d602066520cda1b7293692b20545f1ee4397e6c7a259042c75276299c",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
@@ -4855,7 +4857,7 @@
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "d57be937673484a6487345ffa31d0652264ca0dbb4e3f738bfeeca3a8276a120",
+       "after": "bccb8a694eacac5333e493307c4922139db61497e3dde33df8e427b9f09872d3",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
@@ -4871,7 +4873,7 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "ef7278a45363eaa9bcaa12277f47778244eedd6ccd86b4666f38bd04ccce2aee",
+       "after": "74dc43112a4312e0d47d8f0c9fd559fc1eb8e2628dea5e08c29518474bfc7fa3",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -4879,7 +4881,7 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "3e4732b7804a898d7c3bcb86f2167916ea4a4d39d3731740f3fd48b8fb52a64d",
+       "after": "f46a140d81ceaa53f025b913753e9e0344248662fae55bf698d42a13ceccb438",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -4903,7 +4905,7 @@
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "197d2d8e23e31ced667b3c10ee69b6e1aa8d05650c6e3812a63a756506a80de6",
+       "after": "f19a3946d0e2f09b6c1793485370aaff00cdd6ffe0972dc80eb2af180601ba35",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
@@ -4975,7 +4977,7 @@
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "c1d1cd22c1aa87a139d27b9945a5ba9264413aca84b10bf2e6132ce28e4607e1",
+       "after": "4ab155d11e36baea908b481c8e80eacf1fbdabe90f11299ebafc42fdb213d1de",
        "before": null
       }
      },
@@ -4993,7 +4995,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 9402ee921521); review the diff and resolve it explicitly",
       "inherited procedure guidance/settings.md changed (03040429b89f -> 029143aa634b); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> a77e4ead8fc9); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> fa6afef13633); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> db72a97fb666); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0ef244a6a82f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 682859ea45c8); review the diff and resolve it explicitly",
@@ -5421,7 +5423,7 @@
     "selections": {
      "hub": {
       "name": "hub",
-      "sha256": "74601f11702eb564c1b116300255a309563879a2a41ada20908585dd64836316",
+      "sha256": "6eb53fd287f2edac280f182bd44809363ba8a97e12cffb205927875f4ea5d18b",
       "version": "1"
      },
      "marketing": {
@@ -5436,7 +5438,7 @@
      },
      "software": {
       "name": "software",
-      "sha256": "a0b894e3fd0ec92e2046fbb459f78849f0eca4809637fcfe6c1cbabcdd7eb95a",
+      "sha256": "a73aa2a8a4fc9979e4dc413913c70f8acd8b99216af95dd699d96d892f5b2ece",
       "version": "1"
      }
     },
@@ -5551,7 +5553,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "5d4e99be7e9a894053ff31d26463923a5262083c2e83b9e89d4a75c40fe0975a",
+      "otto.toml": "8e6ed1454f248ae776dc3d83752d9360fc3056f08be58c28be85aa002d3ac51c",
       "projects/README.md": "852624cfe1b05092b7977930c31fb04f4fc77e20f780edd8192a835449917fdc",
       "roles/chairman.md": "d45ce7b2ae902a5c33d4e066595d479007a58bb5677ff8c730896cf631accd7f",
       "roles/leader.md": "5fb90118a72bbf3a67e6cbd81ec529e097c11af462913fa25aaecc0460571b41",
@@ -5620,7 +5622,7 @@
       "agent/triage.md": "23f88365f14eb8ade946491eb91ff3b2e203cb788a7a8d30f4da66627587f386",
       "gaps/templates/gap.md": "d77abb5e441aa1c5658ea7ba7acfb416bfe84c3cab258b500d4ed5f98407c208",
       "model-allocation.example.yaml": "4da95534bb0db86f2dc1b6ec2759913fabf8377dfe1dd1b110e357b233f4b0e7",
-      "otto.toml": "82a359d68ee954eba0185ee9758fcce45e321d2fb1711046708c284384e2c2d2",
+      "otto.toml": "a59e13ad6f6ad28d9bbff8d5fc965a708305325e0b7b56a2aa116b0e225a2521",
       "pipelines/delivery.toml": "e3e565e82657435f0be8592673ea8154dd7830bee70453d24c83e08cd373588b",
       "projects/README.md": "230398b12c9dfba3c2dfc0dbb58c149cce2bda50a7aa62a224cf19b35adb5550",
       "releases/README.md": "d97fdc02f4a61aa46cdd2a7836cbaa9608e8dcfd5cac393c6ff3e2da90d16ade",
@@ -6198,7 +6200,7 @@
        "guidance/workstreams/architecture-audit-and-refactor-lane/narrow-facts-template.md": "03aa867d85dc89ea574bf463d9ad52d92a43048da086438edbf95e9cc45f8868",
        "guidance/workstreams/architecture-audit-and-refactor-lane/tools/README.md": "1692ce8b71d99ccae05f584ae5c7f422cf13626da25146a788b42a2f260e17cb",
        "guidance/workstreams/author-pack.md": "4cc9af50ce71c314ad5426cb9c77b7186c668b59dc25e7b06590127ab2e9040d",
-       "guidance/workstreams/backstop-report.md": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
+       "guidance/workstreams/backstop-report.md": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
        "guidance/workstreams/backstop-system-fix.md": "db72a97fb666035f5d5b28704a452e5d2754d186d9876008ff28aa969a153583",
        "guidance/workstreams/backstop-throughput.md": "0ef244a6a82f9faea7f1cb342c03fb7a939a7e8961b6e2046e3bd769c4431450",
        "guidance/workstreams/battle-test.md": "8651f24b1cbfb6ada9a289b8cea52c7b8f79012ca9ee770cc698038305032dae",
@@ -7484,16 +7486,16 @@
        "summary": "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly"
       },
       {
-       "after": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
-       "after_sha256": "a77e4ead8fc93012ec48e5a1d933235f7054a9052569b69706a64af3282dab8a",
+       "after": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
+       "after_sha256": "fa6afef13633ffd1f5e431f566fb182b42595b85d6e13bbb662976560be5aa95",
        "before": null,
        "before_sha256": null,
        "diff": [
         "--- before/guidance/workstreams/backstop-report.md\n",
         "+++ after/guidance/workstreams/backstop-report.md\n",
-        "@@ -0,0 +1,54 @@\n",
+        "@@ -0,0 +1,56 @@\n",
         "+---\n",
-        "+description: Give the owner one concise, exceptions-first pulse report every three hours, under an explicit grant.\n",
+        "+description: Give the owner the full lane-by-lane table and one verdict every three hours, under an explicit grant.\n",
         "+skill: true\n",
         "+parent: otto:workstreams/coordination\n",
         "+applies_to: mr-backstop\n",
@@ -7515,20 +7517,22 @@
         "+\n",
         "+The owner reads one scannable report: which lanes moved and which stalled, whether Pulse and remediation are healthy, what was verifiably fixed and what needs owner authority.\n",
         "+\n",
-        "+**Every report carries the same two parts — the lane table, then the verdict.** No window drops either of them:\n",
+        "+**Every report carries the same two parts — the full lane table, then the verdict.** No window drops either of them, and nothing replaces the table with a shortened summary: print every column below, for every active lane, in **every declared workspace — both Otto and Astrid**.\n",
         "+\n",
-        "+| Lane | Tasks started 1h / 3h | Completed/accepted 1h / 3h | PRs opened / merged 1h / 3h (product · integration · control) | Current status |\n",
-        "+| --- | --- | --- | --- | --- |\n",
-        "+| one row per active lane | counts | counts | counts | plain English, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+| Lane / repo | Overall Progress | Tasks started 1h / 3h | Tasks completed 1h / 3h | PRs opened / merged 1h / 3h (product · integration · control) | Current state |\n",
+        "+| --- | --- | --- | --- | --- | --- |\n",
+        "+| one row per active lane, per workspace and repo | `done/total (x.x%)` — Pulse's `progress` | Pulse's `cards_started` | Pulse's `cards_ticked`, accepted-only per window | counts, split product · integration · control | plain English: moving or blocked, with the exact blocker, e.g. `2 projects running / stalled on X / waiting on Y` |\n",
+        "+\n",
+        "+**`Overall Progress` — `done/total (x.x%)` — rolls up and is never dropped.** The same Pulse `progress` reading is the lane's progress in this table, in the `1h` and `3h` check-in alike, and in the `7d` Monday synthesis snapshot for each lane ([the empirical loop](backstop-system-fix.md#the-monday-synthesis)); no summary omits it, and none replaces the table with a shorter one or with prose.\n",
         "+\n",
         "+> **Is the system finding and resolving problems?** One plain-English verdict: what works, what is failing, and which of the original conditions remain unrecovered. Add the paired score ([the loop](../../docs/self-improving-loop.md)): certified product landings without the owner beside new failures after merge, the last product landing, and exceptions; unread checks are `UNKNOWN`.\n",
         "+\n",
         "+Read the table by five rules:\n",
         "+\n",
-        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read.\n",
+        "+- **`UNKNOWN`, never zero, for a lane you could not read.** A missing reading is `UNKNOWN` in the cells it affects; `0` is a claim, and this report makes only the claims it read. A reading taken over a partly unread card set is a floor and says so: `≥done/total (x.x%)` for progress, `≥N` for a started count.\n",
         "+- **Opened and merged are separate counts, split by product, integration and control.** A direct push, a bare branch or a change described but not merged is not a pull request, and an integration or control merge never counts as product output.\n",
-        "+- **Counts are read, never inferred, and activity is not work.** Board comments, wakes, pulses and check-in posts never enter a count, and a percentage appears only with a real denominator. Report actual card starts and acceptances from the task events, and pull requests from the repository; an unread source prints `UNKNOWN`. The three headline figures — `Overall Progress %`, `Tasks Started` and `Tasks Completed` — are read from Pulse's computed fields for the lane membership and card set they name, never hand-parsed from board prose; where the producer has no events, the gap is reported as the gap rather than as a count.\n",
-        "+- **Started, claimed and accepted are three counts.** `Tasks started` is observed movement (the earliest start evidence in the window); a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.\n",
+        "+- **Counts are read, never inferred, and activity is not work.** Board comments, wakes, pulses and check-in posts never enter a count, and a percentage appears only with a real denominator. Report actual card starts and acceptances from the task events, and pull requests from the repository; an unread source prints `UNKNOWN`. The three headline figures — `Overall Progress %`, `Tasks Started` and `Tasks Completed` — are read from Pulse's computed fields — `progress`, `cards_started`, `cards_ticked` — for the lane membership and card set they name, never hand-parsed from board prose; where the producer has no events, the gap is reported as the gap rather than as a count.\n",
+        "+- **Started, claimed and accepted are three counts.** `Tasks started` is observed movement, read from Pulse's `cards_started` (the earliest start evidence in the window) and printed `≥N` where a card's log was not read; a `claim` task event is custody, reported as `claimed` and never as verified execution; `Completed/accepted` reads the card **tick** and nothing else — a merge implies neither a start nor an acceptance, and a landed card nobody ticked is `to_tick`. Never add claimed to started. An owner cell whose source was not read is `UNKNOWN`, whatever a claim or a merge suggests.\n",
         "+- **Both windows together.** Report `1h` and `3h` for every count, so one stalled hour inside a moving three hours stays visible.\n",
         "+\n",
         "+## Inputs\n",
@@ -7541,11 +7545,11 @@
         "+2. **Report Pulse and remediation health**, leading with broken steps of the [remediation chain](reliability-audit.md#procedure): detection, receipt, response, record, recovery, supervisor.\n",
         "+3. **Say what was fixed and verified**, with the machine receipt; a request or a merge is not a verified fix.\n",
         "+4. **Surface only what needs owner authority**: one line each, with the evidence and the default if the owner stays silent.\n",
-        "+5. **An empty window stays compact without losing the report.** Print the lane table — with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
+        "+5. **An empty window stays compact without losing the report.** Print the full lane table — every column, every active lane, both workspaces, with `UNKNOWN` in any cell this window could not read — and the verdict, and suppress only the *repeated narrative*: the movement prose, the chain walk and the fixed/authority sections collapse into one cursor line, for example `no change | window=<from>..<to> | lanes read=<n>/<n> | cursor=<id>`. The table and the verdict are never suppressed; the one exception to the silent unchanged pulse shortens the prose, not the output.\n",
         "+\n",
         "+## Completion\n",
         "+\n",
-        "+One report per granted slot, carrying the lane table and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
+        "+One report per granted slot, carrying the full lane table — every column, every active lane, both workspaces — and the verdict, every claim backed by a machine fact and nothing restated that did not change.\n"
        ],
        "headings": [
         {
@@ -7556,7 +7560,7 @@
          "status": "added"
         },
         {
-         "after_sha256": "e84389468c9e0fb14ef15e73741a3266001986a05fe7777699280966e033abb7",
+         "after_sha256": "9882b19620d2fda5fbc2339779473a9d628e26837e4b116eb5cb9f8b04af29ec",
          "anchor": "outcome",
          "before_sha256": null,
          "heading": "Outcome",
@@ -7570,14 +7574,14 @@
          "status": "added"
         },
         {
-         "after_sha256": "d5917ff14685e950b507ec1624b78397643516ef231c12e544c5850f9646a367",
+         "after_sha256": "e06a09334552a378dcebe043914bf42828e54f7218a6f855b18fee162126f94c",
          "anchor": "procedure",
          "before_sha256": null,
          "heading": "Procedure",
          "status": "added"
         },
         {
-         "after_sha256": "3839c0afdfb14b10045ad2f1ef14d468ce8aec3c8ab8d411f12cb384d915cf64",
+         "after_sha256": "0171a4ec285760fe640de1df7ad308f78f5f0d6d6339c7cb781e15b20a64b7aa",
          "anchor": "completion",
          "before_sha256": null,
          "heading": "Completion",
@@ -7588,7 +7592,7 @@
        "key": "guidance/workstreams/backstop-report.md",
        "requires_resolution": true,
        "section": "resources",
-       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> a77e4ead8fc9); review the diff and resolve it explicitly"
+       "summary": "inherited procedure guidance/workstreams/backstop-report.md changed (None -> fa6afef13633); review the diff and resolve it explicitly"
       },
       {
        "after": "db72a97fb666035f5d5b28704a452e5d2754d186d9876008ff28aa969a153583",
@@ -9759,11 +9763,11 @@
        "before": null
       },
       ".generated/skills/otto-backstop-report/.astrid-marketing-generated": {
-       "after": "d2afc993932739f23c4132043088ec242aaf4bd2f455419d363356873bdf575d",
+       "after": "2798f5c8de49c7d9c65a66b03901eae40e3a2d65d771e62623bc2cfe84c8679e",
        "before": null
       },
       ".generated/skills/otto-backstop-report/SKILL.md": {
-       "after": "e2d06830f9eaf409ff4b4c4d8d0c4ab521a5c2e423ff837322d1a480e8aabb52",
+       "after": "9aefb1ba8cef2f0aee35f6a9653d07e45dbe2c2294eb3ee19c770e3fd928044b",
        "before": null
       },
       ".generated/skills/otto-backstop-system-fix/.astrid-marketing-generated": {
@@ -9819,7 +9823,7 @@
        "before": null
       },
       ".generated/skills/otto-chairman/SKILL.md": {
-       "after": "ff182f91be33b095c3c4c09e3425e82e1724eeeac74e601dfce36cf914b06066",
+       "after": "9d65d38765dce187922ff8956398d27c012f085dd499ddeefbe372c28de32a93",
        "before": null
       },
       ".generated/skills/otto-codebase-inventory/.astrid-marketing-generated": {
@@ -9875,7 +9879,7 @@
        "before": null
       },
       ".generated/skills/otto-initiative-lead/SKILL.md": {
-       "after": "36984993ae9822ffdcdb08888a6a539e6b0cff593067f9e4e388233e1d7a53d4",
+       "after": "04e0cfe67ff19cc5ed1dc8330019122896cd6a890ab7550a897bbbc18609045e",
        "before": null
       },
       ".generated/skills/otto-iterate/.astrid-marketing-generated": {
@@ -9891,7 +9895,7 @@
        "before": null
       },
       ".generated/skills/otto-leader/SKILL.md": {
-       "after": "7ac98512431f59122be2f29613f7460de24a29e5b07ec790ea7054dde9167ba8",
+       "after": "f7139f1d602066520cda1b7293692b20545f1ee4397e6c7a259042c75276299c",
        "before": null
       },
       ".generated/skills/otto-live-loop/.astrid-marketing-generated": {
@@ -9915,7 +9919,7 @@
        "before": null
       },
       ".generated/skills/otto-manager/SKILL.md": {
-       "after": "d57be937673484a6487345ffa31d0652264ca0dbb4e3f738bfeeca3a8276a120",
+       "after": "bccb8a694eacac5333e493307c4922139db61497e3dde33df8e427b9f09872d3",
        "before": null
       },
       ".generated/skills/otto-merge/.astrid-marketing-generated": {
@@ -9931,7 +9935,7 @@
        "before": null
       },
       ".generated/skills/otto-mr-backstop/SKILL.md": {
-       "after": "ef7278a45363eaa9bcaa12277f47778244eedd6ccd86b4666f38bd04ccce2aee",
+       "after": "74dc43112a4312e0d47d8f0c9fd559fc1eb8e2628dea5e08c29518474bfc7fa3",
        "before": null
       },
       ".generated/skills/otto-orchestrator/.astrid-marketing-generated": {
@@ -9939,7 +9943,7 @@
        "before": null
       },
       ".generated/skills/otto-orchestrator/SKILL.md": {
-       "after": "3e4732b7804a898d7c3bcb86f2167916ea4a4d39d3731740f3fd48b8fb52a64d",
+       "after": "f46a140d81ceaa53f025b913753e9e0344248662fae55bf698d42a13ceccb438",
        "before": null
       },
       ".generated/skills/otto-plan/.astrid-marketing-generated": {
@@ -9963,7 +9967,7 @@
        "before": null
       },
       ".generated/skills/otto-qualifier/SKILL.md": {
-       "after": "197d2d8e23e31ced667b3c10ee69b6e1aa8d05650c6e3812a63a756506a80de6",
+       "after": "f19a3946d0e2f09b6c1793485370aaff00cdd6ffe0972dc80eb2af180601ba35",
        "before": null
       },
       ".generated/skills/otto-queue-sweep/.astrid-marketing-generated": {
@@ -10035,7 +10039,7 @@
        "before": null
       },
       ".generated/skills/otto-worker/SKILL.md": {
-       "after": "c1d1cd22c1aa87a139d27b9945a5ba9264413aca84b10bf2e6132ce28e4607e1",
+       "after": "4ab155d11e36baea908b481c8e80eacf1fbdabe90f11299ebafc42fdb213d1de",
        "before": null
       }
      },
@@ -10053,7 +10057,7 @@
       "inherited procedure guidance/roles/worker.md changed (2e02ddbc355a -> 9402ee921521); review the diff and resolve it explicitly",
       "inherited procedure guidance/settings.md changed (03040429b89f -> 029143aa634b); review the diff and resolve it explicitly",
       "inherited procedure guidance/stand-up.md changed (d0c3c11eecf2 -> 6954a6f92fc6); review the diff and resolve it explicitly",
-      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> a77e4ead8fc9); review the diff and resolve it explicitly",
+      "inherited procedure guidance/workstreams/backstop-report.md changed (None -> fa6afef13633); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-system-fix.md changed (None -> db72a97fb666); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/backstop-throughput.md changed (None -> 0ef244a6a82f); review the diff and resolve it explicitly",
       "inherited procedure guidance/workstreams/boards.md changed (1bc143785afc -> 682859ea45c8); review the diff and resolve it explicitly",
