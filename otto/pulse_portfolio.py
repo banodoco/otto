@@ -730,7 +730,9 @@ def _combine(members, documents, errors, pieces, *, viewer, windows, end, read_s
             merged_product=widest.merged_product, merged_records=widest.merged_records,
             open_prs=summary.open_prs, asks_for_viewer=asked.count(name), stalls=len(stalled),
             pieces_active=pieces.get(name, 0), board=member.board,
-            boards_unread=document.boards_unread))
+            boards_unread=document.boards_unread,
+            tasks_done=summary.progress.done if summary.progress else None,
+            tasks_total=summary.progress.total if summary.progress else None))
         gaps += [f'{name}: {gap}' for gap in document.gaps]
     # A stale pin explains what follows it, so the bounded list never folds it away.
     gaps.sort(key=lambda gap: CATALOGUE_SKEW not in gap)
@@ -925,9 +927,13 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
                         for i in range(len(windows)))
     unread = sum(row.status != 'ok' for row in rows)
     pieces = sum(row.pieces_active for row in rows)
+    counted = [row for row in rows if row.tasks_total is not None]
+    progress = (f' \u00b7 done {sum(r.tasks_done for r in counted)}/'
+                f'{sum(r.tasks_total for r in counted)}' if counted else '')
     header.append(f'merged {totals} \u00b7 records {bound}{sum(r.merged_records for r in rows)} \u00b7 '
                   f'open {bound}{sum(r.open_prs for r in rows)} \u00b7 asks {asked}{len(document.asks)}'
                   f' \u00b7 stalls {asked}{len(document.stalls)}{watching}'
+                  + progress
                   + (f' \u00b7 pieces {pieces}' if pieces else '')
                   + (f' \u00b7 {unread} unread' if unread else ''))
     unseen = document.interventions_unread
@@ -997,6 +1003,7 @@ def render_portfolio(portfolio: Portfolio, *, full: bool = False) -> str:
                      + ''.join(f' {c:>5}' for c in cells[1:])
                      + f'  {tail[0]:>5} {asks_cell:>6} {tail[2]:>6}'
                      + ('  PROVISIONAL' if stale_pin else '')
+                     + (f'  done {row.tasks_done}/{row.tasks_total}' if row.tasks_total is not None else '')
                      + (f'  pieces {row.pieces_active}' if row.pieces_active else ''))
         if row.error:
             table.append(f'      unread: {row.error}')

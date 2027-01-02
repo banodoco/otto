@@ -60,7 +60,8 @@ from .pulse_events import (ACTION_UNKNOWN, BACKLOG_NOTE, DEFAULT_VIEWER, NO_ACTI
                            STALE_REVIEW, STALLED_STATES, STATE_LOOKBACK, TITLE_LIMIT, WINDOWS,
                            WORKED_SHOWN, AskItem, ChildRow, Dependency, Obligation, OpenPull,
                            PulseEventsBundle, PulseV2, TaskLogs,
-                           WindowCounts, acting_known, age_text, bottleneck_order, change_owner,
+                           WindowCounts, CardProgress, acting_known, age_text, bottleneck_order,
+                           change_owner,
                            change_row, collect_pulse_events, intervention_phrase,
                            intervention_state, intervention_urgency, is_comment_url, login,
                            named_pulls, not_worked, open_pull_row, prefetch_boards, project_of,
@@ -73,7 +74,7 @@ from .pulse_events import (PORTFOLIO_SCHEMA as PORTFOLIO_SCHEMA, PortfolioDocume
 # Re-exported: callers import the renderer from here as well as from its own module.
 from .pulse_render import render_pulse as render_pulse
 from .surfaces import STEPS, Change, Inspections, _source as repository_source, instant, repository_changes
-from .task_events import (REF_PREFIX, TaskEventStore, is_consumed_hold, is_fix_row,
+from .task_events import (REF_PREFIX, TaskEventStore, is_complete, is_consumed_hold, is_fix_row,
                           live_task_states, overlay_task_rows, project_task_states, releases)
 
 #: How long a base CI read may run beside the rest of the read.
@@ -1462,17 +1463,20 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             inside = [c for c in matched if c.at >= start]
             product = [c for c in inside if c.role == 'deliverable']
             points = [point for at, point in seen if at >= start]
-            starts_seen = observable('started', unread_starts, points)
+            # A start is the first linked branch or pull request: a lower bound, because
+            # custody and permission (a claim, a ``GO``, an ``ADMIT START``) never ran a card.
+            starts_seen = bool(spec.projects)
             ticks_seen = observable('ticked', unread_ticks, points)
             moved_cards = {state: len({(p.project, p.card) for p in points if p.state == state})
-                           for state in ('started', 'landed', 'ticked')}
+                           for state in ('landed', 'ticked')}
+            linked = {(p.project, p.card) for p in points if p.state == 'started' and p.linked}
             counts.append(WindowCounts(
                 window=name, merged_product=len(product), merged_records=len(inside) - len(product),
                 merged_main=sum(c.step == 'live' for c in product),
                 merged_release=sum(c.step != 'live' for c in product),
                 merged_direct=sum(c.landing == 'push' for c in product),
-                cards_started=moved_cards['started'] if starts_seen else None,
-                cards_started_floor=starts_seen and bool(unread_starts),
+                cards_started=len(linked) if starts_seen else None,
+                cards_started_floor=starts_seen,
                 cards_landed=moved_cards['landed'],
                 cards_ticked=moved_cards['ticked'] if ticks_seen else None,
                 cards_ticked_floor=ticks_seen and bool(unread_ticks),
@@ -1540,7 +1544,8 @@ def _document(graph, *, end, windows=WINDOWS, scope=None, changes=(), events=Non
             heard_read=heard_read,
             flow=pulse_flow.card_flow(buckets, spec.projects, inventory, events.starts_unread,
                                       spec.only)
-            if inventory and (spec.only is None or spec.kind == 'task') else None)
+            if inventory and (spec.only is None or spec.kind == 'task') else None,
+            progress=_progress(tasks, observed, graph, spec.projects, spec.only))
 
     summary = row(rows_summary)
     children = tuple(map(row, rows_children))
@@ -1881,7 +1886,9 @@ def _events(workspace, plan, before):
 def _inventory(workspace, graph, records, contracts, before=None, folds=None):
     """Task rows read from each project pack, without any dispatch authority.
 
-    Returns ``(graph, tasks, observed, findings, waits, causes, gaps)``.
+    Returns ``(graph, tasks, observed, findings, waits, causes, gaps)``. A finished card
+    reads ``DONE`` only when its own status is a ticked box, ``RELEASED`` when it merely
+    frees its dependents (:func:`_progress` counts only the former).
     Readiness is what the record proves: unreleased dependencies, a consumed
     ``HOLD``, a task-event hold and a waiting or blocked project wait; an
     unresolvable dependency is ``CHECK``. A card's ``dependencies`` are the ones
@@ -1923,7 +1930,10 @@ def _inventory(workspace, graph, records, contracts, before=None, folds=None):
         for task_id, row in rows.items():
             task = f'task:{record.ref.id}/{task_id}'
             if task_id in done:
-                tasks[task] = TaskState(task, lifecycle='done', readiness='DONE')
+                # Only a ticked box is acceptance; a held review stop whose fix rows are ticked
+                # merely releases its dependents, so it is off the open frontier but not done.
+                tasks[task] = TaskState(task, lifecycle='done', readiness=(
+                    'DONE' if is_complete(cells[task_id]) else 'RELEASED'))
                 continue
             if closed:
                 tasks[task] = TaskState(task, lifecycle='removed')
@@ -1970,6 +1980,28 @@ _NOBODY_OWNS = ('unassigned', 'none', 'tbd', '-', '\u2014')
 #: Status words of a finished project.
 _OVER_WORDS = frozenset({'done', 'closed', 'cancelled', 'published', 'released', 'historical',
                          'superseded', 'archived'})
+
+
+def _progress(tasks, observed, graph, projects, only=None) -> CardProgress | None:
+    """Cards accepted of all cards in ``projects`` (narrowed to ``only``), from the task tables.
+
+    A removed card is in neither number, and one that merely releases its dependents is in
+    the total but not accepted. ``None`` where no project's table was read; ``partial`` when
+    only some were.
+    """
+    if not tasks or not projects:
+        return None
+    read = projects & observed
+    if not read:
+        return None
+    done = total = 0
+    for key, state in tasks.items():
+        if graph.project_of(key) not in read or only is not None and key not in only \
+                or state.lifecycle not in ('open', 'done'):
+            continue
+        total += 1
+        done += state.lifecycle == 'done' and state.readiness == 'DONE'
+    return CardProgress.of(done, total, partial=read != projects)
 
 
 def _flow_inventory(workspace, graph, records, waits, tasks, observed, held_waits,
