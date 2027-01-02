@@ -66,7 +66,7 @@ jobs:
         id: pack
         run: |
           set -euo pipefail
-          python3 deploy/aws/deploy_lambda_code.py build --out dist
+          python3 deploy/aws/lambda_code.py build --out dist
           tar -C dist -czf otto-lambda-dist.tgz .
           echo "sha256=$(sha256sum otto-lambda-dist.tgz | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -111,7 +111,7 @@ jobs:
       - name: Deploy Lambda code
         env:
           TARGET: ${{ inputs.target || 'all' }}
-        run: python3 dist/deploy_lambda_code.py deploy --dist dist --backup-dir backup --target "$TARGET"
+        run: python3 dist/lambda_code.py deploy --dist dist --backup-dir backup --target "$TARGET"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:

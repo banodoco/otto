@@ -1,4 +1,4 @@
-"""Focused proof for ``deploy/aws/deploy_lambda_code.py`` and its workflow.
+"""Focused proof for ``deploy/aws/lambda_code.py`` and its workflow.
 
 Everything is offline: the AWS CLI is replaced by a scripted runner, so the
 proof checks what the deploy would send and what it refuses, not AWS itself.
@@ -19,7 +19,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "deploy" / "aws"))
 
-import deploy_lambda_code as dl  # noqa: E402  (imported from the deploy tree)
+import lambda_code as dl  # noqa: E402  (imported from the deploy tree)
 
 WORKFLOW = (ROOT / ".github" / "workflows" / "deploy-aws.yml").read_text(encoding="utf-8")
 TEMPLATES = {
@@ -91,7 +91,7 @@ class BuildTests(unittest.TestCase):
                 manifest = dl.build(Path(tmp), list(dl.TARGETS), log=lambda _l: None)
             for name, entry in manifest.items():
                 self.assertEqual(dl.code_sha256((Path(tmp) / entry["zip"]).read_bytes()), entry["code_sha256"])
-            self.assertTrue((Path(tmp) / "deploy_lambda_code.py").is_file())
+            self.assertTrue((Path(tmp) / "lambda_code.py").is_file())
             self.assertEqual(json.loads((Path(tmp) / "manifest.json").read_text()), manifest)
 
 
