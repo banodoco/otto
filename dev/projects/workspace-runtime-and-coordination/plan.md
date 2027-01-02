@@ -12,13 +12,13 @@
 - Coordination state that survives a host move: live renewable claims, 60-minute Lead **custody leases** (`holder`, `expires_at`) and spent delivery receipts are durable and written with conditional updates (compare-and-swap), so silence alone never reclaims an active GPU or CI job and an expired lease reverts custody instead of stalling a run, while `tasks.md` stays the authoritative record of planned work.
 - The distribution of responsibility stated once and kept true: **Git owns intent and durable decisions · Otto owns execution invariants · Relay owns fleet discovery and placement.**
 
-**Status:** queued
+**Status:** active
 
-**Owner:** Unassigned
+**Owner:** runtime-and-allocation-orchestrator
 
 **Estimate:** TBD — size WR-1 first and re-estimate from its measured floor.
 
-**Waiting on:** The [lane brief](../../releases/organisations/briefs/runtime-and-allocation.md) records the 19 December launch. Check the current assignment and [task prerequisites](tasks.md) before starting each card. A card may rely on a command or check only after verifying it in the installed pin.
+**Waiting on:** `omp-controller` supervisor and socket on `i-0a04` (or an alternate-host ruling on [#1328](https://github.com/banodoco/otto/issues/1328)) for `WR-8` step 4 and `WR-9` slice 4 before `R`. Completed on `main` under [lane #590](https://github.com/banodoco/otto/issues/590): `WR-1`–`WR-7` and `WR-9` slices 1–3.
 
 ## Outcome and scope
 
