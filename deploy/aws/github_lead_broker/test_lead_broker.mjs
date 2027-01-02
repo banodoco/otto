@@ -197,6 +197,7 @@ function world(opts = {}) {
     quotaInputs: [],
     namedReads: 0,
     policyReads: 0,
+    tipReads: 0,
     secretReads: 0,
     paramReads: 0,
   };
@@ -440,6 +441,27 @@ function world(opts = {}) {
         [MERGE_SHA]: opt(opts, "mergeCommit", { sha, tree: { sha: TREE_SHA }, parents: [{ sha: BASE_SHA }, { sha: SHA }] }),
       };
       route = commits[sha] ? { status: 200, body: commits[sha] } : { status: 404, body: { message: "Not Found" } };
+    } else if (method === "GET" && url.includes("/git/ref/heads/")) {
+      // The live branch tip, which the broker pins the merge to instead of the
+      // cached `pull.base.sha`. `baseSha` configures it, `baseTipSha` moves it
+      // on its own (a stale cache under a branch that has moved) and
+      // `rereadBaseTipSha` moves it between the two reads. A `baseSha` that is
+      // not a commit names no tip at all, so the default stands: only the ref
+      // can pin the merge. `refBody`/`refStatus` serve a malformed or failing
+      // ref, which must refuse closed.
+      stores.tipReads += 1;
+      const branch = decodeURIComponent(url.slice(url.indexOf("/git/ref/heads/") + "/git/ref/heads/".length));
+      const configured = "baseTipSha" in opts ? opts.baseTipSha : opt(opts, "baseSha", BASE_SHA);
+      const tip = stores.tipReads > 1 && "rereadBaseTipSha" in opts ? opts.rereadBaseTipSha : configured;
+      route = opts.refStatus
+        ? { status: opts.refStatus, body: { message: "Not Found" } }
+        : {
+            status: 200,
+            body: opt(opts, "refBody", {
+              ref: `refs/heads/${branch}`,
+              object: { type: "commit", sha: typeof tip === "string" ? tip : BASE_SHA },
+            }),
+          };
     } else if (url === `${API}/repos/${PRODUCT}/actions/runs/42`) {
       route = { status: opts.workflowStatus ?? 200, body: opts.workflow };
     } else if (url.startsWith(`${API}/repos/${PRODUCT}/actions/runs/42/jobs?`)) {
@@ -2682,6 +2704,77 @@ test("a merge that is not the verified two-parent candidate is reported, never t
   }
   const unconfirmed = await landing({ mergeBody: { sha: MERGE_SHA, merged: false } });
   assert.equal(unconfirmed.payload.error, "automerge_failed");
+});
+
+/* ------------------------------------------------------------------ *
+ * The base a merge is pinned to is the branch's live tip
+ * ------------------------------------------------------------------ */
+
+/** A base commit that is not `BASE_SHA`: a release branch that has moved. */
+const NEW_BASE_SHA = "7".repeat(40);
+
+test("a verdict issued for GitHub's cached base is refused once the live branch tip has moved", async () => {
+  // The incident: `pull.base.sha` still named BASE_SHA minutes after
+  // release/19/main moved to NEW_BASE_SHA, and the verdict named BASE_SHA too.
+  // Only the ref shows the race, and it is refused before anything is written.
+  const { response, payload, stores } = await landing({ baseTipSha: NEW_BASE_SHA });
+  assert.equal(response.statusCode, 409, response.body);
+  assert.equal(payload.error, "stale_base");
+  assert.equal(mutated(stores), false, "nothing is written on a stale base");
+  assert.equal(merged(stores), false);
+  assert.equal(stores.tipReads, 1, "the ref is read once, before the verdict");
+  assert.equal(stores.githubCalls.some((call) => call.url.endsWith("/reviews")), false,
+    "the verdict is refused before the approval is requested");
+});
+
+test("a branch tip that advances after the approval aborts the merge before it is requested", async () => {
+  // The tip moves between the verdict read and the pre-merge re-read, while
+  // GitHub's cached `pull.base.sha` still lags at BASE_SHA: only the ref knows.
+  const { response, payload, stores } = await landing({ rereadBaseTipSha: NEW_BASE_SHA });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "automerge_failed");
+  assert.match(payload.message, /changed after its checks were read/);
+  assert.equal(stores.tipReads, 2, "the ref is re-read right before the merge");
+  assert.equal(merged(stores), false, "no PUT /merge is ever sent");
+});
+
+test("a ref that is not this branch's commit tip is refused, and nothing is written", async () => {
+  for (const refBody of [
+    { ref: "refs/heads/release/19/other", object: { type: "commit", sha: BASE_SHA } },
+    { ref: "refs/heads/release/19/main", object: { type: "tag", sha: BASE_SHA } },
+    { ref: "refs/heads/release/19/main", object: { type: "commit", sha: "not-a-commit" } },
+    { ref: "refs/heads/release/19/main", object: null },
+    {},
+  ]) {
+    const { response, payload, stores } = await landing({ refBody });
+    assert.equal(response.statusCode, 502, `${JSON.stringify(refBody)}: ${response.body}`);
+    assert.equal(payload.error, "github_error", JSON.stringify(refBody));
+    assert.equal(payload.message, "GitHub did not return the base branch tip commit");
+    assert.equal(mutated(stores), false, JSON.stringify(refBody));
+    assert.equal(merged(stores), false, JSON.stringify(refBody));
+  }
+  // An unreadable ref is the same refusal, still before any approval.
+  const upstream = await landing({ refStatus: 500 });
+  assert.equal(upstream.response.statusCode, 502);
+  assert.equal(upstream.payload.error, "github_error");
+  assert.equal(mutated(upstream.stores), false);
+});
+
+test("the merge commit is verified against the live tip, never against GitHub's cached base", async () => {
+  // The verdict is genuine for NEW_BASE_SHA, while the merge GitHub reports
+  // commits BASE_SHA as its first parent: the parent the broker demands is the
+  // tip the verdict was bound to, so the receipt refuses to call it verified.
+  const { response, payload, stores } = await landing({
+    baseSha: NEW_BASE_SHA,
+    checkRuns: [verdictRun({ external_id: VERDICT_BINDING({ base: NEW_BASE_SHA }) })],
+  });
+  assert.equal(response.statusCode, 502, response.body);
+  assert.equal(payload.error, "merge_verification_failed");
+  assert.equal(payload.merged, true);
+  assert.equal(payload.merge_sha, MERGE_SHA);
+  assert.match(payload.message, /parents/);
+  assert.ok(payload.message.includes(NEW_BASE_SHA), payload.message);
+  assert.equal(merged(stores), true, "GitHub did merge; the broker refuses to call it verified");
 });
 
 test("a per-rule SQUASH is honoured", async () => {
