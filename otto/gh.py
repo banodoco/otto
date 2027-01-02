@@ -1307,6 +1307,12 @@ def _pull_row(node: dict) -> dict:
     return row
 
 
+#: Seconds one :meth:`RepositoryBatch.compare` pass may spend altogether, the local
+#: mirror's reads and the API's alike: a comparison that would start a read past the
+#: budget is reported unread, never hung on, whatever the host's throttling.
+COMPARE_BUDGET = git_mirror.READ_BUDGET
+
+
 class RepositoryBatch:
     """One ``owner/name`` repository's pulse reads, batched and run concurrently.
 
@@ -1322,7 +1328,8 @@ class RepositoryBatch:
     """
 
     def __init__(self, repository: str, *, run=None, operation: str | None = None,
-                 control: bool = False, scope: str | None = None, mirror=None):
+                 control: bool = False, scope: str | None = None, mirror=None,
+                 compare_budget: float | None = None):
         self.repository = repository_name(repository)
         self.owner, self.name = self.repository.split("/")
         self._run = run or _run
@@ -1341,6 +1348,8 @@ class RepositoryBatch:
         self._graphql_refused = False
         #: The latest window start asked for, which is never after now.
         self._since: datetime | None = None
+        #: Seconds one :meth:`compare` pass may spend, mirror and API together.
+        self._compare_budget = COMPARE_BUDGET if compare_budget is None else compare_budget
 
     def _refused(self) -> bool:
         """Whether this host's ``gh`` refuses GraphQL, asked of it at most once."""
@@ -1809,13 +1818,14 @@ class RepositoryBatch:
         ``(base, head sha, wants files)``.
 
         Files are listed only for a head that is ahead and wants them; ``truncated``
-        says the list is not every changed file.
+        says the list is not every changed file. One deadline, started here, bounds
+        the whole pass — the mirror's reads and the API's together — so no comparison
+        can outlive the batch's budget.
         """
         comparisons = list(comparisons)
         answers = [None] * len(comparisons)
+        deadline = time.monotonic() + self._compare_budget
         if comparisons and (local := self._local()):
-            deadline = git_mirror.read_deadline()
-
             def mirrored(comparison):
                 try:
                     return local.compare(*comparison, deadline=deadline)
@@ -1824,13 +1834,41 @@ class RepositoryBatch:
             with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
                 answers = list(pool.map(mirrored, comparisons))
         unread = [index for index, answer in enumerate(answers) if answer is None]
-        for index, answer in zip(unread, self._api_compare([comparisons[i] for i in unread])):
-            answers[index] = answer
+        if unread:
+            if time.monotonic() >= deadline:
+                # The mirror spent the pass; asking the API would only outlive it.
+                for index in unread:
+                    answers[index] = self._budget_error()
+            else:
+                for index, answer in zip(unread, self._api_compare(
+                        [comparisons[i] for i in unread], deadline=deadline)):
+                    answers[index] = answer
         return answers
 
-    def _api_compare(self, comparisons: list) -> list:
-        """:meth:`compare` over the API: counts over GraphQL, files over REST."""
+    def _budget_error(self) -> TimeoutError:
+        """The one report of a spent comparison budget, in fixed text."""
+        return TimeoutError(f"branch comparison budget exceeded ({self._compare_budget:g}s)")
+
+    def _api_compare(self, comparisons: list, *, deadline: float | None = None) -> list:
+        """:meth:`compare` over the API: counts over GraphQL, files over REST.
+
+        ``deadline``, a :func:`time.monotonic` instant, bounds the pass: no read is
+        started at or after it, and every comparison left unread is reported with
+        this batch's budget error rather than hung on. An answer already read is
+        served whatever the deadline, so the REST comparison fetched for its count
+        is reused for its files.
+        """
+        def spent() -> bool:
+            return deadline is not None and time.monotonic() >= deadline
+
+        def settled(base: str, head: str) -> bool:
+            """Whether this batch already holds the REST comparison it would read."""
+            with self._lock:
+                return ("rest-compare", base, head) in self._memo
+
         def batch(chunk):
+            if spent():
+                return [self._budget_error()] * len(chunk)
             try:
                 found = self._aliases(
                     [f"c{index}: ref(qualifiedName: {json.dumps('refs/heads/' + base)}) "
@@ -1849,6 +1887,8 @@ class RepositoryBatch:
             return answers
 
         def rest_ahead(key):
+            if spent():
+                return self._budget_error()
             try:
                 return {"ahead_by": self._rest_compare(*key[1:])["ahead_by"], "files": [],
                         "truncated": False}
@@ -1856,6 +1896,8 @@ class RepositoryBatch:
                 return exc
 
         def compare_files(key):
+            if spent() and not settled(*key[1:]):
+                return self._budget_error()
             try:
                 return self._rest_compare(*key[1:])["files"]
             except (KeyError, TypeError, OSError, RuntimeError, ValueError) as exc:
@@ -1863,9 +1905,12 @@ class RepositoryBatch:
 
         with ThreadPoolExecutor(max_workers=MAX_CONCURRENCY) as pool:
             def ahead(keys):
-                answers = [answer for chunk in pool.map(
-                    batch, (keys[i:i + _BATCH] for i in range(0, len(keys), _BATCH)))
-                    for answer in chunk]
+                if self._graphql_refused:
+                    answers = [None] * len(keys)  # asking again only spawns a refusal
+                else:
+                    answers = [answer for chunk in pool.map(
+                        batch, (keys[i:i + _BATCH] for i in range(0, len(keys), _BATCH)))
+                        for answer in chunk]
                 refused = [index for index, answer in enumerate(answers) if answer is None]
                 for index, answer in zip(refused, pool.map(rest_ahead,
                                                            (keys[index] for index in refused))):
