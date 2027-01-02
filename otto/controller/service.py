@@ -102,6 +102,24 @@ def _adapter(module: str, action: str, payload: dict, timeout: int, env: dict) -
     return receipt
 
 
+def loaded_release(prefix: str | os.PathLike[str] | None = None) -> dict[str, str] | None:
+    """The staged release this process was started from, read once at startup.
+
+    ``install.sh`` swaps ``/opt/otto/current`` without restarting the unit, so the
+    symlink names the *next* release, not the running one. The unit starts
+    ``<current>/venv/bin/python``; resolving ``sys.prefix`` here, before any swap
+    can happen, pins the release directory this process really imported, and its
+    ``.bundle.sha256`` stamp is the digest ``install.sh`` verified. ``None`` for a
+    process not started from a staged release (a checkout, a test).
+    """
+    try:
+        release = Path(os.path.realpath(prefix if prefix is not None else Path(sys.prefix).parent))
+        digest = (release / ".bundle.sha256").read_text(encoding="utf-8").strip()
+    except OSError:
+        return None
+    return {"name": release.name, "bundle_sha256": digest} if digest else None
+
+
 def _owe(row: dict, slot: str) -> None:
     """One outstanding poll/clock. Board asks live in the intake journal."""
     old = row.get("owed")
@@ -203,6 +221,7 @@ class ControllerService:
         self.next_sweep = ""
         self.delivery = None
         self.started = False
+        self.release = loaded_release()
 
     def close(self) -> None:
         self.pool.shutdown()
@@ -540,6 +559,7 @@ class ControllerService:
         delivery = self.delivery or {"status": "degraded", "pending": len(state["pending"]),
                                      "oldest_pending_age_s": 0, "last_error": "no drain health receipt"}
         return {"complete": True, "tick_at": _iso(now), "holder": self.runner.holder,
+                **({"release": self.release} if self.release else {}),
                 "tooling": tooling,
                 "schedules": schedules, "errors": errors, "held_hosts": sorted(held),
                 "delivery": {**delivery, "degraded_since": state.get("delivery_degraded_since")},

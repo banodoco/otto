@@ -390,6 +390,16 @@ class PublishTests(NotifyCase):
         self.assertEqual(live["otto-lead"].open_asks, 3)
         self.assertEqual(live["chairman"].state, "unknown")
 
+    def test_status_names_the_release_the_controller_loaded_and_is_silent_without_one(self):
+        stamp = {"name": "a" * 12, "bundle_sha256": "b" * 64}
+        self.assertEqual(observe.build_status(evaluation(release={**stamp, "extra": "x"}),
+                                              published_at=NOW)["release"], stamp)
+        self.assertNotIn("release", observe.build_status(evaluation(), published_at=NOW))
+        for bad in ({"name": "a", "bundle_sha256": "short"}, {"name": "../x", "bundle_sha256": "b" * 64},
+                    "current", {}):
+            with self.assertRaises(observe.ObserveRefused):
+                observe.build_status(evaluation(release=bad), published_at=NOW)
+
     def test_an_unfinished_evaluation_publishes_nothing(self):
         put = FakePut()
         for bad in (evaluation(complete=False), {k: v for k, v in evaluation().items() if k != "complete"},
