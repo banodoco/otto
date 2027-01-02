@@ -988,16 +988,119 @@ tool_probe() {  # <bin-dir> <root>
     return 0
 }
 
+# The exact assignment-specific sender profile, judged read-only at second zero.
+# Mirrors `otto.engine.board_sender._profile` + `verify_store` (private regular
+# owned file under safe directories, the version-1 key set, this host's session,
+# an existing readable/writable journal with a `sends` table) using only the
+# stdlib, because the wake's `otto` may be the very environment under repair. Exit
+# 0 prints nothing; otherwise the one typed reason code, with exit 3 for "no such
+# profile" (another source may still be configured) and 4 for any real defect.
+sender_profile_check() {  # <assignment> <session|""> <expected-store|"">
+    "$TOML_PY" - "$HOME" "$1" "$2" "$3" "${TICK_PRELUDE_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}" <<'PY'
+import os, re, sqlite3, stat, sys, tomllib
+from pathlib import Path
+home, name, session, expected, instance_file = sys.argv[1:6]
+def refuse(code, status=4):
+    print(code)
+    sys.exit(status)
+if not re.fullmatch(r"[a-zA-Z0-9][a-zA-Z0-9._-]*", name):
+    refuse("SENDER_ASSIGNMENT_INVALID")
+file = Path(home) / ".config" / "otto" / "board-senders" / (name + ".toml")
+try:
+    info = file.lstat()
+except FileNotFoundError:
+    refuse("SENDER_PROFILE_MISSING", 3)
+except OSError:
+    refuse("SENDER_PROFILE_UNREADABLE")
+def safe(meta):
+    return meta.st_uid in (0, os.geteuid()) and not meta.st_mode & 0o022
+if not stat.S_ISREG(info.st_mode) or not safe(info) or info.st_mode & 0o077:
+    refuse("SENDER_PROFILE_UNSAFE")
+try:
+    for parent in (file.parent, file.parent.parent, file.parent.parent.parent):
+        if parent.is_symlink() or not safe(parent.lstat()):
+            refuse("SENDER_PROFILE_UNSAFE")
+    with file.open("rb") as stream:
+        row = tomllib.load(stream)
+except (OSError, UnicodeError, tomllib.TOMLDecodeError):
+    refuse("SENDER_PROFILE_MALFORMED")
+keys = {"version", "session", "repo", "poster", "store"}
+if (set(row) != keys or type(row["version"]) is not int or row["version"] != 1
+        or not all(isinstance(row[k], str) and row[k] for k in keys - {"version"})):
+    refuse("SENDER_PROFILE_MALFORMED")
+if row["session"].startswith("i-"):
+    try:
+        actual = Path(instance_file).read_text().strip()
+    except OSError:
+        actual = ""
+    if actual != row["session"]:
+        refuse("SENDER_PROFILE_WRONG_HOST")
+elif session and session != row["session"]:
+    refuse("SENDER_PROFILE_SESSION_MISMATCH")
+store = Path(row["store"])
+if expected and expected != row["store"]:
+    refuse("SENDER_PROFILE_STORE_CONFLICT")
+if not store.is_absolute() or not store.is_file() \
+        or not os.access(store, os.R_OK | os.W_OK) \
+        or not os.access(store.parent, os.W_OK | os.X_OK):
+    refuse("SENDER_STORE_UNAVAILABLE")
+try:
+    db = sqlite3.connect(store.as_uri() + "?mode=ro", uri=True, timeout=1)
+    try:
+        db.execute("PRAGMA trusted_schema=OFF")
+        db.execute("SELECT operation_id,binding,state,attempt_id,confirmation,evidence FROM sends LIMIT 0")
+    finally:
+        db.close()
+except sqlite3.Error:
+    refuse("SENDER_STORE_UNAVAILABLE")
+PY
+}
+
+# A typed pre-launch refusal on stderr (the evidence channel the controller reads
+# back): which assignment, on which host, and why. Emitted *before* the wake does
+# any work, so a wrong or absent sender costs seconds rather than a worker budget.
+sender_refusal() {  # <assignment> <reason>
+    local host
+    host="$(cat "${TICK_PRELUDE_INSTANCE_ID_FILE:-/var/lib/cloud/data/instance-id}" 2>/dev/null || hostname 2>/dev/null || true)"
+    printf 'tick-prelude: PRELAUNCH_REFUSAL {"kind":"board_sender","binding":%s,"host":%s,"reason":%s}\n' \
+        "$(tool_json_str "$1")" "$(tool_json_str "$host")" "$(tool_json_str "$2")" >&2
+}
+
 # Can this worker write the board? Sets `TR_SENDER` (true|false|null) and
-# `TR_SENDER_FAULT`. A provisioned host sender profile or an absolute, writable
-# `OTTO_BOARD_SEND_STORE` is what `otto board` writes need; `null` only for a host
-# that opted out of board writes.
+# `TR_SENDER_FAULT`. `null` only for a host that opted out of board writes
+# (`TICK_PRELUDE_BOARD_WRITES=0`).
+#
+# When the wake names its assignment (`OTTO_LANE_ROLE`, which the controller puts
+# on the Step 0 line), ONLY that assignment's own profile counts: a stray profile
+# for another assignment proves nothing about this one. Its profile, when present,
+# must verify completely; when absent, an absolute writable `OTTO_BOARD_SEND_STORE`
+# is the one other supported source, and with neither the wake is refused here, at
+# second zero. With no assignment named the gate can only check that *some*
+# sender is configured, as before.
 tool_sender() {
-    local store="${OTTO_BOARD_SEND_STORE:-}" profile found=0
+    local store="${OTTO_BOARD_SEND_STORE:-}" profile found=0 assignment="${OTTO_LANE_ROLE:-}" verdict rc=0
     TR_SENDER=true TR_SENDER_FAULT=""
     if [ "${TICK_PRELUDE_BOARD_WRITES:-1}" = 0 ]; then
         TR_SENDER=null
         return 0
+    fi
+    if [ -n "$assignment" ]; then
+        if ! ensure_toml_python; then
+            TR_SENDER=false TR_SENDER_FAULT="SENDER_PROFILE_UNVERIFIABLE"
+        else
+            verdict="$(sender_profile_check "$assignment" "${OTTO_BOARD_SESSION:-}" "$store")" || rc=$?
+            if [ "$rc" = 0 ]; then
+                return 0
+            elif [ "$rc" = 3 ] && [ -n "$store" ]; then
+                :  # no profile for this assignment: the environment store is judged below
+            else
+                TR_SENDER=false TR_SENDER_FAULT="${verdict:-SENDER_PROFILE_UNVERIFIABLE}"
+            fi
+        fi
+        if [ "$TR_SENDER" = false ]; then
+            sender_refusal "$assignment" "$TR_SENDER_FAULT"
+            return 0
+        fi
     fi
     if [ -n "$store" ]; then
         case "$store" in
@@ -1008,6 +1111,7 @@ tool_sender() {
                 TR_SENDER=false TR_SENDER_FAULT="SEND_STORE_UNWRITABLE" ;;
             *) TR_SENDER=false TR_SENDER_FAULT="SEND_STORE_NOT_ABSOLUTE" ;;
         esac
+        [ -z "$assignment" ] || sender_refusal "$assignment" "$TR_SENDER_FAULT"
         return 0
     fi
     for profile in "$HOME/.config/otto/board-senders"/*.toml; do

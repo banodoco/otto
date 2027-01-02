@@ -19,6 +19,7 @@ import os
 import re
 import runpy
 import shutil
+import sqlite3
 import subprocess
 import sys
 import tempfile
@@ -335,6 +336,13 @@ class Step0Tests(TickCase):
                 # The verifier runs before the only `bash $P/...`.
                 self.assertLess(line.index("if v;then"), line.index("bash $P/"))
                 self.assertIn(tick.PRELUDE_FAULT_MARKER, line)
+
+    def test_the_wake_assignment_reaches_the_gate_so_its_own_sender_is_judged(self):
+        line = tick.step0_lines(workspace="otto", release_prefix=PREFIX, role="otto-lead")[1]
+        self.assertIn("E=$(OTTO_LANE_ROLE=otto-lead bash $P/tick-prelude.sh repo otto)", line)
+        # Anything that is not a plain assignment name never reaches the shell.
+        hostile = tick.step0_lines(workspace="otto", release_prefix=PREFIX, role="x; rm -rf ~")[1]
+        self.assertNotIn("OTTO_LANE_ROLE", hostile)
 
     def test_a_floating_or_foreign_prefix_is_refused(self):
         for bad in ("s3://b/workspace/otto-controller/releases/latest",
@@ -1786,6 +1794,86 @@ class ToolReadinessShellTests(unittest.TestCase):
         self.assertEqual(self.readiness(unwritable)["fault"], "SEND_STORE_UNWRITABLE")
         relative = self.prelude(OTTO_BOARD_SEND_STORE="send.sqlite3")
         self.assertEqual(self.readiness(relative)["fault"], "SEND_STORE_NOT_ABSOLUTE")
+
+    def enrol(self, name: str, *, session: str = "i-0abc", store: Path | None = None,
+              mode: int = 0o600, journal: bool = True) -> Path:
+        """A host sender profile for assignment `name`, bound to a real journal."""
+        store = store or self.store / "journal.sqlite3"
+        if journal and not store.exists():
+            with contextlib.closing(sqlite3.connect(store)) as db:
+                db.execute("CREATE TABLE sends (operation_id, binding, state, attempt_id,"
+                           " confirmation, evidence)")
+                db.commit()
+        folder = self.home / ".config" / "otto" / "board-senders"
+        folder.mkdir(parents=True, exist_ok=True)
+        for parent in (folder, folder.parent, folder.parent.parent):
+            parent.chmod(0o700)
+        profile = folder / f"{name}.toml"
+        profile.write_text(f'version = 1\nsession = "{session}"\nrepo = "banodoco/otto"\n'
+                           f'poster = "otto-bot[bot]"\nstore = "{store}"\n')
+        profile.chmod(mode)
+        return profile
+
+    def sender_env(self, assignment: str = "otto-lead", **extra: str) -> dict:
+        instance = self.tmp / "instance-id"
+        instance.write_text("i-0abc\n")
+        return {"OTTO_BOARD_SEND_STORE": None, "OTTO_LANE_ROLE": assignment,
+                "TICK_PRELUDE_INSTANCE_ID_FILE": str(instance), **extra}
+
+    def test_a_stray_other_assignment_profile_no_longer_passes_the_sender_preflight(self):
+        self.enrol("other-assignment")
+        done = self.prelude(**self.sender_env("otto-lead"))
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"]), ("failed", "SENDER_PROFILE_MISSING"))
+        self.assertIs(ready["sender_ready"], False)
+        self.assertEqual(done.returncode, 1)
+        refusal = json.loads(re.search(r"PRELAUNCH_REFUSAL (\{.*\})", done.stderr).group(1))
+        self.assertEqual((refusal["kind"], refusal["binding"], refusal["reason"]),
+                         ("board_sender", "otto-lead", "SENDER_PROFILE_MISSING"))
+        self.assertTrue(refusal["host"])
+
+    def test_the_exact_matching_profile_passes_the_sender_preflight_cleanly(self):
+        self.enrol("other-assignment")
+        self.enrol("otto-lead")
+        done = self.prelude(**self.sender_env("otto-lead"))
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["fault"], ready["sender_ready"]), ("ready", None, True))
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("PRELAUNCH_REFUSAL", done.stderr)
+
+    def test_a_profile_that_is_unsafe_foreign_or_without_its_journal_is_refused_at_second_zero(self):
+        cases = {
+            "SENDER_PROFILE_UNSAFE": lambda: self.enrol("otto-lead", mode=0o640),
+            "SENDER_PROFILE_WRONG_HOST": lambda: self.enrol("otto-lead", session="i-0other"),
+            "SENDER_STORE_UNAVAILABLE": lambda: self.enrol("otto-lead", journal=False,
+                                                           store=self.store / "absent.sqlite3"),
+        }
+        for reason, enrol in cases.items():
+            with self.subTest(reason=reason):
+                enrol()
+                done = self.prelude(**self.sender_env("otto-lead"))
+                self.assertEqual(self.readiness(done)["fault"], reason)
+                self.assertEqual(done.returncode, 1)
+                self.assertIn(f'"reason":"{reason}"', done.stderr)
+
+    def test_a_profile_bound_to_a_different_actor_session_is_refused(self):
+        self.enrol("otto-lead", session="actor-session-1")
+        done = self.prelude(**self.sender_env("otto-lead", OTTO_BOARD_SESSION="actor-session-2"))
+        self.assertEqual(self.readiness(done)["fault"], "SENDER_PROFILE_SESSION_MISMATCH")
+        ok = self.prelude(**self.sender_env("otto-lead", OTTO_BOARD_SESSION="actor-session-1"))
+        self.assertEqual(self.readiness(ok)["sender_ready"], True)
+
+    def test_an_environment_store_still_serves_an_assignment_with_no_profile(self):
+        done = self.prelude(**self.sender_env("otto-lead",
+                                              OTTO_BOARD_SEND_STORE=str(self.store / "send.sqlite3")))
+        self.assertEqual(self.readiness(done)["sender_ready"], True)
+        self.assertNotIn("PRELAUNCH_REFUSAL", done.stderr)
+
+    def test_a_host_that_writes_no_board_is_not_held_to_a_sender_profile(self):
+        done = self.prelude(**self.sender_env("otto-lead", TICK_PRELUDE_BOARD_WRITES="0"))
+        ready = self.readiness(done)
+        self.assertEqual((ready["status"], ready["sender_ready"]), ("ready", None))
+        self.assertNotIn("PRELAUNCH_REFUSAL", done.stderr)
 
     def test_no_workspace_root_is_unknown_and_never_ready(self):
         shutil.rmtree(self.checkout)

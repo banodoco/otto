@@ -16,6 +16,10 @@ Exactly one destination is configured with ``OTTO_NOTIFY_DESTINATION``:
     and ``OTTO_NOTIFY_GITHUB_ISSUE``; ``OTTO_NOTIFY_GH`` names the command
     (default ``gh``; the brokered wrapper on a controller host). Every comment
     carries the machine marker :data:`MACHINE_MARKER` so intake can exclude it.
+    GitHub caps an issue at 2,500 comments, so the configured issue is only the
+    *first* segment of one logical inbox: see :class:`Destination` for how the
+    controller rolls to a successor issue before the cap and keeps one active
+    pointer in its state directory.
 ``sns``
     A private SNS topic (``OTTO_NOTIFY_SNS_TOPIC_ARN``). Publishing is refused
     unless the topic has at least one *confirmed* subscriber.
@@ -51,7 +55,7 @@ from typing import Any, Callable, Mapping, Sequence
 
 __all__ = [
     "MACHINE_MARKER", "NotifyRefused", "Outbox", "Dispatcher", "GithubTransport",
-    "SnsTransport", "DiscordWebhookTransport", "build_transport", "enqueue",
+    "SnsTransport", "DiscordWebhookTransport", "Destination", "build_transport", "enqueue",
     "delivered", "status", "health", "drain", "redact", "resolve_state_dir", "main",
 ]
 
@@ -82,6 +86,17 @@ DRAIN_BUDGET_SECONDS = 60.0
 DRAIN_LIMIT = 25
 CALL_TIMEOUT_SECONDS = 20.0
 READINESS_TTL_SECONDS = 600.0
+
+#: GitHub refuses the 2,501st comment on an issue. The controller rolls to a
+#: successor issue at :data:`ROLLOVER_COMMENTS`, leaving ~100 comments of headroom
+#: for cross-links and for writers that race the rotation.
+GITHUB_COMMENT_CAP = 2500
+ROLLOVER_COMMENTS = 2400
+ROTATION_LEASE_SECONDS = 120.0
+#: How many of the newest issues are searched for an already-created successor.
+SUCCESSOR_SEARCH_LIMIT = 100
+_LIMIT_WORDING = re.compile(
+    r"(?is)(comments?\b.{0,60}\b(limit|maximum|too many)|\b(limit|maximum|too many)\b.{0,60}\bcomments?)")
 
 _ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:@/=+-]{0,159}$")
 _SEVERITIES = ("urgent", "warn", "info")
@@ -202,14 +217,126 @@ def _run(runner: Callable[..., Any], argv: Sequence[str], timeout: float, stdin:
                   input=stdin)
 
 
+class Destination:
+    """The durable active pointer of one logical GitHub inbox, in the outbox database.
+
+    An inbox is the configured ``(repo, issue)`` plus every successor issue rolled
+    to from it. Three facts live in SQLite, each changed in one transaction:
+
+    * ``segments``: the ordered successors, so the active issue is the last one and
+      every reader/finder can walk the whole chain;
+    * ``rotations``: one row per *predecessor*, created with ``INSERT`` under
+      ``BEGIN IMMEDIATE`` so the first rotator wins the compare-and-set and any
+      concurrent rotator sees ``held`` (or ``done``) instead of creating a second
+      successor; a lease lets a crashed winner be recovered, and recovery first
+      looks for the already-created successor by its creation marker.
+    """
+
+    def __init__(self, directory: str | os.PathLike[str], repo: str, genesis: int):
+        self.path = Path(directory) / OUTBOX_NAME
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        self.repo, self.genesis = repo, int(genesis)
+        c = self._connect()
+        try:
+            if c.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
+                try:
+                    c.execute("PRAGMA journal_mode=WAL")
+                except sqlite3.OperationalError:
+                    pass  # a concurrent first opener is switching it; the mode is not ours to insist on
+            c.execute("""CREATE TABLE IF NOT EXISTS segments (
+                repo TEXT NOT NULL, genesis INTEGER NOT NULL, seq INTEGER NOT NULL, issue INTEGER NOT NULL,
+                created_at TEXT NOT NULL, PRIMARY KEY (repo, genesis, seq), UNIQUE (repo, genesis, issue))""")
+            c.execute("""CREATE TABLE IF NOT EXISTS rotations (
+                repo TEXT NOT NULL, genesis INTEGER NOT NULL, predecessor INTEGER NOT NULL,
+                state TEXT NOT NULL, successor INTEGER, lease_until REAL NOT NULL,
+                PRIMARY KEY (repo, genesis, predecessor))""")
+        finally:
+            c.close()
+
+    def _connect(self) -> sqlite3.Connection:
+        c = sqlite3.connect(self.path, timeout=30, isolation_level=None)
+        c.execute("PRAGMA busy_timeout=30000")
+        c.execute("PRAGMA synchronous=FULL")
+        return c
+
+    def chain(self) -> list[int]:
+        """Every issue of this inbox, oldest first; the last is the active one."""
+        c = self._connect()
+        try:
+            rows = c.execute("SELECT issue FROM segments WHERE repo = ? AND genesis = ? ORDER BY seq",
+                             (self.repo, self.genesis)).fetchall()
+        finally:
+            c.close()
+        return [self.genesis, *(r[0] for r in rows)]
+
+    def claim(self, predecessor: int) -> tuple[str, int | None]:
+        """``("won"|"recovered", None)`` to create, ``("held", None)`` or ``("done", successor)``."""
+        now = _epoch()
+        c = self._connect()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                row = c.execute("SELECT state, successor, lease_until FROM rotations WHERE repo = ?"
+                                " AND genesis = ? AND predecessor = ?",
+                                (self.repo, self.genesis, predecessor)).fetchone()
+                if row is None:
+                    c.execute("INSERT INTO rotations (repo, genesis, predecessor, state, lease_until)"
+                              " VALUES (?, ?, ?, 'creating', ?)",
+                              (self.repo, self.genesis, predecessor, now + ROTATION_LEASE_SECONDS))
+                    verdict = ("won", None)
+                elif row[0] == "created":
+                    verdict = ("done", row[1])
+                elif row[2] < now:
+                    c.execute("UPDATE rotations SET lease_until = ? WHERE repo = ? AND genesis = ?"
+                              " AND predecessor = ?",
+                              (now + ROTATION_LEASE_SECONDS, self.repo, self.genesis, predecessor))
+                    verdict = ("recovered", None)
+                else:
+                    verdict = ("held", None)
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+        finally:
+            c.close()
+        return verdict
+
+    def complete(self, predecessor: int, successor: int) -> None:
+        """Make ``successor`` the active issue, once, atomically with closing the rotation."""
+        c = self._connect()
+        try:
+            c.execute("BEGIN IMMEDIATE")
+            try:
+                seq = c.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM segments WHERE repo = ? AND genesis = ?",
+                                (self.repo, self.genesis)).fetchone()[0]
+                c.execute("INSERT OR IGNORE INTO segments (repo, genesis, seq, issue, created_at)"
+                          " VALUES (?, ?, ?, ?, ?)", (self.repo, self.genesis, seq, successor, utc_now()))
+                c.execute("UPDATE rotations SET state = 'created', successor = ? WHERE repo = ?"
+                          " AND genesis = ? AND predecessor = ?",
+                          (successor, self.repo, self.genesis, predecessor))
+                c.execute("COMMIT")
+            except BaseException:
+                c.execute("ROLLBACK")
+                raise
+        finally:
+            c.close()
+
+
 class GithubTransport(Transport):
-    """Marker-keyed incident comments on one private issue, through a ``gh`` command."""
+    """Marker-keyed incident comments on one private inbox, through a ``gh`` command.
+
+    Given a ``state_dir`` the inbox rolls to a successor issue in the same private
+    repository before GitHub's comment cap (see :class:`Destination`); without one
+    it posts to the single configured issue only.
+    """
 
     name = "github"
     _COMMENT_URL = re.compile(r"https?://\S+#issuecomment-\d+")
+    _PART = re.compile(r"\s+-\s+part\s+\d+$")
 
     def __init__(self, repo: str, issue: int | str, *, gh: Sequence[str] = ("gh",),
-                 runner: Callable[..., Any] | None = None, timeout: float = CALL_TIMEOUT_SECONDS):
+                 runner: Callable[..., Any] | None = None, timeout: float = CALL_TIMEOUT_SECONDS,
+                 state_dir: str | os.PathLike[str] | None = None):
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9_.-]+", str(repo)):
             raise NotifyRefused(f"OTTO_NOTIFY_GITHUB_REPO must be owner/name, not {repo!r}")
         if not str(issue).isdigit() or int(issue) < 1:
@@ -219,6 +346,15 @@ class GithubTransport(Transport):
         self._runner = runner or subprocess.run
         self.timeout = timeout
         self._ready: tuple[float, str] | None = None
+        self.destination = Destination(state_dir, self.repo, self.issue) if state_dir else None
+
+    @property
+    def active_issue(self) -> int:
+        """The issue new alerts are posted to: the last segment of the inbox."""
+        return self._chain()[-1]
+
+    def _chain(self) -> list[int]:
+        return self.destination.chain() if self.destination else [self.issue]
 
     def readiness(self) -> str:
         now = _epoch()
@@ -239,8 +375,110 @@ class GithubTransport(Transport):
             self._ready = (now, reason)
         return reason
 
-    def send(self, alert: Mapping[str, Any]) -> SendResult:
-        argv = [*self.gh, "issue", "comment", str(self.issue), "--repo", self.repo, "--body-file", "-"]
+    # -- the inbox's segments ---------------------------------------------
+    def _issue_facts(self, issue: int) -> dict | None:
+        """``{"comments": n, "title": t}`` for ``issue``, or ``None`` when it cannot be read."""
+        try:
+            proc = _run(self._runner, [*self.gh, "api", f"repos/{self.repo}/issues/{issue}", "--jq",
+                                       "{comments: .comments, title: .title}"], self.timeout)
+            if proc.returncode != 0:
+                return None
+            facts = json.loads(proc.stdout or "")
+        except (subprocess.TimeoutExpired, OSError, ValueError):
+            return None
+        if isinstance(facts, dict) and isinstance(facts.get("comments"), int) \
+                and not isinstance(facts["comments"], bool):
+            return facts
+        return None
+
+    def _successor_marker(self, predecessor: int) -> str:
+        return f"{MACHINE_MARKER}-successor from={self.repo}#{predecessor} genesis={self.issue} -->"
+
+    def _discover_successor(self, predecessor: int) -> int | None:
+        """The successor already created for ``predecessor`` (a lost reply, a crashed winner)."""
+        marker = self._successor_marker(predecessor)
+        argv = [*self.gh, "api", f"repos/{self.repo}/issues?state=all&sort=created&direction=desc"
+                f"&per_page={SUCCESSOR_SEARCH_LIMIT}", "--jq",
+                ".[] | select(.pull_request == null) | {number: .number, body: .body}"]
+        try:
+            proc = _run(self._runner, argv, self.timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
+        if proc.returncode != 0:
+            return None
+        found = []
+        for line in (proc.stdout or "").splitlines():
+            try:
+                issue = json.loads(line)
+            except ValueError:
+                return None
+            if isinstance(issue, dict) and marker in str(issue.get("body") or "") \
+                    and isinstance(issue.get("number"), int):
+                found.append(issue["number"])
+        return min(found) if found else None
+
+    def _create_successor(self, predecessor: int, facts: Mapping[str, Any] | None) -> int | None:
+        base = self._PART.sub("", str((facts or {}).get("title") or "Otto controller alerts"))
+        title = f"{base} - part {len(self._chain()) + 1}"
+        body = (f"{self._successor_marker(predecessor)}\n"
+                f"Continues #{predecessor}: GitHub caps an issue at {GITHUB_COMMENT_CAP} comments, so the "
+                f"controller's alert inbox moved here. Alerts are posted to the newest part.")
+        argv = [*self.gh, "api", f"repos/{self.repo}/issues", "-f", f"title={title}", "-f", f"body={body}",
+                "--jq", ".number"]
+        try:
+            proc = _run(self._runner, argv, self.timeout)
+        except (subprocess.TimeoutExpired, OSError):
+            return None  # the reply may be lost: the caller looks the marker up
+        text = (proc.stdout or "").strip()
+        return int(text) if proc.returncode == 0 and text.isdigit() else None
+
+    def _link_predecessor(self, predecessor: int, successor: int, comments: int | None) -> None:
+        """While the old issue has headroom, point it at its successor, once."""
+        if comments is None or comments >= GITHUB_COMMENT_CAP - 1:
+            return  # a full issue is not written again; the pointer and the successor's back-link remain
+        marker = f"{MACHINE_MARKER}-link to={self.repo}#{successor} -->"
+        if self._comment_listing(predecessor, lambda body: marker in body) is not False:
+            return
+        body = f"{marker}\nAlerts continue in #{successor}."
+        try:
+            _run(self._runner, [*self.gh, "issue", "comment", str(predecessor), "--repo", self.repo,
+                                "--body-file", "-"], self.timeout, stdin=body)
+        except (subprocess.TimeoutExpired, OSError):
+            pass  # a cross-link is a convenience, never delivery
+
+    def _rotate(self, predecessor: int, facts: Mapping[str, Any] | None) -> int | None:
+        """Roll the inbox past ``predecessor``; the new active issue, or ``None`` if not possible now.
+
+        Idempotent and race-safe: the SQLite claim admits one creator, a lost
+        create reply is recovered by the creation marker, and whatever issue is
+        active when the claim is taken is never rotated twice.
+        """
+        if self.destination is None:
+            return None
+        active = self.active_issue
+        if active != predecessor:
+            return active  # another rotator already moved the pointer
+        verdict, done = self.destination.claim(predecessor)
+        if verdict == "done":
+            return done if done and done != predecessor else self.active_issue
+        if verdict == "held":
+            return None
+        successor = self._discover_successor(predecessor)
+        created = successor is None
+        if created:
+            successor = self._create_successor(predecessor, facts)
+            if successor is None:  # create failed or its reply was lost: it may exist
+                successor = self._discover_successor(predecessor)
+        if successor is None:
+            return None
+        self.destination.complete(predecessor, successor)
+        if created:
+            self._link_predecessor(predecessor, successor, (facts or {}).get("comments"))
+        return self.active_issue
+
+    # -- sending and finding ----------------------------------------------
+    def _post(self, issue: int, alert: Mapping[str, Any]) -> SendResult:
+        argv = [*self.gh, "issue", "comment", str(issue), "--repo", self.repo, "--body-file", "-"]
         try:
             proc = _run(self._runner, argv, self.timeout, stdin=github_body(alert))
         except subprocess.TimeoutExpired:
@@ -254,24 +492,63 @@ class GithubTransport(Transport):
             return SendResult(UNCONFIRMED, detail="comment command printed no comment URL")
         return SendResult(CONFIRMED, remote_id=match.group(0))
 
-    def find(self, alert: Mapping[str, Any], since: float | None = None) -> Lookup:
-        argv = [*self.gh, "api", f"repos/{self.repo}/issues/{self.issue}/comments", "--paginate",
+    def send(self, alert: Mapping[str, Any]) -> SendResult:
+        active = self.active_issue
+        facts = self._issue_facts(active) if self.destination else None
+        count = facts["comments"] if facts else None
+        if count is not None and count >= ROLLOVER_COMMENTS:
+            moved = self._rotate(active, facts)
+            if moved is not None:
+                active = moved
+            elif count >= GITHUB_COMMENT_CAP - 1:
+                return SendResult(REJECTED, detail=f"#{active} is full and its successor is not ready")
+        result = self._post(active, alert)
+        if result.outcome == REJECTED and self.destination is not None and (
+                _LIMIT_WORDING.search(result.detail)
+                or (count is None and "validation failed" in result.detail.lower())):
+            moved = self._rotate(active, facts or self._issue_facts(active))
+            if moved is None or moved == active:
+                return result
+            # A rejection means it was not posted, but never trust one lookup
+            # less than the chain: settle by the alert's own marker first.
+            lookup = self.find(alert)
+            if lookup.status == "found":
+                return SendResult(CONFIRMED, remote_id=lookup.remote_id)
+            if lookup.status == "unknown":
+                return SendResult(UNCONFIRMED, detail="alert not yet reconciled after rollover")
+            return self._post(moved, alert)
+        return result
+
+    def _comment_listing(self, issue: int, wanted: Callable[[str], bool]) -> str | bool | None:
+        """The first comment URL of ``issue`` whose body ``wanted`` accepts; ``False`` if none; ``None`` unknown."""
+        argv = [*self.gh, "api", f"repos/{self.repo}/issues/{issue}/comments", "--paginate",
                 "--jq", ".[] | {id: .id, html_url: .html_url, body: .body}"]
         try:
             proc = _run(self._runner, argv, self.timeout)
-        except (subprocess.TimeoutExpired, OSError) as exc:
-            return Lookup("unknown", detail=type(exc).__name__)
+        except (subprocess.TimeoutExpired, OSError):
+            return None
         if proc.returncode != 0:
-            return Lookup("unknown", detail=redact((proc.stderr or "").strip())[:200])
-        marker = f"{MACHINE_MARKER} {key_marker(alert['key'])} -->"
+            return None
         for line in (proc.stdout or "").splitlines():
             try:
                 comment = json.loads(line)
             except ValueError:
-                return Lookup("unknown", detail="unreadable comment listing")
-            if isinstance(comment, dict) and marker in str(comment.get("body") or ""):
-                return Lookup("found", remote_id=str(comment.get("html_url") or comment.get("id") or ""))
-        return Lookup("absent")
+                return None
+            if isinstance(comment, dict) and wanted(str(comment.get("body") or "")):
+                return str(comment.get("html_url") or comment.get("id") or "") or True
+        return False
+
+    def find(self, alert: Mapping[str, Any], since: float | None = None) -> Lookup:
+        """Look for the alert's marker in every segment of the inbox, newest first."""
+        marker = f"{MACHINE_MARKER} {key_marker(alert['key'])} -->"
+        unknown = False
+        for issue in reversed(self._chain()):
+            hit = self._comment_listing(issue, lambda body: marker in body)
+            if hit is None:
+                unknown = True
+            elif hit is not False:
+                return Lookup("found", remote_id=str(hit))
+        return Lookup("unknown", detail="comment listing unreadable") if unknown else Lookup("absent")
 
 
 class SnsTransport(Transport):
@@ -395,14 +672,18 @@ def _secret(env_name: str) -> str:
     return ""
 
 
-def build_transport(env: Mapping[str, str] | None = None) -> Transport | None:
-    """The one configured destination, or ``None`` (``unconfigured``)."""
+def build_transport(env: Mapping[str, str] | None = None, *,
+                    state_dir: str | os.PathLike[str] | None = None) -> Transport | None:
+    """The one configured destination, or ``None`` (``unconfigured``).
+
+    ``state_dir`` is where a GitHub inbox keeps its active-issue pointer.
+    """
     env = os.environ if env is None else env
     kind = (env.get(DESTINATION_ENV) or "").strip().lower()
     if kind == "github":
         gh = (env.get("OTTO_NOTIFY_GH") or "gh").split()
         return GithubTransport(env.get("OTTO_NOTIFY_GITHUB_REPO", ""),
-                               env.get("OTTO_NOTIFY_GITHUB_ISSUE", ""), gh=gh)
+                               env.get("OTTO_NOTIFY_GITHUB_ISSUE", ""), gh=gh, state_dir=state_dir)
     if kind == "sns":
         return SnsTransport(env.get("OTTO_NOTIFY_SNS_TOPIC_ARN", ""),
                             aws_bin=env.get("OTTO_NOTIFY_AWS") or "aws")
@@ -805,7 +1086,7 @@ def drain(pending: Sequence[Mapping[str, Any]] = (), *, directory: str | os.Path
     outbox = Outbox(base)
     if transport is None:
         try:
-            transport = build_transport(env)
+            transport = build_transport(env, state_dir=base)
         except NotifyRefused as exc:
             transport_error = str(exc)
         else:

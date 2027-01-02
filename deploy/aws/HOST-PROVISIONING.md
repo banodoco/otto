@@ -114,9 +114,17 @@ Two prerequisites, both of which fail closed rather than warn:
 This writes the private profile `~/.config/otto/board-senders/<assignment>.toml`,
 which binds the repository, session, poster and journal. The environment
 variables `OTTO_BOARD_POSTER` and `OTTO_BOARD_SEND_STORE` remain supported, and
-`tick-prelude.sh`'s `tool_sender()` accepts **either** a provisioned profile
-**or** an absolute, writable `OTTO_BOARD_SEND_STORE`. With neither, the prelude
-reports `sender_ready=false, fault=OTTO_BOARD_SEND_STORE_MISSING`.
+`tick-prelude.sh`'s `tool_sender()` judges the wake's **own** assignment
+(`OTTO_LANE_ROLE`, which the controller passes on the Step 0 line): its exact
+`<assignment>.toml` must be a private owned file bound to this host (or to
+`OTTO_BOARD_SESSION`) whose journal exists and is readable/writable; a profile
+for some other assignment proves nothing. Without a profile for that assignment,
+an absolute, writable `OTTO_BOARD_SEND_STORE` is the one other accepted source.
+With neither, the prelude prints a typed `PRELAUNCH_REFUSAL` (binding, host,
+reason) and reports `sender_ready=false` with `SENDER_PROFILE_MISSING` (or the
+specific `SENDER_PROFILE_*` / `SENDER_STORE_UNAVAILABLE` defect) in seconds,
+before any work. A wake that names no assignment is only checked for *some*
+sender, reporting `OTTO_BOARD_SEND_STORE_MISSING` when there is none.
 
 Verify a host:
 
