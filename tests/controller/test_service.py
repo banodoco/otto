@@ -827,7 +827,8 @@ class ToolReadinessTest(ServiceCase):
         self.assertIsNone(record["fault"], "a credential-shaped fault is dropped, never published")
         self.assertEqual(200, len(record["executable"]))
         self.assertEqual({"status", "host", "slot", "declared_pin", "observed_pin", "executable",
-                          "workspace_root", "sender_ready", "fault", "checked_at"}, set(record))
+                          "workspace_root", "sender_ready", "fault", "checked_at", "otto_skills_revision",
+                          "astrid_skills_revision", "omp_job_sha256"}, set(record))
 
     def test_an_older_tick_that_reports_nothing_reads_unknown_never_ready(self):
         popen = self.popen_from([{"status": "ok", "launched": True}, {"status": "ok", "launched": True}])
