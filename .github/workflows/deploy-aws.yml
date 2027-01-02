@@ -57,7 +57,7 @@ jobs:
       - run: python3 deploy/aws/deploy_lambda_code.py --check
 
   deploy:
-    name: deploy (${{ inputs.target || 'all' }})
+    name: deploy
     needs: package
     if: >-
       github.repository == 'banodoco/otto'
