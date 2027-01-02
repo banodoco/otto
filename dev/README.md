@@ -33,6 +33,7 @@ Start with the [strategy](strategy.md) and [release map](releases/README.md) to 
 - [Task dispatch and flow](projects/task-dispatch-and-flow/plan.md)
 - [Declarable roles, check-ins and reminders](projects/unified-role-schedules/plan.md)
 - [Workspace management](projects/workspace-management/plan.md)
+- [Workspace runtime and coordination](projects/workspace-runtime-and-coordination/plan.md)
 
 ### Open decisions
 

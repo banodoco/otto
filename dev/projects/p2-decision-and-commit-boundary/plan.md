@@ -15,7 +15,7 @@
 
 **Estimate:** TBD
 
-**Waiting on:** P2-6 → RS2-verify → R
+**Waiting on:** owner dated deferral of `R1.1`'s `astrid-dev@8a160af7` dry-plan parity row ([`evidence/r1-1.md`](evidence/r1-1.md)) before closing `P2`. Completed on `main`: `P2-1`–`P2-7`, `RS2-verify-2` (`ACCEPT`), `R` (`HOLD`, `R-1`), and `R1.1` (`[x] MEASURED BLOCKER`, `2nd-RM` proof complete).
 
 ## Outcome and scope
 
