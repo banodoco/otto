@@ -44,8 +44,8 @@ appointment or its holder.
 Every privileged action is judged by the resolver
 -------------------------------------------------
 
-Reserve, transfer, appoint a lane, approve a dispatcher, cancel, stop, release and
-grow a disk each go through :meth:`QuotaAuthorityResolver.authorize_operation`
+Reserve, transfer, appoint a lane, approve a dispatcher, cancel, stop, release,
+grow a disk and renew a lease each go through :meth:`QuotaAuthorityResolver.authorize_operation`
 with the *exact* appointment the caller presented, so a person holding two
 appointments never borrows the broader one.  Cleanup actions read the cleanup
 owner from the Fleet allocation record, never from the caller.  A handover is
@@ -138,7 +138,7 @@ STAGING_DIRECTORY = "briefs"
 #: Fleet's action names, mapped to the resolver's privileged operations. ``handover`` is judged apart.
 _OPERATION = {"reserve": "reserve", "transfer": "transfer", "appoint_lane": "appoint_lane",
               "approve_dispatcher": "approve_dispatcher", "cancel": "cancel", "stop": "stop",
-              "release": "release", "grow_disk": "expand_storage"}
+              "release": "release", "grow_disk": "expand_storage", "renew": "renew"}
 _CLEANUP = ("cancel", "stop", "release")
 
 _DIGEST = re.compile(r"[0-9a-f]{64}")
@@ -655,7 +655,7 @@ class LaunchAppointmentAuthority:
         operation = _OPERATION.get(query.action)
         if operation is None:
             return Verdict(False, "unsupported-request", f"{query.action!r} is not an action this authority knows")
-        if operation in ("reserve", "transfer"):
+        if operation in ("reserve", "transfer", "renew"):
             refused = self._project(query)
             if refused is not None:
                 return refused

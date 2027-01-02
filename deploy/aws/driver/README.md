@@ -152,30 +152,40 @@ reason code, or a bare `Retry shortly`/`retry after EC2 propagation` message; a
 real refusal (bad arguments, an unknown job, a reserved name) is returned at
 once.
 
-## Worker-side promotion (`omp-setup.sh`, H1/H2/H7)
+## Worker-side promotion (`omp-job.py`, H1/H2/H7)
 
 The worker-side `omp-job` that enforces the runtime budget, uploads `$OMP_OUT`
-and reports a failed run's diagnostics is provisioned by `omp-setup.sh`. Review
-and version that change on `otto` `main`; **promotion of `omp-setup.sh` to the
-live S3 object is separately authorized** (with rollback and fresh-worker
-verification), so this repository never writes the live setup script on its own.
-The reviewed reference diff is `/tmp/action-r18-work/omp-setup-proposed.diff`; it
-carries four fixes:
+and reports a failed run's diagnostics is one heredoc inside the published
+`omp-setup.sh`. Its reviewed source is [`omp-job.py`](omp-job.py), versioned on
+`otto` `main`. `python3 -m driver.omp_setup PUBLISHED_OMP_SETUP.sh` replaces that
+one heredoc in a copy of the published script and changes nothing else.
+**Promotion of the result to the live S3 object is separately authorized** (with
+rollback and fresh-worker verification): this repository never writes the live
+setup script. Diff the rendered script against the live object first; if they
+differ outside the `omp-job` heredoc, re-render from the live object.
 
-- **H1 — honour `--minutes`.** `omp-job` already derives its subprocess timeout
-  from `OMP_JOB_TIMEOUT` (bounded to 60-7400 seconds) instead of a hard-coded
-  1800; the remaining gap is that nothing sets it. The SSM document must export
-  `OMP_JOB_TIMEOUT` as `minutes * 60` to the child, so the driver, the host boot
-  timer and the worker all agree on one number.
-- **H2 — upload `$OMP_OUT` on every exit path.** The `$OMP_OUT` upload moves
-  into the runner's `finally` block, so a job that times out or exits non-zero
-  still uploads its artifacts instead of losing them.
+- **H1 — one authorized deadline.** `JobDocumentV2` gives `omp-job` the budget
+  `Minutes × 60 − 300 s` as `OMP_JOB_TIMEOUT`, with `OMP_JOB_DEADLINE_EPOCH`
+  (and `OMP_JOB_OUTER_DEADLINE_EPOCH` for the kill). `omp-job` runs for the
+  shorter of the two, so time spent waiting for setup is not lent to the job, and
+  never for more than 7400 s. A budget under 60 s fails closed in both the
+  document (exit `75`, outcome `budget`) and `omp-job`: no hard-coded timeout.
+  The 300 s margin is what lets `omp-job` finalize and upload before the
+  document kills the process group at the outer deadline.
+- **H2 — upload `$OMP_OUT` on every exit path.** The session and up to 50
+  artifacts upload in the runner's `finally`, so a job that times out or exits
+  non-zero still uploads what it made.
 - **H2 — legible failure.** A non-zero exit returns the real exit code (not a
-  collapsed `1`) and sends a redacted stderr tail to the message stream and the
-  SSM-captured stdout, so `exit 1` is no longer opaque.
-- **H7 — a live mid-run surface.** A background sync re-uploads changed
-  `$OMP_OUT` files and `session.jsonl` on an interval, so control-plane
-  `outputs` is non-empty while a job is still `InProgress`.
+  collapsed `1`) and sends a redacted stderr tail to the message stream and to
+  stderr. On **every** exit, including failures and timeouts, `JobDocumentV2`
+  ends its output with one `OMP_JOB_RECEIPT {...}` line: exit code, outcome
+  (`ok`, `failed`, `timeout`, `budget`, `invalid`, `error`), the deadline it
+  derived, elapsed seconds, a redacted stderr tail when the exit is non-zero, and
+  the names, count and size of the files the job left in `$OMP_OUT`. Read it with
+  `aws ssm get-command-invocation`: the fleet controller still returns `stdout`
+  only for a successful run.
+- **H7 — a live mid-run surface** is not part of this source yet: the control
+  plane's `outputs` stays empty while a job is `InProgress`.
 
 ## Job budgets, Vertex segments and continuation safety
 
@@ -202,8 +212,8 @@ spend**, so a job that may have settled a paid call is reconciled before it is
 resumed, and an **unknown settlement stops the run** rather than retrying it.
 
 **Where to change the worker side.** The driver-side budget and the resume guard
-live here; the worker-side `omp-job` is provisioned by `omp-setup.sh` — see the
-promotion section above.
+live here; the worker-side `omp-job` is reviewed in `omp-job.py` and provisioned by
+`omp-setup.sh` — see the promotion section above.
 
 ## Driving the fleet through the AW-3 seam
 

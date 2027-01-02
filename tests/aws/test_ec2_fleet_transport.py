@@ -880,7 +880,8 @@ class SecretHygieneTests(unittest.TestCase):
                          {"__init__.py", "client.py", "ec2_cli.py",
                           "ec2_parity.py", "ec2_fleet_transport.py",
                           "ec2_task_driver.py", "errors.py", "job_store.py",
-                          "ledger.py", "model.py", "README.md", "transport.py"})
+                          "ledger.py", "model.py", "omp-job.py", "omp_setup.py", "README.md",
+                          "transport.py"})
 
 
 class CollectTests(unittest.TestCase):

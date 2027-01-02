@@ -44,6 +44,17 @@ shape and board sender — is in [`../HOST-PROVISIONING.md`](../HOST-PROVISIONIN
   `retire_after`) is intentionally **separate** from the lease `owner` — see
   `../host-ops/handler.py`.
 
+## Reviewed change ahead of the live stack (recorded, not deployed)
+
+`templates/omp-astrid-fleet.yaml` carries one reviewed edit that the live
+`omp-astrid-fleet` stack does not have yet: `JobDocumentV2` derives one job
+deadline (`Minutes × 60` less a 300 s drain margin), exports it to `omp-job` as
+`OMP_JOB_TIMEOUT`/`OMP_JOB_DEADLINE_EPOCH`, fails closed when nothing is left, and
+ends every run, failed or not, with a redacted `OMP_JOB_RECEIPT` line. It pairs
+with `../driver/omp-job.py`; see `../driver/README.md`. Until a stack update and
+the separately authorized `omp-setup.sh` promotion happen, live hosts run the
+old behaviour. `JobDocument` (v1) is unchanged.
+
 ## Drift warning (recorded, not fixed here)
 
 The **deployed** `omp-astrid` Lambda source carries the **50-slot** cap, but the

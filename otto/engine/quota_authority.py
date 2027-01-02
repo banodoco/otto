@@ -65,7 +65,7 @@ ASK_ONCE_RULINGS = ("decline", "wait", "release-eligible-work", "assign-spare-ca
 """What the Chairman and the Lead may rule. Recorded, never executed, by this module."""
 
 OPERATIONS = ("reserve", "transfer", "appoint_lane", "approve_dispatcher", "cancel", "stop", "release",
-              "expand_storage")
+              "expand_storage", "renew")
 """The privileged Fleet operations :meth:`QuotaAuthorityResolver.authorize_operation` judges."""
 
 _CLEANUP_OPERATIONS = frozenset({"cancel", "stop", "release"})
@@ -753,7 +753,7 @@ class QuotaAuthorityResolver:
         ``action`` is one of :data:`OPERATIONS`. Covering the scope is never enough:
 
         * ``reserve``, ``transfer`` (both ``scope`` and ``donor_scope`` must pass),
-          ``appoint_lane``, ``approve_dispatcher`` and ``expand_storage`` need a role
+          ``appoint_lane``, ``approve_dispatcher``, ``expand_storage`` and ``renew`` need a role
           that provisions (Chairman, Initiative or Release Lead, Orchestrator) *and*
           an explicit ledger rule for it. A Worker, helper, dispatcher or manager
           appointment is refused.
