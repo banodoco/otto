@@ -1,0 +1,18 @@
+run: res-1
+message_id: ri-02
+from: alpha-orchestrator
+from_session: res-1-orch-1
+to: all
+to_session: all
+type: STATUS
+reply_to: none
+activity: idle
+generation: 1
+
+check-in: idle | slot=alpha-orchestrator@2026-12-30T08:05Z | did=0 | blocked=1 | ack=none | next=2026-12-30T09:05Z
+gate: acme/app#7 warmup is held on the shared base pin until the owner rules
+RIGHT: the lane is quiet again after the pin was re-declared
+WRONG: warmup is provisional; no supplier has accepted it yet
+NOW: parked on the pin, starting nothing | expect a pin bump
+LAST: none | first wake
+LOOP: acme/app#7:warmup | PENDING | owner=alpha-orchestrator | expect=a pin bump@2026-12-30T18:00Z

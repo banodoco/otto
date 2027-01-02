@@ -1,0 +1,12 @@
+run: res-1
+message_id: ri-06
+from: alpha-lead
+from_session: res-1-lead-1
+to: owner
+to_session: res-1-owner-1
+type: REQUEST
+reply_to: none
+generation: 1
+
+ask: review and merge #44; its checks are green and only the owner can move it
+expect: merge #44@2026-12-30T12:00Z
